@@ -10,7 +10,8 @@ from unittest import mock
 from belong import agent, agent_llm, attest, places
 from belong.matching.contract import Proposal
 from belong.matching.marketboard import Marketboard
-from belong.matching.matcher import OfflineMatcher, ShownView
+from belong.matching.matcher import ShownView
+from tests.helpers import ai_matcher
 from belong.matching.narrow import within_reach
 from belong.places import canonical_place, country, distance_km, km_between, placed, resolve
 from belong.schema import HIDDEN, km_apart
@@ -36,7 +37,7 @@ def pairs(*listings):
     w, board = warden(), Marketboard()
     for l in listings:
         assert w.admit(person(l.person_id), l, board, history=True).accepted
-    return w, board, {frozenset((p.person_a, p.person_b)) for p in OfflineMatcher().match(board).proposals}
+    return w, board, {frozenset((p.person_a, p.person_b)) for p in ai_matcher().match(board).proposals}
 
 
 class Resolve(unittest.TestCase):
@@ -259,7 +260,7 @@ class TheWardenAndMatchingUseIt(unittest.TestCase):
         def no_reading():
             raise AssertionError("matching read the world city list")
         with mock.patch.object(places, "_data", no_reading), mock.patch.object(places, "resolve", no_reading):
-            found = {frozenset((p.person_a, p.person_b)) for p in OfflineMatcher().match(board).proposals}
+            found = {frozenset((p.person_a, p.person_b)) for p in ai_matcher().match(board).proposals}
         self.assertEqual(found, {frozenset(("pa", "pb"))})
 
 

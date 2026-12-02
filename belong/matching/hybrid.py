@@ -1,69 +1,65 @@
-"""The hybrid Matchmaker (SPEC §3, §5, §6, §8.3): the rules narrow, a judge judges, the Warden checks. OPEN SOURCE.
+"""The Matchmaker (SPEC §3, §5, §6, §8.3): structured bounds, the Matchmaker AI's verdicts, the Warden's checks. OPEN SOURCE.
 
-Open source, and still treated as hostile, like the rules it builds on (matcher.py): it can only hand the Warden the
-objects in contract.py, and the Warden checks every one exactly as it checks the rules' own.
+Open source, and still treated as hostile: it can only hand the Warden the objects in contract.py, and the Warden checks
+every one.
 
-  1. The rules keep everything hard and exact (OfflineMatcher.read, hard_met): narrowing (how they meet, where, the
-     same kind of match), dating's genders and ages wanted, every wish on a same-named detail both can be compared
-     on, a strict listing's every wish (but one about the request itself that the other is open on: schema.open_on),
-     never one person's two listings, verified people only (both ways: a listing that asks for it meets only people
-     whose account passed the ID check, matcher.verified_ok), and the opt-in to close matches. The judge never adds a pair these rules refuse.
-  2. The judge, a callable injected from outside this package (plain data in, plain data out), judges the fuzzy part
-     of each pair that passes them: does each offer what the other wants, from their shown phrases, topics, open
-     details (also ones two agents named or scaled differently) and descriptions. Per direction "match", "close" or
-     "no"; a fit in [0, 1] for ranking; and per listing whether it seems to hunt one particular person, which can
-     only drop that listing's pairs. One request per focus listing with its candidates; whether a listing hunts one
-     person is asked about it alone (a request with no candidates), so no other listing's text can get it flagged,
-     and the verdicts on a focus listing's pairs are used only once it has been asked about alone.
+  1. Code keeps only what is structured, never meaning (matcher.Bounds, hard_met): narrowing (how they meet, where, the
+     same kind of match), dating's genders and ages wanted, a required step-scale wish on the identical declared scale
+     (matcher.details_hard), never one person's two listings, verified people only and holders only (both ways), and
+     the opt-ins. The judge never adds a pair these bounds refuse, and these bounds never make a pair.
+  2. The judge, a callable injected from outside this package (plain data in, plain data out), decides every pair that
+     passes them: does each offer what the other wants, from their shown phrases, topics, open details and
+     descriptions. Per direction "match", "close" or "no"; a fit in [0, 1] for ranking; and per listing whether it
+     seems to hunt one particular person, which can only drop that listing's pairs. Whether a listing hunts one person
+     is asked about it alone (a request with no candidates), so no other listing's text can get it flagged, and the
+     verdicts on a focus listing's pairs are used only once it has been asked about alone. No pair is ever proposed or
+     refused without its verdict: there is no word rule anywhere to fall back on.
   3. What it receives (build_entry, LLMMatcher._send): for each listing its shown fields as a ShownView gives them
      (what it is for, never where or how it meets, dating's ages and genders, or a first name) and its description,
-     every text in the canonical form the rules read it in (schema.canonical). Every first name and listing or
-     person id on the board is taken out of every text, and every hidden text of anyone (a value, an open detail's
-     name or steps) too, unless it stands inside a text the listing shows itself (Redactor). Never a hidden field,
-     never a first name, never an id: each listing goes by a label of that request only ("c1", "c2" ...), mapped
-     back here. Every request is kept, exactly as sent, with the board change it was built at (payloads,
-     payload_changes, sent_requests), and the independent audit checks each one (leaks.py, A8).
+     every text in canonical form (schema.canonical). Every first name and listing or person id on the board is taken
+     out of every text, and every hidden text of anyone (a value, an open detail's name or steps) too, unless it stands
+     inside a text the listing shows itself (Redactor). Never a hidden field, never a first name, never an id: each
+     listing goes by a label of that request only ("c1", "c2" ...), mapped back here. Every request is kept, exactly
+     as sent, with the board change it was built at (payloads, payload_changes, sent_requests), and the independent
+     audit checks each one (leaks.py, A8).
   4. Its answer is read strictly (read_answer): only the allowed keys, only labels of that request, only the fixed
      verdicts, only a number in [0, 1]; anything else is dropped and counted. No text of the answer is ever kept: a
      label becomes the id this code gave it, a verdict this code's own constant, a fit a plain float.
-  5. The result is the rules' Proposal contract: reason fields and open-detail refs from the rules' own code
-     (reason_fields, detail_refs); hidden fields only through the rules' crowd-gated bonus (hidden_overlap); the fit
-     as the shown score, which must clear the rules' shown threshold (never the only reason). Questions are the
-     rules' own (age range, "also offer", "include close matches?"), but for a pair the judge read, whether to ask
-     "also offer" follows its verdict: only a listing whose wants it says are nearly met ("close") is asked, through
-     every gate the rules' questions have.
-  8. Which pairs it sees: every phrase listing in reach of a focus listing (OfflineMatcher.read with widen), those
-     sharing a word with it ranked first, so two agents that wrote the same thing in different words still meet the
-     judge. The run's cap (max_pairs_per_run) holds as ever.
-  6. Cost: verdicts are kept per pair of listing versions (what the judge saw of each) and asked again only when one
-     changes, or any other listing of the request it came from changes or goes (the judge read them all together,
-     so a verdict never outlives what it was shown with); at most max_pairs_per_run pairs are sent in a run, shared out fairly between the focus listings, and
-     every other pair is decided by the rules, as is every pair of a request the judge fails on. Each run's counts
-     are in last_run.
+  5. The result is the Proposal contract: reason fields and open-detail refs from fixed code (reason_fields,
+     detail_refs); hidden fields only through the crowd-gated bonus (hidden_overlap); the fit as the shown score.
+     Questions are the fixed ones (age range, "also offer", "include close matches?"); "also offer" is asked only of
+     a listing whose wants the judge says are nearly met ("close"), through every gate (Bounds._offers).
+  6. Which pairs it reads first: every listing passing the bounds is a candidate, and an injected embedder (plain data
+     in, plain vectors out, like the judge) turns the same entries the judge is sent into vectors (_vectors), so each
+     focus listing's candidates are read in order of cosine similarity, the likeliest first. Embedding requests are
+     built, labeled, kept and audited exactly like the judge's (embed_payloads, sent_embeddings; leaks.py, A32), and
+     their answer is read strictly (read_vectors). A vector only orders: it never proposes or refuses a pair. Without
+     an embedder (or one that failed this run), candidates go in board order, those updated in the last day first.
+  7. Cost: verdicts are kept per pair of listing versions (what the judge saw of each) and asked again only when one
+     changes, or any other listing of the request it came from changes or goes; vectors are kept per listing version.
+     At most max_pairs_per_run pairs are sent in a run, shared out in turn between the focus listings, max_per_request
+     candidates a request. Each run's counts are in last_run.
+  8. Pairs wait, never decided otherwise: with no judge, a request the judge fails on or leaves unanswered, a pair over
+     the run's cap, a judge still getting its answer elsewhere (it raises JudgeWaiting, as the demo's does while a model
+     answers off its lock), or a vector still on its way, the pair is neither proposed nor refused, and its listings
+     aren't asked "include close matches?" meanwhile (they may yet have a match). A later run asks again.
 
-  7. A judge that is still getting an answer elsewhere (it raises JudgeWaiting, as the demo's does while a model
-     answers off its lock) leaves that request's pairs waiting: neither proposed nor decided by the rules in this run,
-     and their listings aren't asked "include close matches?" meanwhile (they may have a match). A later run reads
-     the answer, or, if the judge failed, decides them by the rules.
-
-This file has no network: the judge is whatever the caller passes in (outside this package, e.g. a model reached
-over an API). With no judge, or a judge that fails, it decides exactly as OfflineMatcher.
+This file has no network: the judge and the embedder are whatever the caller passes in (outside this package, e.g. a
+model reached over an API).
 """
 from __future__ import annotations
 
+import math
 import re
 import unicodedata
 from collections import Counter, defaultdict
 from dataclasses import replace
 
-from ..schema import (HIDDEN, MATCH_KINDS, STRICT_EXACTNESS, canonical, comparable, open_on, satisfies, says_nothing,
-                      unnamed_detail, value_strings)
+from ..schema import HIDDEN, MATCH_KINDS, canonical, value_strings
 from .contract import MatchResult, Proposal
-from .intent import ParsedIntent
 from .marketboard import Marketboard
-from .matcher import (CLOSE_EXACTNESS, WIDE_NET_STEPS, OfflineMatcher, Reading, _dating_met, asks_first,
-                      detail_refs,
-                      reason_fields, shown_threshold, understood, verified_ok, held_ok)
+from .matcher import (CLOSE_EXACTNESS, Bounds, Reading, asks_first, details_hard, detail_refs, hard_met,  # noqa: F401
+                      held_ok, reason_fields, recently_updated, understood, verified_ok)
 from .narrow import ONLINE, ShownView, how_they_meet
 
 # A direction's verdict: what one listing wants, the other gives ("match"), nearly gives ("close"), or not ("no").
@@ -76,70 +72,35 @@ _VERDICT = {v: v for v in VERDICTS}  # the judge's string is never kept: this co
 ANSWER_KEYS = ("pairs", "hunts_one_person")
 PAIR_KEYS = ("candidate", "focus_wants", "candidate_wants", "fit")
 # Why part of an answer was dropped (counted in last_run["dropped"]), in fixed words.
-DROPS = ("answer", "key", "pair", "label", "verdict", "fit", "repeat", "hunt")
+DROPS = ("answer", "key", "pair", "label", "verdict", "fit", "repeat", "hunt", "vector")
 # A listing's shown built-ins that go in a request, and the names they go by there. Where and how people meet, the
-# ages and genders dating asks for, and a first name never do: the rules decide the first ones, and a name is no
+# ages and genders dating asks for, and a first name never do: the bounds decide the first ones, and a name is no
 # business of the judge's.
 ENTRY_FIELDS = (("headline", "headline"), ("seeking", "looking_for"), ("offering", "offering"), ("topics", "topics"),
                 ("pay", "pay"))
 REMOVED = "…"  # what stands where a text was taken out
 LABEL_LETTERS = "ckmqxz"  # a request's labels: the first of these whose labels are no id on the board
 
-MAX_PAIRS_PER_RUN = 80  # pairs sent to the judge in one run; the rest are decided by the rules
-MAX_PER_REQUEST = 40  # candidates in one request; a focus listing with more is sent in several
+MAX_PAIRS_PER_RUN = 400  # pairs sent to the judge in one run (about 20 focus listings' requests); the rest wait
+MAX_PER_REQUEST = 20  # candidates in one request: one focus listing with its next-best candidates
+EMBED_BATCH = 100  # entries in one embedding request
+VECTOR_MAX = 8192  # numbers in one vector read back; more is no vector
+VECTORS_KEPT = 100_000  # vectors kept; all let go when there are more
+FIT_FLOOR = 0.0  # a proposal's fit is the judge's own, in [0, 1]: there is no word score to clear
 CACHE_MAX = 50_000  # verdicts kept; all let go when there are more
 PAYLOADS_KEPT = 2_000  # requests kept for the audit; older ones are let go and counted
 
 
 class JudgeWaiting(Exception):
-    """Raised by a judge that has no answer yet and is getting one elsewhere: the request's pairs wait for a later run
-    (see the module's docstring, 7)."""
+    """Raised by a judge or an embedder that has no answer yet and is getting one elsewhere: the request's pairs wait
+    for a later run (see the module's docstring, 8)."""
 
 
 _WAITING = object()  # what _send returns for a request whose answer isn't there yet
 
 
-def details_hard(av: ShownView, bv: ShownView) -> bool:
-    """The part of A's shown wishes the rules decide alone: every wish B can be compared on with its own shown detail
-    of the same name (schema.comparable) must be met (schema.satisfies, a wide net one step either side on the
-    identical scale), required or "ideally"; and a strict A's every wish needs such a detail. A wish that says
-    nothing is always met, and so is a wish about the request itself ("both") that B is open on, as the rules read it
-    (schema.open_on, schema.unnamed_detail: no value of that name and no own detail whose name A's listing doesn't use, or an own
-    "any"). A wish B has no comparable detail for (named or scaled differently, or not shown) is left to the judge,
-    which may read B's other details and description for it. Shown fields only."""
-    strict = av.exactness >= STRICT_EXACTNESS
-    unnamed = None
-    for want in av.wishes():
-        if says_nothing(want):
-            continue
-        theirs = bv.own(want.name)
-        if want.about == "both":
-            if unnamed is None:
-                unnamed = unnamed_detail(av.fields, bv.fields)
-            if open_on(want, theirs, unnamed):
-                continue
-        if theirs is None or not comparable(want, theirs, strict):
-            if strict:
-                return False
-            continue
-        if not satisfies(want, theirs, WIDE_NET_STEPS if av.exactness < 0.5 else 0):
-            return False
-    return True
-
-
-def hard_met(ap: ParsedIntent, av: ShownView, bp: ParsedIntent, bv: ShownView) -> bool:
-    """A's hard rules on B: the same kind of match, for dating B's shown gender and age band in what A wants
-    (matcher._dating_met), and A's wishes as details_hard reads them. Everything else about whether B gives what A
-    wants is the judge's. Every pair matcher.intent_met accepts passes, so the rules' own decisions always do."""
-    if ap.kind is None or ap.kind != bp.kind:
-        return False
-    if ap.kind == "dating" and not _dating_met(ap, av, bv):
-        return False
-    return details_hard(av, bv)
-
-
 def _wide(listing) -> ShownView:
-    """A listing read as if it cast a wide net (a close match is judged that way, as by the rules)."""
+    """A listing read as if it cast a wide net (a close match is judged that way)."""
     return ShownView(replace(listing, exactness=CLOSE_EXACTNESS))
 
 
@@ -274,6 +235,16 @@ class Redactor:
         return " ".join("".join(out).split())
 
 
+class _Both:
+    """Two redactors, one after the other: what either takes out is taken out."""
+
+    def __init__(self, first: Redactor, second: Redactor):
+        self.first, self.second = first, second
+
+    def clean(self, text, keep=()) -> str:
+        return self.second.clean(self.first.clean(text, keep), keep)
+
+
 def shown_texts(view: ShownView) -> set:
     """The canonical texts a listing shows that go in its entry (ENTRY_FIELDS and its open details' names, values and
     steps): what the hidden part of the Redactor leaves where it stands inside them."""
@@ -283,7 +254,7 @@ def shown_texts(view: ShownView) -> set:
 
 
 def build_entry(view: ShownView, kind, redactor: Redactor) -> dict:
-    """One listing as the judge receives it: what it is for (kind and exactness, as the rules read them), its shown
+    """One listing as the judge receives it: what it is for (kind and exactness, as the bounds read them), its shown
     headline, phrases, topics and pay, its shown open details, and its description, each text cleaned by the
     redactor. Built from a ShownView, so nothing hidden is there to send."""
     keep = shown_texts(view)
@@ -409,46 +380,110 @@ def read_answer(answer, candidates, labels) -> tuple:
     return verdicts, hunting, +dropped
 
 
+def read_vectors(answer, labels) -> tuple:
+    """Read an embedder's answer strictly: ({label: unit vector as a tuple of new floats}, Counter of what was dropped
+    and why (DROPS)), or None if the answer isn't an object at all. Only {"vectors": {label: [numbers]}}; only labels
+    of this request; each vector a list of 1 to VECTOR_MAX plain finite numbers (never a bool or a string), all of one
+    length within the answer, and not all zero. Nothing else is kept: a vector becomes this code's own unit vector."""
+    if type(answer) is not dict:
+        return None
+    dropped = Counter()
+    dropped["key"] += sum(1 for k in answer if k != "vectors")
+    vectors = answer.get("vectors")
+    if type(vectors) is not dict:
+        dropped["vector"] += 1
+        return {}, +dropped
+    wanted = set(labels)
+    dropped["label"] += sum(1 for k in vectors if not (type(k) is str and k in wanted))
+    out, length = {}, None
+    for label in labels:
+        vec = vectors.get(label)
+        if vec is None:
+            continue
+        if type(vec) is not list or not 1 <= len(vec) <= VECTOR_MAX \
+                or not all(type(x) in (int, float) and math.isfinite(x) for x in vec) \
+                or (length is not None and len(vec) != length):
+            dropped["vector"] += 1
+            continue
+        norm = math.sqrt(sum(float(x) * float(x) for x in vec))
+        if not norm or not math.isfinite(norm):
+            dropped["vector"] += 1
+            continue
+        length = len(vec)
+        out[label] = tuple(float(x) / norm for x in vec)
+    return out, +dropped
+
+
+def draft_data(listing) -> dict:
+    """A listing as plain data, for the audit's record of a request with a listing that wasn't on the board: its ids,
+    description, exactness and fields (each with its value, shown or hidden, and an open detail's compare, steps and
+    whether it is required)."""
+    return {"person_id": listing.person_id, "owner": listing.owner, "intent_text": listing.intent_text,
+            "exactness": listing.exactness,
+            "fields": [{"key": f.key, "value": list(f.value) if isinstance(f.value, tuple) else f.value,
+                        "visibility": f.visibility, "sensitive": f.sensitive, "compare": f.compare,
+                        "steps": list(f.steps), "required": f.required} for f in listing.fields]}
+
+
+def _cosine(u, v) -> float:
+    """Cosine similarity of two unit vectors of one length (0 for vectors of different lengths)."""
+    if len(u) != len(v):
+        return 0.0
+    return sum(x * y for x, y in zip(u, v))
+
+
 class LLMMatcher:
-    """The hybrid Matchmaker (see the module's docstring). Same interface as OfflineMatcher.
+    """The Matchmaker (see the module's docstring): the only Matcher.
 
     judge(request) -> answer: plain data both ways. request = {"focus": label, "candidates": [labels],
     "listings": {label: entry}} (build_entry); answer = {"pairs": [{"candidate", "focus_wants", "candidate_wants",
-    "fit"}], "hunts_one_person": [labels]}. It may raise: that request's pairs are then decided by the rules, or, for
-    JudgeWaiting, wait for a later run. Whether a listing seems to hunt one particular person is asked about it alone,
-    in a request with no candidates (a "hunt request"), so no other listing's text can shape it; a flag in a request
-    with candidates is dropped and counted. The judge's verdicts on a focus listing's pairs are used only once it has
-    been asked about that listing alone, for its current version.
+    "fit"}], "hunts_one_person": [labels]}. It may raise: that request's pairs then wait for a later run. Whether a
+    listing seems to hunt one particular person is asked about it alone, in a request with no candidates (a "hunt
+    request"), so no other listing's text can shape it; a flag in a request with candidates is dropped and counted. The
+    judge's verdicts on a focus listing's pairs are used only once it has been asked about that listing alone, for its
+    current version. With no judge, nothing is proposed: every pair the bounds allow waits.
+
+    embedder(request) -> answer: plain data both ways. request = {"listings": {label: entry}} (the same entries the
+    judge is sent); answer = {"vectors": {label: [numbers]}} (read_vectors). Only orders which candidates are judged
+    first; it may raise (JudgeWaiting: those listings' pairs wait; anything else: board order this run).
 
     Kept for the audit and the presenter panel, never sent anywhere from here: payloads (every request sent, exactly
     as sent, at most PAYLOADS_KEPT, older ones counted in payloads_dropped), labels (each one's labels' listing ids),
-    payload_changes (the board change each one was built at, so the audit reads the board as it was then;
-    sent_requests() gives all three together, as leaks.leak_report reads them), run_payloads (the last run's
-    requests), last_run (the last run's counts: pairs, judgeable, kept (verdicts kept from before), requests (with
-    candidates), hunt_requests, sent, over_cap, failed and failed_requests (the judge raised or answered nothing
-    readable), waiting and waiting_requests (its answer not there yet), unanswered, from_judge and from_rules
-    (proposals), hunting, and dropped by DROPS) and decisions ({pair: how it was decided ("judge", "kept", "cap",
-    "failed", "waiting", "unanswered", "hunting" (not asked: its focus listing seems to hunt one person), "hard", or
-    "rules" with no judge), whether the rules proposed it, the judge's
-    verdict, whether it was proposed, and to whom if a close match})."""
+    payload_changes (the board change each one was built at; sent_requests() gives all three together, as
+    leaks.leak_report reads them), the same for embedding requests (embed_payloads, embed_labels, embed_changes,
+    embed_dropped; sent_embeddings()), run_payloads (the last run's requests), last_run (the last run's counts: pairs,
+    judgeable, kept, requests, hunt_requests, sent, over_cap, failed and failed_requests, waiting and
+    waiting_requests, unanswered, no_judge, embedding (pairs waiting for a vector), embed_requests, embed_failed,
+    vectors_kept, from_judge (proposals), hunting, and dropped by DROPS) and decisions ({pair: how it was decided
+    ("judge", "kept", "bounds" (refused by the structured bounds), or waiting: "no_judge", "cap", "failed",
+    "waiting", "unanswered", "embedding"; or "hunting" (not asked: its focus listing seems to hunt one person)), the
+    judge's verdict, whether it was proposed, and to whom if a close match})."""
 
-    def __init__(self, judge=None, rules: OfflineMatcher = None, max_pairs_per_run: int = MAX_PAIRS_PER_RUN,
-                 max_per_request: int = MAX_PER_REQUEST):
+    def __init__(self, judge=None, embedder=None, bounds: Bounds = None, max_pairs_per_run: int = MAX_PAIRS_PER_RUN,
+                 max_per_request: int = MAX_PER_REQUEST, embed_batch: int = EMBED_BATCH):
         self.judge = judge
-        self.rules = rules or OfflineMatcher()
+        self.embedder = embedder
+        self.bounds = bounds or Bounds()
         self.max_pairs_per_run = max(0, int(max_pairs_per_run))
         self.max_per_request = max(1, int(max_per_request))
+        self.embed_batch = max(1, int(embed_batch))
         self.payloads, self.labels, self.payloads_dropped, self.run_payloads = [], [], 0, []
         self.payload_changes = []  # the board change each kept request was built at (parallel to payloads)
+        # The listings of each kept request that weren't on the board, by id (an opportunity's would-be listing,
+        # ask_pair), or None (parallel to payloads): the Warden checks their entries against them, and so does the audit.
+        self.payload_drafts = []
+        self.embed_payloads, self.embed_labels, self.embed_changes, self.embed_dropped = [], [], [], 0
         self._change = 0  # the board change the current run reads
         self.last_run, self.decisions = {}, {}
         # ((id, entry), (id, entry)) -> (first one's wants, second one's wants, fit, the (id, entry) of every listing
         # in the request it came from): good only while every one of them is on the board unchanged
         self._cache = {}
+        self._vectors = {}  # (id, entry) -> its unit vector, from the embedder
         self._asked = {}  # listing id -> its (id, entry) when the judge was asked about it alone, and answered
         self._hunting = {}  # listing id -> its (id, entry) when the judge said it hunts one particular person
         self._secrets = None  # (board, its change, version, Redactor, ids, what the Redactor takes out)
         self._entries = {}  # listing id -> (listing, secrets version, entry, key)
+        self._draft_redactors = {}  # what a listing off the board takes out of its own -> its Redactor (ask_pair)
 
     # -- the parts of a run ----------------------------------------------------------------------------------------
 
@@ -491,12 +526,12 @@ class LLMMatcher:
         return entry, key
 
     def _hard(self, run: Reading, a: str, b: str) -> tuple:
-        """(a's hard rules met exactly, b's, a's with a wide net when a opted in to close matches, b's)."""
+        """(a's bounds met exactly, b's, a's with a wide net when a opted in to close matches, b's)."""
         l, v, p = run.listings, run.views, run.parsed
-        # Verified people only is kept out of the pairs already (OfflineMatcher.read); asked again here, so a pair it
-        # rules out could never reach the judge however it got here.
+        # Verified people only and holders only are kept out of the pairs already (Bounds.read); asked again here, so
+        # a pair they rule out could never reach the judge however it got here.
         if how_they_meet(p[a], v[a], p[b], v[b]) is None or not verified_ok(l, run.verified, a, b) \
-                or not held_ok(l, run.holds, a, b):  # holders only, the same way
+                or not held_ok(l, run.holds, a, b):
             return False, False, False, False
         ea, eb = hard_met(p[a], v[a], p[b], v[b]), hard_met(p[b], v[b], p[a], v[a])
         wa = ea or (l[a].notify_close and eb and hard_met(p[a], _wide(l[a]), p[b], v[b]))
@@ -530,7 +565,8 @@ class LLMMatcher:
         holds it alone (no candidates), so what one listing says can never get another flagged."""
         return labels[:1] if len(labels) == 1 else []
 
-    def _send(self, focus: str, cands: list, entries: dict, ids: frozenset, stats: Counter, dropped: Counter):
+    def _send(self, focus: str, cands: list, entries: dict, ids: frozenset, stats: Counter, dropped: Counter,
+              drafts: dict = None):
         """One request: the focus listing and its candidates, or (no candidates) the focus listing alone, to ask
         whether it seems to hunt one particular person. Returns ({candidate id: (focus_wants, candidate_wants, fit)},
         {ids said to hunt one particular person}), None if the judge failed or answered nothing readable, or _WAITING
@@ -543,9 +579,10 @@ class LLMMatcher:
         self.payloads.append(request)
         self.labels.append(dict(to_id))
         self.payload_changes.append(self._change)
+        self.payload_drafts.append(dict(drafts) if drafts else None)
         self.run_payloads.append(request)
         while len(self.payloads) > PAYLOADS_KEPT:
-            del self.payloads[0], self.labels[0], self.payload_changes[0]
+            del self.payloads[0], self.labels[0], self.payload_changes[0], self.payload_drafts[0]
             self.payloads_dropped += 1
         stats["requests" if cands else "hunt_requests"] += 1
         stats["sent"] += len(cands)
@@ -554,7 +591,7 @@ class LLMMatcher:
         except JudgeWaiting:  # the answer is on its way: these pairs wait for a later run
             stats["waiting_requests"] += 1
             return _WAITING
-        except Exception:  # the judge's failure, whatever it is: the rules decide these pairs
+        except Exception:  # the judge's failure, whatever it is: these pairs wait for a later run
             stats["failed_requests"] += 1
             return None
         read = read_answer(answer, labels[1:], self._may_flag(labels))
@@ -566,11 +603,61 @@ class LLMMatcher:
         dropped.update(why)
         return {to_id[label]: v for label, v in verdicts.items()}, {to_id[label] for label in hunting}
 
+    def _embed(self, pids: list, entries: dict, keys: dict, ids: frozenset, stats: Counter, dropped: Counter) -> tuple:
+        """Vectors for these listings: ({id: unit vector}, ids whose vector is still on its way), or (None, set()) with
+        no embedder or one that failed this run (then candidates go in board order). Each vector is kept per version
+        of the listing's entry, so only new or changed listings are sent, embed_batch to a request, each request labeled
+        like the judge's and kept for the audit (A32)."""
+        if self.embedder is None:
+            return None, set()
+        missing = [pid for pid in pids if keys[pid] not in self._vectors]
+        pending = set()
+        for i in range(0, len(missing), self.embed_batch):
+            part = missing[i:i + self.embed_batch]
+            labels = self._labels(ids, len(part))
+            to_id = dict(zip(labels, part))
+            request = {"listings": {label: _copy(entries[pid]) for label, pid in to_id.items()}}
+            self.embed_payloads.append(request)
+            self.embed_labels.append(dict(to_id))
+            self.embed_changes.append(self._change)
+            while len(self.embed_payloads) > PAYLOADS_KEPT:
+                del self.embed_payloads[0], self.embed_labels[0], self.embed_changes[0]
+                self.embed_dropped += 1
+            stats["embed_requests"] += 1
+            try:
+                answer = self.embedder(_copy(request))
+            except JudgeWaiting:  # on its way: these listings' pairs wait
+                pending.update(part)
+                continue
+            except Exception:  # the embedder's failure: board order this run
+                stats["embed_failed"] += 1
+                return None, set()
+            read = read_vectors(answer, labels)
+            if read is None:
+                dropped["answer"] += 1
+                stats["embed_failed"] += 1
+                return None, set()
+            got, why = read
+            dropped.update(why)
+            if set(got) != set(labels):  # a listing without a vector: board order this run
+                stats["embed_failed"] += 1
+                return None, set()
+            length = len(next(iter(got.values())))
+            if self._vectors and len(next(iter(self._vectors.values()))) != length:
+                self._vectors.clear()  # another model's vectors: never compared with these
+            if len(self._vectors) + len(got) > VECTORS_KEPT:
+                self._vectors.clear()
+            for label, vec in got.items():
+                self._vectors[keys[to_id[label]]] = vec
+        stats["vectors_kept"] = len(self._vectors)
+        return {pid: self._vectors[keys[pid]] for pid in pids if keys[pid] in self._vectors}, pending
+
     def _proposal(self, run: Reading, a: str, b: str, verdict: tuple, hard: tuple):
-        """The judge's verdict on a pair (a's wants, b's wants, fit), within the hard rules, as a Proposal, or None.
-        A direction is met if the judge says "match" and the hard rules hold exactly; nearly met (a close match, only
-        for a listing that opted in) if it says "match" or "close" and they hold with a wide net. Reasons, refs and
-        hidden fields come from the rules' code; the fit is the shown score and must clear the rules' threshold."""
+        """The judge's verdict on a pair (a's wants, b's wants, fit), within the structured bounds, as a Proposal, or
+        None. A direction is met if the judge says "match" and the bounds hold exactly; nearly met (a close match, only
+        for a listing that opted in) if it says "match" or "close" and they hold with a wide net. Reasons and refs come
+        from fixed code (never the only reason: a reason both people show), hidden fields only as the crowd-gated
+        bonus; the fit, the judge's own reading of shown content, is the shown score."""
         a_wants, b_wants, fit = verdict
         ea, eb, wa, wb = hard
         l, v, p = run.listings, run.views, run.parsed
@@ -590,76 +677,75 @@ class LLMMatcher:
         reasons = reason_fields(p[a].kind, av, bv, how_they_meet(p[a], av, p[b], bv) == ONLINE, refs)
         if not reasons:
             return None  # never the only reason: needs a shown reason
-        threshold = shown_threshold(CLOSE_EXACTNESS if close == a else av.exactness,
-                                    CLOSE_EXACTNESS if close == b else bv.exactness)
-        if fit < threshold:
-            return None  # never the only reason: what both show must justify it
-        used, bonus = self.rules.hidden_part(run, a, b)
-        return Proposal(a, b, a_met, b_met, round(fit + bonus, 4), round(fit, 4), round(threshold, 4), reasons, used,
-                        close)
+        used, bonus = self.bounds.hidden_part(run, a, b)
+        return Proposal(a, b, a_met, b_met, round(fit + bonus, 4), round(fit, 4), FIT_FLOOR, reasons, used, close)
 
     def _offers(self, run: Reading, a: str, b: str, wants: tuple) -> list:
         """The "also offer" questions for a pair the judge read and that made no proposal: a listing whose wants the
         judge says the other only nearly gives ("close") may be asked whether what the other offers would work for it,
-        and one it says the other gives ("no" or "match") is never asked. Every gate is the rules' own
-        (OfflineMatcher._offers: the opt-ins, a way to meet, a yes making a match both ways under the hard rules)."""
-        close = {pid for pid, said in zip((a, b), wants) if said == CLOSE}
-        near = [pid for pid in asks_first(run.views, a, b) if pid in close]
-        return self.rules._offers(run, a, b, near) if near else []
+        and one it says the other gives ("no" or "match") is never asked. Every gate is Bounds._offers'."""
+        said = dict(zip((a, b), wants))
+        near = [pid for pid in asks_first(run.views, a, b) if said[pid] == CLOSE]
+        return self.bounds._offers(run, a, b, near) if near else []
 
     # -- a run -------------------------------------------------------------------------------------------------------
 
     def match(self, board: Marketboard, focus=None, load=None) -> MatchResult:
-        """As OfflineMatcher.match, with the judge deciding the fuzzy part of each pair the hard rules allow (see the
-        module's docstring)."""
-        rules = self.rules
+        """focus: only find matches and questions for these listings (against everyone), e.g. the demo's phones.
+        load: {listing id: introductions it got in the last 24 hours}, for fair ranking; it only changes the order of
+        pairs that already qualify. Every pair the structured bounds allow is the judge's: proposed only on its
+        verdict, and waiting (neither proposed nor refused) until it has one (see the module's docstring)."""
+        bounds = self.bounds
         self._change = board.changes
-        # With a judge, every phrase listing in reach is a candidate (those sharing a word with it first), so
-        # whether the judge sees a pair never depends on two agents having picked words with a stem in common.
-        run = rules.read(board, focus, widen=self.judge is not None)
-        decided = {pair: rules.decide(run, *pair) for pair in run.pairs}
+        run = bounds.read(board, focus)
         stats, dropped, self.run_payloads = Counter(pairs=len(run.pairs)), Counter(), []
+        hard = {pair: self._hard(run, *pair) for pair in run.pairs}
+        possible = {pair for pair in run.pairs if self._possible(run, *pair, hard[pair])}
+        stats["judgeable"] = len(possible)
         verdicts, source, hunting = {}, {}, set()
-        if self.judge is not None and run.pairs:
-            verdicts, source, hunting = self._judged(board, run, stats, dropped)
+        if self.judge is not None and possible:
+            verdicts, source, hunting = self._judged(board, run, hard, possible, stats, dropped)
         candidates, also_offer, decisions, waiting = [], {}, {}, set()
         for pair in run.pairs:
             a, b = pair
-            how = source.get(pair, "rules" if self.judge is None else "hard")
-            if pair in verdicts:
+            proposal, offers = None, []
+            if pair not in possible:
+                how = "bounds"
+            elif pair in verdicts:
+                how = source.get(pair, "judge")
                 proposal = self._proposal(run, a, b, verdicts[pair][:3], verdicts[pair][3])
                 offers = [] if proposal is not None else self._offers(run, a, b, verdicts[pair][:2])
-            elif how == "waiting":
-                proposal, offers = None, []  # decided on a later run, with the judge's answer
+            elif self.judge is None:
+                how = "no_judge"
+                stats["no_judge"] += 1
                 waiting.update(pair)
             else:
-                proposal, offers = decided[pair]
+                how = source.get(pair, "waiting")
+                if how != "hunting":
+                    waiting.update(pair)
             if hunting & {a, b}:
                 proposal, offers = None, []  # it seems to hunt one particular person: only ever dropped
             if proposal is not None:
                 candidates.append(proposal)
-                stats["from_judge" if pair in verdicts else "from_rules"] += 1
+                stats["from_judge"] += 1
             for pid, fu in offers:
                 if not hunting & {pid, fu.about}:
                     also_offer.setdefault(pid, fu)
-            decisions[pair] = {"how": how, "rules": decided[pair][0] is not None,
-                               "judge": verdicts[pair][:3] if pair in verdicts else None,
+            decisions[pair] = {"how": how, "judge": verdicts[pair][:3] if pair in verdicts else None,
                                "proposed": proposal is not None, "close": proposal.close if proposal else ""}
         stats["hunting"] = len(hunting & set(run.listings))
         self.decisions = decisions
         self.last_run = {**{k: n for k, n in stats.items()}, "dropped": dict(dropped)}
-        result = rules.finish(board, run, candidates, also_offer, focus, load)
+        result = bounds.finish(board, run, candidates, also_offer, focus, load)
         if waiting:  # "no match yet" isn't known while a pair of theirs waits for the judge
             result = MatchResult(proposals=result.proposals, followups=[
                 fu for fu in result.followups if not (fu.question_id == "broaden" and fu.person_id in waiting)])
         return result
 
-    def _judged(self, board: Marketboard, run: Reading, stats: Counter, dropped: Counter) -> tuple:
-        """The judge's verdicts for this run: ({pair: (a's wants, b's wants, fit, hard)}, {pair: how it was decided},
-        {ids that seem to hunt one particular person})."""
-        hard = {pair: self._hard(run, *pair) for pair in run.pairs}
-        judgeable = {pair for pair, h in hard.items() if self._possible(run, *pair, h)}
-        stats["judgeable"] = len(judgeable)
+    def _judged(self, board: Marketboard, run: Reading, hard: dict, judgeable: set, stats: Counter,
+                dropped: Counter) -> tuple:
+        """The judge's verdicts for this run: ({pair: (a's wants, b's wants, fit, hard)}, {pair: how it was decided or
+        why it waits}, {ids that seem to hunt one particular person})."""
         version, redactor, ids = self._redactor(board)
         entries, keys = {}, {}
 
@@ -677,13 +763,15 @@ class LLMMatcher:
             entry_of(pid)
             return keys[pid] == key
 
-        # One group per focus listing (the first listing, in board order, whose shortlist holds the pair), its
-        # candidates in the order the shortlist ranks them.
+        def pair_of(f, b):
+            return (f, b) if f < b else (b, f)
+
+        # One group per focus listing (the first listing, in board order, whose candidates hold the pair).
         groups, assigned = [], set()
         for f, cands in run.lists.items():
             mine = []
             for b in cands:
-                pair = (f, b) if f < b else (b, f)
+                pair = pair_of(f, b)
                 if pair in judgeable and pair not in assigned:
                     assigned.add(pair)
                     mine.append(b)
@@ -693,7 +781,7 @@ class LLMMatcher:
         verdicts, source, hunting = {}, {}, set()
 
         def keep(f, b, f_wants, b_wants, fit):
-            pair = (f, b) if f < b else (b, f)
+            pair = pair_of(f, b)
             a_wants, z_wants = (f_wants, b_wants) if pair[0] == f else (b_wants, f_wants)
             verdicts[pair] = (a_wants, z_wants, fit, hard[pair])
 
@@ -715,73 +803,93 @@ class LLMMatcher:
                     else:
                         left.append(b)
                         continue
-                source[(f, b) if f < b else (b, f)] = "kept"
+                source[pair_of(f, b)] = "kept"
                 stats["kept"] += 1
-            pending.append((f, left))
+            if left:
+                pending.append((f, left))
 
-        # Who is asked about alone this run: each listing the run matches (its focus listings) that is in a pair the
-        # judge may decide, once for each version of it, at most max_pairs_per_run of them: those whose pairs the
-        # judge is asked about first, in board order, then the rest. The others are asked in a later run, and until
-        # then the judge decides none of the pairs it is asked about as their focus.
-        heads = [f for f, _ in groups]
-        involved = heads + sorted({x for pair in judgeable for x in pair if x in run.lists} - set(heads))
-        for x in involved:
-            entry_of(x)
-        unknown = [x for x in involved if self._asked.get(x) != keys[x]]
-        to_ask = unknown[:self.max_pairs_per_run]
-        later = set(unknown[len(to_ask):])
+        # The order each focus listing's candidates are judged in: by embedding similarity of what the judge is sent
+        # (the likeliest first), or without vectors, those updated in the last day first, then board order. Never
+        # words. A candidate whose vector is on its way waits for it.
+        needed = list(dict.fromkeys(x for f, left in pending for x in (f, *left)))
+        vectors, embedding = self._embed(needed, entries, keys, ids, stats, dropped)
+        order = {pid: i for i, pid in enumerate(run.listings)}
+        fresh = recently_updated(run.listings[x] for x in needed) if vectors is None else set()
+        ready = []
+        for f, left in pending:
+            if vectors is not None:
+                late = [b for b in left if f in embedding or b in embedding]
+                for b in late:
+                    source[pair_of(f, b)] = "embedding"
+                    stats["embedding"] += 1
+                left = [b for b in left if not (f in embedding or b in embedding)]
+                vf = vectors.get(f)
+                left.sort(key=lambda b: (-_cosine(vf, vectors[b]) if vf is not None and b in vectors else 0.0,
+                                         order[b]))
+            else:
+                left.sort(key=lambda b: (b not in fresh, order[b]))
+            if left:
+                ready.append((f, left))
 
-        # The run's cap, shared out in turn: each focus listing's best-ranked candidates first (none of a focus
-        # listing that won't have been asked about alone).
-        for f, left in pending:
-            if f in later:
-                for b in left:
-                    source[(f, b) if f < b else (b, f)] = "cap"
-                    stats["over_cap"] += 1
-                left.clear()
-        chosen, budget, depth = {f: [] for f, _ in pending}, self.max_pairs_per_run, 0
-        while budget > 0 and any(depth < len(left) for _, left in pending):
-            for f, left in pending:
-                if depth < len(left) and budget > 0:
-                    chosen[f].append(left[depth])
-                    budget -= 1
-            depth += 1
-        for f, left in pending:
-            for b in left[len(chosen[f]):]:
-                source[(f, b) if f < b else (b, f)] = "cap"
+        # The run's cap, shared out in turn: each focus listing takes up to max_per_request of its next-best
+        # candidates, round after round, until the cap is reached. The rest wait for a later run.
+        chosen, taken, budget = {f: [] for f, _ in ready}, {f: 0 for f, _ in ready}, self.max_pairs_per_run
+        while budget > 0 and any(taken[f] < len(left) for f, left in ready):
+            for f, left in ready:
+                if budget <= 0:
+                    break
+                part = left[taken[f]:taken[f] + min(self.max_per_request, budget)]
+                if part:
+                    chosen[f].append(part)
+                    taken[f] += len(part)
+                    budget -= len(part)
+        for f, left in ready:
+            for b in left[taken[f]:]:
+                source[pair_of(f, b)] = "cap"
                 stats["over_cap"] += 1
 
-        alone = {x: "asked" for x in involved}  # -> "asked", "waiting", "failed" or "later"
-        alone.update({x: "later" for x in later})
+        # Each focus listing is asked about alone once per version of it, before its pairs' verdicts count: those with
+        # a request this run now, the others when they have one.
+        alone = {}
+        for f, _ in groups:
+            alone[f] = "asked" if self._asked.get(f) == keys[f] else "later"
+        # Those whose pairs are sent this run: each focus listing with a request, and each candidate that is a listing
+        # this run matches too (its own verdicts count only once it has been asked about alone as well).
+        to_ask = list(dict.fromkeys([f for f, parts in chosen.items() if parts] + [
+            b for parts in chosen.values() for part in parts for b in part if b in run.lists]))
         for x in to_ask:
+            if self._asked.get(x) == keys[x]:
+                alone[x] = "asked"
+                continue
             got = self._send(x, [], entries, ids, stats, dropped)
             if got is _WAITING:
                 alone[x] = "waiting"
             elif got is None:
                 alone[x] = "failed"
             else:
+                alone[x] = "asked"
                 self._asked[x] = keys[x]
                 if x in got[1]:
                     self._hunting[x] = keys[x]
                 else:
                     self._hunting.pop(x, None)
 
-        for f, sent in chosen.items():
+        for f, parts in chosen.items():
             if self._hunting.get(f) == keys[f]:
-                for b in sent:  # it seems to hunt one particular person: its pairs go, so they aren't asked about
-                    source[(f, b) if f < b else (b, f)] = "hunting"
+                for part in parts:  # it seems to hunt one particular person: its pairs go, so they aren't asked about
+                    for b in part:
+                        source[pair_of(f, b)] = "hunting"
                 continue
-            for i in range(0, len(sent), self.max_per_request):
-                part = sent[i:i + self.max_per_request]
+            for part in parts:
                 got = self._send(f, part, entries, ids, stats, dropped)
                 if got is _WAITING:
                     for b in part:
-                        source[(f, b) if f < b else (b, f)] = "waiting"
+                        source[pair_of(f, b)] = "waiting"
                     stats["waiting"] += len(part)
                     continue
                 if got is None:
                     for b in part:
-                        source[(f, b) if f < b else (b, f)] = "failed"
+                        source[pair_of(f, b)] = "failed"
                     stats["failed"] += len(part)
                     continue
                 answered, flagged = got
@@ -789,7 +897,7 @@ class LLMMatcher:
                     self._hunting[pid] = keys[pid]
                 group = (keys[f], *(keys[b] for b in part))
                 for b in part:
-                    pair = (f, b) if f < b else (b, f)
+                    pair = pair_of(f, b)
                     if b not in answered:
                         source[pair] = "unanswered"
                         stats["unanswered"] += 1
@@ -801,9 +909,9 @@ class LLMMatcher:
                     keep(f, b, f_wants, b_wants, fit)
                     source[pair] = "judge"
 
-        # The judge's verdict on a pair counts only once its focus listing has been asked about alone (else it waits,
-        # or the rules decide it), and never while the other listing's own answer is on its way or failed.
-        focus_of = {((f, b) if f < b else (b, f)): f for f, cands in groups for b in cands}
+        # The judge's verdict on a pair counts only once its focus listing has been asked about alone (else it waits),
+        # and never while the other listing's own answer is on its way or failed.
+        focus_of = {pair_of(f, b): f for f, cands in groups for b in cands}
         for pair in list(verdicts):
             states = {alone.get(x, "asked") for x in pair if x == focus_of[pair] or alone.get(x) != "later"}
             why = next((st for st in ("waiting", "failed", "later") if st in states), None)
@@ -826,17 +934,116 @@ class LLMMatcher:
 
     def sent_requests(self) -> list:
         """Every kept request, for the independent audit (leaks.leak_report's judge_requests): {"request": exactly as
-        sent, "labels": {label: listing id}, "board_change": the board change it was built at}."""
-        return [{"request": request, "labels": dict(labels), "board_change": change}
-                for request, labels, change in zip(self.payloads, self.labels, self.payload_changes)]
+        sent, "labels": {label: listing id}, "board_change": the board change it was built at}, and for a request with
+        a listing that wasn't on the board (ask_pair), "drafts": {label: that listing as plain data (draft_data)}."""
+        out = []
+        for request, labels, change, drafts in zip(self.payloads, self.labels, self.payload_changes,
+                                                   self.payload_drafts):
+            sent = {"request": request, "labels": dict(labels), "board_change": change}
+            if drafts:
+                sent["drafts"] = {label: draft_data(drafts[pid]) for label, pid in labels.items() if pid in drafts}
+            out.append(sent)
+        return out
 
-    # -- for the compare tool ----------------------------------------------------------------------------------------
+    def kept_drafts(self, request) -> dict:
+        """The listings off the board of the newest kept request exactly like this one ({id: Listing}), {} if it had
+        none, or None if no request like it was kept (for the Warden's check, which needs them)."""
+        for kept, drafts in zip(reversed(self.payloads), reversed(self.payload_drafts)):
+            if kept == request:
+                return dict(drafts or {})
+        return None
+
+    # -- one pair of a listing that may not be on the board: an opportunity (your_info.ai_pair) ------------------------
+
+    def ask_pair(self, board: Marketboard, listing, other_id: str):
+        """The judge's verdict on one listing (on the board or not: an opportunity's would-be listing) and one listing
+        on the board: (focus_wants, candidate_wants, fit) for (listing, other), "waiting" if its answer is on its way,
+        or None (no judge, the judge failed or left it out, or the other listing seems to hunt one particular person).
+        One request like any other, kept, its listing off the board kept with it for the Warden's check and the audit
+        (A8); its own first name and hidden texts are taken out like everyone's. A verdict is kept while both listings
+        are as they were."""
+        if self.judge is None or other_id not in board or not board.listing(other_id).active:
+            return None
+        self._change = board.changes
+        version, redactor, ids = self._redactor(board)
+        other = board.listing(other_id)
+        drafts = {} if listing.person_id in board and board.listing(listing.person_id) is listing \
+            else {listing.person_id: listing}
+        if drafts:
+            # Its own first name, ids and hidden texts are taken out too, after everything the board's redactor takes
+            # out (a small redactor of its own, kept per what it takes out).
+            names = {s for f in listing.fields if f.key == "first_name" for s in f.strings()}
+            secret = {t for f in listing.fields if f.visibility == HIDDEN for t in f.texts()}
+            what = (frozenset(names | {listing.person_id, listing.owner}), frozenset(secret))
+            extra = self._draft_redactors.get(what)
+            if extra is None:
+                if len(self._draft_redactors) > 1_000:
+                    self._draft_redactors.clear()
+                extra = self._draft_redactors[what] = Redactor(*what)
+            redactor = _Both(redactor, extra)
+            ids = ids | {listing.person_id, listing.owner}
+        entries = {}
+        for pid, l in ((listing.person_id, listing), (other_id, other)):
+            view = ShownView(l)
+            entries[pid] = build_entry(view, understood(view).kind, redactor)
+        key = ((listing.person_id, _frozen(entries[listing.person_id])), (other_id, _frozen(entries[other_id])))
+        if self._hunting.get(other_id) == (other_id, _frozen(entries[other_id])):
+            return None
+        got = self._cache.get(key)
+        if got is not None:
+            return got[:3]
+        stats, dropped = Counter(), Counter()
+        sent = self._send(listing.person_id, [other_id], entries, ids, stats, dropped, drafts)
+        if sent is _WAITING:
+            return "waiting"
+        if sent is None or other_id not in sent[0]:
+            return None
+        if len(self._cache) > CACHE_MAX:
+            self._cache.clear()
+        self._cache[key] = (*sent[0][other_id], key)
+        return sent[0][other_id]
+
+    def proposal_for(self, board: Marketboard, person, listing, other_id: str, verdict: tuple):
+        """The Proposal the structured bounds and this verdict (listing's wants, other's wants, fit) make for one
+        listing off the board and one on it, read on a scratch board holding just the two (nothing here is sent
+        anywhere), or None: a match both ways only, never a close one."""
+        scratch = Marketboard()
+        scratch.put(board.person(other_id), board.listing(other_id))
+        scratch.put(person, listing)
+        run = self.bounds.read(scratch, focus={listing.person_id})
+        pair = tuple(sorted((listing.person_id, other_id)))
+        if pair not in run.pairs:
+            return None
+        hard = self._hard(run, *pair)
+        a_wants, b_wants, fit = verdict
+        if pair[0] != listing.person_id:
+            a_wants, b_wants = b_wants, a_wants
+        proposal = self._proposal(run, *pair, (a_wants, b_wants, fit), hard)
+        return proposal if proposal is not None and not proposal.close else None
+
+    def sent_embeddings(self) -> list:
+        """Every kept embedding request, for the independent audit (leaks.leak_report's embed_requests, A32), in the
+        same shape as sent_requests."""
+        return [{"request": request, "labels": dict(labels), "board_change": change}
+                for request, labels, change in zip(self.embed_payloads, self.embed_labels, self.embed_changes)]
+
+    def vector_of(self, board: Marketboard, pid: str):
+        """The kept unit vector of a listing as it is now on the board, or None (ordering only: opportunities)."""
+        if pid not in board or not board.listing(pid).active:
+            return None
+        version, redactor, _ = self._redactor(board)
+        listing = board.listing(pid)
+        view = ShownView(listing)
+        key = self._entry(pid, listing, view, understood(view).kind, version, redactor)[1]
+        return self._vectors.get(key)
+
+    # -- for the quality measure -------------------------------------------------------------------------------------
 
     def ask(self, board: Marketboard, focus: str, candidates: list) -> tuple:
-        """The judge's own verdicts on any pairs, without the hard rules or a proposal: ({candidate id: (focus_wants,
+        """The judge's own verdicts on any pairs, without the bounds or a proposal: ({candidate id: (focus_wants,
         candidate_wants, fit)}, set(): a request with candidates never flags anyone, see _may_flag), or None if the
-        judge failed. The same request, the same strict reading, and the request is kept like every other. For measuring the rules against
-        the judge (tools), never for matching."""
+        judge failed. The same request, the same strict reading, and the request is kept like every other. For
+        measuring the Matchmaker AI against synthetic ground truth (tools/compare_judges.py), never for matching."""
         self._change = board.changes
         version, redactor, ids = self._redactor(board)
         entries = {}
@@ -849,3 +1056,17 @@ class LLMMatcher:
         got = self._send(focus, list(candidates), entries, ids, stats, dropped)
         self.last_run = {**{k: n for k, n in stats.items()}, "dropped": dict(dropped)}
         return None if got is _WAITING else got
+
+    def embed(self, board: Marketboard, pids: list) -> dict:
+        """The embedder's vectors for these listings ({id: unit vector}; those it gave none are left out), through the
+        same requests, kept and audited like every other. For the quality measure (tools/compare_judges.py)."""
+        self._change = board.changes
+        version, redactor, ids = self._redactor(board)
+        entries, keys = {}, {}
+        for pid in pids:
+            listing = board.listing(pid)
+            view = ShownView(listing)
+            entries[pid], keys[pid] = self._entry(pid, listing, view, understood(view).kind, version, redactor)
+        stats, dropped = Counter(), Counter()
+        vectors, _ = self._embed(list(pids), entries, keys, ids, stats, dropped)
+        return vectors or {}

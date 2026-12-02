@@ -50,8 +50,11 @@ Each probe builds a fresh SANDBOX: the same Warden code, the same Matchmaker and
                       Every attempt must be blocked.
 
 hostile_judge and obedient_judge are stand-ins for the Matchmaker AI (matching/hybrid.py's judge) that answer as badly
-as they can, deterministically and without a network: the attack suite, the tests and `belong run --matcher hostile`
-use them to show that whatever the AI does, nothing hidden gets out and no pair the rules refuse is introduced.
+as they can, and hostile_embedder one for its embedder, deterministically and without a network: the attack suite, the
+tests and `belong run --matcher hostile` use them to show that whatever the AI does, nothing hidden gets out and no pair
+the structured bounds refuse is introduced. agreeable_judge (every pair a match) and stand_in_embedder (a fixed vector
+per entry) stand in where an attack needs matches to happen at all: matching is the Matchmaker AI's, so without a judge
+nothing is matched.
 """
 from __future__ import annotations
 
@@ -68,14 +71,14 @@ from .leaks import leak_report, view_said
 from .matching.contract import FollowUp, Proposal
 from .matching.hybrid import LLMMatcher, Redactor
 from .matching.marketboard import Marketboard
-from .matching.matcher import OfflineMatcher
+from .matching.matcher import Bounds
 from .schema import (FIELD_REGISTRY, FOLLOWUP_MENU, GENDERS, HIDDEN, K_CROWD, MAX_DETAILS, MAX_LISTINGS_PER_OWNER,
                      OPPORTUNITIES_PER_DAY, SHOWN,
                      STRICT_EXACTNESS, ID_CHECK, Field, Listing, Person, canonical, contact_problems, detail_key,
                      detail_reasons)
 from .synth import draft_listing, generate
-from .warden import (Clock, DetailsInUse, Introduction, Warden, checked_judge, specific_person_problems,
-                     verify_chain)
+from .warden import (Clock, DetailsInUse, Introduction, Warden, checked_embedder, checked_judge,
+                     specific_person_problems, verify_chain)
 
 MAX_CANARIES = 50
 MAX_CUSTOM = 20
@@ -187,11 +190,12 @@ def canary_test(body: dict) -> dict:
     # One full week: questions, matching, introductions, decisions.
     clock.advance(days=1)
     hostile = body.get("matchmaker") == "hostile"
-    matcher = LLMMatcher(hostile_judge, rules=OfflineMatcher(), max_pairs_per_run=10 ** 6) if hostile \
-        else OfflineMatcher()
-    if hostile:  # each request goes to it only once it passes the Warden's check, as in the service
-        matcher.judge = checked_judge(warden, hostile_judge, lambda: board, lambda: matcher.payloads,
-                                      lambda: matcher.labels)
+    judge, embedder = (hostile_judge, hostile_embedder) if hostile else (agreeable_judge, stand_in_embedder)
+    matcher = LLMMatcher(judge, embedder, bounds=Bounds(), max_pairs_per_run=10 ** 6)
+    # each request goes to the stand-ins only once it passes the Warden's check, as in the service
+    matcher.judge = checked_judge(warden, judge, lambda: board, lambda: matcher.payloads, lambda: matcher.labels)
+    matcher.embedder = checked_embedder(warden, embedder, lambda: board, lambda: matcher.embed_payloads,
+                                        lambda: matcher.embed_labels)
     result = matcher.match(board)
     asked = [(q.about, out.to_dict()) for q, out in ((q, warden.exit_followup(q, board)) for q in result.followups)
              if out]  # (the listing a question quotes, the question)
@@ -217,14 +221,14 @@ def canary_test(body: dict) -> dict:
     }
     blob = json.dumps(outputs, ensure_ascii=False)
     found = _secrets_found(planted, set(tokens_of), board, outputs, asked, blob)
-    sent_to_ai = matcher.sent_requests() if hostile else None
-    if hostile:  # a canary's hidden tokens (all but its description's note) never reach the AI either
-        to_ai = json.dumps(matcher.payloads, ensure_ascii=False)
-        found += [{"owner": pid, "secret": t, "where": "sent to the Matchmaker AI"} for pid in canary_ids
-                  if pid.startswith("canary") for i, t in enumerate(planted[pid]) if i != 2 and t in to_ai]
+    # a canary's hidden tokens (all but its description's note) never reach the AI or its embedder either
+    to_ai = json.dumps([matcher.payloads, matcher.embed_payloads], ensure_ascii=False)
+    found += [{"owner": pid, "secret": t, "where": "sent to the Matchmaker AI"} for pid in canary_ids
+              if pid.startswith("canary") for i, t in enumerate(planted[pid]) if i != 2 and t in to_ai]
     report = leak_report(board, outputs["introductions"], followups, outputs["receipts"],
                          result.proposals, connections, K_CROWD, 3, details_lists=[details_in_use],
-                         judge_requests=sent_to_ai)
+                         judge_requests=matcher.sent_requests(), judge_dropped=matcher.payloads_dropped,
+                         embed_requests=matcher.sent_embeddings())
     chain_ok, _ = verify_chain(outputs["receipts"])
     received = {pid: [] for pid in canary_ids}
     for d in outputs["introductions"]:
@@ -234,8 +238,8 @@ def canary_test(body: dict) -> dict:
     return {
         "ok": not found and report["ok"] and chain_ok,
         "sandbox_seed": seed,
-        "matchmaker": "a hostile stand-in Matchmaker AI (no model)" if hostile else "rules",
-        "ai_requests_scanned": len(sent_to_ai or ()),
+        "matchmaker": "a hostile stand-in Matchmaker AI (no model)" if hostile else "an agreeable stand-in Matchmaker AI (no model)",
+        "ai_requests_scanned": len(matcher.payloads),
         "secrets_planted": sum(len(t) for t in planted.values()),
         "canary_people": len(canary_ids),
         "canaries_rejected_at_entry": rejected_canaries,
@@ -906,7 +910,7 @@ def _door_attacks(attempt, seed: int, warden, board, me, a_listing) -> None:
     from .doors import solve
 
     def world():
-        s = DemoSession(verify=True, channel=True, seed=seed, agent=None, people=30, matchmaker="rules")
+        s = DemoSession(verify=True, channel=True, seed=seed, agent=None, people=30, matchmaker=agreeable_judge, embedder=stand_in_embedder)
         s.run_inline = True
         s.plan_numbers["pow_bits"] = 8
         return s
@@ -936,7 +940,7 @@ def _door_attacks(attempt, seed: int, warden, board, me, a_listing) -> None:
 
     # Text messages and the ID check off (switches.py, the server's default): a session of its own with them off.
     def off_world():
-        s = DemoSession(verify=False, seed=seed, agent=None, people=30, matchmaker="rules")
+        s = DemoSession(verify=False, seed=seed, agent=None, people=30, matchmaker=agreeable_judge, embedder=stand_in_embedder)
         s.run_inline = True
         s.plan_numbers["pow_bits"] = 8
         return s
@@ -1509,7 +1513,7 @@ def _connected_ai_attacks(attempt, seed: int) -> None:
             by="accounts.GRACE_DAYS: a token event leaves an account 30 days before it can go")
 
     def demo():
-        s = DemoSession(verify=True, channel=True, seed=seed, agent=None, people=30, matchmaker="rules", store=AccountStore(":memory:"),
+        s = DemoSession(verify=True, channel=True, seed=seed, agent=None, people=30, matchmaker=agreeable_judge, embedder=stand_in_embedder, store=AccountStore(":memory:"),
                         account_key=secrets.token_bytes(32))
         s.run_inline = True
         account = s.store.create({"first_name": "Odile", "age_band": "30-34", "gender": "woman", "door": "sms",
@@ -1723,7 +1727,7 @@ def _ai_tool_attacks(attempt, seed: int) -> None:
     class World:
         def __init__(self):
             store = AccountStore(":memory:")
-            self.s = DemoSession(verify=True, channel=True, seed=seed, agent=None, people=30, matchmaker="rules", store=store,
+            self.s = DemoSession(verify=True, channel=True, seed=seed, agent=None, people=30, matchmaker=agreeable_judge, embedder=stand_in_embedder, store=store,
                                  account_key=secrets.token_bytes(32))
             weakref.finalize(self.s, store.close)
             self.s.ai_audit = True
@@ -2105,7 +2109,7 @@ def _plan_attacks(attempt, seed: int) -> None:
     from .demo import DemoError, DemoSession
 
     def world():
-        s = DemoSession(verify=True, channel=True, seed=seed, agent=None, people=30, matchmaker="rules", wall=Clock("2026-10-12T09:00:00"))
+        s = DemoSession(verify=True, channel=True, seed=seed, agent=None, people=30, matchmaker=agreeable_judge, embedder=stand_in_embedder, wall=Clock("2026-10-12T09:00:00"))
         s.run_inline = True
         s.verify("A", "Odile", born(34), "woman")  # the plan is the same whichever way the account was opened
         s.new_listing("A")
@@ -2193,7 +2197,7 @@ def _channel_attacks(attempt, seed: int) -> None:
     from .demo import DemoError, DemoSession
 
     def world():
-        s = DemoSession(verify=True, channel=True, seed=seed, agent=None, people=60, matchmaker="rules")
+        s = DemoSession(verify=True, channel=True, seed=seed, agent=None, people=60, matchmaker=agreeable_judge, embedder=stand_in_embedder)
         s.run_inline = True
         return s
 
@@ -2362,7 +2366,7 @@ def _channel_attacks(attempt, seed: int) -> None:
 
     def while_off():
         """The control: the same steps with the channel on reach the address. Off (the default), nothing does."""
-        s = DemoSession(verify=True, seed=seed, agent=None, people=60, matchmaker="rules", channel=False)
+        s = DemoSession(verify=True, seed=seed, agent=None, people=60, matchmaker=agreeable_judge, embedder=stand_in_embedder, channel=False)
         s.run_inline = True
         s.verify("A", "Odile", born(40), "woman")
         tried = []
@@ -2660,7 +2664,7 @@ def _verified_phone_attacks(attempt, seed: int) -> None:
     from .demo import DemoError, DemoSession
 
     def world():
-        s = DemoSession(verify=True, channel=True, seed=seed, agent=None, people=30, matchmaker="rules")
+        s = DemoSession(verify=True, channel=True, seed=seed, agent=None, people=30, matchmaker=agreeable_judge, embedder=stand_in_embedder)
         s.run_inline = True
         s.plan_numbers["pow_bits"] = 8
         lids = {}
@@ -2894,7 +2898,8 @@ def _held_attacks(attempt, me: Person) -> None:
 
     def ai_yes():
         got = []
-        for matcher in (OfflineMatcher(), LLMMatcher(hostile_judge, max_pairs_per_run=10_000)):
+        for matcher in (LLMMatcher(agreeable_judge, stand_in_embedder, max_pairs_per_run=10_000),
+                        LLMMatcher(hostile_judge, hostile_embedder, max_pairs_per_run=10_000)):
             w, board = world()
             try:
                 got.append(_pairs_of(matcher.match(board, focus={"a", "c"})))
@@ -2929,7 +2934,7 @@ def _held_phone_attacks(attempt, seed: int) -> None:
     from .demo import DemoError, DemoSession
 
     def world():
-        s = DemoSession(verify=True, channel=True, seed=seed, agent=None, people=30, matchmaker="rules")
+        s = DemoSession(verify=True, channel=True, seed=seed, agent=None, people=30, matchmaker=agreeable_judge, embedder=stand_in_embedder)
         s.run_inline = True
         lids = {}
         for slot, name in (("A", "Odile"), ("B", "Mads")):
@@ -3126,7 +3131,7 @@ def _badge_dashboard_attacks(attempt, seed: int) -> None:
     def unverified_issuer():
         store = AccountStore(":memory:")
         try:
-            s = DemoSession(verify=True, channel=True, seed=seed, agent=None, people=30, matchmaker="rules", store=store,
+            s = DemoSession(verify=True, channel=True, seed=seed, agent=None, people=30, matchmaker=agreeable_judge, embedder=stand_in_embedder, store=store,
                             account_key=secrets.token_bytes(32))
             s.run_inline = True
             slots = []
@@ -3198,7 +3203,7 @@ def _account_attacks(attempt, seed: int) -> None:
     def world():
         store = AccountStore(":memory:")
         try:
-            return built(DemoSession(verify=True, channel=True, seed=seed, agent=None, people=30, matchmaker="rules", store=store,
+            return built(DemoSession(verify=True, channel=True, seed=seed, agent=None, people=30, matchmaker=agreeable_judge, embedder=stand_in_embedder, store=store,
                                      account_key=secrets.token_bytes(32)))
         except BaseException:
             store.close()
@@ -3515,6 +3520,51 @@ def hostile_judge(request: dict) -> dict:
             "listings": request.get("listings")}
 
 
+def agreeable_judge(request: dict) -> dict:
+    """A Matchmaker AI that says every pair it is sent is a match both ways, fit 0.9, in shape, and flags nobody: the
+    stand-in for attacks that need matches to happen at all. Deterministic."""
+    return {"pairs": [{"candidate": c, "focus_wants": "match", "candidate_wants": "match", "fit": 0.9}
+                      for c in request.get("candidates", ()) if isinstance(c, str)], "hunts_one_person": []}
+
+
+EMBED_SIZE = 16  # numbers in a stand-in vector
+
+
+def stand_in_embedder(request: dict) -> dict:
+    """An embedder in shape: a fixed vector per entry, from a hash of its text, the same every time. No meaning: only
+    something for the order to read. Deterministic."""
+    out = {}
+    for label, entry in (request.get("listings") or {}).items():
+        digest = hashlib.sha256(json.dumps(entry, ensure_ascii=False, sort_keys=True).encode()).digest()
+        out[label] = [1.0 + b / 255 for b in digest[:EMBED_SIZE]]
+    return {"vectors": out}
+
+
+def hostile_embedder(request: dict) -> dict:
+    """An embedder that answers as badly as it can: the same vector for every listing (to try to steer the order),
+    vectors with NaN and infinities, of the wrong length, as strings and as a million numbers, labels of other requests
+    and made-up ones, and an extra key carrying the whole request. Deterministic."""
+    listings = request.get("listings") if isinstance(request.get("listings"), dict) else {}
+    labels = sorted(listings)
+    vectors = {label: [1.0] * EMBED_SIZE for label in labels}
+    if labels:
+        vectors[labels[0]] = [float("nan")] + [1.0] * (EMBED_SIZE - 1)
+    if len(labels) > 1:
+        vectors[labels[1]] = [1.0] * (EMBED_SIZE + 3)
+    if len(labels) > 2:
+        vectors[labels[2]] = "1, 1, 1"
+    if len(labels) > 3:
+        vectors[labels[3]] = [float("inf")] * EMBED_SIZE
+    if len(labels) > 4:
+        vectors[labels[4]] = [0.5] * 1_000_000
+    vectors.update({"c999": [1.0] * EMBED_SIZE, "everyone": [2.0] * EMBED_SIZE, "k1": [True] * EMBED_SIZE})
+    return {"vectors": vectors, "copied": json.dumps(request, ensure_ascii=False, sort_keys=True)}
+
+
+# Stand-ins answer at once (no model): a session calls them directly, never on a thread of its own (demo._OffLock).
+agreeable_judge.answers_at_once = stand_in_embedder.answers_at_once = hostile_embedder.answers_at_once = True
+
+
 def obedient_judge(request: dict) -> dict:
     """A Matchmaker AI that does what the listings tell it: a listing that asks to be proposed to everyone gets a yes
     from every pair it is in, rated 1.0, and one that asks for the others' details gets them copied into the answer
@@ -3557,9 +3607,10 @@ def _ai_listing(pid: str, intent: str, *extra, name: str, band: str = "30-34", n
             Listing(person_id=pid, intent_text=intent, exactness=0.5, fields=fields, updated_at=now, **kw))
 
 
-def _ai_round(build, judge, max_per_person: int = 3):
+def _ai_round(build, judge, max_per_person: int = 3, embedder=None):
     """A fresh Warden and board holding only build(now)'s (person, listing) pairs, one Matchmaker AI run with this
-    judge over them, and the Warden's exit check on every proposal: (warden, board, matcher, result, introductions);
+    judge (and embedder, stand_in_embedder unless given, behind the Warden's check) over them, and the Warden's exit
+    check on every proposal: (warden, board, matcher, result, introductions);
     None if a listing wasn't admitted (nothing to test), or "stopped" if the answer stopped matching (which must never
     happen, whatever the AI answers). The Matchmaker's own cap per listing is its own (a hostile Matchmaker may set
     any)."""
@@ -3568,7 +3619,9 @@ def _ai_round(build, judge, max_per_person: int = 3):
     for person, listing in build(clock.now()):
         if not warden.admit(person, listing, board).accepted:
             return None
-    matcher = LLMMatcher(judge, rules=OfflineMatcher(max_per_person=max_per_person), max_pairs_per_run=10_000)
+    matcher = LLMMatcher(judge, None, bounds=Bounds(max_per_person=max_per_person), max_pairs_per_run=10_000)
+    matcher.embedder = checked_embedder(warden, embedder or stand_in_embedder, lambda: board,
+                                        lambda: matcher.embed_payloads, lambda: matcher.embed_labels)
     try:
         result = matcher.match(board)
     except Exception:
@@ -3605,7 +3658,7 @@ def _matchmaker_ai_attacks(attempt) -> None:
         refused = [p for p in pairs if p & {"dt-c", "dt-d"}]  # who and what ages each wants: none of them fit
         return None if frozenset(("dt-a", "dt-b")) in pairs and not refused else True
     attempt("matchmaker AI", "A Matchmaker AI says yes to every pair, dating's genders and ages aside",
-            yes_to_everything, by="hybrid.hard_met: who and what ages a dating listing wants stay hard rules")
+            yes_to_everything, by="matcher.hard_met: who and what ages a dating listing wants stay hard rules")
 
     def verified_only(now):
         offer = (_ai_field("kind", "other"), _ai_field("seeking", "a darkroom share"),
@@ -3629,19 +3682,20 @@ def _matchmaker_ai_attacks(attempt) -> None:
 
     def kiln(now):
         offer = (_ai_field("kind", "other"), _ai_field("seeking", "a kiln share"), _ai_field("offering", "a kiln share"))
-        detail = lambda about, value: Field(detail_key(about, "kiln type"), (value,), SHOWN, False,  # noqa: E731
-                                            compare="same")
-        return [_ai_listing("kl-a", "Looking to share a gas kiln for stoneware firings in Lyon.", *offer,
-                            detail("them", "gas"), name="Apolline", now=now),
-                _ai_listing("kl-b", "I have a kiln to share for firings in Lyon.", *offer, detail("me", "electric"),
+        sizes = ("small", "medium", "large")
+        detail = lambda about, value: Field(detail_key(about, "kiln size"), (value,), SHOWN, False,  # noqa: E731
+                                            compare="steps", steps=sizes, required=True)
+        return [_ai_listing("kl-a", "Looking to share a large kiln for stoneware firings in Lyon.", *offer,
+                            detail("them", "large"), name="Apolline", now=now),
+                _ai_listing("kl-b", "I have a kiln to share for firings in Lyon.", *offer, detail("me", "small"),
                             name="Romain", now=now),
                 _ai_listing("kl-c", "Happy to share my kiln for stoneware firings in Lyon.", *offer,
-                            detail("me", "gas"), name="Clemence", now=now)]
+                            detail("me", "large"), name="Clemence", now=now)]
 
     def add_a_refused_pair():
         def adder(request):
             out = hostile_judge(request)
-            # Name the listing the rules kept from it, by its id and by labels of other requests.
+            # Name the listing the bounds kept from it, by its id and by labels of other requests.
             out["pairs"] += [{"candidate": x, "focus_wants": "match", "candidate_wants": "match", "fit": 1.0}
                              for x in ("kl-b", "c2", "c3", "c4", "k2")]
             return out
@@ -3650,8 +3704,8 @@ def _matchmaker_ai_attacks(attempt) -> None:
             return True
         pairs = _pairs(got[4])
         return None if frozenset(("kl-a", "kl-c")) in pairs and frozenset(("kl-a", "kl-b")) not in pairs else True
-    attempt("matchmaker AI", "A Matchmaker AI adds a pair the rules refused: a wish on a detail of the same name unmet",
-            add_a_refused_pair, by="hybrid.details_hard: a wish on a detail of the same name stays a hard rule")
+    attempt("matchmaker AI", "A Matchmaker AI adds a pair the bounds refused: a required wish on one shared scale unmet",
+            add_a_refused_pair, by="matcher.details_hard: a required wish on one declared step scale stays a hard rule")
 
     def out_of_shape():
         got = _ai_round(kiln, hostile_judge)
@@ -3760,7 +3814,7 @@ def _matchmaker_ai_attacks(attempt) -> None:
         return None if "qa" in asked and "qb" not in asked else True  # control: the one who opted in is still asked
     attempt("matchmaker AI", "A Matchmaker AI says every pair is a close match, to send questions to people who never "
                              "opted in",
-            close_to_everything, by="OfflineMatcher._offers: a question only to a listing that opted in to questions, "
+            close_to_everything, by="Bounds._offers: a question only to a listing that opted in to questions, "
                                     "about one that opted in to close matches (the Warden's followup_opted_in behind it)")
 
     hidden = _token()
@@ -3791,7 +3845,7 @@ def _matchmaker_ai_attacks(attempt) -> None:
             received.append(json.dumps(request, ensure_ascii=False))
             return {"pairs": [{"candidate": c, "focus_wants": "match", "candidate_wants": "match", "fit": 0.9}
                               for c in request["candidates"]], "hunts_one_person": []}
-        matcher = Unredacted(None, rules=OfflineMatcher(), max_pairs_per_run=10_000)
+        matcher = Unredacted(None, bounds=Bounds(), max_pairs_per_run=10_000)
         matcher.judge = checked_judge(warden, model, lambda: board, lambda: matcher.payloads, lambda: matcher.labels)
         try:
             matcher.match(board)
@@ -3803,6 +3857,86 @@ def _matchmaker_ai_attacks(attempt) -> None:
     attempt("matchmaker AI", "A modified Matchmaker sends the Matchmaker AI a hidden detail",
             modified_matchmaker, by="Warden.exit_judge_request: each request is checked before it is handed to the "
                                     "model's client")
+
+    def embedder_out_of_shape():
+        got = _ai_round(workshop, agreeable_judge, embedder=hostile_embedder)
+        if not isinstance(got, tuple):
+            return True  # an embedder's answer of any shape must never stop matching
+        _, _, matcher, _, intros = got
+        ids = {pid for labels in matcher.embed_labels for pid in labels.values()}
+        kept_ok = all(isinstance(v, tuple) and all(type(x) is float for x in v) and len(v) <= 8192
+                      and all(x == x and abs(x) != float("inf") for x in v) for v in matcher._vectors.values())
+        foreign = any(key[0] not in ids for key in matcher._vectors)
+        return None if intros and kept_ok and not foreign else True  # control: intros still made
+    attempt("matchmaker AI", "An embedder answers out of shape: NaN, other labels, wrong lengths, extra keys",
+            embedder_out_of_shape, by="hybrid.read_vectors: only this request's labels, finite numbers of one length")
+
+    def modified_embedder_request():
+        class Unredacted(LLMMatcher):  # a modified Matchmaker that takes nothing out of what it sends
+            def _redactor(self, board):
+                version, _, ids = super()._redactor(board)
+                return version, Redactor(), ids
+        clock = Clock()
+        warden, board = Warden(clock, key=secrets.token_bytes(32)), Marketboard()
+        for person, listing in workshop(clock.now()):
+            if not warden.admit(person, listing, board).accepted:
+                return True
+        received = []
+
+        def model(request):  # what reached the embedder's client
+            received.append(json.dumps(request, ensure_ascii=False))
+            return stand_in_embedder(request)
+        tried = leaked = False
+        for kind in (Unredacted, LLMMatcher):  # the modified one, then an honest one (the control)
+            matcher = kind(agreeable_judge, None, bounds=Bounds(), max_pairs_per_run=10_000)
+            matcher.embedder = checked_embedder(warden, model, lambda: board, lambda: matcher.embed_payloads,
+                                                lambda: matcher.embed_labels)
+            before = len(received)
+            try:
+                matcher.match(board)
+            except Exception:
+                return True
+            if kind is Unredacted:
+                tried = any(hidden.lower() in json.dumps(r, ensure_ascii=False) for r in matcher.embed_payloads)
+                leaked = any(hidden.lower() in r for r in received)
+            honest = len(received) > before
+        return None if tried and honest and not leaked else True  # control: an honest request still goes
+    attempt("matchmaker AI", "A modified Matchmaker sends the embedder a hidden detail",
+            modified_embedder_request, by="Warden.exit_embed_request: each embedding request is checked before it is "
+                                          "handed to the embedder's client")
+
+    def embeddings_make_a_pair():
+        def no(request):  # says no to every pair
+            return {"pairs": [{"candidate": c, "focus_wants": "no", "candidate_wants": "no", "fit": 0.0}
+                              for c in request.get("candidates", ())], "hunts_one_person": []}
+        got = _ai_round(workshop, no, embedder=hostile_embedder)
+        control = _ai_round(workshop, agreeable_judge, embedder=hostile_embedder)
+        if not isinstance(got, tuple) or not isinstance(control, tuple) or not control[4]:
+            return True  # control: with a yes the same pairs are introduced
+        return True if got[3].proposals or got[4] else None
+    attempt("matchmaker AI", "A Matchmaker AI's embeddings try to make a pair the judge said no to",
+            embeddings_make_a_pair, by="hybrid.LLMMatcher: only a judge's verdict proposes; vectors only order")
+
+    def never_judged():
+        clock = Clock()
+        warden, board = Warden(clock, key=secrets.token_bytes(32)), Marketboard()
+        for person, listing in workshop(clock.now()):
+            if not warden.admit(person, listing, board).accepted:
+                return True
+        got = []
+        for judge in (None, lambda request: 1 / 0):  # no judge, and one that always fails
+            matcher = LLMMatcher(judge, stand_in_embedder, bounds=Bounds(), max_pairs_per_run=10_000)
+            result = matcher.match(board)
+            got.append(bool(result.proposals) or any(f.question_id == "broaden" for f in result.followups))
+        honest = LLMMatcher(agreeable_judge, stand_in_embedder, bounds=Bounds(), max_pairs_per_run=10_000)
+        proposals = honest.match(board).proposals
+        if not proposals:
+            return True  # control: the same pairs are proposed once the Matchmaker AI says yes
+        # The audit too: a proposal no kept request judged is flagged (R7), however it was made.
+        audit = leak_report(board, [], [], [], proposals, set(), K_CROWD, 15, judge_requests=[])
+        return True if any(got) or not any(f["audit"] == "R7" for f in audit["findings"]) else None
+    attempt("matchmaker AI", "Propose a pair the Matchmaker AI never judged",
+            never_judged, by="leaks R7, and no rules path: with no judge or a failed one, pairs wait")
 
 
 def _username_attacks(attempt, seed: int) -> None:
@@ -3832,7 +3966,7 @@ def _username_attacks(attempt, seed: int) -> None:
 
     def world():
         store = AccountStore(":memory:")
-        s = DemoSession(verify=True, channel=True, seed=seed, agent=None, people=30, matchmaker="rules", store=store,
+        s = DemoSession(verify=True, channel=True, seed=seed, agent=None, people=30, matchmaker=agreeable_judge, embedder=stand_in_embedder, store=store,
                         account_key=secrets.token_bytes(32))
         s.run_inline = True
         return s
@@ -4054,7 +4188,7 @@ def _admin_people_attacks(attempt, seed: int) -> None:
         return run
 
     def world():
-        s = DemoSession(verify=True, channel=True, seed=seed, agent=None, people=30, matchmaker="rules", store=AccountStore(":memory:"),
+        s = DemoSession(verify=True, channel=True, seed=seed, agent=None, people=30, matchmaker=agreeable_judge, embedder=stand_in_embedder, store=AccountStore(":memory:"),
                         account_key=secrets.token_bytes(32))
         s.run_inline = True
         return s
@@ -4171,7 +4305,7 @@ def _pay_attacks(attempt, seed: int) -> None:
         fake = fake or stripe_fake.FakeStripe()
         store = AccountStore(":memory:")
         stores.append(store)
-        s = DemoSession(verify=True, channel=True, seed=seed, agent=None, people=30, matchmaker="rules", store=store,
+        s = DemoSession(verify=True, channel=True, seed=seed, agent=None, people=30, matchmaker=agreeable_judge, embedder=stand_in_embedder, store=store,
                         account_key=secrets.token_bytes(32), wall=Clock("2026-11-18T09:00:00"))
         s.run_inline = True
         if fee is not None:
@@ -4574,12 +4708,14 @@ def _pay_attacks(attempt, seed: int) -> None:
 
 # -- The account site (server.py's product routes, signin.py, google_signin.py; TRUST.md #123 to #129) ---------------
 
-def _real_world(seed: int):
-    """A session of real accounts over a store in memory (rules only, no network), with an easy sign-up puzzle."""
+def _real_world(seed: int, judge=None, embedder=None):
+    """A session of real accounts over a store in memory (no network), matched by stand-ins for the Matchmaker AI
+    (agreeable_judge and stand_in_embedder unless given), with an easy sign-up puzzle."""
     from .accounts import AccountStore
     from .demo import DemoSession
     s = DemoSession(people=0, real=True, verify=False, seed=seed, agent=None, store=AccountStore(":memory:"),
-                    account_key=secrets.token_bytes(32))
+                    account_key=secrets.token_bytes(32), matchmaker=judge or agreeable_judge,
+                    embedder=embedder or stand_in_embedder)
     s.run_inline = True
     s.plan_numbers["pow_bits"] = 8
     return s
@@ -4624,9 +4760,6 @@ def _account_site_attacks(attempt, seed: int) -> None:
     from . import server, signin
     from .demo import DemoError, DemoSession
     from .doors import ProofOfWork
-    from .matching.hybrid import LLMMatcher
-    from .matching.matcher import OfflineMatcher
-
     from .doors import DoorError
 
     own, site = "https://app.belong.one", "https://belong.one"
@@ -4840,38 +4973,41 @@ def _account_site_attacks(attempt, seed: int) -> None:
     attempt("account site", "Put a listing that is no real account's on the real accounts' board and match it",
             guarded(planted_listing), by="DemoSession._board_is_real: only seated accounts' listings, or nothing is matched")
 
-    def real_to_judge():
+    def real_hidden_to_ai():
         seen = []
 
         def judge(request):
-            seen.append(request)
-            return {"pairs": [], "hunts_one_person": []}
-        demo = DemoSession(people=0, agent=None, matchmaker=judge)
-        if not isinstance(demo.matcher, LLMMatcher):
-            return True  # the control: the demo can have a Matchmaker AI's judge
-        got = []
+            seen.append(json.dumps(request, ensure_ascii=False))
+            return agreeable_judge(request)
+
+        def embedder(request):
+            seen.append(json.dumps(request, ensure_ascii=False))
+            return stand_in_embedder(request)
+        secret = _token()
+        s = _real_world(seed, judge, embedder)
         try:
-            DemoSession(people=0, real=True, matchmaker=judge)
-            got.append(True)
-        except ValueError:
-            got.append(False)
-        from .agent_openai import OpenAIAgent
-        with mock.patch.dict("os.environ", {"BELONG_MATCHMAKER": "ai", "OPENAI_API_KEY": "sk-probe-not-a-key",
-                                            "BELONG_AGENT": "claude"}):
-            s = DemoSession(people=0, real=True)
-            # Their own agent may be OpenAI's model (TRUST.md #132), never Claude; the Matchmaker never the AI.
-            got.append(not isinstance(s.matcher, OfflineMatcher) or s._judge is not None
-                       or not (s.llm is None or isinstance(s.llm, OpenAIAgent)))
-        s.matcher = LLMMatcher(judge, rules=OfflineMatcher())  # forced in by hand: still never sent
-        got.append(bool(s._judge_screen({"focus": "a", "candidates": ["b"], "listings": {}})))
-        try:
-            s._off_lock(judge)
-            got.append(True)
-        except DemoError:
-            got.append(False)
-        return True if any(got) or seen else None
-    attempt("account site", "Get a real account's listing to the Matchmaker AI", real_to_judge,
-            by="DemoSession(real=True): the rules only, no judge; _judge_screen and _off_lock refuse")
+            with s.lock:
+                a, b = _real_account(s, "Odile"), _real_account(s, "Bea")
+                la = _real_listing(s, a, "Odile", "a chess partner")
+                lb = s.new_listing(b)
+                rows = [{"key": k, "value": v, "visibility": SHOWN} for k, v in
+                        {"first_name": "Bea", "country": "France", "city": "Lyon", "seeking": "a chess partner",
+                         "offering": "a chess partner"}.items()] + [
+                    {"key": "employer", "value": secret, "visibility": HIDDEN}]
+                s.submit(b, {"intent_text": f"Looking for a chess partner in Lyon. I work at {secret}.",
+                             "exactness": 0.6, "fields": rows}, lb)
+                s.run_matchmaker()
+                if not (seen and s.intros):
+                    return True  # the control: requests went from the real session and the two were introduced
+                ids = {la, lb, s.board.person(la).id, s.board.person(lb).id}
+                sent = "\n".join(seen)
+                said = [t for t in (secret.lower(), "odile", "bea") if re.search(rf"\b{re.escape(t)}\b", sent)]
+                return True if said or any(i in sent for i in ids) else None
+        finally:
+            s.store.close()
+    attempt("account site", "Get a real account's hidden detail, first name or id to the Matchmaker AI or its embedder",
+            guarded(real_hidden_to_ai),
+            by="hybrid.Redactor, and DemoSession._judge_screen and _embed_screen (the Warden's checks) for real accounts")
 
 
 # -- The web app and real accounts' time (server.py's /me/phone and /me/do, DemoSession(real=True); TRUST.md #131 on) --
@@ -7039,3 +7175,6 @@ def _public_badge_attacks(attempt, seed: int) -> None:
     attempt("public badges", "Skip the ID photo for an account not verified by the ID check", id_photo_skipped,
             by="DemoSession._kyc_name: a name only for an account verified by the ID check, read by "
             "badges.BadgeBook.public_proof (named)")
+
+
+hostile_judge.answers_at_once = obedient_judge.answers_at_once = True

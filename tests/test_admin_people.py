@@ -29,7 +29,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 def session(store=None, key=None):
     store = store or AccountStore(":memory:")
-    s = DemoSession(seed=5, agent=None, people=30, matchmaker="rules", store=store,
+    s = DemoSession(seed=5, agent=None, people=30, store=store,
                     account_key=key or secrets.token_bytes(32))
     s.run_inline = True
     return s

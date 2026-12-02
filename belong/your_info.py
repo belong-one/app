@@ -8,19 +8,25 @@ themselves (items_from_rules, items_from_model: only details about them, never a
 item_problems). It belongs to the person alone: only their own phone shows it (DemoSession.phone_state), it is never on
 the Marketboard, never sent to the Matchmaker, and the presenter's panel shows only how many items there are.
 
-What a person could offer is read from it by one fixed rule (fitting): a word of what someone is looking for, in some
-form (agent.same_word), grammar aside, in a value they show of an item that isn't sensitive and isn't where or who they
-are. Only shown items, so nothing made from it shows what they hid. No word list: the agent supplies meaning.
+Suggestions are read from it by one fixed rule (fit): a word of what someone is looking for, in some form
+(agent.same_word), grammar aside, in a value they show of an item that isn't sensitive and isn't where or who they are.
+Only shown items, so nothing made from it shows what they hid. That rule only picks an idea to suggest to one person and
+words a question or a card's group (fitting_value); it never decides whether two people match, which is the Matchmaker
+AI's.
 
 Suggestions (on unless the person turns them off): one line, "<what is wanted> is wanted in <city>", from the Warden's
 Demand (what K_CROWD different people near them look for, built from the board alone), for something that fits their
 info and that no listing of theirs already offers (suggestion). The Warden checks it before it goes (exit_suggestion).
 
 Opportunities (off until the person turns them on): real listings by other people looking for what the person could
-offer. For each listing that fits (looks), the listing they would make from their info is built (candidate: what it
-offers is what that listing looks for, and the other way round; their place and the details that listing wishes for,
-each value with their own shown or hidden), and the pair is tested by the Matchmaker's own rules (rules_pair) and the
-Warden's introduction checks (opportunity, Warden.exit_opportunity), which also limit how many people a card shows:
+offer. Which listings are tried is structured (looks: active, not dating, someone else's, near one of their places),
+in order of embedding similarity to their own live listings when the Matchmaker AI's embeddings are there, else board
+order. For each, the listing they would make from their info is built (candidate: what it offers is what that listing
+looks for, and the other way round; their place, the details that listing wishes for and what their info shows about
+them, each value with their own shown or hidden), and whether they could give what that listing looks for is the
+Matchmaker AI's verdict on what their info shows (ai_pair: the would-be listing without the borrowed phrase, judged
+like any pair and checked by the Warden before it goes), never a word rule. Then the structured bounds and the Warden's
+introduction checks (opportunity, Warden.exit_opportunity), which also limit how many people a card shows:
 only with a live listing of their own, a few new listings a day, each counted against that listing's daily limit.
 Taking one makes that listing a draft for them to check; only once they start matching does it go through the entry
 check, and only a real introduction, which the other person still says yes to, connects them.
@@ -31,9 +37,6 @@ import copy
 from dataclasses import replace
 
 from . import agent
-from .matching.marketboard import Marketboard
-from .matching.matcher import OfflineMatcher, detail_refs, reason_fields, understood
-from .matching.narrow import ONLINE, ShownView, how_they_meet
 from .places import km_between, placed
 from .schema import (FIELD_REGISTRY, FREE_TEXT_MAX, HIDDEN, INFO_BUILT_INS, INFO_ITEMS_MAX, INFO_NOT_FITTED,
                      INFO_VALUES_MAX, MAX_TRAVEL_KM, MAX_VALUES, PRIVATE_VALUE_MAX, SHOWN, Field, Listing, canonical, detail_problems,
@@ -438,9 +441,11 @@ def missing_wishes(other: Listing, info: list) -> list:
 
 
 def _shares(f, info: list) -> bool:
-    """Does the person's info say one of the values of what the other listing's request shares (a "both" detail), in
-    their own fitted, shown words (fit): then the would-be listing shares it too."""
-    return any(fit(v, info) for v in f.strings())
+    """Does the person's info show one of the values of what the other listing's request shares (a "both" detail),
+    exactly (compared canonically, never by words in common): then the would-be listing shares it too. Otherwise their
+    agent asks first (missing_wishes)."""
+    mine = {canonical(v) for v in fitted_values(info)}
+    return any(canonical(v) in mine for v in f.strings())
 
 
 def candidate(other: Listing, info: list, owner: str, first_name: str, age_band: str, listing_id: str, now: str,
@@ -484,13 +489,20 @@ def candidate(other: Listing, info: list, owner: str, first_name: str, age_band:
         about, name = split_key(f.key)
         rows.append(agent.detail_row("both" if about == "both" else "me", name, f.compare, f.steps,
                                      list(f.strings())[:1], SHOWN))
+    # What their info shows about them (each of its own details, shown and not sensitive), so the Matchmaker AI can
+    # read whether they could give what the other listing looks for.
+    have = {r["key"] for r in rows}
+    for item in info:
+        about, name = split_key(item["key"])
+        if about == "me" and not item["sensitive"] and item["key"] not in have and values_at(item, SHOWN):
+            rows.append(agent.detail_row("me", name, "same", (), values_at(item, SHOWN)[:MAX_VALUES["me"]], SHOWN))
     fields = []
     for r in rows:
         if is_detail_key(r["key"]):
             fields.append(agent.detail_field(r))
         elif r["value"] not in (None, ""):
             fields.append(Field(r["key"], r["value"], r["visibility"], FIELD_REGISTRY[r["key"]].sensitive))
-    # A wish the rules can't read against what they wrote (another scale) is left out rather than refused at entry.
+    # A wish the schema can't read against what they wrote (another scale) is left out rather than refused at entry.
     fields = [f for f in fields if not (f.about and detail_problems([f], "other"))]
     rows = [r for r in rows if not is_detail_key(r["key"]) or any(f.key == r["key"] for f in fields)]
     intent = f"Offering {offering}, for {seeking}."[:500] if offering and seeking else ""
@@ -525,7 +537,8 @@ def submit_body(listing: Listing) -> dict:
 
 # -- opportunities: the search, shared by the demo (DemoSession._opportunities) and the simulation (sim.belong_tab) --
 
-OPPORTUNITY_LOOKS = 30  # at most this many listings that fit someone's info are tested by the rules each time
+OPPORTUNITY_LOOKS = 30  # at most this many listings are tried by the Matchmaker AI each time
+WAITING = "waiting"  # ai_pair's answer while the Matchmaker AI's verdict is on its way
 
 
 def has_live_listing(board, person_id: str) -> bool:
@@ -534,74 +547,92 @@ def has_live_listing(board, person_id: str) -> bool:
     return any(l.owner == person_id and l.active for l in board.listings())
 
 
-def looks(board, person_id: str, info: list, offering=(), skip=frozenset()) -> list:
-    """The listings worth testing for this person, best first: active, not dating, by someone else, not skipped (their
-    own, dismissed, taken or introduced), whose shown "looking for" fits their info (fit, the most words first) and that
-    no listing of theirs already offers (covered). At most OPPORTUNITY_LOOKS ids."""
+def looks(board, person_id: str, info: list, offering=(), skip=frozenset(), order=None) -> list:
+    """The listings worth trying for this person, by structured rules only: active, not dating, by someone else, not
+    skipped (their own, dismissed, taken or introduced), showing what it looks for, not exactly what a listing of theirs
+    already offers, and near one of their places (near_place) or meeting online. order(listing id) -> a sort key (the
+    Matchmaker AI's embedding similarity to their own listings, embedding_order), else board order. Whether they could
+    give what it looks for is the Matchmaker AI's (ai_pair), never read here. At most OPPORTUNITY_LOOKS ids."""
+    places_ = places(info)
+    own = {canonical(o) for o in offering if isinstance(o, str)}
     found = []
-    for other in board.listings():
+    for n, other in enumerate(board.listings()):
         if other.person_id in skip or other.owner == person_id or not other.active:
             continue
         shown = other.shown()
         if shown.get("kind") == "dating" or not isinstance(shown.get("seeking"), str) \
-                or covered(shown["seeking"], offering):
+                or canonical(shown["seeking"]) in own:
             continue
-        n = fit(shown["seeking"], info, topics_of(shown))
-        if n:
-            found.append((-n, other.person_id))
-    return [pid for _, pid in sorted(found)[:OPPORTUNITY_LOOKS]]
+        if shown.get("format") != "Online" and not any(near_place(p, shown) for p in places_):
+            continue
+        found.append(((order(other.person_id) if order is not None else 0), n, other.person_id))
+    return [pid for *_, pid in sorted(found)[:OPPORTUNITY_LOOKS]]
 
 
-def rules_pair(cand: Listing, other: Listing, person, board, k_crowd: int):
-    """The pair of a would-be listing and one on the board, decided by the Matchmaker's own rules (OfflineMatcher's
-    read and decide: kind, place and format, both people's phrases, every wish, never the only reason), on a scratch
-    board holding just the two (the candidate never goes on the real board, and nothing here is sent anywhere). A
-    mutual Proposal, or None."""
-    scratch = Marketboard()
-    scratch.put(board.person(other.person_id), other)
-    scratch.put(person, placed(cand))  # where its city is, as the Warden's entry check would put it
-    rules = OfflineMatcher(k_crowd=k_crowd, max_per_person=1, shortlist_size=2)
-    run = rules.read(scratch, focus={cand.person_id})
-    pair = tuple(sorted((cand.person_id, other.person_id)))
-    if pair not in run.pairs:
+def embedding_order(matcher, board, mine):
+    """A sort key for looks: how close each listing's embedding is to the nearest of these listings of the person's
+    own (the Matchmaker AI's own vectors, LLMMatcher.vector_of), best first; None without vectors (board order)."""
+    vectors = [v for v in (matcher.vector_of(board, pid) for pid in mine) if v is not None] \
+        if matcher is not None and hasattr(matcher, "vector_of") else []
+    if not vectors:
         return None
-    proposal, _ = rules.decide(run, *pair)
-    return proposal if proposal is not None and not proposal.close else None
+
+    def key(pid):
+        theirs = matcher.vector_of(board, pid)
+        if theirs is None:
+            return 0.0
+        return -max(sum(x * y for x, y in zip(v, theirs)) if len(v) == len(theirs) else 0.0 for v in vectors)
+    return key
 
 
-def rules_reasons(proposal, cand: Listing, other: Listing):
-    """A proposal's reasons as the listing the person has stands (without what it was tested as if they'd said),
-    worked out by the Matchmaker's own rule (matcher.reason_fields), or None if none are left."""
-    cv, ov = ShownView(cand), ShownView(other)
-    cp, op = understood(cv), understood(ov)
-    a, b = (cv, ov) if proposal.person_a == cand.person_id else (ov, cv)
-    ap, bp = (cp, op) if proposal.person_a == cand.person_id else (op, cp)
-    reasons = reason_fields(ap.kind, a, b, how_they_meet(ap, a, bp, b) == ONLINE, detail_refs(a, b))
-    return replace(proposal, reason_fields=reasons, used_hidden_fields=()) if reasons else None
+def judged_as(cand: Listing) -> Listing:
+    """The would-be listing as the Matchmaker AI reads it: without the phrase it borrows from the other listing (what it
+    offers) and without a description made from it, so whether they could give what that listing looks for is read from
+    what their info shows about them."""
+    return replace(cand, intent_text="", fields=tuple(f for f in cand.fields if f.key != "offering"))
+
+
+def ai_pair(cand: Listing, other: Listing, person, board, matcher):
+    """The pair of a would-be listing and one on the board: (Proposal or None, the verdict), WAITING while the
+    Matchmaker AI's verdict is on its way, or None without one (no Matchmaker AI, or it failed). The verdict is the
+    Matchmaker AI's on judged_as(cand) (one request, checked by the Warden before it goes and kept for the audit, A8);
+    the Proposal is what the structured bounds and that verdict make of the candidate itself, on a scratch board holding
+    just the two (the candidate never goes on the real board): a match both ways, never a close one."""
+    if matcher is None or getattr(matcher, "judge", None) is None:
+        return None
+    verdict = matcher.ask_pair(board, placed(judged_as(cand)), other.person_id)
+    if verdict is None or verdict == WAITING:
+        return verdict
+    return matcher.proposal_for(board, person, placed(cand), other.person_id, verdict), verdict
 
 
 def _tested(board, person, first_name: str, info: list, other: Listing, listing_id: str, k_crowd: int, now: str,
-            verified_only: bool = False):
-    """The would-be listing for that listing and the pair the rules decide for it: (candidate, rows, missing, proposal
-    or None), as opportunity reads it."""
+            verified_only: bool = False, matcher=None):
+    """The would-be listing for that listing and the pair the Matchmaker AI and the bounds make of it: (candidate,
+    rows, missing, proposal or None, verdict or None, waiting), as opportunity reads it."""
     missing = missing_wishes(other, info)
     cand, rows = candidate(other, info, person.id, first_name, person.age_band, listing_id, now,
                            verified_only=verified_only)
     tested = cand if not missing else candidate(other, info, person.id, first_name, person.age_band, listing_id, now,
                                                 assume=missing, verified_only=verified_only)[0]
-    proposal = rules_pair(tested, other, person, board, k_crowd)
+    got = ai_pair(tested, other, person, board, matcher)
+    if got is None or got == WAITING:
+        return cand, rows, missing, None, None, got == WAITING
+    proposal, verdict = got
     if proposal is not None and missing:  # the reasons as the listing they have stands (the Warden accepts no other)
-        proposal = rules_reasons(proposal, cand, other)
-    return cand, rows, missing, proposal
+        proposal = matcher.proposal_for(board, person, placed(cand), other.person_id, verdict)
+        if proposal is None:
+            return cand, rows, missing, None, verdict, False
+    return cand, rows, missing, proposal, verdict, False
 
 
 def opportunity_possible(warden, board, person, first_name: str, info: list, other: Listing, listing_id: str,
-                         k_crowd: int, verified_only: bool = False) -> bool:
-    """Would a card about that listing pass now (the same rules and the Warden's same checks as opportunity), without
-    showing it or counting it (Warden.check_opportunity): what the main agent's one question before opportunities are
-    on asks behind (DemoSession._opportunity_ask)."""
-    cand, _, _, proposal = _tested(board, person, first_name, info, other, listing_id, k_crowd, warden.clock.now(),
-                                   verified_only)
+                         k_crowd: int, verified_only: bool = False, matcher=None) -> bool:
+    """Would a card about that listing pass now (the same Matchmaker AI verdict, bounds and Warden checks as
+    opportunity), without showing it or counting it (Warden.check_opportunity): what the main agent's one question
+    before opportunities are on asks behind (DemoSession._opportunity_ask). Without the Matchmaker AI's verdict, no."""
+    cand, _, _, proposal, _, _ = _tested(board, person, first_name, info, other, listing_id, k_crowd,
+                                         warden.clock.now(), verified_only, matcher)
     return proposal is not None and warden.check_opportunity(proposal, cand, person, board)
 
 
@@ -635,11 +666,12 @@ def _fitting(wanted: str, info: list):
 
 
 def opportunity_ask(warden, board, person, first_name: str, info: list, offering, skip, k_crowd: int, asked=frozenset(),
-                    keep=None, verified_only: bool = False):
+                    keep=None, verified_only: bool = False, matcher=None, order=None):
     """The main agent's one question before opportunities are on, shared by the demo (DemoSession._opportunity_ask) and
     the simulation (sim.belong_tab), or None: the first value of the person's own shown info (fitting_value, not one
-    already asked about) that a listing worth testing (looks, kept by keep(shown fields), the person's own scope) fits,
-    with every such listing a card about would pass now (opportunity_possible: nothing shown, nothing counted); one of
+    already asked about) that a listing worth trying (looks, kept by keep(shown fields), the person's own scope) fits,
+    with every such listing a card about would pass now (opportunity_possible: the Matchmaker AI's verdict, nothing
+    shown, nothing counted; matcher, order: its Matchmaker and looks' order); one of
     their own places; "many" when the Warden's Demand has what one of them looks for there. Let out only by
     Warden.exit_opportunity_ask. (the sealed OpportunityAsk, the leak audit's record of it: A11, with the listings behind
     it and the board change it was asked at, for A14; presenter side only, never on a phone)."""
@@ -647,7 +679,7 @@ def opportunity_ask(warden, board, person, first_name: str, info: list, offering
     if not places_:
         return None
     category, place, backing = None, None, []
-    for pid in looks(board, person.id, info, offering, skip):
+    for pid in looks(board, person.id, info, offering, skip, order):
         other = board.listing(pid)
         if keep is not None and not keep(other.shown()):
             continue
@@ -660,7 +692,7 @@ def opportunity_ask(warden, board, person, first_name: str, info: list, offering
         if not near or (place is not None and place not in near):
             continue
         if opportunity_possible(warden, board, person, first_name, info, other, f"{person.id}-opportunity", k_crowd,
-                                verified_only):
+                                verified_only, matcher):
             category, place = category or word, place or near[0]
             backing.append(pid)
     if category is None:
@@ -682,14 +714,15 @@ def opportunity_ask(warden, board, person, first_name: str, info: list, offering
 
 
 def opportunity(warden, board, person, first_name: str, info: list, other: Listing, listing_id: str, k_crowd: int,
-                verified_only: bool = False):
+                verified_only: bool = False, matcher=None):
     """One opportunity, or None: the listing this person would make from their info for that listing (candidate),
-    tested by the Matchmaker's own rules (rules_pair) and let out only by the Warden's checks (exit_opportunity). When
-    the other listing wishes for something their info lacks (missing_wishes), the rules are run as if they'd said it;
-    the Warden checks the listing as their info has it, with the reasons it gives. (the sealed Opportunity, the
-    candidate, its draft rows, the wishes missing, the leak audit's record of it)."""
-    cand, rows, missing, proposal = _tested(board, person, first_name, info, other, listing_id, k_crowd,
-                                            warden.clock.now(), verified_only)
+    judged by the Matchmaker AI (ai_pair, through matcher) within the structured bounds and let out only by the Warden's
+    checks (exit_opportunity). When the other listing wishes for something their info lacks (missing_wishes), it is
+    judged as if they'd said it; the Warden checks the listing as their info has it, with the reasons it gives. Without
+    the Matchmaker AI's verdict (none, or still on its way), no card. (the sealed Opportunity, the candidate, its draft
+    rows, the wishes missing, the leak audit's record of it, the verdict)."""
+    cand, rows, missing, proposal, verdict, _ = _tested(board, person, first_name, info, other, listing_id, k_crowd,
+                                                        warden.clock.now(), verified_only, matcher)
     if proposal is None:
         return None
     made = warden.exit_opportunity(proposal, cand, person, board)
@@ -697,4 +730,4 @@ def opportunity(warden, board, person, first_name: str, info: list, other: Listi
         return None
     record = {**made.to_dict(), "mine": {f.key: field_to_json(f) for f in cand.fields if f.visibility == SHOWN},
               "info": snapshot(info)}
-    return made, cand, rows, missing, record
+    return made, cand, rows, missing, record, verdict

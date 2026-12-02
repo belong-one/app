@@ -3,7 +3,8 @@
 Two parts, on two sessions that share no store, key, board, Matchmaker or sign-in state (TRUST.md #127, #128):
 
 The account site (app.belong.one; route_kind "product", on APP, DemoSession(real=True): real accounts only, no
-synthetic people, the rules Matchmaker, each person's own agent OpenAI's model or the rules). Open without the demo's password; each part has its own
+synthetic people, matched by the Matchmaker AI through the same Warden checks as the demo, each person's own agent
+OpenAI's model or the rules). Open without the demo's password; each part has its own
 sign-in. On the hosted server it answers on every allowed name but BELONG_DEMO_HOSTS.
   /                         the web app (belong/web/app.html, /app.js) for a signed-in account, else 303 to the
                             website's sign-in page (site_origin() + "/signin.html")
@@ -232,11 +233,12 @@ _PROBE_SLOTS = threading.BoundedSemaphore(PROBE_SLOTS)
 PEOPLE = int(os.environ.get("BELONG_PEOPLE", "5000"))
 SESSION = DemoSession(people=PEOPLE, badge_reviewer="auto", proof_checker="auto")
 # Real people's accounts (the account site, OAuth and /mcp for a person's own AI, Stripe): a session of their own with no
-# synthetic people, only seated accounts' listings on its board, the rules Matchmaker only, and OpenAI's model as each
-# person's own agent when OPENAI_API_KEY is set (DemoSession(real=True); TRUST.md #127, #128, #132). Belong's proof check of
+# synthetic people, only seated accounts' listings on its board, matched by the Matchmaker AI through the same Warden
+# checks as the demo (nothing is matched without it), and OpenAI's model as each person's own agent when
+# OPENAI_API_KEY is set (DemoSession(real=True); TRUST.md #127, #128, #132). Belong's proof check of
 # badge applications is opt-in here as everywhere (BELONG_PROOF_CHECK=ai with OPENAI_API_KEY; TRUST.md #145): a key alone
 # never sends a real person's proof anywhere. It shares no store, key, board, Matchmaker or sign-in state with the demo.
-APP = DemoSession(people=0, agent="auto", matchmaker="rules", real=True, badge_reviewer="auto", proof_checker="auto")
+APP = DemoSession(people=0, agent="auto", real=True, badge_reviewer="auto", proof_checker="auto")
 
 # action -> function(session, body)
 ACTIONS = {
@@ -2362,11 +2364,13 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._json(404, {"error": "Not one of the published files. See /api/trust/source."})
             return self._send(200, text.encode(), "text/plain; charset=utf-8")
         if what == "matchmaker":
-            # Which Matchmaker runs (the trust page says so): the rules alone, or with the Matchmaker AI (OpenAI's API
-            # or the server set). Only which model, never what it was sent or what it answered.
+            # Whether the Matchmaker AI runs (the trust page says so: without it nothing is matched), on which model and
+            # embeddings model. Only which models, never what they were sent or what they answered.
             with SESSION.lock:
                 state = SESSION.matchmaker_state()
-            return self._json(200, {"ai": state["ai"], "model": state.get("model", "") if state["ai"] else ""})
+            embed = (state.get("embedder") or {}).get("model", "") if state["ai"] else ""
+            return self._json(200, {"ai": state["ai"], "model": state.get("model", "") if state["ai"] else "",
+                                    "embeddings": embed})
         if what == "receipts":
             try:
                 start = max(0, int(q.get("from", 0)))
@@ -4201,19 +4205,6 @@ def open_accounts(session: DemoSession, environ=None, out: Path = None) -> Accou
     return store
 
 
-# The addresses a server on this computer alone listens on: the only ones the local Matchmaker AI switch works on.
-LOOPBACK_HOSTS = ("127.0.0.1", "::1", "localhost")
-# What a hosted server sets (deploy/setup.sh, deploy/belong.service), whatever address it listens on: the hosted VM
-# listens on loopback behind its proxy, so the address alone never says a server is on this computer alone.
-HOSTED_SETTINGS = ("BELONG_HOSTS", "BELONG_DB", "BELONG_REQUIRE_PASSWORD", "BELONG_PASSWORD")
-
-
-def local_only(host: str, environ=os.environ) -> bool:
-    """Whether a server is on this computer alone: it listens on loopback and none of a hosted
-    server's settings (HOSTED_SETTINGS) is set to anything."""
-    return host in LOOPBACK_HOSTS and not any((environ.get(k) or "").strip() for k in HOSTED_SETTINGS)
-
-
 # Pre-alpha testing (the owner's choice): this many simulated test people in San Francisco, every last
 # name a color ("Sam Fuchsia") so anyone can tell them apart, are added to the real accounts' session on every server,
 # the live one included, each time it starts. They are never written to the accounts' database, so they're gone on the
@@ -4253,34 +4244,14 @@ def load_test_people(app: DemoSession, host: str, environ=os.environ) -> int:
     return added
 
 
-def load_local_matchmaker(app: DemoSession, host: str, environ=os.environ) -> bool:
-    """A local test server's real accounts matched by the Matchmaker AI (TRUST.md #163): BELONG_LOCAL_MATCHMAKER=ai,
-    honored only when the server is on this computer alone (local_only), refused with a printed line otherwise. Off
-    unless set. Whether it is on."""
-    if (environ.get("BELONG_LOCAL_MATCHMAKER") or "").strip().lower() != "ai":
-        return False
-    if not local_only(host, environ):
-        print("BELONG_LOCAL_MATCHMAKER is ignored: the Matchmaker AI is for real accounts only on a server on this "
-              "computer alone.", flush=True)
-        return False
-    with app.lock:
-        status = app.use_ai_matchmaker_locally()
-    print(f"Local test server: real accounts matched by {status}", flush=True)
-    return app.local_ai
-
-
 def separation_problems(app: DemoSession = None, demo: DemoSession = None) -> list:
     """What would break the line between real accounts and the demo (TRUST.md #127, #128), in words with no data:
     serve() refuses to start with any."""
     app, demo = APP if app is None else app, SESSION if demo is None else demo
-    from .matching.matcher import OfflineMatcher
     checks = [(app.real, "the account site's session isn't one of real accounts"),
               (not app.personas, "the account site's session has synthetic people"),
-              (isinstance(app.matcher, OfflineMatcher) or (app.local_ai and local_only(_bound_host)),
-               "real accounts aren't matched by the rules alone"),
               (app.llm is None or isinstance(app.llm, OpenAIAgent), "real accounts have an agent other than OpenAI's"),
-              (app._judge is None or (app.local_ai and local_only(_bound_host)),
-               "real accounts have a Matchmaker AI's judge"),
+              (app.matcher is not demo.matcher, "the account site and the demo share a Matchmaker"),
               (app.clock is app.wall, "real accounts don't run on real time"),
               (app is not demo, "the account site and the demo are one session"),
               (app.store is None or app.store is not demo.store, "the account site and the demo share a store"),
@@ -4301,7 +4272,6 @@ def serve(port: int = 8000, host: str = "127.0.0.1") -> None:
         load_admin(APP, _admin_path)
     open_accounts(APP)
     load_test_people(APP, host)
-    load_local_matchmaker(APP, host)
     with SESSION.lock:
         SESSION.attach_store(AccountStore(":memory:"), secrets.token_bytes(32))
         SESSION.hosts = allowed_hosts
@@ -4326,8 +4296,7 @@ def serve(port: int = 8000, host: str = "127.0.0.1") -> None:
         "off (set BELONG_DEMO_HOSTS)" if _env_list("BELONG_HOSTS") else f"at {where}/demo"
     print(f"Account site at {where}   demo {demo}{lock}   (Ctrl+C to stop)", flush=True)
     print(f"Sign-in page: {site_origin()}/signin.html   Continue with Google: " + ("on" if GOOGLE else "off (no "
-          "GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET)") + "   real accounts: " + ("the Matchmaker AI (local test server), " if APP.local_ai else
-                                                  "the rules Matchmaker, ")
+          "GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET)") + "   real accounts: " + APP._matchmaker_label() + ", "
           + ("OpenAI's model agent" if isinstance(APP.llm, OpenAIAgent) else "the rule-based agent"),
           flush=True)
     if os.environ.get("BELONG_ADMIN_PASSWORD"):

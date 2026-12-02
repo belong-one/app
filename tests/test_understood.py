@@ -1,7 +1,7 @@
 """What the person's agent understood is on their listing, checked at entry, and is what matching
 uses (TRUST.md #33). The kind of match and, for dating, who they'd like to meet and those people's
-ages are shown details ("kind", "wants_gender", "wants_age"); the description is read only for what
-they don't say, and a hidden one never decides. When a message could mean more than one kind of
+ages are shown details ("kind", "wants_gender", "wants_age"); matching reads only those, never the description
+(the person's agent reads the words and records them), and a hidden one never decides. When a message could mean more than one kind of
 match, the agent asks one short question instead of guessing (SPEC §5: AI suggests, the person decides).
 """
 from __future__ import annotations
@@ -13,12 +13,12 @@ from belong import agent
 from belong.agent_llm import SYSTEM_PROMPT, UPDATE_LISTING_TOOL, ClaudeAgent, build_draft, turn_drafts
 from belong.demo import DemoSession
 from belong.matching.marketboard import Marketboard
-from belong.matching.matcher import OfflineMatcher, ShownView, intent_met, understood
+from belong.matching.matcher import ShownView, hard_met, understood
 from belong.schema import AGE_BAND_BOUNDS, GENDERS, HIDDEN, MATCH_KINDS, SHOWN, Field, Listing, Person
 from belong.sim import run
 from belong.synth import generate
 from belong.warden import reason_text
-from tests.helpers import gender_on, detail, warden
+from tests.helpers import ai_matcher, gender_on, detail, warden
 from tests.test_agent_llm import ScriptedClient, det, reply, text, tool
 from tests.test_demo import fill
 from tests.helpers import born
@@ -64,12 +64,12 @@ def board_of(*listings):
 
 
 def pairs(board):
-    return {frozenset((p.person_a, p.person_b)) for p in OfflineMatcher().match(board).proposals if not p.close}
+    return {frozenset((p.person_a, p.person_b)) for p in ai_matcher().match(board).proposals if not p.close}
 
 
 def met(a: Listing, b: Listing) -> bool:
     va, vb = ShownView(a), ShownView(b)
-    return intent_met(understood(va), va, understood(vb), vb)
+    return hard_met(understood(va), va, understood(vb), vb)
 
 
 def phrases(seeking, offering=None):
@@ -113,9 +113,9 @@ class TheReports(unittest.TestCase):
         self.assertEqual(agent.wanted_ages("Looking for a man around 19", "18-24"),  # 16 to 22, as said
                          ("18-22", "Belong only introduces adults, so the ages start at 18."))
         self.assertIsNone(agent.wanted_ages("Looking for a woman in Osaka", "30-34")[0])
-        # Matching reads "around my age" the same way when only the description says it.
+        # Matching never reads it from the description: with no ages recorded, the default (asked about).
         no_field = person_listing("p", VISITING, "35-39", "dating", "man", ["woman"])
-        self.assertEqual(understood(ShownView(no_field)).age_range, (2, 4))
+        self.assertIsNone(understood(ShownView(no_field)).age_range)
 
     def test_early_30s_is_dating_and_meets_men_in_their_early_30s(self):
         draft = agent.draft_from_message(EARLY_30S, "Mika", "30-34")
@@ -152,19 +152,18 @@ class FieldsBeatKeywords(unittest.TestCase):
 
     def test_narrowing_groups_by_the_same_kind(self):
         from belong.matching.narrow import shortlists
-        from belong.matching.matcher import index_words
         him = person_listing("him", VISITING, "35-39", "dating", "man", ["woman"], "30-49")
         climber = person_listing("c", "Looking for a climbing partner in Osaka.", "35-39", "other",
                                  extra=phrases("a climbing partner"))
         her = women_wanting_men("w", ["35-39"])[0]
         _, board = board_of(him, climber, her)
         views = {l.person_id: ShownView(l) for l in board.listings()}
-        lists, _ = shortlists({pid: understood(v) for pid, v in views.items()}, views, 10, words=index_words)
+        lists = shortlists({pid: understood(v) for pid, v in views.items()}, views)
         self.assertEqual(lists["him"], ["w0"])
 
     def test_a_kind_or_age_range_outside_the_fixed_choices_is_never_read(self):
-        """A kind that isn't one of MATCH_KINDS is as if unstated: the description says only whether it is
-        dating, and phrases make it "other". An age range not in the fixed form is never read either."""
+        """A kind that isn't one of MATCH_KINDS is as if unstated: phrases make it "other", and without them it isn't
+        matched. An age range not in the fixed form is never read either."""
         for kind in (None, "climbing", "Dating"):
             listing = person_listing("p", "Looking for a climbing partner.", "30-34", kind)
             self.assertIsNone(understood(ShownView(listing)).kind, kind)
@@ -178,8 +177,7 @@ class FieldsBeatKeywords(unittest.TestCase):
 
 class HiddenNeverDecides(unittest.TestCase):
     def test_a_hidden_kind_or_wants_is_as_if_it_werent_there(self):
-        # Hidden, "dating" can't make a description that asks for no date dating; the description decides, as
-        # if unstated, and phrases make it "other".
+        # Hidden, "dating" is as if unstated: phrases make it "other", and the description is never read.
         hidden_kind = person_listing("h", "Looking for a climbing partner in Osaka.", "30-34", "dating",
                                      visibility=HIDDEN)
         self.assertIsNone(understood(ShownView(hidden_kind)).kind)
@@ -189,7 +187,7 @@ class HiddenNeverDecides(unittest.TestCase):
         hidden_wants = person_listing("hw", "Looking for a relationship with a woman in Osaka, aged 30 to 34.",
                                       "30-34", "dating", "man", ["man"], "40-49", visibility=HIDDEN)
         p = understood(ShownView(hidden_wants))
-        self.assertEqual((p.kind, p.seeking, p.age_range), ("dating", ("woman",), (2, 2)))
+        self.assertEqual((p.kind, p.seeking, p.age_range), (None, (), None))  # never the description
 
     def test_a_dating_listing_with_no_known_wanted_gender_is_never_matched(self):
         nobody = person_listing("n", "Looking for someone special in Osaka.", "30-34", "dating", "man", ["woman"],
@@ -285,7 +283,7 @@ class TheWardenChecksTheFormats(unittest.TestCase):
                 detail("free time", "weekends")), "t")
         w, board = board_of_people(phrases("pa", "Osaka", "a chess partner", "a chess partner"),
                                    phrases("pb", "Kyoto", "a chess partner", "a chess partner"))
-        props = OfflineMatcher().match(board).proposals
+        props = ai_matcher().match(board).proposals
         self.assertEqual(len(props), 1)
         intro = w.exit_introduction(props[0], board)
         self.assertIsNotNone(intro)

@@ -5,7 +5,8 @@ from __future__ import annotations
 import json
 import unittest
 
-from tests.helpers import gender_on, gender_of
+from tests.helpers import nearly_for
+from tests.helpers import both_close_judge, stub_judge, gender_on, gender_of
 
 from belong.demo import DemoError, DemoSession
 from belong.schema import HIDDEN, SHOWN
@@ -351,44 +352,43 @@ def box_people(s: DemoSession):
 
 
 class OnePersonAtATime(unittest.TestCase):
-    """Whoever is looking for something is asked first; the other only if they say no."""
+    """One person is asked at a time, by fixed rules whatever they say (who asked more exactly, then board order); the
+    other only if they say no. Both are nearly what the other wants here (the stand-in judge says so both ways)."""
 
     def questions(self, s, slot):
         return [q["question_text"] for q in s.phone_state(slot)["listings"][0]["followups"]]
 
-    def test_the_seeker_is_asked_first_and_a_yes_makes_the_match(self):
-        s = DemoSession(seed=7, agent=None)
-        seller, seeker = box_people(s)
+    def session(self):
+        s = DemoSession(seed=7, agent=None, matchmaker=both_close_judge)
+        return (s, *box_people(s))
+
+    def test_one_is_asked_first_and_a_yes_makes_the_match(self):
+        s, seller, seeker = self.session()
         s.run_matchmaker()
-        self.assertEqual(self.questions(s, "B"), ["Someone is selling 100 cardboard boxes. Would that work for you?"])
-        self.assertEqual(self.questions(s, "A"), [])  # the seller isn't asked yet
-        s.answer_followup("B", "also_offer", {"yes": True}, seeker)
+        self.assertEqual(self.questions(s, "A"), ["Someone is looking for free cardboard boxes. Would that work for you?"])
+        self.assertEqual(self.questions(s, "B"), [])  # the seeker isn't asked yet
+        s.answer_followup("A", "also_offer", {"yes": True}, seller)
         s.run_matchmaker()
-        self.assertTrue(s.phone_state("A")["listings"][0]["intros"])
-        self.assertEqual(self.questions(s, "A"), [])
+        self.assertTrue(s.phone_state("B")["listings"][0]["intros"])
+        self.assertEqual(self.questions(s, "B"), [])
 
     def test_saying_yes_takes_on_their_price(self):
-        s = DemoSession(seed=7, agent=None)
-        seller, seeker = box_people(s)
-        s.run_matchmaker()
-        s.answer_followup("B", "also_offer", {"yes": False}, seeker)  # the seeker won't pay
+        s, seller, seeker = self.session()
         s.run_matchmaker()
         s.answer_followup("A", "also_offer", {"yes": True}, seller)    # the seller will give them away
         self.assertEqual(s.board.listing(seller).get("pay").value, "Free")
         self.assertIn("Free", s.slots["A"].listing(seller).chat[-1]["text"])
         s.run_matchmaker()
-        # The seeker's earlier question quoted the seller's old listing ($1 each); the audit checks it
-        # against the version live when it was asked, so it still passes.
         self.assertTrue(s.room_state()["leak_report"]["ok"], s.room_state()["leak_report"]["findings"])
 
     def test_a_no_passes_the_question_to_the_other_person_and_it_isnt_asked_again(self):
-        s = DemoSession(seed=7, agent=None)
-        seller, seeker = box_people(s)
+        s, seller, seeker = self.session()
         s.run_matchmaker()
-        s.answer_followup("B", "also_offer", {"yes": False}, seeker)
+        s.answer_followup("A", "also_offer", {"yes": False}, seller)
         s.run_matchmaker()
-        self.assertEqual(self.questions(s, "A"), ["Someone is looking for free cardboard boxes. Would that work for you?"])
-        self.assertEqual(self.questions(s, "B"), [])  # not asked again
+        self.assertEqual(self.questions(s, "B"), ["Someone is selling 100 cardboard boxes. Would that work for you?"])
+        self.assertEqual(self.questions(s, "A"), [])  # not asked again
+        self.assertTrue(s.room_state()["leak_report"]["ok"], s.room_state()["leak_report"]["findings"])
 
 
 class RewordAfterYes(unittest.TestCase):
@@ -397,7 +397,7 @@ class RewordAfterYes(unittest.TestCase):
 
     def test_the_new_wording_is_what_the_match_sees(self):
         from belong.agent_llm import build_draft
-        s = DemoSession(seed=7, agent=None)
+        s = DemoSession(seed=7, agent=None, matchmaker=both_close_judge)
         s.run_inline = True
         seller, seeker = box_people(s)
 
@@ -416,8 +416,6 @@ class RewordAfterYes(unittest.TestCase):
 
         s.llm = Agent()
         s.run_matchmaker()
-        s.answer_followup("B", "also_offer", {"yes": False}, seeker)
-        s.run_matchmaker()
         s.answer_followup("A", "also_offer", {"yes": True}, seller)
         live = s.board.listing(seller)
         self.assertEqual(live.get("headline").value, "Giving away 300 cardboard boxes")
@@ -430,7 +428,7 @@ class RewordAfterYes(unittest.TestCase):
 
 class Notifications(unittest.TestCase):
     def test_the_repairman_is_asked_and_saying_yes_makes_a_match(self):
-        s = DemoSession(seed=7, agent=None)
+        s = DemoSession(seed=7, agent=None, matchmaker=nearly_for("a repair customer"))
         a, b = repair_people(s)
         s.run_matchmaker()
         q = s.phone_state("B")["listings"][0]["followups"]
@@ -438,6 +436,7 @@ class Notifications(unittest.TestCase):
                          ["Someone is looking for an air conditioner repair technician. Would that work for you?"])
         self.assertNotIn("Mia", json.dumps(s.phone_state("B")))
         s.answer_followup("B", "also_offer", {"yes": True}, b)
+        s._judge.judge = stub_judge  # the judge reads the widened listing afresh
         s.run_matchmaker()
         self.assertTrue(s.phone_state("A")["listings"][0]["intros"])
         self.assertTrue(s.room_state()["leak_report"]["ok"])
@@ -829,7 +828,8 @@ class MatchmakerRunsOnItsOwn(unittest.TestCase):
     def test_a_question_answered_on_its_card_isnt_counted_again(self):
         """The repairman is asked something while alone and answers on the card (no chat line); a question
         that comes later is told as one question, not one plus the one already answered."""
-        s = DemoSession(seed=7, agent=None)
+        s = DemoSession(seed=7, agent=None, matchmaker=nearly_for("a repair customer"))
+        s.run_inline = True
 
         def person(slot, name, age, prefs, intent, fields):
             s.verify(slot, name, born(age), gender_of(name))

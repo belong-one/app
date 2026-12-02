@@ -38,7 +38,7 @@ class Post(ScriptedPost):
 
 def kept(wall=None):
     store = AccountStore(":memory:")
-    s = DemoSession(seed=3, agent=None, people=0, matchmaker="rules", store=store, verify=False,
+    s = DemoSession(seed=3, agent=None, people=0, store=store, verify=False,
                     account_key=secrets.token_bytes(32), wall=wall or Clock(DAY))
     s.run_inline = True
     s.plan_numbers["pow_bits"] = 8
@@ -158,7 +158,7 @@ class SigningUp(unittest.TestCase):
             s.store.close()
 
     def test_signing_in_again_never_changes_the_birthday(self):
-        s = DemoSession(seed=7, agent=None, people=0, matchmaker="rules", verify=True)
+        s = DemoSession(seed=7, agent=None, people=0, verify=True)
         s.run_inline = True
         s.verify("A", "Ines", born(34), "woman")
         with self.assertRaises(DemoError):
@@ -260,7 +260,7 @@ class TheBandMovesOn(unittest.TestCase):
             acc = s.account_of[a]
             s.store.new_session(acc, s._real_now())  # someone can sign back in, so the restart keeps it
             wall.advance(days=3)
-            s2 = DemoSession(seed=3, agent=None, people=0, matchmaker="rules", store=s.store, verify=False,
+            s2 = DemoSession(seed=3, agent=None, people=0, store=s.store, verify=False,
                              account_key=s._account_key, wall=wall)
             self.assertEqual(s2.admin_person(acc)["age_band"], "35-39")  # Belong staff's card while no phone holds it
             slot = s2.seat(acc)
@@ -294,7 +294,7 @@ class TheBandMovesOn(unittest.TestCase):
             self.assertIn("birth_date", pcols)
             row = store.get(acc)
             self.assertEqual((row["birth_date"], row["age_band"]), (None, "40-49"))
-            s = DemoSession(seed=3, agent=None, people=0, matchmaker="rules", store=store, verify=False,
+            s = DemoSession(seed=3, agent=None, people=0, store=store, verify=False,
                             account_key=secrets.token_bytes(32), wall=Clock(DAY))
             slot = s.seat(acc)
             self.assertEqual(s.slots[slot].person.age_band, "40-49")
@@ -318,7 +318,7 @@ class TheBandMovesOn(unittest.TestCase):
             store.close()
 
     def test_an_old_account_signing_in_again_adds_its_birthday(self):
-        s = DemoSession(seed=7, agent=None, people=0, matchmaker="rules", verify=False, wall=Clock(DAY))
+        s = DemoSession(seed=7, agent=None, people=0, verify=False, wall=Clock(DAY))
         s.run_inline = True
         a = s.new_slot_id()
         s.slots[a] = _Slot(a)
@@ -336,7 +336,7 @@ class TheBandMovesOn(unittest.TestCase):
             s.verify(a, "Ines", "1990-03-04", "woman")
 
     def test_a_verified_account_without_a_birthday_cant_add_one(self):
-        s = DemoSession(seed=7, agent=None, people=0, matchmaker="rules", verify=True, wall=Clock(DAY))
+        s = DemoSession(seed=7, agent=None, people=0, verify=True, wall=Clock(DAY))
         s.run_inline = True
         s.verify("A", "Ines", "1990-03-03", "woman")
         s.slots["A"].birth_date = None
@@ -358,7 +358,7 @@ class TheIdCheck(unittest.TestCase):
     def test_the_document_date_of_birth_becomes_the_birthday_and_leaves_the_payment_row(self):
         store = AccountStore(":memory:")
         fake = stripe_fake.FakeStripe()
-        s = DemoSession(seed=1, agent=None, people=0, matchmaker="rules", store=store,
+        s = DemoSession(seed=1, agent=None, people=0, store=store,
                         account_key=secrets.token_bytes(32), wall=Clock(DAY))
         s.run_inline = True
         s.payments = payments.Payments(stripe_api.Stripe(stripe_fake.KEY, stripe_fake.WEBHOOK_SECRET, http=fake,

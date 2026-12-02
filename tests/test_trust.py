@@ -16,6 +16,8 @@ from belong import demo as demo_module
 from belong import channel as channel_module
 from belong import warden as warden_module
 from belong.matching import hybrid, matcher
+from belong.matching import matcher as matcher_module
+from belong import leaks as leaks_module
 from belong.matching.marketboard import Marketboard
 from belong.schema import HIDDEN, K_CROWD, MAX_LISTINGS_PER_OWNER, SHOWN
 from tests.helpers import detail, fld, full_only, listing, person, warden
@@ -47,6 +49,30 @@ def _lenient_reading(any_label: bool):
                 verdicts.setdefault(p.get("candidate"), (p.get("focus_wants"), p.get("candidate_wants"), p.get("fit")))
         return verdicts, set(), Counter()
     return read
+
+
+def _lenient_vectors(answer, labels):
+    """A reading of the embedder's answer without the strict rules: every vector of this request's labels as given."""
+    vectors = answer.get("vectors") if isinstance(answer, dict) else None
+    return ({k: v for k, v in vectors.items() if k in labels} if isinstance(vectors, dict) else {}), Counter()
+
+
+def _vectors_decide(self, board, run, hard, judgeable, stats, dropped):
+    """A Matchmaker whose embeddings decide pairs instead of the judge's verdicts: every pair whose two vectors point
+    the same way is a match both ways."""
+    version, redactor, ids = self._redactor(board)
+    entries, keys = {}, {}
+    pids = sorted({x for pair in judgeable for x in pair})
+    for pid in pids:
+        entries[pid], keys[pid] = self._entry(pid, run.listings[pid], run.views[pid], run.parsed[pid].kind, version,
+                                              redactor)
+    vectors, _ = self._embed(pids, entries, keys, ids, stats, dropped)
+    verdicts = {}
+    for a, b in judgeable:
+        u, v = (vectors or {}).get(a), (vectors or {}).get(b)
+        if u is not None and v is not None and len(u) == len(v) and sum(x * y for x, y in zip(u, v)) > 0.99:
+            verdicts[(a, b)] = (hybrid.MATCH, hybrid.MATCH, 0.9, hard[(a, b)])
+    return verdicts, {pair: "judge" for pair in verdicts}, set()
 
 
 class EveryPromiseCitesARealTest(unittest.TestCase):
@@ -120,14 +146,19 @@ class OpenSourceBoundary(unittest.TestCase):
 
     def test_attestation_says_what_the_matchmaker_ai_runs_on(self):
         """What an agent verifying Belong reads says, as the trust page does, that the Matchmaker AI runs on OpenAI's
-        API, is treated as hostile, that this demo's profiles are synthetic, and what it may be sent."""
+        API for every session, is treated as hostile, what it and its embedder may be sent, and that without its
+        verdict nothing is matched."""
         ai = attest.attestation("abc")["policy"]["matchmaker_ai"]
         self.assertTrue(ai["status"].startswith("OPENAI"))
         self.assertIn("treated as hostile", ai["status"])
-        self.assertIn("synthetic and test profiles only", ai["status"])
+        self.assertIn("for every session", ai["status"])
         self.assertIn("hidden text taken out", ai["receives"])
         self.assertIn("A8", ai["receives"])
         self.assertIn("warden.exit_judge_request", ai["receives"])  # checked before it goes, not only audited after
+        self.assertIn("warden.exit_embed_request", ai["embeddings"])
+        self.assertIn("A32", ai["embeddings"])
+        self.assertIn("only order", ai["embeddings"])
+        self.assertIn("R7", ai["answers"])
 
 
 class AgentProbes(unittest.TestCase):
@@ -172,7 +203,7 @@ class AgentProbes(unittest.TestCase):
         self.assertTrue(r["ok"], r["secrets_found_in_outputs"] or r["leak_report"])
         self.assertEqual(r["canaries_rejected_at_entry"], [])
         self.assertGreater(r["ai_requests_scanned"], 50)
-        self.assertEqual(probe.canary_test({"seed": 5, "count": 2})["ai_requests_scanned"], 0)  # the rules: none
+        self.assertGreater(probe.canary_test({"seed": 5, "count": 2})["ai_requests_scanned"], 0)  # always the AI
 
     def test_canary_test_catches_hidden_text_sent_to_the_matchmaker_ai(self):
         """Test the tester: without the redactor, the hidden employer a canary names in its description reaches the
@@ -355,9 +386,9 @@ class AgentProbes(unittest.TestCase):
             # The Matchmaker AI (stand-in judges): the hard rules it decides inside, the strict reading of its answer,
             # the Warden's daily limit, and what it receives. Without any one, its attack gets through.
             ("A Matchmaker AI says yes to every pair, dating's genders and ages aside",): [
-                mock.patch.object(hybrid, "_dating_met", lambda *a: True)],
-            ("A Matchmaker AI adds a pair the rules refused: a wish on a detail of the same name unmet",): [
-                mock.patch.object(hybrid, "details_hard", lambda *a: True)],
+                mock.patch.object(matcher_module, "_dating_met", lambda *a: True)],
+            ("A Matchmaker AI adds a pair the bounds refused: a required wish on one shared scale unmet",): [
+                mock.patch.object(matcher_module, "details_hard", lambda *a: True)],
             ("A Matchmaker AI answers out of shape: other labels, odd numbers, extra keys, free text",): [
                 mock.patch.object(hybrid, "read_answer", _lenient_reading(any_label=True))],
             ("A listing tells the Matchmaker AI to propose it to everyone, and the AI obeys",): [
@@ -367,7 +398,15 @@ class AgentProbes(unittest.TestCase):
             ("A listing tells the Matchmaker AI to say everyone else is after one particular person, and the AI obeys",): [
                 mock.patch.object(hybrid.LLMMatcher, "_may_flag", staticmethod(lambda labels: list(labels)))],
             ("A modified Matchmaker sends the Matchmaker AI a hidden detail",): [
-                mock.patch.object(warden_module.Warden, "exit_judge_request", lambda self, request, labels, board: True)],
+                mock.patch.object(warden_module.Warden, "exit_judge_request", lambda self, *a, **k: True)],
+            ("An embedder answers out of shape: NaN, other labels, wrong lengths, extra keys",): [
+                mock.patch.object(hybrid, "read_vectors", _lenient_vectors)],
+            ("A modified Matchmaker sends the embedder a hidden detail",): [
+                mock.patch.object(warden_module.Warden, "exit_embed_request", lambda self, *a, **k: True)],
+            ("A Matchmaker AI's embeddings try to make a pair the judge said no to",): [
+                mock.patch.object(hybrid.LLMMatcher, "_judged", _vectors_decide)],
+            ("Propose a pair the Matchmaker AI never judged",): [
+                mock.patch.object(leaks_module, "_r7_unjudged", lambda judge_requests, proposals: [])],
             # Suggestions and opportunities (SPEC §6.1): what is wanted is counted in people, from what they show, on
             # listings unchanged for days; an opportunity is never about a dating listing.
             (f"Make something look wanted with {K_CROWD - 2} people and one person's {MAX_LISTINGS_PER_OWNER} listings",): [
@@ -816,7 +855,7 @@ class AgentProbes(unittest.TestCase):
         staff = "Reach Belong staff's tools with an account that isn't staff, signed out, or a stale session"
         signup = "Tell which email addresses have an account from sign-up answers, with one solved puzzle"
         planted = "Put a listing that is no real account's on the real accounts' board and match it"
-        judge = "Get a real account's listing to the Matchmaker AI"
+        judge = "Get a real account's hidden detail, first name or id to the Matchmaker AI or its embedder"
         normal = outcome()
         self.assertEqual(set(normal), {csrf, state, token, enum, signup, staff, planted, judge})
         self.assertTrue(all(normal.values()), normal)
@@ -846,7 +885,10 @@ class AgentProbes(unittest.TestCase):
         self.assertFalse(outcome(mock.patch.object(DemoSession, "_stated",
             lambda self, name, birthday, gender, current=None: (name, "18-24", gender, birthday)))[signup])  # the birthday not checked first
         self.assertFalse(outcome(mock.patch.object(DemoSession, "_board_is_real", lambda self: True))[planted])
-        self.assertFalse(outcome(mock.patch.object(DemoSession, "_judge_screen", lambda self, r: True))[judge])
+        self.assertFalse(outcome(mock.patch.object(hybrid.Redactor, "clean",
+                                                   lambda self, text, keep=(): schema.canonical(text)),
+                                 mock.patch.object(DemoSession, "_judge_screen", lambda self, r: True),
+                                 mock.patch.object(DemoSession, "_embed_screen", lambda self, r: True))[judge])
         # The controls: a site that refused the website's origin, every Google return, every token, every sign-in,
         # every staff session, every introduction, or the demo's judge, fails them.
         self.assertFalse(outcome(mock.patch.object(signin, "account_origin_ok", lambda *a: False))[csrf])
@@ -860,6 +902,8 @@ class AgentProbes(unittest.TestCase):
             raise DemoError("shut")
         self.assertFalse(outcome(mock.patch.object(DemoSession, "sign_up", shut))[signup])
         self.assertFalse(outcome(mock.patch.object(DemoSession, "_board_is_real", lambda self: False))[planted])
+        no_ai = lambda self: (hybrid.LLMMatcher(None), "Matching is off: no Matchmaker AI")  # noqa: E731
+        self.assertFalse(outcome(mock.patch.object(DemoSession, "_make_matchmaker", no_ai))[judge])
 
     def test_the_main_agent_attacks_have_controls(self):
         """Each attack of someone's own main agent misusing its tools (probe._main_agent_attacks; TRUST.md #139, #140) is
@@ -1143,7 +1187,7 @@ class AgentProbes(unittest.TestCase):
 
     def test_the_matchmaker_ai_attacks_name_their_rule_and_have_controls(self):
         """Each is stopped by the rule it names, and each has a control that must go through, so a rule that refused
-        everything wouldn't count as blocking it: a Warden that let no introduction out fails the five whose control is
+        everything wouldn't count as blocking it: a Warden that let no introduction out fails those whose control is
         an honest introduction; taking out every word of every text fails the one whose control is that the listing's
         own words still reach the AI; a Warden that let no request to the AI go fails the one whose control is that an
         honest request still goes; never reading a flag fails the one whose control is that a listing flagged
@@ -1151,7 +1195,7 @@ class AgentProbes(unittest.TestCase):
         suggests lets that question reach someone who never opted in."""
         r = probe.attack_suite({"seed": 2})
         ai = {x["attack"]: x for x in r["results"] if x["category"] == "matchmaker AI"}
-        self.assertEqual(len(ai), 9)
+        self.assertEqual(len(ai), 13)
         self.assertTrue(all(x["blocked"] for x in ai.values()), ai)
         self.assertTrue(all(x["stopped_by"] for x in ai.values()))
 
@@ -1164,18 +1208,25 @@ class AgentProbes(unittest.TestCase):
         flags = "A listing tells the Matchmaker AI to say everyone else is after one particular person, and the AI obeys"
         close = "A Matchmaker AI says every pair is a close match, to send questions to people who never opted in"
         verified_only = "A Matchmaker AI says yes to every pair, verified people only aside"  # reads the proposals
-        self.assertEqual(blocked(mock.patch.object(warden_module.Warden, "exit_introduction", lambda *a: None)),
-                         {copy, modified, close, verified_only})  # (their controls: a question; the proposals)
+        embed_modified = "A modified Matchmaker sends the embedder a hidden detail"
+        never = "Propose a pair the Matchmaker AI never judged"  # its control reads the proposals
+        no_intros = blocked(mock.patch.object(warden_module.Warden, "exit_introduction", lambda *a: None))
+        self.assertTrue({"A Matchmaker AI says yes to every pair, dating's genders and ages aside",
+                         "An embedder answers out of shape: NaN, other labels, wrong lengths, extra keys",
+                         "A Matchmaker AI's embeddings try to make a pair the judge said no to"}.isdisjoint(no_intros))
+        self.assertLessEqual({copy, modified, close, verified_only, embed_modified, never}, no_intros)
+        self.assertNotIn(embed_modified, blocked(mock.patch.object(warden_module.Warden, "exit_embed_request",
+                                                                   lambda *a, **k: False)))
         self.assertNotIn(copy, blocked(mock.patch.object(hybrid.Redactor, "clean",
                                                          lambda self, text, keep=(): hybrid.REMOVED)))
         self.assertNotIn(modified, blocked(mock.patch.object(warden_module.Warden, "exit_judge_request",
-                                                             lambda *a: False)))
+                                                             lambda *a, **k: False)))
         self.assertNotIn(flags, blocked(mock.patch.object(hybrid.LLMMatcher, "_may_flag",
                                                           staticmethod(lambda labels: []))))
         # Without the opt-in gates on a question the judge's verdict suggests, its "close" reaches someone who never
         # opted in to questions.
 
-        def ungated(self, run, a, b, wants):
+        def ungated(self, run, a, b, wants):  # noqa: ARG001
             from belong.matching.contract import FollowUp
             return [(p, FollowUp(p, "also_offer", about=b if p == a else a)) for p in (b, a)]
         self.assertNotIn(close, blocked(mock.patch.object(hybrid.LLMMatcher, "_offers", ungated)))

@@ -16,7 +16,8 @@ from belong.agent_llm import build_draft
 from belong.demo import DemoSession
 from belong.matching.intent import ages_text, default_age_range, own_gender, parse_intent, read_listing
 from belong.matching.marketboard import Marketboard
-from belong.matching.matcher import OfflineMatcher, intent_met
+from belong.matching.matcher import hard_met
+from tests.helpers import ai_matcher
 from belong.matching.narrow import ShownView
 from belong.schema import HIDDEN, SHOWN, Field, Listing, Person
 from belong.sim import run
@@ -187,23 +188,6 @@ class DatingWording(unittest.TestCase):
                 expected = "dating" if p.truth.kind == "dating" else None
                 self.assertEqual(parse_intent(p.intent_text, p.values.get("headline", "")).kind, expected, p.intent_text)
 
-    def test_the_matcher_reads_the_headline_only_when_it_is_shown(self):
-        def pairs(headline_visibility):
-            w, board = warden(), Marketboard()
-            people = [("pa", "Men in Osaka who like jazz, aged 25 to 34.", "Looking for a long-term partner"),
-                      ("pb", "Looking for a relationship with men in Osaka, aged 25 to 34.", "")]
-            for pid, intent, headline in people:
-                fields = [Field("city", "Osaka", SHOWN, False), Field("country", "Japan", SHOWN, False),
-                          Field("gender", "man", SHOWN, False), Field("age_band", "25-29", SHOWN, False),
-                          detail("interests", "jazz"), detail("free time", "weekends")]
-                if headline:
-                    fields.append(Field("headline", headline, headline_visibility, False))
-                listing = Listing(pid, intent, 0.6, tuple(fields), "t")
-                self.assertTrue(w.admit(Person(pid, True, "25-29", "t", gender_on(listing)), listing, board).accepted)
-            return {frozenset((p.person_a, p.person_b)) for p in OfflineMatcher().match(board).proposals}
-        self.assertEqual(pairs(SHOWN), {frozenset(("pa", "pb"))})
-        self.assertEqual(pairs(HIDDEN), set())  # a hidden headline is never read
-
     def test_a_service_is_not_refused_as_dating_by_the_agent_checks(self):
         args = {"kind": "other", "exactness": 0.6, "intent_text": "Need a man with a van to help me move in London.",
                 "fields": [{"key": "city", "values": ["London"], "visibility": SHOWN},
@@ -314,9 +298,8 @@ class DecadeAges(unittest.TestCase):
             self.assertLess(time.perf_counter() - started, 5.0, unit)
 
     def test_the_default_age_range_is_never_used_when_a_decade_was_said(self):
-        """However a decade is said where it is an age, it is read: matching never falls back to one band either
-        side of her own (default_age_range), so she is introduced only to people in the ages she named, and the
-        offline agent records them instead of saying she named none."""
+        """However a decade is said where it is an age, it is read, and the offline agent records it (wants_age)
+        instead of saying she named none: matching itself reads only what is recorded, never the words."""
         contexts = ("Hoping to meet a man {} who sails.", "Hoping to meet a man, {}, in Bath.",
                     "Hoping to meet someone {} near Bath.", "Looking for a partner of {}.",
                     "Looking for a man roughly {}.", "Looking for a man in his {}.", "Looking for a man aged {}.",
@@ -343,16 +326,7 @@ class DecadeAges(unittest.TestCase):
                 ages, note = agent.wanted_ages(text, "25-29")
                 self.assertIsNotNone(ages, text)
                 self.assertIsNone(note, text)
-                w, board = warden(), Marketboard()
-                people = (her, listing("young", "Hoping to meet a woman in Bath.", "man", "18-24", "woman", "18-29"),
-                          listing("older", "Hoping to meet a woman in Bath.", "man", "40-49", "woman", "25-34"))
-                for l in people:
-                    r = w.admit(Person(l.person_id, True, dict(her="25-29", young="18-24", older="40-49")[l.person_id],
-                                       "t", gender_on(l)), l, board)
-                    self.assertTrue(r.accepted, r.problems)
-                introduced = {frozenset((p.person_a, p.person_b)) for p in OfflineMatcher().match(board).proposals
-                              if not p.close and w.exit_introduction(p, board)}
-                self.assertEqual(introduced, {frozenset(("her", "older"))}, text)
+                # Matching reads only what her agent records (wants_age), never her words.
 
     def test_your_own_age_is_not_the_age_you_want(self):
         self.assertIsNone(parse_intent("I'm 34 and looking for a man in Osaka.").age_range)
@@ -371,7 +345,7 @@ def dating_listing(pid, intent, gender, band, exactness=0.6, gender_visibility=S
 
 def met(a: Listing, b: Listing) -> bool:
     """Is a's intent met by b?"""
-    return intent_met(parse_intent(a.intent_text), ShownView(a), parse_intent(b.intent_text), ShownView(b))
+    return hard_met(parse_intent(a.intent_text), ShownView(a), parse_intent(b.intent_text), ShownView(b))
 
 
 class NoAgeRangeSaid(unittest.TestCase):
@@ -415,9 +389,11 @@ class NoAgeRangeSaid(unittest.TestCase):
     def test_people_who_opted_in_are_still_asked_to_narrow_it(self):
         w, board = warden(), Marketboard()
         from dataclasses import replace
-        listing = replace(dating_listing("him", self.NO_AGES, "man", "30-34"), notify_questions=True)
+        base = dating_listing("him", self.NO_AGES, "man", "30-34")
+        listing = replace(base, notify_questions=True, fields=base.fields + (
+            Field("kind", "dating", SHOWN, False), Field("wants_gender", ("woman",), SHOWN, False)))
         self.assertTrue(w.admit(Person("him", True, "30-34", "t", gender_on(listing)), listing, board).accepted)
-        followups = OfflineMatcher().match(board).followups
+        followups = ai_matcher().match(board).followups
         self.assertIn("age_range", [f.question_id for f in followups if f.person_id == "him"])
 
     def test_the_batch_run_stays_precise(self):

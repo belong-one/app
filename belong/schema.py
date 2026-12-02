@@ -254,8 +254,8 @@ WITHIN = {"neighborhood": "city", "city": "country"}
 # wants_age); everything else is "other", matched by its "looking for" / "you are" phrases and its open
 # details.
 MATCH_KINDS = ("dating", "other")
-# The fields that record what the person's agent understood. They decide who qualifies, so they are
-# rules, not words: matching never reads them as text (narrow.ShownView.profile_text).
+# The fields that record what the person's agent understood. They decide who qualifies, as fixed choices, never read as
+# text (matcher.understood).
 UNDERSTOOD_FIELDS = ("kind", "wants_gender", "wants_age")
 # The gender field's values, and the only values of "wants_gender" (all three: open to anyone).
 GENDERS = ("woman", "man", "nonbinary")

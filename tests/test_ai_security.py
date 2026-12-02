@@ -250,9 +250,9 @@ class InTheDemo(unittest.TestCase):
         report = s.room_state()["leak_report"]
         self.assertFalse(report["ok"])
         self.assertIn("A8", {f["audit"] for f in report["findings"]})
-        # With the rules, nothing of it.
-        ruled = DemoSession(seed=7, agent=None, people=40)
-        self.assertNotIn("judge_requests", ruled.room_state()["leak_report"]["checked"])
+        # With no Matchmaker AI, nothing is sent.
+        off = DemoSession(seed=7, agent=None, people=40, matchmaker=None)
+        self.assertEqual(off.room_state()["leak_report"]["checked"]["judge_requests"], 0)
 
     def test_the_models_own_record_is_compared_and_a_reset_leaves_its_old_requests_out(self):
         def post(url, payload, headers, timeout):
@@ -261,7 +261,7 @@ class InTheDemo(unittest.TestCase):
         class Local(OpenAIJudge):  # a model on this machine, on a stub HTTP layer
             def __init__(self):
                 super().__init__(url="http://127.0.0.1:9/v1/chat/completions", post=post)
-        s = DemoSession(seed=7, agent=None, matchmaker="rules")
+        s = DemoSession(seed=7, agent=None)
         s.run_inline = True
         with mock.patch("belong.demo.OpenAIJudge", Local):
             s._matchmaker_choice = "ai"
@@ -293,7 +293,7 @@ class InTheDemo(unittest.TestCase):
         class Local(OpenAIJudge):  # a model on this machine, on a stub HTTP layer
             def __init__(self):
                 super().__init__(url="http://127.0.0.1:9/v1/chat/completions", post=post)
-        s = DemoSession(seed=7, agent=None, matchmaker="rules")
+        s = DemoSession(seed=7, agent=None)
         s.run_inline = True
         with mock.patch("belong.demo.OpenAIJudge", Local):
             s._matchmaker_choice = "ai"
@@ -474,34 +474,29 @@ def _compare_tool():
 
 
 class TheCompareTool(unittest.TestCase):
-    """tools/compare_judges.py: feedback for the rules from the Matchmaker AI. Live it costs money, so here it only ever
-    meets stub judges (and a stub HTTP layer); without --yes it sends nothing at all."""
+    """tools/compare_judges.py: the Matchmaker AI's quality against the synthetic ground truth. Live it costs money, so
+    here it only ever meets stub judges and embedders (and a stub HTTP layer); without --yes it sends nothing at all."""
 
     def setUp(self):
         self.tool = _compare_tool()
 
-    def test_disagreements_are_sorted_into_buckets_with_the_ground_truth(self):
+    def test_it_measures_verdicts_and_the_embedding_order_against_the_truth(self):
+        from tests.helpers import stub_embedder
         no = lambda request: {"pairs": [{**p, "focus_wants": "no"} for p in yes(request)["pairs"]],  # noqa: E731
                               "hunts_one_person": []}
-        said_yes = self.tool.compare(120, 3, yes, pairs=60, outside=12)
-        said_no = self.tool.compare(120, 3, no, pairs=60, outside=12)
-        self.assertEqual(said_yes["asked"]["answered"], said_yes["asked"]["shortlisted"] + said_yes["asked"]["outside"])
-        self.assertEqual(said_yes["buckets"]["rules_yes_ai_no"], [])
-        self.assertEqual(len(said_yes["buckets"]["ai_yes_outside"]), said_yes["asked"]["outside"])
-        self.assertEqual(said_no["buckets"]["ai_yes_rules_no"], [])
-        self.assertEqual(said_no["buckets"]["ai_yes_outside"], [])
-        # What the rules say yes to is the same either way; only who disagrees changes.
-        self.assertEqual(len(said_no["buckets"]["rules_yes_ai_no"]), said_yes["agree"]["both_yes"])
-        rows = said_yes["buckets"]["ai_yes_rules_no"]
-        self.assertTrue(rows)
-        self.assertTrue(all(set(r) == {"pair", "truth", "ai", "hard_rules_allow"} for r in rows))
-        self.assertIn(True, {r["hard_rules_allow"] for r in rows})
-        self.assertIn(False, {r["hard_rules_allow"] for r in rows})
+        said_yes = self.tool.measure(120, 3, yes, stub_embedder, pairs=60, k=5)
+        said_no = self.tool.measure(120, 3, no, None, pairs=60)
+        self.assertEqual(said_yes["asked"]["answered"], said_yes["asked"]["pairs"])
+        self.assertEqual(said_yes["verdicts"]["recall"], 1.0)  # yes to everything finds every compatible pair
+        self.assertEqual(said_yes["wrong"]["false_no"], [])
+        self.assertEqual(said_no["wrong"]["false_yes"], [])
+        self.assertIsNone(said_no["verdicts"]["precision"])
+        self.assertEqual(said_yes["order"]["k"], 5)
+        self.assertIsNone(said_no["order"])
         self.assertTrue(said_yes["audit"]["ok"], said_yes["audit"]["findings"])
         text = self.tool.report(said_yes)
-        for title in self.tool.TITLES.values():
-            self.assertIn(title, text)
-        self.assertIn("the ground truth says", text)
+        self.assertIn("Verdicts against the ground truth", text)
+        self.assertIn("Embedding order: recall at 5", text)
 
     def test_without_yes_nothing_is_sent(self):
         out = io.StringIO()
@@ -518,10 +513,10 @@ class TheCompareTool(unittest.TestCase):
         model = OpenAIJudge(url="http://127.0.0.1:9/v1/chat/completions", post=post)
         out = io.StringIO()
         with redirect_stdout(out):
-            code = self.tool.main(["--n", "60", "--pairs", "20", "--outside", "4", "--yes"], judge_factory=lambda: model)
+            code = self.tool.main(["--n", "60", "--pairs", "20", "--yes"], judge_factory=lambda: model)
         self.assertEqual(code, 0)
         self.assertIn(f"Tokens: {model.usage['prompt_tokens']} in", out.getvalue())
-        self.assertIn("Every request passed the leak audit (A8).", out.getvalue())
+        self.assertIn("Every request passed the leak audit (A8, A32).", out.getvalue())
         self.assertGreater(model.usage["calls"], 0)
 
 

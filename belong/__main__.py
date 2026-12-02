@@ -13,21 +13,26 @@
                                                   them, and the rest (counted in musts: sim.unsaid_musts) only their
                                                   yes to their agent's question keeps; with that yes and by values
                                                   alone, to show what reading values alone would cost on those musts
-                                                  (neither with --matcher ai); then people using
+                                                  (only with --matcher hostile); then people using
                                                   Belong through their own AI (sim.connected_ai_pass), audited with
                                                   A19 and A20; then the ID check and payments through Stripe, played
                                                   in memory (sim.payments_pass: no network), audited with A21 and A22
-                           [--matcher ai] [--ai-pairs 80]   opt-in: the Matchmaker AI judges the fuzzy part of up to
-                                                  that many pairs a round (it calls the
-                                                  API BELONG_MATCHMAKER_URL names, OpenAI's by default, and costs
-                                                  money); without it, the rules alone and no network, as in CI
-                           [--matcher hostile]    a stand-in Matchmaker AI that says yes to every pair and answers out
-                                                  of shape (probe.hostile_judge; no model, no network, every pair
-                                                  unless --ai-pairs): the leak reports, which then audit every request
-                                                  it was sent, still pass. Writes nothing.
+                           [--matcher ai] [--ai-pairs N]   the default: matching is the Matchmaker AI's, on
+                                                  OpenAI's API (BELONG_MATCHMAKER_URL and BELONG_EMBEDDINGS_URL
+                                                  name others; it costs money): it judges up to N pairs a round
+                                                  (default hybrid.MAX_PER_REQUEST for each person), the rest wait for
+                                                  the next round. Without OPENAI_API_KEY (or the endpoint's key) it
+                                                  says so and exits 2: there is no rules fallback
+                           [--matcher hostile]    stand-ins for the Matchmaker AI that say yes to every pair, answer
+                                                  out of shape and send malformed vectors (probe.hostile_judge,
+                                                  probe.hostile_embedder; no model, no network, every pair unless
+                                                  --ai-pairs): the leak reports, which then audit every request they
+                                                  were sent, still pass. CI's run. Writes nothing.
+  The other passes (your own AI, payments, public badges) audit mechanics and leaks, not match quality, so they always
+  match with the stand-ins: no cost.
   python3 -m belong serve  [--port 8000] [--host 127.0.0.1]   run (if needed) and serve the account site and the
-                                                  demo; the demo's Matchmaker is the AI or the rules by
-                                                  BELONG_MATCHMAKER (demo.DemoSession), real accounts' always the rules
+                                                  demo; both are matched by the Matchmaker AI when OPENAI_API_KEY is
+                                                  set, and by nothing otherwise (demo.DemoSession)
   python3 -m belong staff  add|remove|list [username]   Belong staff (TRUST.md #126): marks the account with that
                                                   username as staff or not, in BELONG_DB with BELONG_ACCOUNT_KEY (both
                                                   must be set; it never makes a database), or lists staff usernames.
@@ -42,8 +47,8 @@ import os
 import sys
 from pathlib import Path
 
-from .matching.hybrid import MAX_PAIRS_PER_RUN
-from .matchmaker_openai import JudgeUnavailable, OpenAIJudge
+from .matching.hybrid import MAX_PER_REQUEST
+from .matchmaker_openai import JudgeUnavailable, OpenAIEmbedder, OpenAIJudge
 from .probe import public_badge_pass
 from .sim import RUN_FORMAT, belong_tab, connected_ai_pass, payments_pass, run
 from .synth import DIALECT_SHARE, INVENTED_SHARE, OTHER_WORDS_SHARE
@@ -57,18 +62,38 @@ def _current(n: int) -> bool:
     matches the demo?"""
     try:
         meta = json.loads(OUT.read_text())["meta"]
-        return meta["n"] == n and meta.get("format") == RUN_FORMAT
+        off = meta.get("matchmaker") == "off" and bool(os.environ.get("OPENAI_API_KEY"))  # a key since: run again
+        return meta["n"] == n and meta.get("format") == RUN_FORMAT and not off
     except (OSError, ValueError, KeyError, TypeError):
         return False
 
 
 def _run(n: int, seed: int, **options) -> dict:
     result = run(n=n, seed=seed, **options)
+    _write(result)
+    return result
+
+
+def _inspector_run(n: int, seed: int) -> None:
+    """The inspector's run of the demo's people, with the Matchmaker AI when it can run (it costs money); without it a
+    run that says plainly that nothing was matched (meta "matchmaker": "off"), since there is no rules fallback."""
+    try:
+        options = {"judge": OpenAIJudge()}
+    except JudgeUnavailable:
+        _write({"meta": {"n": n, "seed": seed, "format": RUN_FORMAT, "matchmaker": "off"}})
+        return
+    try:
+        options["embedder"] = OpenAIEmbedder()
+    except JudgeUnavailable:
+        pass
+    _summary(_run(n, seed, **options))
+
+
+def _write(result: dict) -> None:
     OUT.parent.mkdir(exist_ok=True)
     tmp = OUT.with_suffix(".tmp")
     tmp.write_text(json.dumps(result, ensure_ascii=False))
     tmp.replace(OUT)  # never a half-written file for the inspector
-    return result
 
 
 def _summary(result: dict, dialects: dict = None, wrote: bool = True, invented=(), other=()) -> None:
@@ -120,12 +145,17 @@ def _leaks(lr: dict, indent: str = "") -> None:
         print(f"{indent}  [{f['audit']}] {f['detail']}")
 
 
-def _ai_summary(judge) -> None:
-    """What the Matchmaker AI did over both runs: requests, how many failed (their pairs decided by the rules), tokens."""
+def _ai_summary(judge, embedder=None) -> None:
+    """What the Matchmaker AI did over both runs: requests, how many failed (their pairs waited), tokens; and its
+    embedder's."""
     u = judge.usage
-    print(f"Matchmaker AI: {judge.describe()} (synthetic profiles only)   requests: "
-          f"{u['calls']}   answered: {u['answered']}   failed, decided by the rules: {u['failed']}   tokens: "
+    print(f"Matchmaker AI: {judge.describe()} (synthetic people)   requests: "
+          f"{u['calls']}   answered: {u['answered']}   failed (their pairs waited): {u['failed']}   tokens: "
           f"{u['prompt_tokens']} in, {u['completion_tokens']} out ({u['reasoning_tokens']} reasoning)")
+    if embedder is not None:
+        e = embedder.usage
+        print(f"Embeddings: {embedder.describe()}   requests: {e['calls']}   answered: {e['answered']}   failed: "
+              f"{e['failed']}   tokens: {e['total_tokens']}")
 
 
 def load_dotenv(path: Path = ROOT / ".env") -> None:
@@ -148,8 +178,8 @@ def main(argv=None) -> int:
     r = sub.add_parser("run")
     r.add_argument("--n", type=int, default=300)
     r.add_argument("--seed", type=int, default=7)
-    # The rules alone unless asked: the simulation and CI stay network-free.
-    r.add_argument("--matcher", choices=("rules", "ai", "hostile"), default="rules")
+    # Matching is the Matchmaker AI's; the hostile stand-ins run the leak audit with no network (CI).
+    r.add_argument("--matcher", choices=("ai", "hostile"), default="ai")
     r.add_argument("--ai-pairs", type=int, default=None)
     s = sub.add_parser("serve")
     s.add_argument("--port", type=int, default=int(os.environ.get("PORT", 8000)))
@@ -164,25 +194,33 @@ def main(argv=None) -> int:
         return staff(args.action, args.username)
 
     if args.cmd == "run":
-        options = {}
+        from .probe import hostile_embedder, hostile_judge  # stand-ins, no network: they cost nothing
         if args.matcher == "ai":
             load_dotenv()
             try:
                 judge = OpenAIJudge()
             except JudgeUnavailable as e:
-                print(f"The Matchmaker AI can't run: {e}", file=sys.stderr)
+                print(f"The Matchmaker AI can't run: {e}. Matching is the Matchmaker AI's; `python3 -m belong run "
+                      "--matcher hostile` runs the leak audit with a stand-in (no network).", file=sys.stderr)
                 return 2
-            options = {"judge": judge, "max_pairs": max(0, MAX_PAIRS_PER_RUN if args.ai_pairs is None else args.ai_pairs)}
-        elif args.matcher == "hostile":
-            from .probe import hostile_judge  # a stand-in, no network: it costs nothing to send it every pair
-            options = {"judge": hostile_judge, "max_pairs": 10 ** 9 if args.ai_pairs is None else max(0, args.ai_pairs)}
+            try:
+                embedder = OpenAIEmbedder()
+            except JudgeUnavailable as e:
+                print(f"No embeddings ({e}): candidates are judged in board order.", file=sys.stderr)
+                embedder = None
+            pairs = MAX_PER_REQUEST * args.n if args.ai_pairs is None else max(0, args.ai_pairs)
+            print(f"The Matchmaker AI judges up to {pairs} pairs a round on OpenAI's API (this costs money).")
+            options = {"judge": judge, "embedder": embedder, "max_pairs": pairs}
+        else:
+            options = {"judge": hostile_judge, "embedder": hostile_embedder,
+                       "max_pairs": 10 ** 9 if args.ai_pairs is None else max(0, args.ai_pairs)}
         hostile = args.matcher == "hostile"
         # A hostile stand-in's week isn't the inspector's: it's printed, never written.
         result = (run if hostile else _run)(n=args.n, seed=args.seed, **options)
         dialects = run(n=args.n, seed=args.seed, dialects=DIALECT_SHARE, **options)
         # The same two weeks with invented wishes, with the rule, without it, and with it while the agent that made a
-        # must up quotes the person's answer whatever it says (a word rule can't tell a yes from a no); not with the
-        # Matchmaker AI, whose requests cost money (the rules and the hostile stand-in cost nothing).
+        # must up quotes the person's answer whatever it says (a word rule can't tell a yes from a no); only with the
+        # stand-ins: OpenAI's model costs money for each.
         invented = [] if args.matcher == "ai" else [
             (title, *(run(n=args.n, seed=args.seed, dialects=share, invented=INVENTED_SHARE, ground=ground,
                           quote_any=quote_any, **options)
@@ -199,7 +237,7 @@ def main(argv=None) -> int:
         _summary(result, dialects, wrote=not hostile, invented=invented, other=other)
         # The Belong tab's suggestions and opportunity cards, on a board big enough for a crowd (sim.belong_tab): the
         # pass fails unless it let some of each out, so audits A9 and A10 always read real outputs.
-        tab = belong_tab(seed=args.seed)
+        tab = belong_tab(seed=args.seed, judge=hostile_judge)
         print(f"Belong tab ({tab['people']} people): suggestions: {tab['suggestions']}   "
               f"opportunity cards: {tab['opportunities']}   questions about opportunities: {tab['asks']}")
         _leaks(tab["leak_report"], "  ")
@@ -207,7 +245,8 @@ def main(argv=None) -> int:
             print("  FAIL - the Belong tab's pass let out no suggestion, no opportunity card or no question about "
                   "opportunities, so A9, A10 or A11 read nothing")
         # The person's own AI through the tools (sim.connected_ai_pass): replies, refusals and messages audited (A20).
-        mine = connected_ai_pass(seed=args.seed, judge=options.get("judge") if hostile else None)
+        # Mechanics and leaks, not quality: always the stand-ins (no cost).
+        mine = connected_ai_pass(seed=args.seed, judge=hostile_judge, embedder=hostile_embedder)
         d = mine["done"]
         print(f"Your own AI ({mine['people']} people, {mine['calls']} tool calls): listings saved: {d['saved']}   "
               f"puzzles solved: {d['puzzles']}   answers: {d['answered']}   messages: {d['messages']}   messages "
@@ -241,10 +280,10 @@ def main(argv=None) -> int:
         if hostile:
             sent = [str(r["leak_report"]["checked"].get("judge_requests", 0)) for r in reports]
             print("Matchmaker AI: a hostile stand-in (no model, no network) that says yes to every pair and answers out "
-                  "of shape. Proposals and precision above are what the rules' hard rules let it make; the leak reports "
+                  "of shape. Proposals and precision above are what the structured bounds let it make; the leak reports "
                   f"audited every request it was sent ({', '.join(sent[:-1])} and {sent[-1]}).")
-        elif options:
-            _ai_summary(options["judge"])
+        else:
+            _ai_summary(options["judge"], options["embedder"])
         return 0 if all(r["leak_report"]["ok"] for r in reports) and tab["leak_report"]["ok"] and tab["suggestions"] \
             and tab["opportunities"] and tab["asks"] and paid["stripe_requests"] and public["leak_report"]["ok"] \
             and public["asks"] and public["requests"] and public["lists"] and public["checks"] \
@@ -260,7 +299,7 @@ def main(argv=None) -> int:
         # starts straight away; the inspector says it's being prepared until then.
         import threading
         OUT.unlink(missing_ok=True)
-        threading.Thread(target=lambda: _summary(_run(PEOPLE, 7)), daemon=True).start()
+        threading.Thread(target=lambda: _inspector_run(PEOPLE, 7), daemon=True).start()
     serve(args.port, args.host)
     return 0
 

@@ -318,6 +318,24 @@ class Receipts(unittest.TestCase):
         self.assertIn("A6", {f["audit"] for f in report["findings"]})
 
 
+class NoMatchWithoutTheMatchmakerAI(unittest.TestCase):
+    """R7 (TRUST.md #167): every proposal's pair was the focus and a candidate of a request the Matchmaker AI was
+    sent; one that no kept request judged is flagged, however it was made."""
+
+    def test_r7_flags_a_proposal_no_request_judged(self):
+        w, board = roommates_board()
+        judged = [{"request": {"focus": "c1", "candidates": ["c2"], "listings": {"c1": {}, "c2": {}}},
+                   "labels": {"c1": "pa", "c2": "pb"}, "board_change": board.changes}]
+        p = proposal()
+        report = leak_report(board, [], [], [], [p], set(), 20, 15, judge_requests=[])
+        self.assertIn("R7", {f["audit"] for f in report["findings"]})
+        report = leak_report(board, [], [], [], [p], set(), 20, 15, judge_requests=judged)
+        self.assertNotIn("R7", {f["audit"] for f in report["findings"]})
+        # Only while the Matchmaker keeps every request: one let go may have judged it.
+        report = leak_report(board, [], [], [], [p], set(), 20, 15, judge_requests=[], judge_dropped=1)
+        self.assertNotIn("R7", {f["audit"] for f in report["findings"]})
+
+
 if __name__ == "__main__":
     unittest.main()
 

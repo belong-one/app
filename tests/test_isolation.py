@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from belong.matching.matcher import OfflineMatcher
+from tests.helpers import ai_matcher
 from belong.sim import run
 from belong.warden import _SEAL, DetailsInUse, FollowUpOut, Introduction
 
@@ -54,7 +54,7 @@ class RoomHasNoWayOut(unittest.TestCase):
             raise AssertionError("the room tried to open a network connection")
         with mock.patch.object(socket, "socket", no_network), \
              mock.patch.object(socket, "create_connection", no_network):
-            result = run(n=120, seed=4, matcher=OfflineMatcher())
+            result = run(n=120, seed=4, matcher=ai_matcher())
         self.assertTrue(result["leak_report"]["ok"])
 
 
@@ -78,7 +78,7 @@ class RoomHasNoWayOut(unittest.TestCase):
         def no_files(*a, **kw):
             raise AssertionError("matching tried to open a file")
         with mock.patch.object(builtins, "open", no_files), mock.patch.object(io, "open", no_files):
-            found = {frozenset((p.person_a, p.person_b)) for p in OfflineMatcher().match(board).proposals}
+            found = {frozenset((p.person_a, p.person_b)) for p in ai_matcher().match(board).proposals}
         self.assertEqual(found, {frozenset(("pa", "pb"))})
 
 

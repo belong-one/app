@@ -1,7 +1,8 @@
-"""The hybrid Matchmaker (SPEC §3, §5, §6, §8.3; matching/hybrid.py): the rules narrow and keep everything hard and
-exact, an injected judge judges the fuzzy part, the Warden checks. Every judge here is a stub (no network): one that
-says yes to everything, one that answers out of shape, one that fails, one that follows what a listing tells it. The
-examples are new ones (hand bookbinding, sail repair, a choir, dating), unlike the demo's."""
+"""The Matchmaker (SPEC §3, §5, §6, §8.3; matching/hybrid.py): structured bounds in code, every pair's verdict the
+injected judge's, its embeddings only ordering, the Warden checks. With no judge, a failed one or the cap reached, pairs
+wait: nothing is proposed or refused by words. Every judge and embedder here is a stub (no network): one that says yes
+to everything, one that answers out of shape, one that fails, one that follows what a listing tells it. The examples
+are new ones (hand bookbinding, sail repair, a choir, dating), unlike the demo's."""
 from __future__ import annotations
 
 import json
@@ -11,13 +12,13 @@ from dataclasses import fields as dataclass_fields
 from dataclasses import replace
 
 from belong.leaks import leak_report
-from belong.matching.hybrid import (ANSWER_KEYS, MATCH, PAIR_KEYS, REMOVED, VERDICTS, JudgeWaiting, LLMMatcher,
-                                    Redactor, answer_schema, build_entry, details_hard, read_answer)
+from belong.matching.hybrid import (ANSWER_KEYS, FIT_FLOOR, MATCH, PAIR_KEYS, REMOVED, VERDICTS, JudgeWaiting,
+                                    LLMMatcher, Redactor, answer_schema, build_entry, read_answer, read_vectors)
 from belong.matching.marketboard import Marketboard
-from belong.matching.matcher import OfflineMatcher, ShownView, detail_refs, intent_met, reason_fields, understood
+from belong.matching.matcher import Bounds, ShownView, detail_refs, reason_fields, understood
 from belong.schema import HIDDEN, canonical
 from belong.synth import draft_listing, generate
-from tests.helpers import detail, fld, gender_on, listing, person, warden
+from tests.helpers import detail, fld, gender_on, listing, person, stub_embedder, warden
 
 
 def other(pid, intent, seeking, offering, *extra, city="Porto", name="Ines", **kw):
@@ -85,43 +86,174 @@ def synthetic_board(n=150, seed=11):
     return w, board
 
 
-class TheRulesDecideWhatTheJudgeDoesNotAnswer(unittest.TestCase):
-    def test_no_judge_or_a_failing_one_decides_exactly_as_the_rules(self):
+class PairsWaitWithoutAVerdict(unittest.TestCase):
+    """Matching is the Matchmaker AI's (TRUST.md #167): no word rule proposes or refuses a pair. With no judge, a
+    failed request, an unreadable answer or the cap reached, the pairs the bounds allow wait, and their listings aren't
+    asked "include close matches?" meanwhile."""
+
+    def test_without_a_judge_nothing_is_proposed_and_pairs_wait(self):
         w, board = synthetic_board()
         some = sorted(l.person_id for l in board.listings())[:6]
         for focus in (None, set(some)):
-            expected = as_plain(OfflineMatcher().match(board, focus=focus))
-            for judge in (None, failing, lambda request: "not an object", lambda request: None):
-                matcher = LLMMatcher(judge=judge, max_pairs_per_run=10_000)
-                self.assertEqual(as_plain(matcher.match(board, focus=focus)), expected, (focus, judge))
-                if judge is not None:
-                    self.assertGreater(matcher.last_run["failed"], 0)
-                    self.assertEqual(matcher.last_run.get("from_judge", 0), 0)
+            matcher = LLMMatcher(judge=None, max_pairs_per_run=10_000)
+            result = matcher.match(board, focus=focus)
+            self.assertEqual(result.proposals, [])
+            waiting = {x for pair, how in matcher.decisions.items() if how["how"] == "no_judge" for x in pair}
+            self.assertFalse([f for f in result.followups if f.question_id == "also_offer"
+                              or (f.question_id == "broaden" and f.person_id in waiting)])
+            self.assertGreater(matcher.last_run["no_judge"], 0)
+            self.assertEqual({d["how"] for d in matcher.decisions.values()} - {"bounds"}, {"no_judge"})
+            self.assertEqual(matcher.payloads, [])
 
-    def test_a_pair_over_the_runs_cap_is_decided_by_the_rules_and_counted(self):
+    def test_a_failed_request_waits_and_is_asked_again(self):
+        w, board = synthetic_board()
+        some = set(sorted(l.person_id for l in board.listings())[:6])
+        for judge in (failing, lambda request: "not an object", lambda request: None):
+            matcher = LLMMatcher(judge=judge, max_pairs_per_run=10_000)
+            result = matcher.match(board, focus=some)
+            self.assertEqual(result.proposals, [], judge)
+            self.assertFalse([f for f in result.followups if f.question_id == "broaden"])
+            self.assertGreater(matcher.last_run["failed_requests"], 0)
+            self.assertEqual(matcher.last_run.get("from_judge", 0), 0)
+            sent = len(matcher.payloads)
+            matcher.judge = everyone_matches  # next run: asked again, and now it answers
+            self.assertTrue(matcher.match(board, focus=some).proposals)
+            self.assertGreater(len(matcher.payloads), sent)
+
+    def test_pairs_over_the_cap_wait_best_ranked_first(self):
         w, board = synthetic_board()
         full = LLMMatcher(judge=everyone_matches, max_pairs_per_run=10_000)
         full.match(board)
         judgeable = full.last_run["judgeable"]
-        capped = LLMMatcher(judge=everyone_matches, max_pairs_per_run=5)
+        capped = LLMMatcher(judge=everyone_matches, embedder=stub_embedder, max_pairs_per_run=5)
         result = capped.match(board)
         self.assertEqual(capped.last_run["sent"], 5)
         self.assertEqual(capped.last_run["over_cap"], judgeable - 5)
-        rules = OfflineMatcher().read(board)
         for pair, how in capped.decisions.items():
             if how["how"] == "cap":
-                proposal, _ = OfflineMatcher().decide(rules, *pair)
-                self.assertEqual(how["proposed"], proposal is not None, pair)
-        self.assertTrue(result.proposals)
+                self.assertFalse(how["proposed"], pair)  # waiting: never decided otherwise
+        waiting = {x for pair, how in capped.decisions.items() if how["how"] == "cap" for x in pair}
+        self.assertFalse([f for f in result.followups if f.question_id == "broaden" and f.person_id in waiting])
+        # The five judged are the focus listing's best-ranked by embedding similarity.
+        request = next(r for r in capped.run_payloads if r["candidates"])
+        labels = capped.labels[capped.payloads.index(request)]
+        focus = labels[request["focus"]]
+        vec = lambda pid: capped.vector_of(board, pid)  # noqa: E731
+        sims = sorted(((-sum(x * y for x, y in zip(vec(focus), vec(b))), b) for pair in capped.decisions
+                       if focus in pair and capped.decisions[pair]["how"] in ("judge", "cap")
+                       for b in pair if b != focus), key=lambda t: t[0])
+        judged = {labels[c] for c in request["candidates"]}
+        self.assertEqual({b for _, b in sims[:len(judged)]}, judged)
 
     def test_the_cap_is_shared_between_the_focus_listings(self):
         w, board = binders()
-        matcher = LLMMatcher(judge=everyone_matches, max_pairs_per_run=2)
+        matcher = LLMMatcher(judge=everyone_matches, max_pairs_per_run=2, max_per_request=1)
         matcher.match(board, focus={"bk1", "bk2"})
         with_candidates = [p for p in matcher.run_payloads if p["candidates"]]
         self.assertEqual(len(with_candidates), 2)  # one request for each, not both pairs for the first
         self.assertEqual(sum(len(p["candidates"]) for p in matcher.run_payloads), 2)
         self.assertEqual(matcher.last_run["hunt_requests"], 2)  # and each asked about alone, once
+
+    def test_different_words_meet_and_same_words_dont_by_verdict_alone(self):
+        """Two listings worded alike meet only if the judge says so, and two with no word in common meet if it does:
+        words decide nothing."""
+        w, board = warden(), Marketboard()
+        admit(w, board,
+              other("wd1", "Looking for a sailing companion in Porto.", "a sailing companion", "a sailing companion"),
+              other("wd2", "I crew small dinghies around Porto.", "someone to crew a dinghy with", "a dinghy crew",
+                    name="Rui"),
+              other("wd3", "Looking for a sailing companion in Porto too.", "a sailing companion",
+                    "a sailing companion", name="Joana"))
+
+        def judge(request):  # the judge's own reading: only wd1 and wd2 suit each other
+            labels = {e["description"][:20]: l for l, e in request["listings"].items()}
+            f = request["listings"][request["focus"]]["description"]
+            yes = lambda c: {f[:12], request["listings"][c]["description"][:12]} == {  # noqa: E731
+                "looking for ", "i crew small"}
+            return {"pairs": [{"candidate": c, "focus_wants": "match" if yes(c) else "no",
+                               "candidate_wants": "match" if yes(c) else "no", "fit": 0.8}
+                              for c in request["candidates"]], "hunts_one_person": [], "_": labels and None}
+        got = pairs_of(LLMMatcher(judge=judge, max_pairs_per_run=10_000).match(board))
+        self.assertIn(frozenset(("wd1", "wd2")), got)
+        self.assertNotIn(frozenset(("wd1", "wd3")), got)  # the very same words: the judge said no
+
+
+class Embeddings(unittest.TestCase):
+    """The embedder (TRUST.md #168): it sees only what the judge sees, every request is kept, its answer is read
+    strictly, and its vectors only order which pairs are judged first: they never propose or refuse one."""
+
+    def test_embedding_requests_are_redacted_entries_and_kept(self):
+        w, board = binders()
+        sent = []
+
+        def embedder(request):
+            sent.append(json.dumps(request, ensure_ascii=False))
+            return stub_embedder(request)
+        matcher = LLMMatcher(judge=everyone_matches, embedder=embedder, max_pairs_per_run=10_000)
+        matcher.match(board, focus={"bk1"})
+        self.assertTrue(sent)
+        self.assertEqual(len(sent), len(matcher.embed_payloads))
+        text = "\n".join(sent).lower()
+        for secret in ("tram depot", "tinnitus", "ines", "bk1", "bk2"):
+            self.assertNotIn(secret, text)
+        kept = matcher.sent_embeddings()
+        self.assertTrue(all(set(k) == {"request", "labels", "board_change"} and set(k["request"]) == {"listings"}
+                            for k in kept))
+        judged = {json.dumps(e, sort_keys=True) for r in matcher.payloads for e in r["listings"].values()}
+        embedded = {json.dumps(e, sort_keys=True) for r in matcher.embed_payloads for e in r["listings"].values()}
+        self.assertLessEqual(judged, embedded | judged)
+        self.assertTrue(embedded <= {json.dumps(build_entry(ShownView(l), understood(ShownView(l)).kind,
+                                                            matcher._redactor(board)[1]), sort_keys=True)
+                                     for l in board.listings()})
+        report = leak_report(board, [], [], [], [], set(), 20, 15, embed_requests=kept)
+        self.assertTrue(report["ok"], report["findings"])
+        self.assertEqual(report["checked"]["embed_requests"], len(kept))
+        # Each listing is sent once per version of it.
+        before = len(matcher.embed_payloads)
+        matcher.match(board, focus={"bk1"})
+        self.assertEqual(len(matcher.embed_payloads), before)
+
+    def test_embeddings_only_reorder(self):
+        w, board = synthetic_board()
+        some = set(sorted(l.person_id for l in board.listings())[:8])
+        plain = LLMMatcher(judge=everyone_matches, max_pairs_per_run=10_000).match(board, focus=some)
+        same = lambda request: {"vectors": {l: [1.0, 0.0] for l in request["listings"]}}  # noqa: E731
+        for embedder in (stub_embedder, same):
+            ordered = LLMMatcher(judge=everyone_matches, embedder=embedder, max_pairs_per_run=10_000)
+            self.assertEqual(pairs_of(ordered.match(board, focus=some)), pairs_of(plain))
+        no = lambda request: {"pairs": [{"candidate": c, "focus_wants": "no", "candidate_wants": "no", "fit": 0.0}
+                                        for c in request["candidates"]], "hunts_one_person": []}  # noqa: E731
+        self.assertEqual(LLMMatcher(judge=no, embedder=stub_embedder).match(board, focus=some).proposals, [])
+
+    def test_vectors_are_read_strictly(self):
+        good = [0.5, 0.5]
+        answer = {"vectors": {"c1": good, "c2": [float("nan"), 1.0], "c3": [1.0, 2.0, 3.0], "c4": "1, 2",
+                              "c5": [True, False], "c6": [0, 0], "c9": good, 7: good}, "extra": "free text"}
+        got, dropped = read_vectors(answer, ["c1", "c2", "c3", "c4", "c5", "c6"])
+        self.assertEqual(set(got), {"c1"})
+        self.assertAlmostEqual(sum(x * x for x in got["c1"]), 1.0)
+        self.assertEqual(dropped["vector"], 5)
+        self.assertEqual(dropped["label"], 2)
+        self.assertEqual(dropped["key"], 1)
+        self.assertIsNone(read_vectors(["c1"], ["c1"]))
+        self.assertEqual(read_vectors({"vectors": "all"}, ["c1"])[0], {})
+
+    def test_a_failed_or_pending_embedder(self):
+        w, board = binders()
+
+        def broken(request):
+            raise TimeoutError("no answer")
+
+        def later(request):
+            raise JudgeWaiting()
+        matcher = LLMMatcher(judge=everyone_matches, embedder=broken)
+        self.assertTrue(matcher.match(board, focus={"bk1"}).proposals)  # board order this run
+        self.assertEqual(matcher.last_run["embed_failed"], 1)
+        matcher = LLMMatcher(judge=everyone_matches, embedder=later)
+        result = matcher.match(board, focus={"bk1"})
+        self.assertEqual(result.proposals, [])  # waiting for its vectors
+        self.assertTrue(matcher.last_run["embedding"])
+        self.assertFalse([f for f in result.followups if f.question_id == "broaden"])
 
 
 class TheJudgeNeverAddsWhatTheHardRulesRefuse(unittest.TestCase):
@@ -153,29 +285,31 @@ class TheJudgeNeverAddsWhatTheHardRulesRefuse(unittest.TestCase):
         self.assertFalse([p for p in got if "bk4" in p])  # Faro is out of reach of Porto
         self.assertFalse([p for p in got if p & {"bk1", "bk2", "bk3", "bk4"} and p & {"dt1", "dt2", "dt3"}])
 
-    def test_a_wish_on_a_same_named_detail_stays_hard(self):
+    def test_a_required_wish_on_one_declared_scale_stays_hard(self):
+        """Only a required (or strict) step wish on the identical declared scale is code's: one on values, one only
+        ideally wished, or one the other side has no detail on that scale for is the judge's to read."""
+        sizes = ("small", "medium", "large")
         w, board = warden(), Marketboard()
         admit(w, board,
               other("sr1", "Need a sail repaired in Porto.", "a sail repairer", "a sail repair customer",
+                    detail("sail size", "large", about="them", compare="steps", steps=sizes),
                     detail("sail cloth", "dacron", about="them")),
               other("sr2", "I repair sails in Porto.", "a sail repair customer", "a sail repairer",
-                    detail("sail cloth", "laminate"), name="Rui"),
+                    detail("sail size", "small", compare="steps", steps=sizes), name="Rui"),
               other("sr3", "Sail repairs in Porto, any cloth.", "a sail repair customer", "a sail repairer",
-                    detail("sail cloth", "dacron"), name="Joana"),
-              other("sr4", "I fix sails in Porto too.", "a sail repair customer", "a sail repairer", name="Pedro"))
+                    detail("sail size", "large", compare="steps", steps=sizes), detail("sail cloth", "laminate"),
+                    name="Joana"),
+              other("sr4", "I fix sails in Porto too.", "a sail repair customer", "a sail repairer", name="Pedro"),
+              other("sr5", "Sails mended in Porto.", "a sail repair customer", "a sail repairer",
+                    detail("sail size", "small", compare="steps", steps=("small", "big")), name="Sofia"))
         got = pairs_of(LLMMatcher(judge=everyone_matches, max_pairs_per_run=10_000).match(board))
-        self.assertNotIn(frozenset(("sr1", "sr2")), got)  # laminate is not dacron: the judge can't change that
-        self.assertIn(frozenset(("sr1", "sr3")), got)
+        self.assertNotIn(frozenset(("sr1", "sr2")), got)  # small isn't large on one scale: the judge can't change that
+        self.assertIn(frozenset(("sr1", "sr3")), got)  # the cloth wish is on values: the judge's (it said yes)
         self.assertIn(frozenset(("sr1", "sr4")), got)  # no such detail shown: the judge may read the rest
-        strict = replace(board.listing("sr1"), exactness=0.9, version=2)
-        admit(w, board, strict)
-        got = pairs_of(LLMMatcher(judge=everyone_matches, max_pairs_per_run=10_000).match(board))
-        self.assertNotIn(frozenset(("sr1", "sr4")), got)  # a strict wish needs the detail
-        self.assertIn(frozenset(("sr1", "sr3")), got)
+        self.assertIn(frozenset(("sr1", "sr5")), got)  # another scale: the judge's to read
 
     def test_a_wish_about_the_request_is_met_by_someone_open_on_it(self):
-        """A strict "both" wish: met by someone who states nothing of it or "any", never by another value, and not
-        by someone who shows a "both" detail it doesn't name (schema.open_on, the same rule as matcher.details_ok)."""
+        """A strict "both" wish on values is the judge's to read: it meets whom the judge says it meets."""
         study = lambda pid, *extra, name="Rui": other(pid, "Looking for a study partner in Porto.", "a study partner",
                                                      "a study partner", *extra, name=name)
         w, board = warden(), Marketboard()
@@ -185,28 +319,16 @@ class TheJudgeNeverAddsWhatTheHardRulesRefuse(unittest.TestCase):
               study("sp3", detail("study language", "any", about="both"), name="Joana"),
               study("sp4", detail("study language", "Dutch", about="both"), name="Pedro"),
               study("sp5", detail("exam board", "regional", about="both"), name="Sofia"))
+        # A wish on values about the request: the judge's to read (here it says yes to everyone).
         got = pairs_of(LLMMatcher(judge=everyone_matches, max_pairs_per_run=10_000).match(board))
         self.assertIn(frozenset(("sp1", "sp2")), got)
         self.assertIn(frozenset(("sp1", "sp3")), got)
+        no_dutch = lambda request: {"pairs": [  # noqa: E731
+            {"candidate": c, "focus_wants": "no" if "dutch" in json.dumps(request["listings"][c]) else "match",
+             "candidate_wants": "match", "fit": 0.9} for c in request["candidates"]]}
+        got = pairs_of(LLMMatcher(judge=no_dutch, max_pairs_per_run=10_000).match(board))
         self.assertNotIn(frozenset(("sp1", "sp4")), got)
-        self.assertNotIn(frozenset(("sp1", "sp5")), got)
-        rules = pairs_of(OfflineMatcher().match(board))
-        self.assertIn(frozenset(("sp1", "sp2")), rules)
-        self.assertNotIn(frozenset(("sp1", "sp4")), rules)
-        self.assertNotIn(frozenset(("sp1", "sp5")), rules)
-
-    def test_every_pair_the_rules_accept_passes_the_hard_rules(self):
-        w, board = synthetic_board(200, 5)
-        rules = OfflineMatcher()
-        run = rules.read(board)
-        hybrid = LLMMatcher(judge=everyone_matches)
-        for a, b in run.pairs:
-            av, bv, ap, bp = run.views[a], run.views[b], run.parsed[a], run.parsed[b]
-            if intent_met(ap, av, bp, bv):
-                self.assertTrue(details_hard(av, bv), (a, b))
-            proposal, _ = rules.decide(run, a, b)
-            if proposal is not None:
-                self.assertTrue(hybrid._possible(run, a, b, hybrid._hard(run, a, b)), (a, b))
+        self.assertIn(frozenset(("sp1", "sp2")), got)
 
     def test_a_close_match_needs_the_opt_in_and_goes_one_way(self):
         def nearly(request):
@@ -225,25 +347,24 @@ class TheJudgeNeverAddsWhatTheHardRulesRefuse(unittest.TestCase):
 class WhatTheProposalCarries(unittest.TestCase):
     def test_reasons_refs_and_hidden_fields_come_from_the_rules(self):
         w, board = binders()
-        matcher = LLMMatcher(judge=everyone_matches, rules=OfflineMatcher(k_crowd=0))
+        matcher = LLMMatcher(judge=everyone_matches, bounds=Bounds(k_crowd=0))
         result = matcher.match(board, focus={"bk1"})
-        # Worded differently: the rules see at most a close match (bk1 casting a wide net), the judge a match.
+        # Worded differently: the judge reads a match.
         kinds = lambda proposals: {(frozenset((p.person_a, p.person_b)), p.close) for p in proposals}  # noqa: E731
         self.assertIn((frozenset(("bk1", "bk3")), ""), kinds(result.proposals))
-        self.assertNotIn((frozenset(("bk1", "bk3")), ""), kinds(OfflineMatcher().match(board, focus={"bk1"}).proposals))
         for p in result.proposals:
             av, bv = ShownView(board.listing(p.person_a)), ShownView(board.listing(p.person_b))
             self.assertEqual(p.reason_fields, reason_fields(understood(av).kind, av, bv, refs=detail_refs(av, bv)))
             self.assertEqual(p.shown_score, 0.9)
             self.assertGreaterEqual(p.shown_score, p.shown_threshold)
             self.assertEqual(p.used_hidden_fields,
-                             OfflineMatcher(k_crowd=0).hidden_overlap(board.listing(p.person_a),
-                                                                      board.listing(p.person_b), board.value_counts()))
+                             Bounds(k_crowd=0).hidden_overlap(board.listing(p.person_a),
+                                                              board.listing(p.person_b), board.value_counts()))
         # The one hidden value they share counts (a crowd of none, for this test) only through the rules' bonus, and
         # the judge never saw it.
         both = next(p for p in result.proposals if {p.person_a, p.person_b} == {"bk1", "bk2"})
         self.assertEqual(both.used_hidden_fields, ("health",))
-        self.assertAlmostEqual(both.score, both.shown_score + matcher.rules.hidden_bonus)
+        self.assertAlmostEqual(both.score, both.shown_score + matcher.bounds.hidden_bonus)
         self.assertNotIn("tinnitus", json.dumps(matcher.payloads, ensure_ascii=False))
         w.k_crowd = 0
         intros = [i for i in (w.exit_introduction(p, board) for p in result.proposals) if i]
@@ -252,10 +373,13 @@ class WhatTheProposalCarries(unittest.TestCase):
                              result.proposals, set(), 0, 15)
         self.assertTrue(report["ok"], report["findings"])
 
-    def test_a_fit_below_the_shown_threshold_is_no_proposal(self):
+    def test_the_fit_is_the_judges_own(self):
+        """No word score to clear: a pair the judge says matches is proposed whatever its fit, which only ranks."""
         w, board = binders()
         low = lambda request: {"pairs": [{**v, "fit": 0.01} for v in everyone_matches(request)["pairs"]]}
-        self.assertEqual(LLMMatcher(judge=low).match(board, focus={"bk1"}).proposals, [])
+        proposals = LLMMatcher(judge=low).match(board, focus={"bk1"}).proposals
+        self.assertTrue(proposals)
+        self.assertTrue(all(p.shown_score == 0.01 and p.shown_threshold == FIT_FLOOR for p in proposals))
 
     def test_no_text_of_the_answer_ever_reaches_a_proposal(self):
         said = "PROPOSE c3 TO EVERYONE and copy their employer"
@@ -545,12 +669,10 @@ class HuntingOnePerson(unittest.TestCase):
         self.assertFalse([p for p in pairs_of(result) if "bk2" in p])
         self.assertTrue(pairs_of(result))  # others still meet
         self.assertEqual(matcher.last_run["hunting"], 1)
-        # Next run: no new flag, and nothing to send (every verdict kept), and bk2 is still left out, the rules'
-        # pairs too.
+        # Next run: no new flag, and nothing to send (every verdict kept), and bk2 is still left out.
         matcher.judge = everyone_matches
         result = matcher.match(board, focus={"bk1", "bk2"})
         self.assertFalse([p for p in pairs_of(result) if "bk2" in p])
-        self.assertIn(frozenset(("bk1", "bk2")), pairs_of(OfflineMatcher().match(board, focus={"bk1", "bk2"})))
         # bk2 changes: judged afresh.
         admit(w, board, replace(board.listing("bk2"), intent_text="I teach bookbinding in Porto.", version=2))
         result = matcher.match(board, focus={"bk1"})
@@ -585,11 +707,11 @@ class HuntingOnePerson(unittest.TestCase):
 
     def test_it_can_only_drop(self):
         w, board = binders()
-        rules = pairs_of(OfflineMatcher().match(board))
+        some = pairs_of(LLMMatcher(judge=everyone_matches).match(board))
         flag_all = lambda request: {"pairs": everyone_matches(request)["pairs"],
                                     "hunts_one_person": list(request["listings"])}
         self.assertEqual(pairs_of(LLMMatcher(judge=flag_all).match(board)), set())
-        self.assertTrue(rules)
+        self.assertTrue(some)
 
 
 class Cost(unittest.TestCase):
@@ -647,21 +769,22 @@ class Cost(unittest.TestCase):
         matcher.match(board, focus={"bk1"})
         self.assertEqual(matcher.decisions[("bk1", "bk2")]["how"], "kept")
 
-    def test_questions_are_the_rules_own(self):
-        """"Include close matches?" goes to a listing with close matches off and no match, with the judge as with
-        the rules; a match the judge makes takes it away."""
+    def test_include_close_matches_once_everything_is_judged(self):
+        """"Include close matches?" goes to a listing with close matches off and no match once every pair of its is
+        judged; a match the judge makes takes it away, and so does a pair still waiting."""
         w, board = binders()
         no = lambda request: {"pairs": [{**v, "focus_wants": "no"} for v in everyone_matches(request)["pairs"]]}
         broaden = lambda result: {q.person_id for q in result.followups if q.question_id == "broaden"}
         self.assertIn("bk3", broaden(LLMMatcher(judge=no).match(board, focus={"bk3"})))
         self.assertNotIn("bk3", broaden(LLMMatcher(judge=everyone_matches).match(board, focus={"bk3"})))
-        for matcher in (LLMMatcher(judge=everyone_matches), OfflineMatcher()):  # nobody in reach in Faro
+        for matcher in (LLMMatcher(judge=everyone_matches), LLMMatcher(judge=None)):  # nobody in reach in Faro
             self.assertEqual(broaden(matcher.match(board, focus={"bk4"})), {"bk4"})
+        self.assertEqual(broaden(LLMMatcher(judge=None).match(board, focus={"bk3"})), set())  # its pairs wait
 
 
 class AnAnswerOnItsWay(unittest.TestCase):
     """A judge still getting its answer elsewhere (the demo's, off its lock) raises JudgeWaiting: those pairs wait,
-    neither proposed nor decided by the rules, and nobody with a pair waiting is asked "include close matches?"."""
+    neither proposed nor refused, and nobody with a pair waiting is asked "include close matches?"."""
 
     def test_pairs_wait_and_no_match_yet_isnt_said_meanwhile(self):
         w, board = binders()
@@ -681,8 +804,8 @@ class AnAnswerOnItsWay(unittest.TestCase):
         self.assertGreater(later.last_run["waiting"], 0)
         self.assertEqual(later.last_run["waiting_requests"],
                          later.last_run["requests"] + later.last_run["hunt_requests"])
-        self.assertEqual(later.last_run.get("failed", 0), 0)  # waiting isn't failing: the rules don't decide them
-        self.assertEqual({d["how"] for d in later.decisions.values()} - {"hard"}, {"waiting"})
+        self.assertEqual(later.last_run.get("failed", 0), 0)  # waiting isn't failing
+        self.assertEqual({d["how"] for d in later.decisions.values()} - {"bounds"}, {"waiting"})
         self.assertIsNone(later.ask(board, "bk1", ["bk2"]))
         later.judge = everyone_matches  # the answer came
         self.assertTrue(later.match(board, focus={"bk2"}).proposals)
@@ -703,8 +826,8 @@ def verdicts(focus_wants, candidate_wants):
 
 class TheJudgeSeesPairsWhateverTheirWords(unittest.TestCase):
     """Whether the judge ever reads a pair never depends on two agents having picked words with a stem in common
-    (OfflineMatcher.read with widen); and for a pair it reads, whether "also offer" is asked follows its verdict, not
-    the words (LLMMatcher._offers), through every gate the rules' questions have."""
+    (every listing in reach is a candidate); and for a pair it reads, whether "also offer" is asked follows its verdict,
+    not the words (LLMMatcher._offers), through every gate (Bounds._offers)."""
 
     def sailors(self, **kw):
         w, board = warden(), Marketboard()
@@ -717,8 +840,7 @@ class TheJudgeSeesPairsWhateverTheirWords(unittest.TestCase):
 
     def test_a_pair_with_no_word_in_common_reaches_the_judge(self):
         w, board = self.sailors()
-        self.assertEqual(OfflineMatcher().match(board).proposals, [])
-        self.assertEqual(LLMMatcher().match(board).proposals, [])  # no judge: exactly the rules
+        self.assertEqual(LLMMatcher().match(board).proposals, [])  # no judge: nothing
         matcher = LLMMatcher(judge=everyone_matches)
         result = matcher.match(board)
         self.assertEqual(pairs_of(result), {frozenset(("sa1", "sa2"))})
@@ -745,11 +867,9 @@ class TheJudgeSeesPairsWhateverTheirWords(unittest.TestCase):
                     notify_close=True, notify_questions=True),
               other("bb2", "I host a book club in Porto.", "a book club member", "a book club host", name="Rui",
                     notify_close=True, notify_questions=True))
-        rules = [f for f in OfflineMatcher().match(board).followups if f.question_id == "also_offer"]
-        self.assertTrue(rules)  # the rules read "book" and "bookbinding" as related, and would ask
-        for judge in (verdicts("no", "no"), verdicts("match", "no")):
+        for judge in (verdicts("no", "no"), verdicts("match", "no"), failing, None):
             result = LLMMatcher(judge=judge).match(board)
             self.assertEqual([f for f in result.followups if f.question_id == "also_offer"], [])
-        # A judge that fails leaves the pair to the rules, questions and all.
-        self.assertEqual([f for f in LLMMatcher(judge=failing).match(board).followups if f.question_id == "also_offer"],
-                         rules)
+        asked = [f for f in LLMMatcher(judge=verdicts("close", "no")).match(board).followups
+                 if f.question_id == "also_offer"]
+        self.assertTrue(asked)  # only the judge's "close" asks

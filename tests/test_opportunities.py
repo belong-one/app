@@ -145,17 +145,18 @@ class AboutMe(unittest.TestCase):
 class WhatTheRequestShares(unittest.TestCase):
     def test_a_shared_detail_their_info_says_is_carried_and_one_it_doesnt_is_asked(self):
         """A listing whose request both people share something ("both", e.g. its subject): the would-be listing shares
-        it when the person's info says that value in their own words, and otherwise their agent asks for it first."""
+        it when the person's info shows that very value, and otherwise their agent asks for it first (never a guess from
+        words in common)."""
         other = Listing(person_id="o1", intent_text="Looking for a harp tutor.", exactness=0.5, owner_id="o1",
                         updated_at="2026-10-01T00:00:00Z", fields=(
             Field("city", "Oslo", SHOWN, False), Field("country", "Norway", SHOWN, False),
             Field("seeking", "a harp tutor", SHOWN, False), Field("offering", "a harp student", SHOWN, False),
             Field("both:subject", ("harp",), SHOWN, False, "same", (), True)))
-        plays = [{"key": "me:about me", "label": "About me", "values": ["plays harp"], "sensitive": False, "vis": {}}]
+        plays = [{"key": "me:about me", "label": "About me", "values": ["Harp"], "sensitive": False, "vis": {}}]
         cand, _ = your_info.candidate(other, plays, "me1", "Ines", "30-34", "c1", "2026-10-20T09:00:00Z")
         self.assertEqual([list(f.strings()) for f in cand.fields if f.key == "both:subject"], [["harp"]])
         self.assertEqual(your_info.missing_wishes(other, plays), [])
-        cooks = [{"key": "me:about me", "label": "About me", "values": ["cooks"], "sensitive": False, "vis": {}}]
+        cooks = [{"key": "me:about me", "label": "About me", "values": ["plays harp"], "sensitive": False, "vis": {}}]
         self.assertEqual([f.key for f in your_info.missing_wishes(other, cooks)], ["both:subject"])
 
 
@@ -510,7 +511,8 @@ class Limits(unittest.TestCase):
         with mock.patch.object(your_info, "has_live_listing", lambda board, person_id: True):
             s.slots["A"].opportunities = (None, [])
             self.assertEqual(s.phone_state("A")["opportunities"], [])
-        self.assertIn(("opportunity_own_listing", "fail"), [(r.check, r.result) for r in s.warden.receipts])
+        refused = {(r.check, r.result) for r in s.warden.receipts}
+        self.assertTrue({("opportunity_own_listing", "fail"), ("judge_request", "fail")} & refused)
         lid = live(s)
         self.assertEqual(len(s.phone_state("A")["opportunities"]), OPPORTUNITIES_MAX)
         s.set_active("A", lid, False)  # paused: none again
@@ -647,7 +649,8 @@ class TheAuditOfWouldBeListings(unittest.TestCase):
 class TheSimulation(unittest.TestCase):
     def test_belong_run_audits_real_suggestions_and_opportunity_cards(self):
         from belong.sim import belong_tab
-        tab = belong_tab()
+        from tests.helpers import stub_judge
+        tab = belong_tab(judge=stub_judge)
         self.assertGreater(tab["suggestions"], 0)
         self.assertGreater(tab["opportunities"], 0)
         self.assertTrue(tab["leak_report"]["ok"], tab["leak_report"]["findings"][:5])

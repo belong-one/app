@@ -197,14 +197,14 @@ listing wants and how a listing meets when those details aren't shown, and as te
 counts toward a pair's score and orders shortlists (TRUST.md §5, limit 4). A detail you hide never decides a match:
 matching then reads your description as if the detail weren't there.
 
-**Then the Matchmaker** ([matcher.py](belong/matching/matcher.py), [narrow.py](belong/matching/narrow.py))
-looks at every listing in the same order, using only what people show (and their descriptions, as
-above):
+**Then the Matchmaker** ([matcher.py](belong/matching/matcher.py), [narrow.py](belong/matching/narrow.py),
+[hybrid.py](belong/matching/hybrid.py)) looks at every listing in the same order, using only what people show (and
+their descriptions, which only the Matchmaker AI reads). Code keeps only the structured steps; every judgment about
+meaning is the Matchmaker AI's, and without it nothing is matched:
 
 1. **How you'd meet.** If both listings are happy to meet online, they can be matched wherever
    they are. If either one only meets in person, both must meet in person, and step 2 decides.
-   A listing that doesn't say reads its description ("online is fine" means either; "not online"
-   means in person). Only "online only" or "just online" makes a listing online only. Dating is
+   A listing that doesn't show a format meets in person (its description is never read for it). Dating is
    always in person.
 2. **Where, by travel distance.** Two people in the same city can meet. Two people in different
    cities can meet only if the distance between them is within what *both* said they'd travel:
@@ -215,39 +215,21 @@ above):
    country: a Cambridge in the United States is never near London. A city the list doesn't know
    there, or a city shown without a country, only matches a city of the same name. Someone who
    gives a country but no city is open to anywhere in it.
-3. **What, by meaning.** Dating is compared with dating. Everything else is compared by its
-   "looking for" and "you are" phrases, but only with listings that share a word (or the start of
-   one, so "repair" meets "repairman") between what one looks for and what the other is, shows
-   about themselves or lists as topics; a role word alone ("partner", "teacher") doesn't count.
-   This never drops a pair the rules below could accept; `python3 tools/compare_narrowing.py`
-   checks it on 3,000 people.
-4. **Both must be looking.** Two people are introduced only when each is what the other asked for,
-   judged from shown details only. For dating: the gender each would like to meet, and an age in
-   the other's range. For anything else: what one looks for is what the other is, and what you look
-   for but aren't yourself, they must be (two first violinists both looking for a second violinist
-   aren't each other's answer). Two phrases with the same main noun are compared on their other
-   words, in any language: "a hockey goalkeeper" isn't "a handball goalkeeper", and at the usual
-   exactness two phrases that each say something the other doesn't never meet, whatever they share
-   and in any word order: "an evening sketching partner" isn't "an evening baking partner", nor
-   "amico di pesca serale" "amico di corsa serale" (a wide net, under 0.5, accepts half of those
-   words). And always: every wish each one shows is met by the other's own
-   shown detail of that name (the same value, or one of the wished steps; a wide net also takes the
-   step next to one). A wish for "any" (or for every step of its scale) says nothing, so it is always
-   met and never asks for the detail. An own "any" meets a wish only for a listing that isn't strict
-   (exactness under 0.8), and it is never a reason: it says nothing two people have in common. A
-   detail the other doesn't show, or names or scales differently, fails a required wish: that costs a
-   match but never makes a wrong one. A wish stays required only when you said it: what you typed
-   says one of its values; or a save kept it as "ideally", so your agent was told to ask whether it
-   must be met, and it quotes your answer from the message you typed next; or it was already a must on
-   your draft. One your agent saves as a must that you never said is kept as "ideally", so it no longer
-   shuts out people who don't show that detail, though it still fails anyone who shows a value that
-   doesn't meet it. At exactness 0.8 or more every wish shuts out who doesn't show it, so a listing that
-   exact with a wish you never said is made less exact (0.7) until you answer. It is a word rule, not a
-   reading of meaning: your answer counts whatever it says, any one value counts, and a must you never
-   put into words is only "ideally" until you say it (TRUST.md #45, limit 28).
+3. **The same kind.** Dating is compared with dating, everything else with everything else. Every listing
+   passing steps 1-3 is a candidate, whatever its words.
+4. **Both must be looking: the Matchmaker AI decides.** For each pair, the Matchmaker AI (a model over OpenAI's
+   API, sent only what both show and their descriptions, redacted) says whether each gives what the other wants:
+   "match", "close" or "no", and a fit for ranking. Its embeddings of the same redacted entries order which
+   candidates it reads first. Code adds only structured bounds: for dating, the gender each would like to meet and
+   an age in the other's range, from what they show; verified people only and holders only; never one person's two
+   listings; and a required step wish on one declared scale ("intermediate" isn't "beginner"). No word rule
+   proposes or refuses a pair. Pairs it hasn't judged yet (no Matchmaker AI, a failure, or over a run's cap) wait,
+   and nobody is asked "include close matches?" meanwhile. A wish stays required only when you said it: what you
+   typed says one of its values; or a save kept it as "ideally", so your agent was told to ask whether it must be
+   met, and it quotes your answer from the message you typed next; or it was already a must on your draft (TRUST.md
+   #45, limit 28).
 5. **Never the only reason.** A pair must also share something both show (where they can meet,
-   their phrases, or a detail they have in common) and score well enough without any hidden detail
-   (on shown details, and how alike the two descriptions read).
+   their phrases, or a detail they have in common), and the Matchmaker AI's verdict is made on shown content alone.
    Hidden details can only raise the score of a pair that already qualifies, and only when at least
    20 other people share them.
 6. **Fair ranking.** Among pairs that qualify, a listing that already had introductions today
@@ -333,28 +315,27 @@ trust page offers it or shows an address for it (marked parts: `<!--#channel-->`
 sent or read. It is never on for real accounts. An account's email address is still what it signs in with. The tests
 exercise the channel with it on, and `tests/test_channel_off.py` the default (TRUST.md #136).
 
-**The Matchmaker AI in the demo** is on when `OPENAI_API_KEY` is set (the presenter panel says
-"Matchmaker AI: OpenAI ... (synthetic and test profiles only)", or
-"Matchmaker: rules"). `BELONG_MATCHMAKER=rules` turns it off, `BELONG_MATCHMAKER=ai` on. Its settings:
-`OPENAI_MATCHMAKER_MODEL` (else `OPENAI_MODEL`; else pair verdicts and the check of one listing alone both on
-gpt-6.1-terra, `belong/models.py`); `BELONG_MATCHMAKER_URL` to use another
-server that speaks the Chat Completions format (a self-hosted open-weights model behind vLLM, llama.cpp
-or Ollama; https, or http on this machine only, and no redirect is followed) with `BELONG_MATCHMAKER_KEY`
-if it needs one (the OpenAI key only ever goes to OpenAI); `BELONG_MATCHMAKER_TIMEOUT` (seconds, default
-120). Only the phones'
-listings are matched in the demo, so only their pairs reach it. **Cost:** one request per phone listing
-with up to 40 candidates, plus one small request asking about each phone listing alone (once for each version
-of it), at most 80 pairs a run (the rest decided by the rules), each verdict kept until a listing of its request
-changes; the presenter panel shows the tokens used. If it fails, or the Warden's check stops a request, the rules
-decide.
+**The Matchmaker AI** matches everyone, real accounts and the demo alike, when `OPENAI_API_KEY` is set (the presenter
+panel and the admin panel say "Matchmaker AI: OpenAI ...; embeddings: text-embedding-3-small", or "Matching is off:
+..." when it can't run: then nothing is matched). Its settings: `OPENAI_MATCHMAKER_MODEL` (else `OPENAI_MODEL`; else
+pair verdicts and the check of one listing alone both on gpt-6.1-terra, `belong/models.py`); `BELONG_MATCHMAKER_URL`
+to use another server that speaks the Chat Completions format (a self-hosted open-weights model behind vLLM, llama.cpp
+or Ollama; https, or http on this machine only, and no redirect is followed) with `BELONG_MATCHMAKER_KEY` if it needs
+one (the OpenAI key only ever goes to OpenAI); `BELONG_MATCHMAKER_TIMEOUT` (seconds, default 120); and for its
+embeddings `BELONG_EMBEDDINGS_URL` (OpenAI's by default, the same rules) and `OPENAI_EMBEDDING_MODEL` (default
+text-embedding-3-small). `BELONG_MATCHMAKER` and `BELONG_LOCAL_MATCHMAKER` are no longer read: there is no rules
+option. Only the phones' listings are matched in the demo, so only their pairs reach it. **Cost:** each focus listing
+is embedded once per version of it (about 300 tokens), and judged with its 20 likeliest candidates a request, plus one
+small request about it alone (once per version), at most 400 pairs a run, the rest waiting for the next run; each
+verdict is kept until a listing of its request changes; the presenter panel shows the tokens used. If it fails, or the
+Warden's check stops a request, those pairs wait.
 
-**The batch run stays on the rules**, network-free, as in CI. `python3 -m belong run --matcher ai
-[--ai-pairs 80]` runs the week with the Matchmaker AI (live: it costs money); `--matcher hostile` runs it
-with a stand-in that says yes to every pair and answers out of shape (no model, no network, writes
-nothing), to show the leak reports still pass. `python3 tools/compare_judges.py [--n 300] [--seed 7]`
-compares the rules with the Matchmaker AI on the same shortlists and on pairs outside them, by
-disagreement bucket, with the simulation's ground truth saying who is right, and the tokens used; it
-sends nothing without `--yes` (live, it costs money).
+**The batch run is the Matchmaker AI's.** `python3 -m belong run [--ai-pairs N]` runs the week with it (live: it needs
+`OPENAI_API_KEY` and costs money, and says so and exits 2 without it); `--matcher hostile` runs it with stand-ins that
+say yes to every pair, answer out of shape and send malformed vectors (no model, no network, writes nothing), to show
+the leak reports still pass, as CI does. `python3 tools/compare_judges.py [--n 300] [--seed 7]` measures the Matchmaker
+AI against the simulation's ground truth (precision and recall of its verdicts, recall at k of its embedding order) and
+the tokens used; it sends nothing without `--yes` (live, it costs money).
 
 **Stripe: the real ID check and payments, in Stripe's sandbox only.** Put `STRIPE_SECRET_KEY` (`sk_test_...`) and
 `STRIPE_PUBLISHABLE_KEY` (`pk_test_...`) in `.env` and restart `python3 -m belong serve`: "Get verified" then goes to
@@ -452,7 +433,7 @@ once signed in (`web/app.html`, its own `app.js` and `app.css`; its data from `G
 the sign-in routes the website's Sign in page (belong.one/signin.html) calls, `/staff` Belong staff's page, and
 `/oauth/...` and `/mcp` a person's own AI. The web app's tour plays fixed files from `belong/web/tour/` (`tour.json`,
 `tour.js`, and the narration in `voice/*.mp3`, generated once from `voice/script.json`), listed one by one in
-`server.TOUR_FILES`. It holds real accounts only, matched by the rules alone; each person's own agent is OpenAI's model
+`server.TOUR_FILES`. It holds real accounts only, matched by the Matchmaker AI through the same Warden checks as the demo; each person's own agent is OpenAI's model
 when `OPENAI_API_KEY` is set (else the rules; never Claude: TRUST.md #132); it runs on real time (#131) and needs no demo
 password. **The demo** (two phones, inspector, trust page, and the channel's inboxes when it is on) lives under
 `/demo` with its synthetic people, behind `BELONG_PASSWORD`; its old paths (`/welcome`, `/trust`, ...) redirect there.
@@ -631,23 +612,21 @@ belong/                                    [open] = published as open source
     __init__.py    [open] isolation rules for matching code
     contract.py    [open] the only shapes the Matchmaker may hand the Warden
     marketboard.py [open] stores listings
-    matcher.py     [open] OfflineMatcher (rules)                        §5, §8.3
-    hybrid.py      [open] LLMMatcher: the rules narrow, an injected     §3, §8.3
-                          judge judges the fuzzy part (no network here)
-    intent.py      [open] reads free-text intents into structure
-    narrow.py      [open] how, where (travel), what (word index)       §8.2
-                          -> shortlists
-    text.py        [open] small TF-IDF embedding
+    matcher.py     [open] Bounds: the structured bounds only            §5, §8.3
+    hybrid.py      [open] LLMMatcher: an injected judge decides every   §3, §8.3
+                          pair, an injected embedder orders (no network here)
+    intent.py      [open] reads free-text intents for the person's agent
+    narrow.py      [open] how, where (travel), the same kind            §8.2
+                          -> candidates
   agent.py         personal agent: drafts listings, relays answers     §3
                    (rule-based fallback)
   agent_llm.py     personal agent powered by Claude, plus the instructions
                    and draft checks shared by every model-powered agent
   agent_openai.py  personal agent powered by OpenAI (standard library only)
-  matchmaker_openai.py [open] the Matchmaker AI's judge over a Chat     §3, §8.3
-                   Completions API (OpenAI's by default; standard library only)
+  matchmaker_openai.py [open] the Matchmaker AI's judge (Chat           §3, §8.3
+                   Completions) and embedder (OpenAI's by default; standard library only)
   synth.py         synthetic people (regional names) + ground truth §8.1
-  evaluate.py      match quality vs ground truth; narrowing's word index
-                   vs the catch-all group it replaced
+  evaluate.py      match quality vs ground truth
   sim.py           one simulated week, end to end                      §8.5
   demo.py          two-person demo session + boundary log, and phones for
                    synthetic people taken over from the inspector
@@ -680,7 +659,7 @@ belong/                                    [open] = published as open source
     ds/            the Belong design system: tokens.css (generated by
                    tools/make_tokens_css.py), belong.css (components), fonts
 tests/             privacy, entry, isolation, matching (and its order), demo, trust
-tools/             compare_narrowing.py, compare_judges.py (rules vs the Matchmaker AI;
+tools/             compare_judges.py (the Matchmaker AI against the ground truth;
                    live, opt-in), make_tokens_css.py, make_gazetteer.py (the world city list)
 ```
 

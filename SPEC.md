@@ -176,7 +176,7 @@ model calls cost money. Free's allowance keeps everyday use free.
 ### Signing in (`belong/accounts.py`, `belong/signin.py`, `belong/google_signin.py`)
 
 **Real accounts live on the account site** (app.belong.one; TRUST.md #123 to #130), a session of their own with no
-synthetic people and the rules Matchmaker only (each person's own agent is OpenAI's model when the server has
+synthetic people, matched by the Matchmaker AI through the same Warden checks as the demo (each person's own agent is OpenAI's model when the server has
 `OPENAI_API_KEY`, else the rules: TRUST.md #132); the demo (`/demo`) keeps its own accounts in memory.
 People sign up on the website's Sign in page (belong.one/signin.html, which calls the account site's `/auth/...`
 routes from its exact origin) or on the sign-in page their own AI opens: an **email address and a password** (typed
@@ -577,55 +577,30 @@ and places also drop every accent (`schema.plain_place`). Values are stored as w
   a distance needs both to show the same country, and a city with no center only meets a city of the same
   name. The Warden's "near one another" reason and an opportunity's "near *city*" use the same list and the
   same rule (`places.km_between`, within the longest travel distance).
-- **Dating, or anything else.** Dating has fixed rules of its own (the gender each wants to meet,
-  an age in the other's range). Everything else is "other": what one is looking for must be what
-  the other is, by their "looking for" / "you are" phrases. There is no list of activities, roles,
-  synonyms or social words in the rules: every phrase is read by one rule, its last word as its main
-  noun (its role) and the rest as what it is about. The same main noun alone ("partner", "teacher")
-  never meets a request that says what it is about; two different words for one role ("a mentor",
-  "a guide"), or wording that only means "any company", are never read as the same by the rules, in
-  any domain: that is meaning, left to the Matchmaker AI's judge (§8.3), which with a judge on sees
-  every phrase listing in reach, those sharing a word ranked first, so whether a pair is judged never
-  depends on two agents having picked words with a stem in common. A word on a large share of the
-  board's phrase listings (and on at least 20 of them) says nothing about what two listings share,
-  read from the board itself, never from a list. Without a judge a missed synonym costs a match,
-  never makes a wrong one. For a pair the judge read, an "also offer" question follows its verdict
-  (only a listing whose wants it says the other nearly gives is asked), through every gate the rules'
-  questions have. Also, what it is about, and what someone looks for but isn't themselves must be in what the other is (two
-  first violinists both looking for a second violinist are not each other's answer). Two phrases
-  with the same main noun are compared on what they are about besides it, in any script: the same
-  noun alone is never enough, and more than half of those words must be in common (at least half
-  for a wide net, exactness under 0.5, where what the other shows about themselves counts too); at
-  the default exactness and above, two phrases that each have a word the other lacks never meet,
-  whatever they share and wherever the role noun is (first, as in "amico di ...", or last), so only
-  the same phrase, or one that narrows the other, meets. The
-  description is never shown and never in a reason. Matching reads it to tell dating from the rest;
-  for who and what ages a dating listing wants, and how a listing meets, when its shown details
-  don't say; and as text similarity, which is part of the score and orders shortlists (TRUST §5,
-  limit 4).
-- **Wishes.** Every wish a listing shows (its `them` and `both` details) must be met by the other
-  listing's own shown detail of the same name, compared by `schema.satisfies`: a shared value, or
-  one of the wished steps (a wide net, exactness under 0.5, also accepts the step next to one, on
-  the identical scale). A wish that says nothing ("any", or every step of its scale,
-  `schema.says_nothing`) is always met and never asks for the detail. An own "any" meets a wish
-  only for a listing that isn't strict (exactness under 0.8, `schema.comparable`), and is never a
-  reason (`schema.meets`). A wish about the request itself (`both`) is met by a listing open on it
-  (`schema.open_on`), at any exactness, required or not: one that states no value of that name (what
-  someone doesn't say about the arrangement is any), unless it shows a detail of its own (`me` or
-  `both`) whose name the wishing listing doesn't use anywhere, which may be the same thing under
-  another name (`schema.unnamed_detail`; one that says "any" never counts, since under any name it holds
-  no value the wish could miss); and one whose own value is "any" (flexible on it), even for
-  a strict listing. A person's agent leaves out something about the request they're open on, rather than
-  wording that they're open, since only an unstated detail or "any" reads as open. An open detail is never a reason. Hidden details are never read, so hiding one's
-  own value is read as not stating it, and the rules don't read descriptions (the Matchmaker AI's
-  judge does), so an arrangement said only in words, never as a detail, is read as unstated.
-  A wish about them always needs their detail. Otherwise a wish the other listing can't be compared
-  on (no such detail, another way of comparing, a step not on the scale) fails a required wish, and an
-  "ideally" one only at exactness 0.8 or more. So a detail named or scaled differently by two agents
-  costs a match, never makes a wrong one while the wish is required (an arrangement said only in a
-  description being the one exception above); the shared list (§6) keeps
-  agents' names the same.
-  Matching and the Warden share these comparisons, so they can't disagree.
+- **Dating, or anything else.** Dating has fixed rules of its own (the gender each wants to meet, an age in the
+  other's range, read from the shown `wants_gender` and `wants_age`; with no range shown, one age band either side of
+  their own, asked about). Everything else is "other". **Whether what one looks for is what the other offers is the
+  Matchmaker AI's verdict** (§8.3), read from what both show (their "looking for" / "you are" phrases, topics, open
+  details, same-named ones whose values are words included) and their descriptions: code holds no rule about words,
+  no list of activities, roles, synonyms or social words, and no word decides, proposes or refuses a pair. Every
+  listing passing the structured bounds (kind of match, where and how they can meet, dating's genders and ages,
+  verified and holders only, never one person's two listings) is a candidate; the order the AI reads them in comes from
+  embeddings of the same entries it is sent. Without the Matchmaker AI nothing is matched: the pairs wait, and nobody
+  is asked "include close matches?" meanwhile. What a listing is for, as matching reads it, is its shown structured
+  fields alone (its kind; a listing showing both phrases and no kind is "other"; one showing neither isn't matched
+  until its agent records what it is for): matching never reads the description, which is never shown and never in
+  a reason. For a pair the AI read, an "also offer" question follows its verdict (only a listing whose wants it says
+  the other nearly gives is asked), through every gate (the opt-ins, a way to meet, the bounds holding both ways after
+  a yes).
+- **Wishes.** A wish a listing shows (its `them` and `both` details) is read by the Matchmaker AI, with one structured
+  exception code keeps: a wish on a step scale that the person marked required, or that a strict listing (exactness
+  0.8 or more) holds, where the other listing shows its own detail of that name on the identical declared scale, must
+  be met by `schema.satisfies` (one of the wished steps; a wide net, exactness under 0.5, also accepts the step next to
+  one). A wish that says nothing ("any", or every step of its scale, `schema.says_nothing`) is always met, and so is a
+  wish about the request itself (`both`) that the other listing is open on (`schema.open_on`). Every other wish (one on
+  values, one only "ideally" wished, one the other side has no detail on that scale for) is the AI's to read. Hidden
+  details are never read. The shared list (§6) keeps agents' names the same. Matching and the Warden share these
+  comparisons, so they can't disagree.
 - **A wish is required only from the person's own words.** A required wish shuts out every listing
   that doesn't show something to meet it, so an agent's guess must never do that. Whatever agent
   drafts a listing, a wish it saves as required stays required only by one of three fixed rules
@@ -1449,17 +1424,20 @@ hidden leaks, built the way the service will run.
    their musts with their values: their descriptions still say most of them, and the run counts, in
    musts, how many nothing they typed says (`sim.unsaid_musts`), which only their yes to its question
    keeps; with that yes and by values alone, to show what reading values alone would cost on those.
-2. Narrow: embeddings + hard filters → shortlist per person.
-3. Matchmaker (pluggable interface):
-   - `OfflineMatcher`: embeddings + rules, no API key.
-   - `LLMMatcher` (`matching/hybrid.py`): the hybrid. The rules narrow and decide everything hard;
-     an injected judge decides the fuzzy part (§3). The judge is a model over OpenAI's API
-     (`matchmaker_openai.py`; the demo's profiles are synthetic; `BELONG_MATCHMAKER`,
-     `belong run --matcher ai`), or a self-hosted OpenAI-compatible server by settings only.
-     It is also where a model may decline to match a listing it judges is hunting one person (§5): it
-     can only drop pairs, never add one, and can't explain itself to the person. Cost: one request per
-     focus listing, verdicts kept per pair of listing versions, at most 80 pairs a run (the rest by the
-     rules). `tools/compare_judges.py` compares it with the rules against the ground truth (live, opt-in).
+2. Narrow: the structured bounds (`matcher.Bounds`, `narrow.shortlists`): how, where and the same kind of match;
+   every listing passing them is a candidate.
+3. Matchmaker (`LLMMatcher`, `matching/hybrid.py`, the only one): code keeps the structured bounds; an injected judge
+   decides every pair (§3), and an injected embedder orders which candidates it reads first (vectors of the same
+   redacted entries, kept per listing version; each embedding request checked by the Warden, `exit_embed_request`,
+   and audited, A32). Both are models over OpenAI's API (`matchmaker_openai.py`: `OpenAIJudge`, `OpenAIEmbedder`),
+   for real accounts and the demo alike, or a self-hosted OpenAI-compatible server by settings only;
+   `belong run` uses them by default, and `belong run --matcher hostile` uses stand-ins with no network. Without a
+   judge, a failed request or the run's cap reached, pairs wait: there is no rules fallback (audit R7 holds every
+   proposal to a request the judge was sent). It is also where a model may decline to match a listing it judges is
+   hunting one person (§5): it can only drop pairs, never add one, and can't explain itself to the person. Cost: one
+   focus listing with its next-best candidates a request (20), verdicts kept per pair of listing versions, at most 400
+   pairs a run, the likeliest by embedding similarity first, the rest waiting for the next run.
+   `tools/compare_judges.py` measures it against the synthetic ground truth (live, opt-in).
      Which model answers is `models.py` (published): pair verdicts on gpt-6.1-terra (faithfulness to the
      shown text matters most there), and whether one listing alone hunts one person on gpt-6.1-terra too, the
      stronger reasoner (gpt-6-luna only if the key lacks it; a flag stands and nothing asks to clear it, since the

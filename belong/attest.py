@@ -42,12 +42,11 @@ WARDEN_FILES = [
 # so the privacy guarantee holds even if someone runs a modified Matchmaker.
 MATCHMAKER_FILES = [
     "matching/matcher.py",
-    "matching/hybrid.py",  # the hybrid: the rules narrow, an injected judge judges the fuzzy part
-    "matchmaker_openai.py",  # that judge: a model over a Chat Completions API (OpenAI's by default), outside matching/
+    "matching/hybrid.py",  # the Matchmaker: structured bounds, the injected judge decides, the embedder orders
+    "matchmaker_openai.py",  # that judge and embedder: models over OpenAI's API by default, outside matching/
     "models.py",  # which model answers each request (and each personal-agent use), and when one steps up
     "matching/intent.py",
     "matching/narrow.py",
-    "matching/text.py",
 ]
 # Signing in (accounts.py: the kept accounts, sessions and the rule for which phone a browser holds; passkeys.py: how
 # a passkey is checked): published, and measured on its own, apart from both agents (it is no part of the Warden's
@@ -158,9 +157,10 @@ POLICY = {
         "sign_in_answer": "one answer and the same work for any email; tries capped per address and connection",
         "google": "openid email only, PKCE S256, state bound to a cookie, nonce; only a keyed hash of Google's id kept",
         "origins": "sign-in and sign-up only from the app or the website, by exact Origin",
-        "real_accounts": "a session of their own: no synthetic people, only their own listings on the board, the rules "
-                         "Matchmaker only; each person's own agent OpenAI's model (with the server's key) or the rules, "
-                         "sent only what that person is shown and their own hidden details",
+        "real_accounts": "a session of their own: no synthetic people, only their own listings on the board, matched by "
+                         "the Matchmaker AI like the demo, through the same Warden checks; each person's own agent "
+                         "OpenAI's model (with the server's key) or the rules, sent only what that person is shown and "
+                         "their own hidden details",
     },
     "words_not_allowed": {
         "where": "usernames and first names (slurs, abuse words, hate numbers); badge names, descriptions and issuer "
@@ -187,19 +187,25 @@ POLICY = {
     # The Matchmaker AI (matching/hybrid.py, matchmaker_openai.py): whether it is on right now is at
     # /api/trust/matchmaker; what it may receive and answer is fixed.
     "matchmaker_ai": {
-        "status": "OPENAI: when it is on, a model over OpenAI's API (or a self-hosted model at the endpoint set), "
-                  "treated as hostile; this demo runs on synthetic and test profiles only",
-        "receives": "for each pair the hard rules allow, what both listings show and their descriptions, with every "
-                    "first name, id and hidden text taken out, under labels of one request; each request checked by "
-                    "the Warden against the board as it is just before it goes (warden.exit_judge_request), then "
-                    "audited again (leaks.py, A8: the last 2000 requests kept; the model client's record compared "
-                    "with every request the Warden passed)",
+        "status": "OPENAI: a model over OpenAI's API (or a self-hosted model at the endpoint set), treated as "
+                  "hostile, for every session, real accounts and the demo alike; with none configured nothing is "
+                  "matched",
+        "receives": "for each pair the structured bounds allow, what both listings show and their descriptions, with "
+                    "every first name, id and hidden text taken out, under labels of one request; each request "
+                    "checked by the Warden against the board as it is just before it goes (warden.exit_judge_request), "
+                    "then audited again (leaks.py, A8: the last 2000 requests kept; the model client's record compared "
+                    "with every request the Warden passed); the same entries go to its embedder",
+        "embeddings": "the same redacted entries, one text each, checked by the Warden just before they go "
+                      "(warden.exit_embed_request) and audited again (leaks.py, A32); the vectors only order which "
+                      "pairs are judged first",
         "answers": "verdicts only, read strictly: match, close or no each way, a fit from 0 to 1, and, asked about "
                    "one listing alone, whether it seems to hunt one person (which can only drop its pairs); it never "
-                   "adds a pair the hard rules refuse",
+                   "adds a pair the structured bounds refuse, and without its verdict no pair is proposed or refused "
+                   "(leaks.py, R7)",
         "models": "which model answers each request is published in models.py: pair verdicts and the check of one "
                   "listing alone on the TERRA tier, on LUNA only if the server lacks TERRA's model; a flag stands and "
-                  "nothing asks to clear it; every request to the same endpoint, checked the same way",
+                  "nothing asks to clear it; every request to the same endpoint, checked the same way; embeddings on "
+                  "text-embedding-3-small unless OPENAI_EMBEDDING_MODEL names another",
     },
 }
 

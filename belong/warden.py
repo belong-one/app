@@ -13,8 +13,10 @@ Fixed rules, no AI judgment. The Warden never decides who matches; it only check
                                  person's places      them look for), or dropped
          exit_opportunity()      Proposal + a      -> Opportunity (a real listing looking for what this person could
                                  would-be listing     offer, to them alone, if they turned opportunities on), or dropped
-         exit_judge_request()    a request to the  -> handed to the model's client, or refused (SPEC §8.3: with the
-                                 Matchmaker AI        Matchmaker AI on; checked just before it goes)
+         exit_judge_request()    a request to the  -> handed to the model's client, or refused (SPEC §8.3: checked
+                                 Matchmaker AI        just before it goes)
+         exit_embed_request()    an embedding      -> handed to the embedder's client, or refused (the same entries,
+                                 request              the same rules; checked just before it goes)
 
 Every exit that pairs two people (an introduction or close match, an "also offer" question, an opportunity card) holds
 verified people only both ways (verified_only_met: a listing that asks for it, only with someone whose account passed
@@ -27,8 +29,9 @@ and audited without revealing content.
 
 Output objects (Introduction, FollowUpOut, DetailsInUse, Demand, Suggestion, Opportunity) can only be built in
 this module: their constructors demand a private seal. Anything sent to a person or their agent is one of them. A request to the
-Matchmaker AI goes to a model, never to a person: it is the Matchmaker's own plain data, and it goes only if
-exit_judge_request passes it, against the board as it is at that moment (checked_judge, or the demo's off-lock caller).
+Matchmaker AI (or its embedder) goes to a model, never to a person: it is the Matchmaker's own plain data, and it goes
+only if exit_judge_request (exit_embed_request) passes it, against the board as it is at that moment (checked_judge and
+checked_embedder, or the demo's off-lock caller).
 """
 from __future__ import annotations
 
@@ -1459,8 +1462,8 @@ def could_pair(x: Listing, x_person, y: Listing, y_person) -> bool:
     both ways, verified people only is met, every wish the listing shows (a them: or both: detail that says something)
     is met exactly by the other's own shown value, and for dating the other's shown gender is one it shows it wants and
     the other's shown age band lies wholly inside the ages it shows it wants (a dating listing that doesn't show both
-    pairs with no one here, since matching may read them from its description). The phrases ("looking for", "you
-    are") are matching's fuzzy part and aren't read here."""
+    pairs with no one here). Whether what one looks for is what the other offers is the Matchmaker AI's and isn't
+    read here: this rule only counts a crowd, and counting fewer people than could be reached is the safe side."""
     if not could_meet(x, y):
         return False
     for a, b, b_person in ((x, y, y_person), (y, x, x_person)):
@@ -3520,6 +3523,8 @@ class Warden:
         # The SHA-256 digest of every request to the Matchmaker AI this Warden let through (exit_judge_request), so an
         # audit can compare the model's own record of what went out with it, however many requests there were.
         self.judge_passed: set[bytes] = set()
+        # The same for every embedding request this Warden let through (exit_embed_request).
+        self.embed_passed: set[bytes] = set()
         self._watched = None  # (board, its change, _Watched): what no request to the Matchmaker AI may say
 
     # -- receipts --------------------------------------------------------------
@@ -4584,7 +4589,7 @@ class Warden:
     def exit_opportunity(self, proposal: Proposal, candidate: Listing, person: Person, board: Marketboard):
         """EXIT (SPEC §6.1): a real listing on the board looking for what this person could offer, for them alone, or
         None. candidate: the listing they would make from their own info (never on the board); proposal: the pair of it
-        and that listing as the Matchmaker's rules decided it. The checks an introduction passes, with the candidate in
+        and that listing as the Matchmaker AI and the structured bounds made it. The checks an introduction passes, with the candidate in
         place of a listing on the board: the contract's shape; mutual, never a close match (opportunity_mutual); the
         candidate is the person's (someone with an account, verified or not) and the other listing is on the board (opportunity_pair); the candidate
         passes the entry rules a listing is held to (opportunity_entry: the schema, sensitive details hidden unless
@@ -4668,17 +4673,35 @@ class Warden:
             self._approaches.setdefault(other_id, []).append(now)
         return Opportunity(_SEAL, person.id, other_id, other.version, views[0], board.changes)
 
-    def exit_judge_request(self, request, labels, board: Marketboard) -> bool:
+    def exit_judge_request(self, request, labels, board: Marketboard, drafts: dict = None) -> bool:
         """EXIT (SPEC §8.3): one request to the Matchmaker AI, just before it is handed to the model's client, read
         against the board as it is now (judge_request_problems). labels: the Matchmaker's own record of which listing
         each label stands for (None if it kept no such request: then it doesn't go). A label that names the wrong
-        listing gains nothing: every entry must be that listing's own shown text. Writes a receipt; True if it may go,
-        and then its digest is kept (judge_passed)."""
-        problems = judge_request_problems(request, labels, board, self._watched_on(board))
+        listing gains nothing: every entry must be that listing's own shown text. drafts: the listings off the board
+        the Matchmaker kept with the request ({id: Listing}: an opportunity's would-be listing, never on the board), each
+        entry checked against its own and its first name and hidden texts watched too. Writes a receipt; True if it may
+        go, and then its digest is kept (judge_passed)."""
+        problems = judge_request_problems(request, labels, board, self._watched_on(board), drafts)
+        if drafts and not problems:  # and their own ids, first names and hidden texts, watched on their own
+            problems = judge_request_problems(request, labels, board, _Watched(Marketboard(), tuple(drafts.values())),
+                                              drafts)
         subject = {"request": request, "labels": labels}
         ok = self._receipt("judge_request", not problems, subject)
         if ok:
             self.judge_passed.add(hashlib.sha256(json.dumps(request, ensure_ascii=False, sort_keys=True).encode())
+                                  .digest())
+        return ok
+
+    def exit_embed_request(self, request, labels, board: Marketboard) -> bool:
+        """EXIT (SPEC §8.3): one request to the Matchmaker AI's embedder, just before it is handed to the embedder's
+        client, read against the board as it is now (embed_request_problems: exactly {"listings"}, and each entry under
+        the same rules as a judge request's). Writes a receipt; True if it may go, and then its digest is kept
+        (embed_passed)."""
+        problems = embed_request_problems(request, labels, board, self._watched_on(board))
+        subject = {"request": request, "labels": labels}
+        ok = self._receipt("embed_request", not problems, subject)
+        if ok:
+            self.embed_passed.add(hashlib.sha256(json.dumps(request, ensure_ascii=False, sort_keys=True).encode())
                                   .digest())
         return ok
 
@@ -5035,11 +5058,11 @@ def _list_entry(item: tuple, form) -> dict:
 # --------------------------------------------------------------------------------------
 
 class RefusedByWarden(Exception):
-    """A request to the Matchmaker AI that failed the Warden's check: it never reaches the model (the hybrid
-    Matchmaker then decides its pairs by the rules)."""
+    """A request to the Matchmaker AI that failed the Warden's check: it never reaches the model (its pairs wait)."""
 
 
 _JUDGE_REQUEST_KEYS = {"focus", "candidates", "listings"}
+EMBED_REQUEST_MAX = 256  # entries in one embedding request at most (the Warden's own cap)
 # The built-ins a request may carry, by the names they go by there, and the field each is: only what a listing shows.
 # Where and how people meet, dating's ages and genders, and a first name are never in one.
 _JUDGE_BUILT_INS = {"headline": "headline", "looking_for": "seeking", "offering": "offering", "topics": "topics",
@@ -5111,14 +5134,18 @@ class _Watched:
     too): anyone's first name (one since changed included) and any listing or person id, anywhere; and anyone's hidden
     text (a value, an open detail's name or steps), except inside a text the listing it describes shows itself."""
 
-    def __init__(self, board: Marketboard):
+    def __init__(self, board: Marketboard, extra=()):
+        """extra: listings off the board a request carries (an opportunity's would-be listing): their ids, first names
+        and hidden texts are watched too."""
         self.ids = set()
         watched = {}  # form -> "name", "id" or "hidden" (a name or id wins: it may never stand anywhere)
-        for v in board.history():
+        for v in [*board.history(), *extra]:
             # Any listing or person id, and any badge token (Person.held, Listing.holders_only): never a word of a
             # request, however it is written.
-            tokens = [t for t in (v.holders_only, *board.person(v.person_id).held_tokens()) if isinstance(t, str) and t]
-            for i in (v.person_id, v.owner, board.person(v.person_id).id, *tokens):
+            on = v.person_id in board
+            held = board.person(v.person_id).held_tokens() if on else ()
+            tokens = [t for t in (v.holders_only, *held) if isinstance(t, str) and t]
+            for i in (v.person_id, v.owner, board.person(v.person_id).id if on else v.owner, *tokens):
                 self.ids.add(canonical(i))
                 for form in _forms_of(i):
                     watched[form] = "id"
@@ -5243,7 +5270,8 @@ def _judge_entry_problems(entry, listing: Listing, watched: _Watched) -> list:
     return out + [f"it says {form!r}, {words[what]}" for what, form in sorted(said)]
 
 
-def judge_request_problems(request, labels, board: Marketboard, watched: _Watched = None) -> list:
+def judge_request_problems(request, labels, board: Marketboard, watched: _Watched = None,
+                           drafts: dict = None) -> list:
     """Why a request to the Matchmaker AI may not go now (empty: it may). Only the fixed shape; labels that fit
     together and are never an id; each label a listing on the board and live (not paused) now; each entry only what
     that listing shows now and its own description (_judge_entry_problems), with no first name or id of anyone and no
@@ -5254,8 +5282,32 @@ def judge_request_problems(request, labels, board: Marketboard, watched: _Watche
     if not isinstance(listings, dict) or not isinstance(candidates, list):
         return ["it isn't a request's shape"]
     order = [focus, *candidates]
-    if not all(isinstance(x, str) for x in order) or len(set(order)) != len(order) or set(order) != set(listings) \
-            or set(labels) != set(listings) or not all(isinstance(v, str) for v in labels.values()):
+    if not all(isinstance(x, str) for x in order) or len(set(order)) != len(order) or set(order) != set(listings):
+        return ["its labels don't fit together"]
+    return _entries_problems(listings, labels, board, watched, drafts)
+
+
+def embed_request_problems(request, labels, board: Marketboard, watched: _Watched = None) -> list:
+    """Why a request to the Matchmaker AI's embedder may not go now (empty: it may): exactly {"listings": {label:
+    entry}}, 1 to EMBED_REQUEST_MAX entries, and the same rules for its labels and entries as a judge request's
+    (_entries_problems)."""
+    if not isinstance(request, dict) or set(request) != {"listings"} or not isinstance(labels, dict):
+        return ["it isn't a request the Matchmaker kept"]
+    listings = request["listings"]
+    if not isinstance(listings, dict) or not 1 <= len(listings) <= EMBED_REQUEST_MAX:
+        return ["it isn't a request's shape"]
+    return _entries_problems(listings, labels, board, watched)
+
+
+def _entries_problems(listings: dict, labels: dict, board: Marketboard, watched: _Watched = None,
+                      drafts: dict = None) -> list:
+    """The entries of a request to the Matchmaker AI or its embedder: labels that fit the Matchmaker's own record and
+    are never an id; each label a listing on the board and live (not paused) now, or one of `drafts` (a would-be
+    listing off the board, of a person with a live listing on it); each entry only what that listing shows now and its
+    own description (_judge_entry_problems)."""
+    drafts = drafts or {}
+    if not all(isinstance(x, str) for x in listings) or set(labels) != set(listings) \
+            or not all(isinstance(v, str) for v in labels.values()):
         return ["its labels don't fit together"]
     watched = watched or _Watched(board)
     out = []
@@ -5264,6 +5316,14 @@ def judge_request_problems(request, labels, board: Marketboard, watched: _Watche
             out.append(f"label {label!r} is an id")
             continue
         pid = labels[label]
+        draft = drafts.get(pid)
+        if draft is not None:
+            if not isinstance(draft, Listing) or pid in board or draft.person_id != pid or not any(
+                    l.owner == draft.owner and l.active for l in board.listings()):
+                out.append(f"{label} isn't a would-be listing of someone with a live listing")
+                continue
+            out += [f"{label}: {p}" for p in _judge_entry_problems(entry, draft, watched)]
+            continue
         if pid not in board or not board.listing(pid).active:
             out.append(f"{label} isn't a live listing now")
             continue
@@ -5284,13 +5344,27 @@ def kept_labels(request, requests, labels) -> dict:
     return None
 
 
-def checked_judge(warden: "Warden", judge, board, requests, labels):
+def checked_judge(warden: "Warden", judge, board, requests, labels, drafts=None):
     """The Matchmaker AI's judge behind the Warden's check, for a caller that hands each request over at once: board()
-    is the board now, requests() and labels() the Matchmaker's own record of what it kept. A request that fails never
+    is the board now, requests() and labels() the Matchmaker's own record of what it kept, drafts(request) the
+    listings off the board it kept with that request (hybrid.LLMMatcher.kept_drafts), if any. A request that fails never
     reaches the judge (RefusedByWarden)."""
     def checked(request):
-        if not warden.exit_judge_request(request, kept_labels(request, requests(), labels()), board()):
+        found = drafts(request) if drafts is not None else None
+        if not warden.exit_judge_request(request, kept_labels(request, requests(), labels()), board(), found):
             raise RefusedByWarden("refused by the Warden's check")
         return judge(request)
     checked.judge = judge
+    return checked
+
+
+def checked_embedder(warden: "Warden", embedder, board, requests, labels):
+    """The Matchmaker AI's embedder behind the Warden's check (exit_embed_request), as checked_judge: board() is the
+    board now, requests() and labels() the Matchmaker's own record of the embedding requests it kept. A request that
+    fails never reaches the embedder (RefusedByWarden)."""
+    def checked(request):
+        if not warden.exit_embed_request(request, kept_labels(request, requests(), labels()), board()):
+            raise RefusedByWarden("refused by the Warden's check")
+        return embedder(request)
+    checked.embedder = embedder
     return checked

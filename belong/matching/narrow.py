@@ -1,10 +1,9 @@
-"""Narrowing (SPEC §8.2): a shortlist per listing, found top down in the agreed order.
+"""Narrowing (SPEC §8.2): every listing a listing could meet, found top down in the agreed order.
 
   1. How they meet. Two listings can meet online only if both allow it, and then place
      doesn't matter. Otherwise both must allow meeting in person, and step 2 applies. The
      shown "format" says which ("In person", "Online", "In person or online", in any
-     wording). Without one, a listing whose text says online or remote is fine allows both,
-     and any other only in person. Dating is always in person.
+     wording). Without one, a listing meets in person. Dating is always in person.
   2. Where, by travel distance (in person only). Two cities are in reach when the distance
      between them is within *both* people's shown "travel" (same city = 0 km; no travel
      given = the same city only). A distance is used only between two cities in the country
@@ -15,21 +14,13 @@
      city of the same name. In the same country, someone who gives no city is open to
      anywhere in it. Listings are grouped by their center's square of the map (one degree a
      side), and each looks only in the squares its travel distance reaches.
-  3. What, by meaning. Dating, which has rules of its own, is compared with dating (the kind the
-     listing shows, else the one read from its description: matcher.understood, the same reading
-     every decision uses). Every other listing is compared by its "looking for" / "you are"
-     phrases, found through an inverted index of the words in its phrases, its topics and the
-     values of the details it shows about itself (matcher.about), inside the place groups of
-     steps 1-2: a beekeeper is never compared with an accountant, nor anyone with people they could
-     never meet. What a listing would like the other person's details to be (its "them" and
-     "both" details) only ever removes a pair, so it needs no key in the index.
+  3. The same kind of match: dating with dating, everything else with everything else (the kind
+     the listing shows, matcher.understood). Nothing here reads what a listing says: whether
+     what one looks for is what the other offers is the Matchmaker AI's (hybrid.py), and the
+     order it reads candidates in comes from embeddings of what it is sent, never from words.
 
-The groups always contain every pair the decisions that follow (matcher.intent_met, and
-matcher.nearly for close matches and questions) could accept. Then the hard filters apply as
-before, in a stable order, ranked by text similarity.
-
-Uses only intent text and *shown* fields. Hidden fields never affect who gets
-shortlisted, so they can't become the reason two people meet.
+Every listing passing steps 1-3 is a candidate, in board order. Uses *shown* fields only:
+hidden fields never affect who is a candidate, so they can't become the reason two people meet.
 """
 from __future__ import annotations
 
@@ -37,17 +28,13 @@ import math
 from collections import defaultdict
 from typing import Optional
 
-from ..schema import (ANY, TRAVEL, TRAVEL_DEFAULT, UNDERSTOOD_FIELDS, Field, Listing, canonical, km_apart,
-                      meeting_format, own, plain_place, split_key, travel_choice, value_strings)
+from ..schema import (ANY, TRAVEL, TRAVEL_DEFAULT, Field, Listing, canonical, km_apart, meeting_format, own,
+                      plain_place, split_key, travel_choice)
 from .intent import ParsedIntent
-from .text import TfIdf, cosine
 
 ONLINE, IN_PERSON = "online", "in person"
 _MODES = {"In person": frozenset({IN_PERSON}), "Online": frozenset({ONLINE}),
           "In person or online": frozenset({IN_PERSON, ONLINE})}
-# The kind with rules of its own (matcher.intent_met), compared with its own kind. Everything else
-# ("other") is compared by its phrases.
-STRUCTURED_KINDS = frozenset({"dating"})
 
 
 class ShownView:
@@ -98,17 +85,6 @@ class ShownView:
         """What it would like the other person's own values to be: its shown them: and both: details."""
         return self._wishes
 
-    def profile_text(self) -> str:
-        """The description and shown values, as words for text similarity: open details' values come
-        in too, but never a detail's name or scale. What the person's agent understood
-        (UNDERSTOOD_FIELDS) is left out: it already decides who qualifies, and as words ("dating",
-        "other") it would only blur how alike two listings read."""
-        parts = [self.intent_text]
-        for key, value in self._shown.items():
-            if key not in UNDERSTOOD_FIELDS:
-                parts.extend(value_strings(value))
-        return " ".join(parts)
-
 
 def _cached(cache: dict, value, read):
     """read(value), remembered: the same few places, formats and distances come up again and again."""
@@ -141,15 +117,13 @@ def _place(value):
 
 
 def meeting_modes(parsed: ParsedIntent, view: ShownView) -> frozenset:
-    """How this listing can meet: in person, online, or both (step 1). The shown format decides;
-    without a readable one, the intent text does. Dating is always in person."""
+    """How this listing can meet: in person, online, or both (step 1). The shown format decides; without a readable
+    one, in person. Dating is always in person. Never read from what the listing says."""
     if parsed.kind == "dating":
         return _MODES["In person"]
     shown = view.get("format")
     fmt = _cached(_FORMATS, shown, meeting_format) if isinstance(shown, str) else None
-    if fmt is None:
-        return _MODES["In person or online"] if parsed.remote_ok else _MODES["In person"]
-    return _MODES[fmt]
+    return _MODES[fmt or "In person"]
 
 
 def travel_km(view: ShownView) -> float:
@@ -217,17 +191,12 @@ def location_ok(a: ParsedIntent, av: ShownView, b: ParsedIntent, bv: ShownView) 
     return how_they_meet(a, av, b, bv) is not None
 
 
-def _by_phrase(p: ParsedIntent, view: ShownView) -> bool:
-    """Compared by its "looking for" / "you are" phrases: it has both, and it isn't dating."""
-    return view.get("seeking") is not None and view.get("offering") is not None and p.kind != "dating"
-
-
 _POSTED: dict = {}
 
 
 def _places_posted(p: ParsedIntent, view: ShownView) -> list:
     """The place groups a listing belongs to (steps 1-2)."""
-    key = (p.kind == "dating", p.remote_ok, view.get("format"), view.get("city"), view.get("country"), view.center)
+    key = (p.kind == "dating", view.get("format"), view.get("city"), view.get("country"), view.center)
     try:
         return _cached(_POSTED, key, lambda _: _places_of(p, view))
     except TypeError:  # a value that can't be a key (not a string): work it out each time
@@ -276,69 +245,19 @@ def _places_looked_at(p: ParsedIntent, view: ShownView) -> list:
     return out
 
 
-def shortlists(parsed: dict, views: dict, size: int, focus=None, words=None, widen: bool = False) -> tuple[dict, TfIdf]:
-    """For each listing (or only those in `focus`): the `size` most similar candidates that pass
-    the hard filters (the same kind of match; a way to meet).
+def shortlists(parsed: dict, views: dict, focus=None) -> dict:
+    """For each listing (or only those in `focus`): every listing it could meet (steps 1-3), in board order.
 
-    Top down: listings are put in place groups once (how and where they can meet, steps 1-2), and
-    each listing only looks in the groups it could meet in. In those groups, dating is found by
-    kind, and every other listing through the word index of its phrases (step 3), built for a group
-    only when a phrase listing first looks in it, so a run for a few listings never indexes the whole
-    board.
-
-    words(view) -> (want, have): a listing's index keys, read the way the Matchmaker's own
-    decisions read it (matcher.index_words): `want` from what it looks for, `have` from what it is
-    and shows. Want keys are looked up among others' have keys and the other way round, so two
-    listings meet if either one's want shares a key with the other's have. Without `words`, every
-    phrase listing in reach is a candidate for every other (one catch-all group, as before the
-    index): slower, and the same pairs qualify.
-
-    widen (the hybrid Matchmaker, which has a judge to read meaning): every phrase listing in reach is
-    a candidate, as without `words`, but those sharing a key come first and the rest follow, each part
-    ranked by text similarity, before the cut to `size`. So the rules' own candidates are exactly as
-    without it, and the judge can still see a pair whose two agents chose different words.
-
-    The groups always contain every listing that could pass the filters and the decisions after
-    them; the filters are then applied exactly as written, in board order, so only the ranking
-    picks among them."""
-    index = TfIdf({pid: v.profile_text() for pid, v in views.items()})
+    Top down: listings are put in place groups once (how and where they can meet, steps 1-2), and each listing only
+    looks in the groups it could meet in, among listings of its own kind (step 3); the filter is then applied exactly
+    as written. A listing whose kind isn't known (matcher.understood) is nobody's candidate and has none."""
     order = {pid: i for i, pid in enumerate(parsed)}
-
-    by_kind, by_phrase = defaultdict(list), defaultdict(list)  # (place, kind) / place -> listings
+    by_kind = defaultdict(list)  # (place, kind) -> listings
     for b, bp in parsed.items():
         if bp.kind is None:
-            continue  # a listing nobody can read is never anyone's candidate
-        bv = views[b]
-        structured, phrase = bp.kind in STRUCTURED_KINDS, _by_phrase(bp, bv)
-        if structured or phrase:
-            for place in _places_posted(bp, bv):
-                if structured:
-                    by_kind[(place, bp.kind)].append(b)
-                if phrase:
-                    by_phrase[place].append(b)
-
-    word_keys: dict = {}
-
-    def keys_of(pid):
-        out = word_keys.get(pid)
-        if out is None:
-            out = word_keys[pid] = words(views[pid])
-        return out
-
-    word_groups: dict = {}
-
-    def word_index(place):
-        """The phrase listings in one place group, by their want and have keys."""
-        idx = word_groups.get(place)
-        if idx is None:
-            idx = word_groups[place] = defaultdict(list)
-            for b in by_phrase.get(place, ()):
-                want, have = keys_of(b)
-                for k in want:
-                    idx[("want", k)].append(b)
-                for k in have:
-                    idx[("have", k)].append(b)
-        return idx
+            continue
+        for place in _places_posted(bp, views[b]):
+            by_kind[(place, bp.kind)].append(b)
 
     out = {}
     for a, ap in parsed.items():
@@ -348,32 +267,9 @@ def shortlists(parsed: dict, views: dict, size: int, focus=None, words=None, wid
             out[a] = []
             continue
         av = views[a]
-        places = _places_looked_at(ap, av)
-        pool, extra = set(), set()
-        if ap.kind in STRUCTURED_KINDS:
-            for place in places:
-                pool.update(by_kind.get((place, ap.kind), ()))
-        if _by_phrase(ap, av):
-            if words is None:
-                for place in places:
-                    pool.update(by_phrase.get(place, ()))
-            else:
-                want, have = keys_of(a)
-                keys = [("have", k) for k in want] + [("want", k) for k in have]
-                for place in places:
-                    idx = word_index(place)
-                    for key in keys:
-                        pool.update(idx.get(key, ()))
-                    if widen:
-                        extra.update(by_phrase.get(place, ()))
-        extra -= pool
-        intent_vec = index.embed(av.intent_text)
-        cands = []
-        for part in (pool, extra):
-            part.discard(a)
-            found = [b for b in sorted(part, key=order.__getitem__)
-                     if parsed[b].kind == ap.kind and location_ok(ap, av, parsed[b], views[b])]
-            found.sort(key=lambda b: -cosine(intent_vec, index.vectors[b]))
-            cands += found
-        out[a] = cands[:size]
-    return out, index
+        pool = set()
+        for place in _places_looked_at(ap, av):
+            pool.update(by_kind.get((place, ap.kind), ()))
+        pool.discard(a)
+        out[a] = [b for b in sorted(pool, key=order.__getitem__) if location_ok(ap, av, parsed[b], views[b])]
+    return out

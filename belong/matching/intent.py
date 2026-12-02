@@ -1,4 +1,8 @@
-"""Read what a listing asks for (OfflineMatcher only; SPEC §5, §8.3).
+"""Read what a description asks for, for the person's own agent (agent.py, agent_llm.py; SPEC §5, §8.3).
+
+Matching never reads text: what matching knows of a listing is its shown structured fields (matcher.understood), and
+everything about meaning is the Matchmaker AI's (hybrid.py). These parsers help a person's agent fill in those fields
+from what the person wrote, and say what it read back to them; ParsedIntent and default_age_range are shared.
 
 What the person's agent understood comes first: the listing's SHOWN "kind" of match and, for
 dating, the shown "wants_gender" and "wants_age" (read_listing). Only what those don't say is read

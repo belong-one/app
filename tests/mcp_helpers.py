@@ -25,7 +25,7 @@ def facts(name: str = "Ada", gender: str = "woman") -> dict:
 
 def new_session(people: int = 300, seed: int = 7) -> DemoSession:
     store = AccountStore(":memory:")
-    s = DemoSession(seed=seed, agent=None, people=people, matchmaker="rules", store=store,
+    s = DemoSession(seed=seed, agent=None, people=people, store=store,
                     account_key=secrets.token_bytes(32))
     weakref.finalize(s, store.close)
     # Agent work runs on its own thread, as on the server: the tools run the phone's actions with the session's lock

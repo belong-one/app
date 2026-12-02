@@ -27,8 +27,8 @@ class Proposal:
     a_intent_met: bool
     b_intent_met: bool
     score: float  # shown_score + hidden bonus
-    shown_score: float  # score from shown fields alone
-    shown_threshold: float  # shown_score had to reach this
+    shown_score: float  # the Matchmaker AI's fit, read from shown fields alone
+    shown_threshold: float  # the fit floor shown_score had to reach (hybrid.FIT_FLOOR)
     # Built-in keys shown by BOTH people, plus the open-detail refs ("agree:{name}", "wants:{name}"),
     # which must be exactly schema.detail_reasons for the pair.
     reason_fields: tuple

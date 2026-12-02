@@ -1857,7 +1857,7 @@ class TheIdCheckCountry(unittest.TestCase):
         day = "2026-11-18T09:00:00Z"
         store = AccountStore(":memory:")
         fake = stripe_fake.FakeStripe()
-        s = DemoSession(seed=1, agent=None, people=0, matchmaker="rules", store=store,
+        s = DemoSession(seed=1, agent=None, people=0, store=store,
                         account_key=secrets.token_bytes(32), wall=Clock(day), verify=True)
         s.run_inline = True
         s.payments = payments.Payments(stripe_api.Stripe(stripe_fake.KEY, stripe_fake.WEBHOOK_SECRET, http=fake,
@@ -3186,7 +3186,7 @@ class RulesChange(unittest.TestCase):
         self.assertEqual((b.public_row(broad)["rules"], b.public_row(today)["rules"]), (old, now_v))
         self.assertEqual(b.public_ask("acct-1", "Kite fliers", REG, True, NOW, 1)["outcome"], "refused")
         # A restart: the session on this store retires them by itself, with their asks; today's stands.
-        s = DemoSession(seed=1, agent=None, people=0, matchmaker="rules", store=store, account_key=key)
+        s = DemoSession(seed=1, agent=None, people=0, store=store, account_key=key)
         left = {r["ref"] for r in s.badges._rows("SELECT ref FROM public_badges")}
         self.assertEqual(left, {today})
         self.assertEqual({r["ref"] for r in s.badges._rows("SELECT ref FROM public_badge_asks")}, {today})
@@ -3561,7 +3561,7 @@ class HoldingsAcrossRestarts(unittest.TestCase):
             "app_key=?", (ref, b.asker_key(ref, account)))
         held("acct-1")  # granted in an earlier log, whose receipts went with that server
         store._db.commit()
-        s = DemoSession(seed=1, agent=None, people=0, matchmaker="rules", store=store, account_key=key)
+        s = DemoSession(seed=1, agent=None, people=0, store=store, account_key=key)
         found = lambda: [f for f in s._leak_report()["findings"] if f.get("detail") == self.RECEIPT]
         self.assertEqual(found(), [])
         # One held now with no receipt in this log is still found.
@@ -4847,7 +4847,7 @@ class VerifiedNameStandsInForTheIdPhoto(unittest.TestCase):
         day = "2026-11-18T09:00:00Z"
         store = AccountStore(":memory:")
         fake = stripe_fake.FakeStripe()
-        s = DemoSession(seed=1, agent=None, people=0, matchmaker="rules", store=store,
+        s = DemoSession(seed=1, agent=None, people=0, store=store,
                         account_key=secrets.token_bytes(32), wall=Clock(day), verify=True)
         s.run_inline = True
         s.payments = payments.Payments(stripe_api.Stripe(stripe_fake.KEY, stripe_fake.WEBHOOK_SECRET, http=fake,

@@ -10,7 +10,7 @@ from dataclasses import replace
 from belong.leaks import leak_report
 from belong.matching.contract import FollowUp, Proposal
 from belong.matching.marketboard import Marketboard
-from belong.matching.matcher import OfflineMatcher, ShownView
+from tests.helpers import ai_matcher, asking_judge, nearly_for
 from belong.schema import HIDDEN, detail_reasons
 from tests.helpers import detail, fld, listing, person, warden
 
@@ -34,7 +34,7 @@ def repair_board(customer_close=True, fixer_questions=True):
 class AlsoOffer(unittest.TestCase):
     def test_the_matchmaker_asks_the_repairman_about_air_conditioners(self):
         w, board = repair_board()
-        result = OfflineMatcher().match(board)
+        result = ai_matcher(judge=nearly_for("a repair customer")).match(board)
         self.assertEqual(result.proposals, [])  # not a match yet
         q = [f for f in result.followups if f.question_id == "also_offer"]
         self.assertEqual([(f.person_id, f.about) for f in q], [("pf", "pc")])
@@ -47,7 +47,8 @@ class AlsoOffer(unittest.TestCase):
     def test_no_question_without_both_opt_ins(self):
         for kw in ({"customer_close": False}, {"fixer_questions": False}):
             w, board = repair_board(**kw)
-            self.assertFalse([f for f in OfflineMatcher().match(board).followups if f.question_id == "also_offer"], kw)
+            self.assertFalse([f for f in ai_matcher(judge=nearly_for("a repair customer")).match(board).followups
+                              if f.question_id == "also_offer"], kw)
             self.assertIsNone(w.exit_followup(FollowUp("pf", "also_offer", about="pc"), board), kw)
 
     def test_saying_yes_makes_it_a_match(self):
@@ -55,7 +56,7 @@ class AlsoOffer(unittest.TestCase):
         w, board = repair_board()
         fixer = also_offer(board.listing("pf"), "an air conditioner repair technician", "2026-10-13T00:00:00Z")
         self.assertTrue(w.admit(person("pf"), fixer, board).accepted)
-        pairs = [(p.person_a, p.person_b, p.close) for p in OfflineMatcher().match(board).proposals]
+        pairs = [(p.person_a, p.person_b, p.close) for p in ai_matcher().match(board).proposals]
         self.assertEqual(pairs, [("pc", "pf", "")])
 
 
@@ -78,44 +79,10 @@ def skating_board():
 
 
 class RelatedActivities(unittest.TestCase):
-    def test_nearly(self):
-        """No built-in list of activities: related requests are found through shared words or
-        stems, or the topics each person's agent wrote."""
-        from belong.matching.matcher import nearly
-        self.assertTrue(nearly("an air conditioner repair technician", "a repairman"))  # a shared stem
-        self.assertFalse(nearly("a beginner ice hockey coach", "a figure skating coach"))  # nothing in common...
-        self.assertTrue(nearly("a beginner ice hockey coach", "a figure skating coach",
-                               ("ice skating", "hockey"), ("ice skating", "figure skating")))  # ...until topics say so
-        self.assertTrue(nearly("a bass teacher", "a guitar teacher", ("bass guitar",), ("guitar", "bass guitar")))
-        self.assertFalse(nearly("a beginner ice hockey coach", "a figure skating student",
-                                ("ice skating",), ("ice skating",), "an ice hockey student"))  # roles must line up
-        self.assertFalse(nearly("a piano teacher", "a figure skating coach", ("piano",), ("ice skating",)))
-        self.assertTrue(nearly("a snowboarding teacher", "a skiing tutor", ("snowboarding",), ("skiing", "snow sports")))
-        # A word too common on the board to say anything ("sports" here, whatever it is on a board) connects nothing,
-        # read from the board itself, never from a list of words.
-        self.assertTrue(nearly("an ice hockey coach", "a surfing coach", ("team sports",), ("water sports",)))
-        self.assertFalse(nearly("an ice hockey coach", "a surfing coach", ("team sports",), ("water sports",),
-                                common=frozenset({"sport"})))
-
-    def test_common_words_are_read_from_the_board(self):
-        """A word on a large share of the board's phrase listings (and on at least COMMON_FLOOR of them) is too common
-        to say what two listings share, in any domain and any language; a rarer one isn't."""
-        from belong.matching.matcher import COMMON_FLOOR, common_words
-
-        def view(i, subject):
-            return ShownView(listing(f"p{i}", "x", [fld("seeking", f"a {subject} coach"), fld("offering", f"a {subject} coach"),
-                                                     fld("topics", (f"{subject}", "outdoor sessions"))]))
-        subjects = [f"subject{chr(97 + i % 26)}{chr(97 + i // 26)}" for i in range(COMMON_FLOOR * 3)]
-        common = common_words([view(i, s) for i, s in enumerate(subjects)])
-        self.assertIn("outdoor", common)
-        self.assertIn("coach", common)
-        self.assertFalse(common & {s.lower() for s in subjects})
-        self.assertEqual(common_words([view(1, "lacemaking"), view(2, "lacemaking")]), frozenset())  # too few to tell
-
     def test_the_figure_skater_is_asked_about_ice_hockey_and_yes_makes_a_match(self):
         from belong.agent import also_offer
         w, board = skating_board()
-        result = OfflineMatcher().match(board)
+        result = ai_matcher(judge=asking_judge).match(board)
         self.assertEqual(result.proposals, [])
         q = [f for f in result.followups if f.question_id == "also_offer"]
         self.assertEqual([(f.person_id, f.about) for f in q], [("ps", "ph")])
@@ -124,7 +91,7 @@ class RelatedActivities(unittest.TestCase):
         skater = also_offer(board.listing("ps"), out.offer_add, "2026-10-13T00:00:00Z", out.seek_add)
         self.assertEqual(skater.get("seeking").value, "a figure skating student or an ice hockey student")
         self.assertTrue(w.admit(person("ps"), skater, board).accepted)
-        pairs = [(p.person_a, p.person_b, p.close) for p in OfflineMatcher().match(board).proposals]
+        pairs = [(p.person_a, p.person_b, p.close) for p in ai_matcher().match(board).proposals]
         self.assertEqual(pairs, [("ph", "ps", "")])
 
 
@@ -146,7 +113,8 @@ class Headlines(unittest.TestCase):
         for l in (seller, wanter):
             self.assertTrue(w.admit(person(l.person_id), l, board).accepted)
         texts = {f.person_id: w.exit_followup(f, board).question_text
-                 for f in OfflineMatcher().match(board).followups if f.question_id == "also_offer"}
+                 for f in ai_matcher(judge=nearly_for("a cardboard box buyer", "a free cardboard box giver")).match(
+                     board).followups if f.question_id == "also_offer"}
         self.assertEqual(texts, {"px": "Someone is looking for free cardboard boxes. Would that work for you?",
                                  "py": "Someone is selling 100 cardboard boxes. Would that work for you?"})
 
@@ -202,7 +170,7 @@ def lonely_board(**prefs):
 class IncludeCloseMatches(unittest.TestCase):
     def test_no_match_yet_gets_asked_once(self):
         w, board = lonely_board()
-        q = [f for f in OfflineMatcher().match(board).followups if f.question_id == "broaden"]
+        q = [f for f in ai_matcher().match(board).followups if f.question_id == "broaden"]
         self.assertEqual([f.person_id for f in q], ["pl"])
         out = w.exit_followup(q[0], board)
         self.assertEqual(out.question_text, "No matches yet. Want to include close matches?")
@@ -211,7 +179,7 @@ class IncludeCloseMatches(unittest.TestCase):
 
     def test_not_asked_once_close_matches_are_on(self):
         w, board = lonely_board(notify_close=True, notify_questions=True)
-        self.assertFalse([f for f in OfflineMatcher().match(board).followups if f.question_id == "broaden"])
+        self.assertFalse([f for f in ai_matcher().match(board).followups if f.question_id == "broaden"])
         self.assertIsNone(w.exit_followup(FollowUp("pl", "broaden"), board))
 
     def test_not_asked_with_a_match(self):

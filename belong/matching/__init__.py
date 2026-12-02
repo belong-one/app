@@ -11,9 +11,10 @@ tests/test_isolation.py:
 The only things this package hands back are Proposal and FollowUp objects, and those go
 straight to the Warden's exit check. They are never shown to anyone as-is.
 
-One thing goes the other way, by design: the hybrid Matchmaker (hybrid.LLMMatcher) calls a judge the
-caller passes in (code outside this package, which may reach a model). What it hands the judge is built
-from shown fields and descriptions only, with every first name, id and hidden text taken out; the caller puts
-the Warden's check in front of the judge (warden.exit_judge_request), so a request goes only if it passes, and
-each request is kept so an audit can check it again. This package itself still has no network, files or logging.
+Two things go the other way, by design: the Matchmaker (hybrid.LLMMatcher) calls a judge and an embedder the
+caller passes in (code outside this package, which may reach a model). What it hands either is built from
+shown fields and descriptions only, with every first name, id and hidden text taken out; the caller puts the
+Warden's check in front of each (warden.exit_judge_request, warden.exit_embed_request), so a request goes only
+if it passes, and each request is kept so an audit can check it again (leaks.py, A8 and A32). This package
+itself still has no network, files or logging.
 """

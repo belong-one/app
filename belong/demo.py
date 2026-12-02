@@ -50,21 +50,22 @@ writes what one is (its name, whose it is, how it compares, its steps); the phon
 whether it's shown, and "them" details are always shown. The shared list of details in use (SPEC §6) is
 built by the Warden and handed only to agents; phones never get it.
 
-The Matchmaker (SPEC §8.3; _make_matchmaker): the rules alone, or the hybrid (matching/hybrid.py) with the Matchmaker
-AI judging the fuzzy part of each pair the rules allow (OpenAI's API, matchmaker_openai.py; the demo's profiles
-are synthetic). BELONG_MATCHMAKER=ai|rules picks one; otherwise the AI when
-OPENAI_API_KEY is set. Only the phones' listings are matched (run_matchmaker's focus), so only their pairs reach the
-AI; the rest of the board isn't matched in the demo. A model takes seconds to answer and the Matchmaker runs with the
-session lock held, so its requests go out on a thread of their own (_JudgeOffLock) and their pairs wait for a later
-run. Which Matchmaker runs, and what the AI did, is only for the presenter's panel (room_state); phones show nothing
-of it but what their own agent runs on (phone_state's agent_kind, for Settings). The presenter's leak report audits
-every request the AI was sent (leaks.py, A8; _judge_sent), and the model's own record of what went out.
+The Matchmaker (SPEC §8.3; _make_matchmaker) is the Matchmaker AI for every session, real accounts and the demo alike
+(matching/hybrid.py; OpenAI's API, matchmaker_openai.py, when OPENAI_API_KEY is set): structured bounds in code, every
+pair's verdict the AI's, its embeddings ordering which candidates it reads first. Without it nothing is matched (pairs
+wait), and the presenter's and admin's panels say so; there is no rules fallback. Only the phones' listings are matched
+(run_matchmaker's focus), so only their pairs reach the AI. A model takes seconds to answer and the Matchmaker runs
+with the session lock held, so its requests go out on a thread of their own (_OffLock) and their pairs wait for a later
+run. Which Matchmaker runs, and what the AI did, is only for the presenter's panel (room_state) and the admin panel's
+one line (admin_state); phones show nothing of it but what their own agent runs on (phone_state's agent_kind, for
+Settings). The leak report audits every request the AI and its embedder were sent (leaks.py, A8 and A32;
+_judge_sent, _embed_sent), and the models' own records of what went out.
 
 Below the listings on the Belong tab (SPEC §6.1; your_info.py): each person's own info, gathered from their listings
 and their chat with their agent about it, only ever on their own phone; one suggestion at a time (on unless they turn it
 off), from the Warden's Demand and its exit_suggestion check; and, only once they turn them on, opportunity cards: real
-listings by other people decided by the Matchmaker's own rules against the listing they'd make from their info, let
-out by Warden.exit_opportunity (_opportunities), and taken only by making that listing theirs, through the entry check
+listings by other people the Matchmaker AI judged against the listing they'd make from their info (your_info.ai_pair),
+let out by Warden.exit_opportunity (_opportunities), and taken only by making that listing theirs, through the entry check
 (take_opportunity), so only a real introduction both say yes to connects anyone. Each suggestion and card let out is
 kept for the leak audit (A9, A10).
 """
@@ -106,8 +107,8 @@ from .matching.marketboard import Marketboard
 from .matching.contract import FollowUp, Proposal
 from .matching.hybrid import JudgeWaiting, LLMMatcher
 from .matching.intent import parse_intent
-from .matching.matcher import OfflineMatcher
-from .matchmaker_openai import JudgeUnavailable, OpenAIJudge
+from .matching.matcher import Bounds
+from .matchmaker_openai import JudgeUnavailable, OpenAIEmbedder, OpenAIJudge
 from .schema import (AGE_BANDS, AVATAR_STYLES, DOORS, SIGN_UP_DOORS, SIGN_UP_DOORS_WITHOUT_TEXTS, FIELD_REGISTRY, FOLLOWUP_MENU, GENDERS, HIDDEN, K_CROWD, MATCH_KINDS, MAX_LISTINGS_PER_OWNER,
                      INFO_ITEMS_MAX, OPPORTUNITIES_MAX, SHOWN, Field, Listing, Person, age_band_index, age_band_on, age_span_choice, birthday_problem, canonical,
                      ID_CHECK, OLDEST, YOUNGEST, age_on, calendar_date, display_form, field_to_json, is_detail_key,
@@ -127,7 +128,6 @@ APPROACH_LIMIT = 15  # introductions per listing per day (the Warden's limit)
 GUESSED_PLACES = {"city", "country"}  # see _Listing.provisional
 PER_RUN = 3  # at most this many new introductions per listing in one Matchmaker run, so nobody gets them all at once
 LOOK_PAST = 1000  # how far down each listing's ranking the Matchmaker looks, past people already introduced
-SHORTLIST = 400  # candidates per phone listing; only the two phones are matched each run, so it can be generous
 MAX_LISTINGS = MAX_LISTINGS_PER_OWNER  # the Warden's own cap on live listings per person
 CHOICES_MAX = 100  # shown or hidden choices remembered per listing (built-ins, plus open details not drafted yet)
 MESSAGE_MAX = 1000  # characters in one message to a match
@@ -241,23 +241,24 @@ PAY_ON_PHONE = "Get verified or change your plan from your phone's Plan screen."
 PAY_FORM_SIGNUP = "Use a text message to sign up; you can get verified from your phone."
 
 
-class _JudgeOffLock:
-    """The Matchmaker AI's judge as the demo calls it. A model takes seconds to answer and the Matchmaker runs with the
+class _OffLock:
+    """The Matchmaker AI's judge (or its embedder) as the demo calls it. A model takes seconds to answer and the Matchmaker runs with the
     session lock held, so a request goes to the judge on a thread of its own and the run goes on without it (the
     judge raises hybrid.JudgeWaiting: its pairs wait). When the answer comes, `done` is called (the session counts a
     change, so the Matchmaker runs again soon) and the next run that sends the same request gets it at once. A request
-    the judge failed on gets its failure instead (the hybrid decides those pairs by the rules) for FAILED_FOR seconds,
-    and is asked again after that. With inline() true (tests), the judge is called directly.
+    the judge failed on gets its failure instead (its pairs wait) for FAILED_FOR seconds, and is asked again after
+    that. With inline() true (tests), or a judge marked answers_at_once (a stand-in with no model: probe.py's, the
+    tests'), the judge is called directly.
 
     Every request passes screen(request) (the Warden's check, warden.exit_judge_request, against the board as it is
     then) just before it is handed to the judge: with the session lock held, on the thread, so a request that waited
     in the queue while someone hid a detail, paused or deleted a listing, or the demo was reset, never goes (it fails,
-    and the rules decide its pairs). forget() drops everything queued or answered (on a reset). Whatever the judge
+    and its pairs wait). forget() drops everything queued or answered (on a reset). Whatever the judge
     raises, the thread always lets the request go and ends cleanly, so later requests are still asked."""
 
     QUEUED = 8  # requests waiting for the thread; the oldest goes when there are more (a later run asks again)
     KEPT = 64  # answers waiting for a run to read them
-    FAILED_FOR = 60.0  # seconds a request the judge failed on is decided by the rules before it is asked again
+    FAILED_FOR = 60.0  # seconds a request the judge failed on waits before it is asked again
 
     def __init__(self, judge, done, inline, screen=None, lock=None):
         self.judge, self._done, self._inline = judge, done, inline
@@ -292,7 +293,7 @@ class _JudgeOffLock:
         return self.judge(request)
 
     def __call__(self, request):
-        if self._inline():
+        if self._inline() or getattr(self.judge, "answers_at_once", False):  # (a stand-in with no model: no thread)
             if not self._screened(request):  # (the session lock is the caller's)
                 raise RefusedByWarden("refused by the Warden's check")
             return self._ask(request, self._screened)
@@ -304,7 +305,7 @@ class _JudgeOffLock:
                     del self._answers[key]  # read once: the matcher keeps the verdicts itself
                     return got
                 if time.monotonic() - when < self.FAILED_FOR:
-                    raise JudgeUnavailable(str(got) or "no answer")  # the rules decide these pairs meanwhile
+                    raise JudgeUnavailable(str(got) or "no answer")  # these pairs wait meanwhile
                 del self._answers[key]
             if key not in self._busy:
                 self._busy.add(key)
@@ -346,7 +347,7 @@ class _JudgeOffLock:
                         allowed = self._screened(request)
                     got = self._ask(request, self._locked_screen) if allowed else RefusedByWarden(
                         "refused by the Warden's check")
-                except Exception as e:  # its failure is the answer: the rules decide those pairs
+                except Exception as e:  # its failure is the answer: those pairs wait
                     got = e
                 except BaseException as e:  # (one that would end the thread: an answer too, then the thread ends)
                     got = stop = e
@@ -720,13 +721,16 @@ def _bare_answer(text) -> bool:
 class DemoSession:
     def __init__(self, seed: int = 7, agent="auto", people: int = 300, matchmaker="auto", wall=None, store=None,
                  account_key: bytes = None, verify: bool = None, real: bool = False, channel: bool = None,
-                 badge_reviewer=None, proof_checker=None, proof_fetcher=None):
+                 badge_reviewer=None, proof_checker=None, proof_fetcher=None, embedder="auto"):
         """agent: "auto" picks a model-powered agent when one is configured (else the rule-based
         agent), None forces the rule-based agent (tests), or pass any object with respond(conversation, text,
         first_name, age_band, current, in_use=...).
         people: how many synthetic people share the board with the two phones.
-        matchmaker: "auto" picks the Matchmaker AI or the rules (_make_matchmaker), "ai" or "rules" (or None) forces
-        one, or pass a judge (request -> answer, hybrid.LLMMatcher's; a stub in tests).
+        matchmaker: "auto" (or "ai") for the Matchmaker AI on OpenAI's API when it can run (_make_matchmaker), None for
+        none (nothing is matched, and the presenter and admin panels say so), or pass a judge (request -> answer,
+        hybrid.LLMMatcher's; a stub in tests). The same for real accounts and the demo.
+        embedder: the Matchmaker AI's embedder: "auto" for OpenAI's embeddings alongside OpenAI's judge, None for none
+        (candidates in board order), or pass one (request -> answer; a stub in tests).
         wall: real time for plans and doors (RealClock; a Clock in tests that need a fixed day).
         store, account_key: accounts kept between restarts (accounts.AccountStore, attach_store); without one, as
         before: phones A and B, nothing kept.
@@ -736,8 +740,8 @@ class DemoSession:
         off unless BELONG_CHANNEL=on). Never on for real accounts.
         real: real people's accounts (the account site, TRUST.md #127 and #128), never the demo: no synthetic people at
         all (people must be 0), only seated accounts' listings on the board (_board_is_real, checked before anything
-        is matched or listed), the rules Matchmaker only (the Matchmaker AI can't be chosen or reached: _make_matchmaker,
-        _off_lock, _judge_screen), and as each person's own agent OpenAI's model when OPENAI_API_KEY is set (never
+        is matched or listed), the Matchmaker AI like the demo, behind the same Warden checks (_judge_screen,
+        _embed_screen), and as each person's own agent OpenAI's model when OPENAI_API_KEY is set (never
         Claude, whatever BELONG_AGENT says; a stub object in tests; None: the rules), which is sent only what that person
         is shown plus their own hidden details (TRUST.md #132); none of the presenter's tools (take over, hand back,
         attack, the badge batch on demand), no seeded badge and no message channel.
@@ -751,12 +755,7 @@ class DemoSession:
         callable (stage, request) -> notes or answer (a stub in tests). Nobody else decides an application."""
         if real and people != 0:
             raise ValueError("A session of real accounts has no synthetic people.")
-        if real and not (matchmaker is None or matchmaker in ("rules", "auto")):
-            raise ValueError("Real accounts are matched by the rules alone.")
         self.real = bool(real)
-        if self.real:
-            matchmaker = "rules"
-        self.local_ai = False  # a local test server's own choice of the Matchmaker AI (use_ai_matchmaker_locally)
         self.lock = threading.Lock()
         # Text messages and the ID check (switches.py): off by default. While off, nothing asks for a phone number or
         # an identity document, nothing sends a code, no phone, message, AI tool or page shows a Verified mark, verified
@@ -771,7 +770,9 @@ class DemoSession:
         self.people = people
         self._agent_choice = agent
         self._matchmaker_choice = matchmaker
+        self._embedder_choice = embedder
         self._judge = None  # the Matchmaker AI's judge, off the lock; kept across resets (its usage, its answers)
+        self._embedder = None  # its embedder, off the lock, the same way
         # The numbers behind plans and doors (plans.NUMBERS), set in the admin panel; kept across resets.
         self.plan_numbers = plans.defaults()
         self.plan_numbers_seen = []  # every set of numbers in force before a change (leaks A21 reads them)
@@ -913,52 +914,76 @@ class DemoSession:
         return fn(*args, **kw)
 
     def _make_matchmaker(self) -> tuple:
-        """(the Matchmaker, what the presenter's panel says about it). BELONG_MATCHMAKER=ai|rules forces one; otherwise
-        the Matchmaker AI when OPENAI_API_KEY is set, else the rules. The AI runs on OpenAI's API (or any server
-        BELONG_MATCHMAKER_URL names) and is treated as hostile; the demo's profiles are synthetic: the rules still narrow
-        and decide everything hard, and the Warden checks every proposal the same way. If it can't be set up, the
-        rules run and the panel says why."""
-        rules = OfflineMatcher(k_crowd=K_CROWD, max_per_person=LOOK_PAST, shortlist_size=SHORTLIST)
-        if self.real and not self.local_ai:  # real accounts: the rules alone, whatever the settings say (TRUST #128)
-            return rules, "Matchmaker: rules"
-        choice = "ai" if self.real else self._matchmaker_choice  # local_ai: a local test server's choice (TRUST #163)
-        if choice is None or choice == "rules":
-            return rules, "Matchmaker: rules"
+        """(the Matchmaker, what the presenter's and admin's panels say about it). The Matchmaker AI for every session:
+        on OpenAI's API (or the servers BELONG_MATCHMAKER_URL and BELONG_EMBEDDINGS_URL name) when it can run, or a
+        judge passed in (tests). It is treated as hostile: the structured bounds are code, and the Warden checks every
+        request before it goes and every proposal after. Without a judge nothing is matched (every pair waits), and the
+        label says so plainly; without an embedder, candidates are read in board order."""
+        bounds = Bounds(k_crowd=K_CROWD, max_per_person=LOOK_PAST)
+        choice = self._matchmaker_choice
+        if choice is None:
+            return LLMMatcher(None, None, bounds=bounds), "Matching is off: no Matchmaker AI"
         if callable(choice):
             if self._judge is None:
                 self._judge = self._off_lock(choice)
-            return LLMMatcher(self._judge, rules=rules), "Matchmaker AI: a stand-in judge (no model)"
-        wanted = choice if choice == "ai" else os.environ.get("BELONG_MATCHMAKER", "auto").strip().lower()
-        if wanted == "rules":
-            return rules, "Matchmaker: rules (BELONG_MATCHMAKER=rules)"
-        if wanted != "ai" and not os.environ.get("OPENAI_API_KEY"):
-            return rules, "Matchmaker: rules"
+            embedder = self._embedder_choice
+            if callable(embedder) and self._embedder is None:
+                self._embedder = self._off_lock(embedder, self._embed_screen)
+            return (LLMMatcher(self._judge, self._embedder if callable(embedder) else None, bounds=bounds),
+                    "Matchmaker AI: a stand-in judge (no model)")
         if self._judge is None or not isinstance(self._judge.judge, OpenAIJudge):
             try:
                 self._judge = self._off_lock(OpenAIJudge())
             except JudgeUnavailable as e:
-                return rules, f"Matchmaker: rules (the Matchmaker AI is off: {e})"
-        return LLMMatcher(self._judge, rules=rules), (f"Matchmaker AI: {self._judge.judge.describe()} " + (
-            "(this computer's own accounts)" if self.real else "(synthetic and test profiles only)"))
+                return LLMMatcher(None, None, bounds=bounds), f"Matching is off: the Matchmaker AI can't run ({e})"
+        embedder, note = self._embedder_choice, ""
+        if callable(embedder):
+            if self._embedder is None:
+                self._embedder = self._off_lock(embedder, self._embed_screen)
+        elif embedder is None:
+            self._embedder, note = None, "; no embeddings (board order)"
+        elif self._embedder is None or not isinstance(self._embedder.judge, OpenAIEmbedder):
+            try:
+                self._embedder = self._off_lock(OpenAIEmbedder(), self._embed_screen)
+            except JudgeUnavailable as e:
+                self._embedder, note = None, f"; no embeddings, board order ({e})"
+        return LLMMatcher(self._judge, self._embedder, bounds=bounds), self._ai_label(note)
 
-    def _off_lock(self, judge) -> _JudgeOffLock:
-        """The judge as the demo calls it (off the session lock), behind the Warden's check (_judge_screen). Never for
-        real accounts."""
-        if self.real and not self.local_ai:
-            raise DemoError("Real accounts are matched by the rules alone.")
-        return _JudgeOffLock(judge, self._judge_answered, lambda: self.run_inline, screen=self._judge_screen,
-                             lock=self.lock)
+    def _ai_label(self, note: str = None) -> str:
+        """The Matchmaker AI's label: its models (OpenAIJudge.describe, the ones that actually answered once some
+        have) and its embeddings model."""
+        model = getattr(self._judge, "judge", None)
+        embed = getattr(self._embedder, "judge", None)
+        if note is None:
+            note = f"; embeddings: {embed.model}" if isinstance(embed, OpenAIEmbedder) else "; no embeddings (board order)"
+        elif not note and isinstance(embed, OpenAIEmbedder):
+            note = f"; embeddings: {embed.model}"
+        return f"Matchmaker AI: {model.describe()}{note}" if isinstance(model, OpenAIJudge) else self.matchmaker_status
+
+    def _off_lock(self, fn, screen=None) -> _OffLock:
+        """The judge or embedder as the demo calls it (off the session lock), behind the Warden's check (screen:
+        _judge_screen for the judge, _embed_screen for the embedder)."""
+        return _OffLock(fn, self._judge_answered, lambda: self.run_inline, screen=screen or self._judge_screen,
+                        lock=self.lock)
 
     def _judge_screen(self, request) -> bool:
         """The Warden's check on a request to the Matchmaker AI (warden.exit_judge_request), just before it is handed
         to the model's client, against the board as it is now and with its labels from the Matchmaker's own record of
         what it kept: called with the session lock held. A request the current Matchmaker didn't keep, one built
         before a reset, or one no longer true of a listing in it (a detail hidden, a listing paused or deleted since)
-        never goes."""
-        if (self.real and not self.local_ai) or not isinstance(self.matcher, LLMMatcher):
-            return False  # real accounts: nothing ever goes to the Matchmaker AI, whatever self.matcher is
+        never goes. The same for real accounts and the demo."""
+        if not isinstance(self.matcher, LLMMatcher):
+            return False
         labels = kept_labels(request, self.matcher.payloads, self.matcher.labels)
-        return self.warden.exit_judge_request(request, labels, self.board)
+        return self.warden.exit_judge_request(request, labels, self.board, self.matcher.kept_drafts(request))
+
+    def _embed_screen(self, request) -> bool:
+        """The Warden's check on a request to the Matchmaker AI's embedder (warden.exit_embed_request), as
+        _judge_screen is for the judge."""
+        if not isinstance(self.matcher, LLMMatcher):
+            return False
+        labels = kept_labels(request, self.matcher.embed_payloads, self.matcher.embed_labels)
+        return self.warden.exit_embed_request(request, labels, self.board)
 
     def _judge_answered(self) -> None:
         """The Matchmaker AI answered a request (or failed on it), off the lock: a change, so the Matchmaker runs again
@@ -974,28 +999,28 @@ class DemoSession:
         return self.agent_status
 
     def _matchmaker_label(self) -> str:
-        """What the presenter's panel says runs the matching: for the Matchmaker AI, the models that actually answered
-        (OpenAIJudge.describe), else the label it was set up with."""
-        model = getattr(self._judge, "judge", None)
-        if isinstance(self.matcher, LLMMatcher) and isinstance(model, OpenAIJudge):
-            return f"Matchmaker AI: {model.describe()} (synthetic and test profiles only)"
-        return self.matchmaker_status
+        """What the presenter's and admin's panels say runs the matching: the Matchmaker AI's models (the ones that
+        actually answered once some have), or that matching is off and why."""
+        return self._ai_label(None) if isinstance(getattr(self._judge, "judge", None), OpenAIJudge) \
+            and self.matcher.judge is not None else self.matchmaker_status
 
     def matchmaker_state(self) -> dict:
         """For the presenter's panel only: whether the Matchmaker AI runs, the counts of its last run (how each pair
-        was decided), requests still out, requests the Warden's check stopped, and the model's own record (model,
-        response format, token usage, last error, whether it is resting after a failure)."""
-        if not isinstance(self.matcher, LLMMatcher):
-            return {"ai": False}
+        was decided or why it waits), requests still out, requests the Warden's check stopped, and the models' own
+        records (model, response format, token usage, last error, whether resting after a failure)."""
         how = {}
         for d in self.matcher.decisions.values():
             how[d["how"]] = how.get(d["how"], 0) + 1
-        out = {"ai": True, "last_run": dict(self.matcher.last_run), "decided": how,
+        out = {"ai": self.matcher.judge is not None, "last_run": dict(self.matcher.last_run), "decided": how,
                "requests_out": self._judge.busy() if self._judge is not None else 0,
                "refused": self._judge.refused if self._judge is not None else 0}
         model = getattr(self._judge, "judge", None)
         if isinstance(model, OpenAIJudge):
             out.update(model.state())
+        if self._embedder is not None:
+            embed = getattr(self._embedder, "judge", None)
+            out["embedder"] = {"requests_out": self._embedder.busy(), "refused": self._embedder.refused,
+                               **(embed.state() if isinstance(embed, OpenAIEmbedder) else {})}
         return out
 
     def details_in_use(self) -> dict:
@@ -1080,16 +1105,23 @@ class DemoSession:
         # already introduced and sends the Warden at most PER_RUN new ones per listing each run. The rules alone or
         # with the Matchmaker AI (_make_matchmaker); either way the same Proposal contract and the same Warden checks.
         old = getattr(self, "matcher", None)
-        if self._judge is not None:
-            self._judge.forget()  # requests queued for the board that is going: never sent
+        for client in (self._judge, self._embedder):
+            if client is not None:
+                client.forget()  # requests queued for the board that is going: never sent
         if isinstance(old, LLMMatcher):  # requests the last Matchmaker AI may still have going out (_judge_sent)
             self._wire_before = getattr(self, "_wire_before", set()) | {
                 json.dumps(r, ensure_ascii=False, sort_keys=True) for r in old.payloads}
             if len(self._wire_before) > 10_000:
                 self._wire_before = set()
+            self._embed_wire_before = getattr(self, "_embed_wire_before", set()) | {
+                json.dumps(r, ensure_ascii=False, sort_keys=True) for r in old.embed_payloads}
+            if len(self._embed_wire_before) > 10_000:
+                self._embed_wire_before = set()
         self.matcher, self.matchmaker_status = self._make_matchmaker()
         model = getattr(self._judge, "judge", None)
         self._wire_from = model.sent_dropped + len(model.sent) if isinstance(model, OpenAIJudge) else 0
+        embed = getattr(self._embedder, "judge", None)
+        self._embed_wire_from = embed.sent_dropped + len(embed.sent) if isinstance(embed, OpenAIEmbedder) else 0
         # Without kept accounts: phones A and B, plus a phone for each synthetic person taken over. With them
         # (attach_store): only the accounts signed in since, each seated on a random slot of its own (seat), and the
         # people taken over.
@@ -1308,9 +1340,10 @@ class DemoSession:
 
     def admin_state(self, counts: dict = None) -> dict:
         """The admin panel (presenter only): every number in plans.NUMBERS with its range, and counts of accounts by
-        door, by plan and verified or not (count_accounts: this session's, or the counts given, which the server makes).
-        Counts only, never a name, an id or a person."""
-        return {"numbers": dict(self.plan_numbers),
+        door, by plan and verified or not (count_accounts: this session's, or the counts given, which the server makes),
+        and what runs the matching in fixed words (_matchmaker_label: the Matchmaker AI's models, or that matching is
+        off). Counts only, never a name, an id or a person."""
+        return {"numbers": dict(self.plan_numbers), "matchmaker": self._matchmaker_label(),
                 "ranges": {k: {"default": d, "min": lo, "max": hi} for k, (d, lo, hi) in plans.NUMBERS.items()},
                 "counts": counts if counts is not None else self.count_accounts(self.account_rows())}
 
@@ -4625,17 +4658,6 @@ class DemoSession:
         finally:
             self.channel.sync()
 
-    def use_ai_matchmaker_locally(self) -> str:
-        """Call with the lock held. A local test server's real accounts matched by the Matchmaker AI instead of the
-        rules alone (server.load_local_matchmaker: only on a server on this computer alone, BELONG_LOCAL_MATCHMAKER=ai;
-        TRUST.md #163), its requests behind the same Warden check as the demo's. What the presenter's panel now says
-        about the Matchmaker."""
-        if not self.real:
-            raise DemoError("The local Matchmaker AI is for a local server of real accounts.")
-        self.local_ai = True
-        self.matcher, self.matchmaker_status = self._make_matchmaker()
-        return self.matchmaker_status
-
     def add_test_people(self, people) -> tuple:
         """Call with the lock held. The simulated test people (server.load_test_people: BELONG_TEST_PEOPLE or, for
         pre-alpha testing, the packaged file on every server), in a session of real accounts only: each
@@ -4753,9 +4775,14 @@ class DemoSession:
         if quiet and len(self.events) == noted:
             del self.events[events_before:]  # nothing happened: no trace in the log
             return sent
-        waiting = self.matchmaker_state().get("decided", {}).get("waiting", 0)
+        decided = self.matchmaker_state().get("decided", {})
+        waiting = sum(decided.get(k, 0) for k in ("waiting", "cap", "failed", "unanswered", "embedding", "no_judge"))
         listed = [s for s, st in self.slots.items() if any(l.id in demo_ids for l in st.listings)]
-        if not mine and waiting:
+        if not mine and self.matcher.judge is None:
+            self._event("inside", "Matching is off",
+                        "There is no Matchmaker AI, so nobody is matched and nobody is asked about close matches.",
+                        slots=listed)
+        elif not mine and waiting:
             self._event("inside", "Waiting for the Matchmaker AI",
                         f"It is still judging {waiting} pair{'' if waiting == 1 else 's'} for the demo phones. The "
                         "Matchmaker runs again when its answer comes, and nobody is asked about close matches meanwhile.",
@@ -4769,18 +4796,19 @@ class DemoSession:
         return sent
 
     def _ai_note(self) -> str:
-        """What the Matchmaker AI did in the last run, for the presenter's log ("" with the rules alone)."""
+        """What the Matchmaker AI did in the last run, for the presenter's log (or that matching is off)."""
         state = self.matchmaker_state()
         if not state["ai"]:
-            return ""
+            return "Matching is off: there is no Matchmaker AI, so nothing is matched. "
         how = state["decided"]
         judged, kept, waiting = how.get("judge", 0), how.get("kept", 0), how.get("waiting", 0)
-        by_rules = how.get("cap", 0) + how.get("failed", 0) + how.get("unanswered", 0)
-        note = f"The Matchmaker AI judged {judged + kept} pairs the rules allow ({kept} from its earlier answers)"
+        later = how.get("cap", 0) + how.get("failed", 0) + how.get("unanswered", 0) + how.get("embedding", 0)
+        note = f"The Matchmaker AI judged {judged + kept} pairs the structured bounds allow ({kept} from its earlier " \
+               "answers)"
         if waiting:
             note += f", {waiting} wait for its answer"
-        if by_rules:
-            note += f"; the rules decided {by_rules} it didn't judge (over this run's cap, or no answer)"
+        if later:
+            note += f"; {later} wait for a later run (over this run's cap, or no answer yet)"
         # What goes to the Matchmaker AI is the one thing that leaves without being sent to a person: say so.
         return note + (". It is sent only shown details and descriptions, and each request goes only once it passes "
                        "the Warden's check. ")
@@ -7363,7 +7391,7 @@ class DemoSession:
         places = your_info.places(st.info)
         taken = self._taken(st)
         offering = tuple(self._offering_texts(st))
-        key = (self.generation, self.board.changes, st.info_rev, tuple(sorted(taken)), offering, st.scope_rev,
+        key = (self.generation, self.board.changes, self.changes, st.info_rev, tuple(sorted(taken)), offering, st.scope_rev,
                len(st.asked), self.clock.now()[:10])
         if st.ask_key == key:
             return
@@ -7374,7 +7402,8 @@ class DemoSession:
         start = len(self.warden.receipts)
         found = your_info.opportunity_ask(self.warden, self.board, st.person, st.name, st.info, offering, skip, K_CROWD,
                                           st.asked, lambda shown: preferences.keeps(st.scope, shown, places),
-                                          st.settings["always_verified"] and self.verify_on)
+                                          st.settings["always_verified"] and self.verify_on, self.matcher,
+                                          self._looks_order(st))
         self._receipts_since(start, st.slot)
         if found is None:
             return  # tried again once anything it reads changes, or the next day
@@ -7502,19 +7531,24 @@ class DemoSession:
         introduced = {x for pair in self.introduced_pairs if pair & mine for x in pair}
         return st.dismissed_opportunities | {l.from_opportunity for l in st.listings if l.from_opportunity} | introduced
 
+    def _looks_order(self, st: _Slot):
+        """The order opportunities are tried in: the Matchmaker AI's embedding similarity to this person's own live
+        listings (your_info.embedding_order), else board order."""
+        return your_info.embedding_order(self.matcher, self.board, [l.id for l in st.listings if l.id in self.board])
+
     def _opportunity(self, st: _Slot, other: Listing):
-        """One card, or None: the listing this person would make from their info for that listing, tested by the
-        Matchmaker's own rules and let out only by the Warden's checks (your_info.opportunity, Warden.exit_opportunity),
-        each one let out kept for the leak audit (A10) with their info as they set it. ({card}, the candidate, its rows,
-        the other listing's id)."""
+        """One card, or None: the listing this person would make from their info for that listing, judged by the
+        Matchmaker AI within the structured bounds and let out only by the Warden's checks (your_info.opportunity,
+        Warden.exit_opportunity), each one let out kept for the leak audit (A10) with their info as they set it. ({card},
+        the candidate, its rows, the other listing's id, the Matchmaker AI's verdict)."""
         start = len(self.warden.receipts)
         found = your_info.opportunity(self.warden, self.board, st.person, st.name, st.info, other,
                                       f"{st.person_id}-opportunity", K_CROWD,
-                                      st.settings["always_verified"] and self.verify_on)
+                                      st.settings["always_verified"] and self.verify_on, self.matcher)
         self._receipts_since(start, st.slot)
         if found is None:
             return None
-        made, cand, rows, missing, record = found
+        made, cand, rows, missing, record, verdict = found
         if record not in self.outputs["opportunities"]:
             self.outputs["opportunities"].append(record)
         shown = made.view.get("fields", {}) if isinstance(made.view, dict) else {}
@@ -7524,12 +7558,13 @@ class DemoSession:
         category = your_info.fitting_value(seeking, st.info, your_info.topics_of(shown)) or seeking
         card = {"id": self._opportunity_id(st, other.person_id), "view": made.view,
                 "missing": [agent.label_for(f.key) for f in missing], "category": str(category)[:60]}
-        return card, cand, rows, other.person_id
+        return card, cand, rows, other.person_id, verdict
 
     def _opportunities(self, st: _Slot) -> list:
         """The opportunity cards for this person's Belong tab (only once they turned opportunities on, and only while a
         listing of theirs is live): up to OPPORTUNITIES_MAX real, active listings by other people that aren't dating,
-        whose "looking for" fits their info (your_info.looks), each passed by the rules and the Warden (_opportunity),
+        near them (your_info.looks, in the Matchmaker AI's embedding order), each judged by the Matchmaker AI and passed
+        by the bounds and the Warden (_opportunity),
         which also caps how many different listings they see a day. Worked out again only when the board, their info,
         their listings or what they dismissed changed, and a listing already tested from the same info is not tested
         again until it changes (or the day does)."""
@@ -7537,7 +7572,7 @@ class DemoSession:
             return []
         taken = self._taken(st)
         offering = tuple(self._offering_texts(st))
-        key = (self.generation, self.board.changes, st.info_rev, tuple(sorted(taken)), offering, st.scope_rev,
+        key = (self.generation, self.board.changes, self.changes, st.info_rev, tuple(sorted(taken)), offering, st.scope_rev,
                self.clock.now()[:10])
         if st.opportunities[0] == key:
             return st.opportunities[1]
@@ -7549,14 +7584,14 @@ class DemoSession:
                 st.opportunity_cache = (tag, {})
             tested = st.opportunity_cache[1]
             skip = taken | {l.id for l in st.listings}
-            for pid in your_info.looks(self.board, st.person_id, st.info, offering, skip):
+            for pid in your_info.looks(self.board, st.person_id, st.info, offering, skip, self._looks_order(st)):
                 other = self.board.listing(pid)
                 # Their own scope first, strictly, from what that listing shows alone (preferences.keeps): a listing
                 # it leaves out is never tested, so it is never shown and never counted.
                 if not preferences.keeps(st.scope, other.shown(), places):
                     continue
                 was = tested.get(pid)
-                if was is None or was[0] is not other:
+                if was is None or was[0] is not other or was[1] is None:
                     tested[pid] = was = (other, self._opportunity(st, other))
                 if was[1] is not None:
                     cards.append(was[1])
@@ -7568,8 +7603,8 @@ class DemoSession:
             st.card_seen.setdefault(c[0]["id"], self.clock.now())
         if {c[0]["id"] for c in cards} != before and cards:
             self._event("out", f"Opportunities for {st.name}",
-                        f"{len(cards)} real listing(s) looking for what their info says they could offer, each passed "
-                        "by the Matchmaker's rules and the Warden's introduction checks. Only shown details, to them "
+                        f"{len(cards)} real listing(s) looking for what their info says they could offer, each judged "
+                        "by the Matchmaker AI and passed by the Warden's introduction checks. Only shown details, to them "
                         "alone; nobody is told about them.", slots=[st.slot])
         return cards
 
@@ -7619,7 +7654,7 @@ class DemoSession:
         if found is None:
             st.opportunities = (None, [])
             raise DemoError("That opportunity isn't open any more.")
-        card, cand, rows, _ = found
+        card, cand, rows, _, verdict = found
         lid = self.new_listing(slot)
         mine = st.listing(lid)
         mine.from_opportunity = about
@@ -7643,7 +7678,8 @@ class DemoSession:
             for f in d["fields"] if f.get("enabled", True) and f.get("value") not in (None, "", [])]}, lid)
         intro = None
         if lid in self.board:
-            p = your_info.rules_pair(self.board.listing(lid), self.board.listing(about), st.person, self.board, K_CROWD)
+            p = self.matcher.proposal_for(self.board, st.person, self.board.listing(lid), about, verdict) \
+                if verdict is not None else None
             intro = self._deliver(p) if p is not None else None
         if intro is not None:
             self.decide(slot, intro.intro_id, True)
@@ -8249,10 +8285,13 @@ class DemoSession:
         receipts = [r.to_dict() for r in self.warden.receipts[self._seed_receipts:]]
         current = self.board.changes == self.last_proposals_at
         judge_requests, wire, checked = self._judge_sent()
+        embed_requests, embed_wire, embed_checked = self._embed_sent()
         report = leak_report(self.board, intros, self.outputs["followups"], receipts,
                              self.last_proposals if current else [], self.connections, K_CROWD,
                              APPROACH_LIMIT, details_lists=self.outputs["details_in_use"],
                              judge_requests=judge_requests, wire_requests=wire, wire_checked=checked,
+                             judge_dropped=self.matcher.payloads_dropped, embed_requests=embed_requests,
+                             embed_wire=embed_wire, embed_wire_checked=embed_checked,
                              suggestions=self.outputs["suggestions"], opportunities=self.outputs["opportunities"],
                              asks=self.outputs["asks"], channel=self.channel.audit_input(),
                              close_passed=dict(self.close_passed),
@@ -8268,8 +8307,7 @@ class DemoSession:
                              signin_secrets={"db": self.store._db, "lock": self.store._lock}
                              if self.store is not None else None,
                              birthdays=self._birthday_audit(), public_badges=self._public_badge_audit(),
-                             real={"personas": len(self.personas), "judge_requests": len(judge_requests or ()),
-                                   "test_people": set(self.test_people),
+                             real={"personas": len(self.personas), "test_people": set(self.test_people),
                                    "seated": {self.slots[s].person.id for s in self.account_of
                                               if s in self.slots and self.slots[s].person}} if self.real else None)
         if current or not self.last_proposals:
@@ -8277,7 +8315,8 @@ class DemoSession:
         then = Marketboard()
         for listing in self.board.as_of(self.last_proposals_at):
             then.put(self.board.person_as_of(listing.person_id, self.last_proposals_at), listing)
-        run = leak_report(then, [], [], [], self.last_proposals, set(), K_CROWD, APPROACH_LIMIT)
+        run = leak_report(then, [], [], [], self.last_proposals, set(), K_CROWD, APPROACH_LIMIT,
+                          judge_requests=judge_requests, judge_dropped=self.matcher.payloads_dropped)
         return {"ok": report["ok"] and run["ok"], "findings": report["findings"] + run["findings"],
                 "checked": {**report["checked"], "proposals": run["checked"]["proposals"]}}
 
@@ -8377,16 +8416,14 @@ class DemoSession:
                 "token_key": self._badge_key, "people": people}
 
     def _judge_sent(self) -> tuple:
-        """For the leak audit (A8), with the Matchmaker AI: (every request its judge was sent, from the Matchmaker's
-        own record, each read against the board as it was when it was built; the requests the model's own record says
-        went out since this Matchmaker started, each of which must be one of those; and those requests with the
-        digests of every request the Warden's check let through since then, each of which must be one of them).
-        (None, (), None) with the rules. A request the Matchmaker before a reset still had going out is left out of
-        both comparisons: its board is gone (it was audited with that board). The first comparison stops once the
-        Matchmaker has let old requests go (more than hybrid.PAYLOADS_KEPT), since a request the model holds may be
-        one let go; the second never does (the Warden keeps every digest)."""
-        if not isinstance(self.matcher, LLMMatcher):
-            return None, (), None
+        """For the leak audit (A8): (every request the Matchmaker AI's judge was sent, from the Matchmaker's own
+        record, each read against the board as it was when it was built; the requests the model's own record says went
+        out since this Matchmaker started, each of which must be one of those; and those requests with the digests of
+        every request the Warden's check let through since then, each of which must be one of them). A request the
+        Matchmaker before a reset still had going out is left out of both comparisons: its board is gone (it was
+        audited with that board). The first comparison stops once the Matchmaker has let old requests go (more than
+        hybrid.PAYLOADS_KEPT), since a request the model holds may be one let go; the second never does (the Warden
+        keeps every digest)."""
         sent = self.matcher.sent_requests()
         model = getattr(self._judge, "judge", None)
         if not isinstance(model, OpenAIJudge):
@@ -8396,14 +8433,26 @@ class DemoSession:
         wire = [r for r in wire if not before or json.dumps(r, ensure_ascii=False, sort_keys=True) not in before]
         return sent, ([] if self.matcher.payloads_dropped else wire), (wire, self.warden.judge_passed)
 
+    def _embed_sent(self) -> tuple:
+        """For the leak audit (A32): the same as _judge_sent, for the embedder."""
+        sent = self.matcher.sent_embeddings()
+        embed = getattr(self._embedder, "judge", None)
+        if not isinstance(embed, OpenAIEmbedder):
+            return sent, (), None
+        wire = embed.sent[max(0, self._embed_wire_from - embed.sent_dropped):]
+        before = getattr(self, "_embed_wire_before", set())
+        wire = [r for r in wire if not before or json.dumps(r, ensure_ascii=False, sort_keys=True) not in before]
+        return sent, ([] if self.matcher.embed_dropped else wire), (wire, self.warden.embed_passed)
+
     def _judge_sent_count(self) -> tuple:
-        """How many requests the Matchmaker AI's judge has been sent, by both records (the audit runs again on a new
-        one)."""
-        if not isinstance(self.matcher, LLMMatcher):
-            return ()
+        """How many requests the Matchmaker AI's judge and embedder have been sent, by both records (the audit runs
+        again on a new one)."""
         model = getattr(self._judge, "judge", None)
+        embed = getattr(self._embedder, "judge", None)
         wire = model.sent_dropped + len(model.sent) if isinstance(model, OpenAIJudge) else 0
-        return len(self.matcher.payloads) + self.matcher.payloads_dropped, wire
+        embed_wire = embed.sent_dropped + len(embed.sent) if isinstance(embed, OpenAIEmbedder) else 0
+        return (len(self.matcher.payloads) + self.matcher.payloads_dropped, wire,
+                len(self.matcher.embed_payloads) + self.matcher.embed_dropped, embed_wire)
 
     def state(self) -> dict:
         """Every phone (A, B and anyone taken over), each with only its own person's view, and the

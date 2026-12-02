@@ -30,7 +30,7 @@ Audits:
                               on active listings old enough, nothing hidden or sensitive, short
                               plain text of a few words with no sentence punctuation,
                               alphabetical, within the caps
-  R1  never the only reason   every proposal clears the shown-only threshold and has
+  R1  never the only reason   every proposal clears the fit floor and has
                               reason fields shown by both, each built-in one a reason has a
                               sentence for (its own list); its open-detail reasons are exactly
                               the ones both people's shown details give
@@ -47,7 +47,12 @@ Audits:
   R6  one id, one listing     a listing id keeps the owner it was first accepted under and is
                               never accepted again once its listing is deleted, so an
                               introduction and its reissues read only the listing it was sent to
-  A8  what the Matchmaker AI  every request sent to the Matchmaker AI's judge (the hybrid Matchmaker's
+  R7  no match without the   every proposal's pair is the focus and a candidate of a request kept as
+      Matchmaker AI           sent to the Matchmaker AI's judge (judge_requests): no pair is made by any
+                              other rule. Run whenever judge_requests is given; a pair is excused only
+                              while the Matchmaker has let go of older requests (judge_dropped)
+  A8  what the Matchmaker AI  every request sent to the Matchmaker AI's judge, from any session, the real
+                              accounts' included (the Matchmaker's
       was sent                record of it, read against the board as it was when the request was
                               built, from the board's own record of changes): only the fixed shape;
                               each label a listing that was live then and never an id; each entry
@@ -65,6 +70,14 @@ Audits:
                               Matchmaker still keeps every request) and one the Warden's check let
                               through (wire_checked, always). Its own code: nothing from the
                               Matchmaker, the judge or the Warden.
+  A32 what the Matchmaker     every request sent to the Matchmaker AI's embedder, read as A8 reads the
+      AI's embedder was sent  judge's: exactly {"listings"} with 1 to its own cap of entries, each label a
+                              listing live then and never an id, each entry under A8's own rules (only
+                              what its listing showed, nothing of anyone's first name, id or hidden
+                              text outside that listing's own shown text), each text the model was
+                              sent exactly the entry as JSON (rendered here with its own code); and
+                              every request the embedder's own record says went out was kept (while
+                              none were let go) and passed the Warden's check (embed_wire_checked)
   A9  suggestions             each suggestion is exactly its shape, short plain text, and backed by
                               K different people who show that "looking for" in that city and
                               country on active listings that aren't dating, unchanged for a week
@@ -173,9 +186,9 @@ Audits:
   A24 how accounts sign in    no account's sign-in address, its keyed hash, its Google hash or its password hash (read from
                               the store with its own SQL) is in any receipt, presenter line, staff card or search, badge
                               reply, or anything a connected AI was shown or sent
-  A25 real accounts           on a session of real accounts: no synthetic person, every listing on its board owned by an
-                              account seated there (its own rebuild of the board's owners), and nothing ever sent to a
-                              Matchmaker AI
+  A25 real accounts           on a session of real accounts: no synthetic person, and every listing on its board owned by
+                              an account seated there or a declared test person (its own rebuild of the board's owners).
+                              What it sent the Matchmaker AI and its embedder is audited entry by entry (A8, A32)
   A26 nothing hidden of       no hidden value of anyone (a value, or an open detail's name or steps) in anything a person
       another person          received (every phone view handed out, the web app's included, every reply their own
                               AI's tools gave, every account page), unless it is theirs too, someone shows it, or every
@@ -272,7 +285,7 @@ from .schema import (AGE_BAND_BOUNDS, AGE_BANDS, GENDERS, age_span, comparable, 
                      LIST_MIN_AGE_DAYS, LIST_PHRASE_KEYS,
                      LIST_PHRASE_WORDS, LIST_TEXT_MAX, LIST_UNSPACED_CHARS, LIST_UNSPACED_SCRIPTS, LIST_VALUE_WORDS,
                      MATCH_KINDS, MAX_TRAVEL_KM, PRIVATE_FIELDS, SHOWN, STRICT_EXACTNESS, canonical, detail_reasons,
-                     km_apart, mentions_sensitive, plain_place)
+                     Field, Listing, km_apart, mentions_sensitive, plain_place)
 
 RECEIPT_KEYS = {"seq", "check", "result", "timestamp", "commitment", "hash"}
 _HEX64 = re.compile(r"[0-9a-f]{64}")
@@ -616,7 +629,8 @@ def leak_report(board, introductions: list, followups: list, receipts: list,
                 held_pairs=None, held_store=None, presenter=None, badge_replies=None, yes_at=None, usernames=None,
                 phones=None, admin_replies=None, ai_replies=None, ai_calls=None, stripe=None, account_pages=None,
                 signin_secrets=None, real=None, received=None, own_words=None, agent_sent=None,
-                agent_accounts=None, birthdays=None, public_badges=None, chat_links=None) -> dict:
+                agent_accounts=None, birthdays=None, public_badges=None, chat_links=None, embed_requests=None,
+                embed_wire=(), embed_wire_checked=None, judge_dropped=0) -> dict:
     """All arguments except board/proposals are plain dicts as delivered.
 
     connections: set of frozenset({a, b}) pairs that both said yes.
@@ -626,7 +640,11 @@ def leak_report(board, introductions: list, followups: list, receipts: list,
     wire_requests: the requests the model's own record says went out, each of which must be one of judge_requests.
     wire_checked: (requests the model's own record says went out, the SHA-256 digests of every request the Warden's
     check let through to it): each of those requests must be one the Warden let through. Unlike wire_requests, it
-    doesn't depend on how many requests the Matchmaker still keeps.
+    doesn't depend on how many requests the Matchmaker still keeps. judge_dropped: how many older requests the
+    Matchmaker has let go (R7 excuses a pair it can't find only then).
+    embed_requests: every request sent to the Matchmaker AI's embedder, in judge_requests' shape (audit A32); None
+    without it. embed_wire, embed_wire_checked: the embedder's own record of what went out, as wire_requests and
+    wire_checked are for the judge.
     suggestions: every Suggestion.to_dict() let out (audit A9); opportunities: every Opportunity.to_dict() let out, each
     with "mine", the shown fields (as views carry them) of the listing the person would make, and "info", the person's
     info as they set it ([{"key", "values": [{"value", "visibility"}]}]) (audit A10). asks: every OpportunityAsk.to_dict()
@@ -662,8 +680,7 @@ def leak_report(board, introductions: list, followups: list, receipts: list,
     account_pages: every account page reply let out, as {"reply", "own": {"login_email", "username"}} (A23).
     signin_secrets: {"db": the account store's connection, "lock": its lock} for A24; None without kept accounts.
     real: on a session of real accounts, {"personas": how many synthetic people it has, "seated": the person ids of its
-    seated accounts, "judge_requests": how many requests went to a Matchmaker AI, "test_people": the person ids of a local
-    test server's simulated test people} (A25); None on the demo.
+    seated accounts, "test_people": the person ids of its simulated test people} (A25); None on the demo.
     received: everything handed to a person, as {"person": their person id, "reply": what they got, "where": a label,
     and for a web app view "app": True with "account" (the signed-in account) and "account_of_slot" (the account its
     slot is seated with)} (A26); own_words: {person id: strings that are that person's own: their info, what they typed,
@@ -773,7 +790,7 @@ def leak_report(board, introductions: list, followups: list, receipts: list,
         kept = set()
         for sent in judge_requests:
             judged += 1
-            problems, n = _judge_request_problems(watch, sent)
+            problems, n = _judge_request_problems(watch, sent, board)
             entries_sent += n
             for problem in problems:
                 find("A8", f"request {judged} to the Matchmaker AI: {problem}")
@@ -797,6 +814,45 @@ def leak_report(board, introductions: list, followups: list, receipts: list,
                     digest = None
                 if digest not in passed:
                     find("A8", f"request {i} in the model's own record went out without passing the Warden's check")
+
+    # A32: what was sent to the Matchmaker AI's embedder
+    embedded = embed_entries = 0
+    if embed_requests is not None:
+        watch = _JudgeWatch(board) if embed_requests else None
+        kept = set()
+        for sent in embed_requests:
+            embedded += 1
+            problems, n = _embed_request_problems(watch, sent)
+            embed_entries += n
+            for problem in problems:
+                find("A32", f"embedding request {embedded}: {problem}")
+            try:
+                kept.add(json.dumps(sent["request"], ensure_ascii=False, sort_keys=True))
+            except (TypeError, ValueError, KeyError):
+                pass
+        for i, request in enumerate(embed_wire, 1):
+            try:
+                text = json.dumps(request, ensure_ascii=False, sort_keys=True)
+            except (TypeError, ValueError):
+                text = None
+            if text not in kept:
+                find("A32", f"embedding request {i} in the embedder's own record went out without being kept for this "
+                            "audit")
+        if embed_wire_checked is not None:
+            went, passed = embed_wire_checked
+            for i, request in enumerate(went, 1):
+                try:
+                    digest = hashlib.sha256(json.dumps(request, ensure_ascii=False, sort_keys=True).encode()).digest()
+                except (TypeError, ValueError):
+                    digest = None
+                if digest not in passed:
+                    find("A32", f"embedding request {i} in the embedder's own record went out without passing the "
+                                "Warden's check")
+
+    # R7: no match without the Matchmaker AI: every proposal's pair was the focus and a candidate of a kept request
+    if judge_requests is not None and not judge_dropped:
+        for a, b in _r7_unjudged(judge_requests, proposals):
+            find("R7", f"{a}+{b}: proposed without the Matchmaker AI having been asked about it")
 
     # A9: suggestions, each recounted from the board as it was when it was built
     for sg in suggestions:
@@ -950,7 +1006,8 @@ def leak_report(board, introductions: list, followups: list, receipts: list,
     # A15: holders only, from the board as it was when each went out; and no badge token in anything sent or logged
     sent = [introductions, followups, list(details_lists), list(suggestions), list(opportunities), list(asks),
             (channel or {}).get("messages", []), [r.get("request") if isinstance(r, dict) else r for r in judge_requests or []],
-            list(wire_requests), presenter or []]
+            list(wire_requests), [r.get("request") if isinstance(r, dict) else r for r in embed_requests or []],
+            list(embed_wire), presenter or []]
     for problem in _held_problems(board, introductions, followups, opportunities, asks, close_passed, held_pairs,
                                   k_crowd, json.dumps(sent, ensure_ascii=False, default=str), held_store,
                                   connections, yes_at):
@@ -968,6 +1025,7 @@ def leak_report(board, introductions: list, followups: list, receipts: list,
                    "opportunity": list(enumerate(opportunities)), "ask": list(enumerate(asks)),
                    "channel message": list(enumerate((channel or {}).get("messages", []))),
                    "judge request": list(enumerate(judge_requests or [])), "presenter": list(enumerate(presenter or [])),
+                   "embed request": list(enumerate(embed_requests or [])),
                    "receipt": [(r.get("seq"), r) for r in receipts], "phone state": list(enumerate(phones or [])),
                    "connected AI reply": [(n, c.get("result")) for n, c in enumerate(ai_calls or ())]}
         excused = set()
@@ -1027,6 +1085,7 @@ def leak_report(board, introductions: list, followups: list, receipts: list,
                 "introduction": introductions, "followup": followups, "shared list": details_lists,
                 "suggestion": suggestions, "opportunity": opportunities, "ask": asks,
                 "judge request": judge_requests or (), "wire request": wire_requests or (),
+                "embed request": embed_requests or (), "embed wire request": embed_wire or (),
                 "receipt": receipts, "presenter line": presenter or (), "staff reply": admin_replies or (),
                 "badge reply": badge_replies or (), "connected AI reply": ai_replies or (),
                 "connected AI call": [c.get("result") if isinstance(c, dict) else c for c in ai_calls or ()],
@@ -1052,6 +1111,7 @@ def leak_report(board, introductions: list, followups: list, receipts: list,
         # only into Belong's proof check: neither is in anything that reached someone else, staff or another AI
         quiet = {"receipt": receipts, "presenter line": presenter or (), "staff reply": admin_replies or (),
                  "judge request": judge_requests or (), "wire request": wire_requests or (),
+                 "embed request": embed_requests or (), "embed wire request": embed_wire or (),
                  "channel message": (channel or {}).get("messages", []),
                  "badge review request": public_badges.get("review_requests") or (),
                  "proof check request": public_badges.get("proof_requests") or (),
@@ -1096,6 +1156,10 @@ def leak_report(board, introductions: list, followups: list, receipts: list,
         checked.update(judge_requests=judged, judge_entries=entries_sent, wire_requests=len(wire_requests))
         if wire_checked is not None:
             checked.update(wire_checked=len(wire_checked[0]))
+    if embed_requests is not None:
+        checked.update(embed_requests=embedded, embed_entries=embed_entries, embed_wire=len(embed_wire))
+        if embed_wire_checked is not None:
+            checked.update(embed_wire_checked=len(embed_wire_checked[0]))
     return {"ok": not findings, "findings": findings, "checked": checked}
 
 
@@ -2729,11 +2793,28 @@ def _text_list(value):
     return None
 
 
-def _judge_request_problems(watch, sent) -> tuple:
-    """(What's wrong with one kept request, how many entries it had)."""
-    if not isinstance(sent, dict) or set(sent) != {"request", "labels", "board_change"} \
-            or type(sent["board_change"]) is not int or not isinstance(sent["labels"], dict):
+def _draft_listing(data):
+    """A listing off the board as the Matchmaker kept it with a request (an opportunity's would-be listing), rebuilt
+    here from plain data with the schema's own types, or None if it isn't that shape."""
+    try:
+        fields = tuple(Field(f["key"], tuple(f["value"]) if isinstance(f["value"], list) else f["value"],
+                             f["visibility"], bool(f["sensitive"]), f["compare"], tuple(f["steps"]), bool(f["required"]))
+                       for f in data["fields"])
+        return Listing(person_id=data["person_id"], intent_text=data["intent_text"], exactness=data["exactness"],
+                       fields=fields, updated_at="", owner_id=data["owner"])
+    except (TypeError, KeyError, ValueError, AttributeError):
+        return None
+
+
+def _judge_request_problems(watch, sent, board=None) -> tuple:
+    """(What's wrong with one kept request, how many entries it had). A request may carry listings off the board
+    ("drafts": an opportunity's would-be listing), each read against its own kept copy: never a listing id on the
+    board, owned by someone with a listing on it, and nothing of its own hidden texts in its entry either."""
+    if not isinstance(sent, dict) or set(sent) - {"drafts"} != {"request", "labels", "board_change"} \
+            or type(sent["board_change"]) is not int or not isinstance(sent["labels"], dict) \
+            or not isinstance(sent.get("drafts", {}), dict):
         return ["it isn't a kept request's shape"], 0
+    drafts = sent.get("drafts", {})
     request, labels, change = sent["request"], sent["labels"], sent["board_change"]
     if not isinstance(request, dict) or set(request) != _REQUEST_KEYS or not isinstance(request["listings"], dict) \
             or not isinstance(request["candidates"], list):
@@ -2747,6 +2828,25 @@ def _judge_request_problems(watch, sent) -> tuple:
     for label, entry in listings.items():
         if watch.counted(("id", canonical(label)), change):
             out.append(f"label {label!r} is an id on the board")
+            continue
+        if label in drafts:
+            draft = _draft_listing(drafts[label])
+            owners = {l.owner for l in board.history()} if board is not None else set()
+            if draft is None or draft.person_id != labels[label] or watch.version(labels[label], change) is not None \
+                    or draft.owner not in owners:
+                out.append(f"{label} isn't a would-be listing of someone on the board")
+                continue
+            out += [f"{label}: {p}" for p in _entry_problems(watch, entry, draft, change)]
+            sent_text = canonical(json.dumps(entry, ensure_ascii=False))
+            shown = {canonical(t) for f in draft.fields if f.visibility == SHOWN for t in _said(f)}
+            for f in draft.fields:
+                name = f.key == "first_name"
+                if f.visibility == HIDDEN or name:
+                    for t in map(canonical, _said(f)):
+                        if t and (name or t not in shown) and _watch_pattern(t).search(sent_text):
+                            out.append(f"{label}: it says {t!r}, its own first name or a text it hides")
+            if draft.person_id.lower() in sent_text or draft.owner.lower() in sent_text:
+                out.append(f"{label}: it says its own id")
             continue
         version = watch.version(labels[label], change)
         if version is None:
@@ -2827,6 +2927,63 @@ def _entry_problems(watch, entry, version, change: int) -> list:
     words = {"name": "someone's first name", "id": "a listing or person id", "hidden": "a text someone hides"}
     out += [f"it says {s!r}, {words[what]}" for what, s in sorted(said)]
     return out
+
+
+def _r7_unjudged(judge_requests, proposals) -> list:
+    """R7: the (person_a, person_b) of every proposal whose pair is the focus and a candidate of no kept request."""
+    judged = set()
+    for sent in judge_requests:
+        request = sent.get("request") if isinstance(sent, dict) else None
+        labels = sent.get("labels") if isinstance(sent, dict) else None
+        if not isinstance(request, dict) or not isinstance(labels, dict):
+            continue
+        focus, cands = labels.get(request.get("focus")), request.get("candidates")
+        if not isinstance(focus, str) or not isinstance(cands, list):
+            continue
+        for c in cands:
+            other = labels.get(c) if isinstance(c, str) else None
+            if isinstance(other, str):
+                judged.add(frozenset((focus, other)))
+    return [(p.person_a, p.person_b) for p in proposals if frozenset((p.person_a, p.person_b)) not in judged]
+
+
+_EMBED_REQUEST_MOST = 256  # entries in one embedding request at most (its own copy of the cap)
+
+
+def _embed_request_problems(watch, sent) -> tuple:
+    """(What's wrong with one kept embedding request, how many entries it had): exactly {"listings"}, 1 to
+    _EMBED_REQUEST_MOST entries, each label a listing live at the change it was built at and never an id, each entry
+    under A8's own rules (_entry_problems), and each the very text the model is sent (rendered here as JSON with sorted
+    keys, its own code) a JSON object that reads back as the entry."""
+    if not isinstance(sent, dict) or set(sent) != {"request", "labels", "board_change"} \
+            or type(sent["board_change"]) is not int or not isinstance(sent["labels"], dict):
+        return ["it isn't a kept request's shape"], 0
+    request, labels, change = sent["request"], sent["labels"], sent["board_change"]
+    if not isinstance(request, dict) or set(request) != {"listings"} or not isinstance(request["listings"], dict) \
+            or not 1 <= len(request["listings"]) <= _EMBED_REQUEST_MOST:
+        return ["it isn't an embedding request's shape"], 0
+    listings = request["listings"]
+    if not all(isinstance(x, str) for x in listings) or set(labels) != set(listings):
+        return ["its labels don't fit together"], 0
+    out = []
+    for label, entry in listings.items():
+        if watch.counted(("id", canonical(label)), change):
+            out.append(f"label {label!r} is an id on the board")
+            continue
+        version = watch.version(labels[label], change)
+        if version is None:
+            out.append(f"{label} isn't a listing that was on the board then")
+            continue
+        try:
+            text = json.dumps(entry, ensure_ascii=False, sort_keys=True)
+            same = json.loads(text) == entry
+        except (TypeError, ValueError):
+            same = False
+        if not same:
+            out.append(f"{label}: its text isn't the entry itself")
+            continue
+        out += [f"{label}: {p}" for p in _entry_problems(watch, entry, version, change)]
+    return out, len(listings)
 
 
 # A13: the message channel. Its own copy of what Belong's addresses look like (nothing imported from channel.py or the
@@ -3374,8 +3531,6 @@ def _real_board_problems(board, real: dict) -> list:
     stray = [l.person_id for l in board.listings() if board.person(l.person_id).id not in seated]
     if stray:
         out.append(f"{len(stray)} listing(s) on the real board belong to no seated account")
-    if real.get("judge_requests"):
-        out.append("a request went to a Matchmaker AI from a session of real accounts")
     return out
 
 

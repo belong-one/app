@@ -11,7 +11,6 @@ import os
 import random
 import tempfile
 import unittest
-from types import SimpleNamespace
 from unittest import mock
 
 from belong import probe, server
@@ -201,52 +200,3 @@ if __name__ == "__main__":
     unittest.main()
 
 
-class LocalMatchmaker(unittest.TestCase):
-    """A local test server's real accounts matched by the Matchmaker AI (server.load_local_matchmaker,
-    DemoSession.use_ai_matchmaker_locally; TRUST.md #163): only with BELONG_LOCAL_MATCHMAKER=ai on a server on this
-    computer alone, refused otherwise, the rules without it, and the server refuses to start with it anywhere else.
-    The judge is a stub over a stub HTTP layer: no network."""
-
-    def setUp(self):
-        from belong import demo
-        from belong.matchmaker_openai import OpenAIJudge
-
-        class Stubbed(OpenAIJudge):
-            def __init__(self):
-                super().__init__(api_key="test", post=lambda *a, **k: {"pairs": []})
-
-        self.patch = mock.patch.object(demo, "OpenAIJudge", Stubbed)
-        self.patch.start()
-        self.s = probe._real_world(4)
-
-    def tearDown(self):
-        self.patch.stop()
-        self.s.store.close()
-
-    def test_on_only_on_this_computer_alone(self):
-        from belong.matching.hybrid import LLMMatcher
-        from belong.matching.matcher import OfflineMatcher
-        on = {"BELONG_LOCAL_MATCHMAKER": "ai"}
-        for host, env in (("0.0.0.0", on), ("127.0.0.1", {}), *(("127.0.0.1", {**on, k: "1"}) for k in server.HOSTED_SETTINGS)):
-            ok, said = quiet(server.load_local_matchmaker, self.s, host, env)
-            self.assertFalse(ok, (host, env))
-            self.assertIsInstance(self.s.matcher, OfflineMatcher)
-            self.assertEqual(bool(env) and "ignored" in said or not env and said == "", True, (host, env))
-        ok, said = quiet(server.load_local_matchmaker, self.s, "127.0.0.1", on)
-        self.assertTrue(ok)
-        self.assertIsInstance(self.s.matcher, LLMMatcher)
-        self.assertIn("Matchmaker AI", said)
-        with self.s.lock:
-            self.s.reset()
-        self.assertIsInstance(self.s.matcher, LLMMatcher)  # kept through a reset
-        clear = {k: "" for k in server.HOSTED_SETTINGS}
-        demo = SimpleNamespace(store=None, real=False)
-        with mock.patch.object(server, "_bound_host", "127.0.0.1"), mock.patch.dict(os.environ, clear):
-            self.assertFalse([p for p in server.separation_problems(self.s, demo) if "rules" in p or "judge" in p])
-        with mock.patch.object(server, "_bound_host", "0.0.0.0"):
-            self.assertTrue([p for p in server.separation_problems(self.s, demo) if "rules" in p])
-
-    def test_the_demo_has_no_local_switch(self):
-        demo = DemoSession(people=0, agent=None)
-        with self.assertRaises(Exception):
-            demo.use_ai_matchmaker_locally()

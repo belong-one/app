@@ -6,6 +6,7 @@ are new ones (hand bookbinding, sail repair, a choir, dating), unlike the demo's
 from __future__ import annotations
 
 import json
+import math
 import re
 import time
 import unittest
@@ -15,7 +16,8 @@ from dataclasses import replace
 
 from belong.leaks import leak_report
 from belong.matching.hybrid import (ANSWER_KEYS, FIT_FLOOR, MATCH, MIN_SHARE, PAIR_KEYS, REMOVED, VERDICTS, JudgeWaiting,
-                                    LLMMatcher, Redactor, answer_schema, build_entry, read_answer, read_vectors)
+                                    LLMMatcher, Redactor, answer_schema, build_entry, counterpart_likeness,
+                                    embed_parts, read_answer, read_vectors)
 from belong.matching.marketboard import Marketboard
 from belong.matching.matcher import Bounds, ShownView, detail_refs, reason_fields, understood
 from belong.schema import HIDDEN, canonical
@@ -136,11 +138,13 @@ class PairsWaitWithoutAVerdict(unittest.TestCase):
                 self.assertFalse(how["proposed"], pair)  # waiting: never decided otherwise
         waiting = {x for pair, how in capped.decisions.items() if how["how"] == "cap" for x in pair}
         self.assertFalse([f for f in result.followups if f.question_id == "broaden" and f.person_id in waiting])
-        # The five judged go to the likeliest pair of all by embedding similarity: none waiting is likelier.
-        vec = lambda pid: capped.vector_of(board, pid)  # noqa: E731
-        cos = lambda pair: sum(x * y for x, y in zip(vec(pair[0]), vec(pair[1])))  # noqa: E731
+        # The five judged go to the likeliest pair of all (counterpart_likeness): none waiting is likelier.
         judged = [pair for pair, how in capped.decisions.items() if how["how"] == "judge"]
         waiting = [pair for pair, how in capped.decisions.items() if how["how"] == "cap"]
+        sent = len(capped.embed_payloads)
+        parts = capped.embed(board, sorted({x for pair in judged + waiting for x in pair}))
+        self.assertEqual(len(capped.embed_payloads), sent)  # every listing's vectors kept: nothing sent again
+        cos = lambda pair: counterpart_likeness(parts[pair[0]], parts[pair[1]])  # noqa: E731
         self.assertEqual(len(judged), 5)
         self.assertGreaterEqual(max(map(cos, judged)), max(map(cos, waiting)) - 1e-9)
 
@@ -271,7 +275,8 @@ class Embeddings(unittest.TestCase):
         w, board = synthetic_board()
         some = set(sorted(l.person_id for l in board.listings())[:8])
         plain = LLMMatcher(judge=everyone_matches, max_pairs_per_run=10_000).match(board, focus=some)
-        same = lambda request: {"vectors": {l: [1.0, 0.0] for l in request["listings"]}}  # noqa: E731
+        same = lambda request: {"vectors": {l: {p: [1.0, 0.0] for p in embed_parts(e)}  # noqa: E731
+                                            for l, e in request["listings"].items()}}
         for embedder in (stub_embedder, same):
             ordered = LLMMatcher(judge=everyone_matches, embedder=embedder, max_pairs_per_run=10_000)
             self.assertEqual(pairs_of(ordered.match(board, focus=some)), pairs_of(plain))
@@ -281,16 +286,78 @@ class Embeddings(unittest.TestCase):
 
     def test_vectors_are_read_strictly(self):
         good = [0.5, 0.5]
-        answer = {"vectors": {"c1": good, "c2": [float("nan"), 1.0], "c3": [1.0, 2.0, 3.0], "c4": "1, 2",
-                              "c5": [True, False], "c6": [0, 0], "c9": good, 7: good}, "extra": "free text"}
-        got, dropped = read_vectors(answer, ["c1", "c2", "c3", "c4", "c5", "c6"])
+        one = lambda vec: {"entry": vec}  # noqa: E731
+        answer = {"vectors": {"c1": {"entry": good, "wants": [1.0, 0.0]}, "c2": one([float("nan"), 1.0]),
+                              "c3": one([1.0, 2.0, 3.0]), "c4": one("1, 2"), "c5": one([True, False]),
+                              "c6": one([0, 0]), "c7": good, "c8": {"entry": good, "offers": good},
+                              "c10": {"wants": good}, "c11": {"entry": good, "wants": [1.0, 2.0, 3.0]},
+                              "c9": one(good), 7: one(good)}, "extra": "free text"}
+        labels = ["c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8", "c10", "c11"]
+        parts = {**{l: ("entry",) for l in labels}, "c1": ("entry", "wants"), "c10": ("entry", "wants"),
+                 "c11": ("entry", "wants")}
+        got, dropped = read_vectors(answer, labels, parts)
         self.assertEqual(set(got), {"c1"})
-        self.assertAlmostEqual(sum(x * x for x in got["c1"]), 1.0)
-        self.assertEqual(dropped["vector"], 5)
+        self.assertEqual(set(got["c1"]), {"entry", "wants"})
+        self.assertAlmostEqual(sum(x * x for x in got["c1"]["entry"]), 1.0)
+        # NaN, another length, a string, bools, all zero, a bare vector, a part not asked for, a part missing, and
+        # one part of another length: each listing with any part out of shape has no vectors.
+        self.assertEqual(dropped["vector"], 9)
         self.assertEqual(dropped["label"], 2)
         self.assertEqual(dropped["key"], 1)
-        self.assertIsNone(read_vectors(["c1"], ["c1"]))
-        self.assertEqual(read_vectors({"vectors": "all"}, ["c1"])[0], {})
+        self.assertIsNone(read_vectors(["c1"], ["c1"], {"c1": ("entry",)}))
+        self.assertEqual(read_vectors({"vectors": "all"}, ["c1"], {"c1": ("entry",)})[0], {})
+
+    def test_the_parts_of_an_entry(self):
+        # What it wants and what it offers: fixed parts of the entry, only its own keys and values.
+        entry = {"kind": "other", "exactness": 0.5, "headline": "h", "looking_for": ["w"], "offering": ["o"],
+                 "topics": ["t"], "details": [{"about": "me", "name": "a"}, {"about": "them", "name": "b"},
+                                              {"about": "both", "name": "c"}], "description": "d"}
+        parts = embed_parts(entry)
+        self.assertEqual(parts["entry"], entry)
+        self.assertEqual(parts["wants"], {"kind": "other", "looking_for": ["w"], "topics": ["t"],
+                                          "details": [entry["details"][1], entry["details"][2]]})
+        self.assertEqual(parts["offers"], {"kind": "other", "offering": ["o"], "topics": ["t"],
+                                           "details": [entry["details"][0], entry["details"][2]]})
+        self.assertEqual(set(embed_parts({"kind": "other", "description": "d"})), {"entry"})
+        self.assertEqual(set(embed_parts({"kind": "other", "looking_for": ["w"]})), {"entry", "wants"})
+
+    def test_candidates_are_ordered_by_what_each_side_wants_and_offers(self):
+        # Hand-built unit vectors: axis 0 stands for one thing, axis 1 for another. The focus wants the first and
+        # offers the second. A complementary candidate offers the first and wants the second; a like-me candidate
+        # wants and offers what the focus does (and its whole entry points the same way as the focus's).
+        x, y = (1.0, 0.0), (0.0, 1.0)
+        mid = (math.sqrt(0.5), math.sqrt(0.5))
+        focus = {"entry": mid, "wants": x, "offers": y}
+        complementary = {"entry": (0.6, 0.8), "wants": y, "offers": x}
+        like_me = {"entry": mid, "wants": x, "offers": y}
+        self.assertAlmostEqual(counterpart_likeness(focus, complementary), 1.0)
+        self.assertAlmostEqual(counterpart_likeness(focus, like_me), 0.0)
+        self.assertGreater(counterpart_likeness(focus, complementary), counterpart_likeness(focus, like_me))
+        # The same either way round; one direction alone when only it can be read; the whole entries with neither.
+        self.assertAlmostEqual(counterpart_likeness(complementary, focus), 1.0)
+        self.assertAlmostEqual(counterpart_likeness({"entry": mid, "wants": x}, complementary), 1.0)
+        self.assertAlmostEqual(counterpart_likeness({"entry": mid}, {"entry": mid}), 1.0)
+        self.assertAlmostEqual(counterpart_likeness({"entry": x}, {"entry": y, "offers": x}), 0.0)
+
+    def test_the_matcher_judges_a_complementary_candidate_first(self):
+        # The order the run's cap is spent in, end to end, with an embedder that gives hand-built vectors per part.
+        # bk1's candidates in reach are bk2 and bk3, in that board order; bk3 is made the complementary one.
+        w, board = binders()
+        x, y, z = [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]
+
+        def embedder(request):
+            out = {}
+            for label, entry in request["listings"].items():
+                like_focus = matcher.embed_labels[-1][label] != "bk3"
+                vec = {"entry": [1.0, 1.0, 0.0] if like_focus else z, "wants": x if like_focus else y,
+                       "offers": y if like_focus else x}
+                out[label] = {p: vec[p] for p in embed_parts(entry)}
+            return {"vectors": out}
+        for given, first in ((None, ("bk1", "bk2")), (embedder, ("bk1", "bk3"))):
+            matcher = LLMMatcher(judge=everyone_matches, embedder=given, max_pairs_per_run=1, max_per_request=1)
+            matcher.match(board, focus={"bk1"})
+            judged = [pair for pair, how in matcher.decisions.items() if how["how"] == "judge"]
+            self.assertEqual(judged, [first])
 
     def test_a_failed_or_pending_embedder(self):
         w, board = binders()

@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 import unittest
 
+from belong.matching.hybrid import embed_parts
 from belong.matching.marketboard import Marketboard
 from belong.schema import FIELD_REGISTRY, HIDDEN, ID_CHECK, SHOWN, Field, Listing, Person, detail_key
 from belong.warden import Clock, Warden
@@ -359,14 +360,17 @@ EMBED_BUCKETS = 64
 
 
 def stub_embedder(request: dict) -> dict:
-    """The suite's stand-in for the Matchmaker AI's embedder: each entry's words hashed into EMBED_BUCKETS counts (and
-    one constant, so no vector is all zero). Entries with words in common point the same way."""
+    """The suite's stand-in for the Matchmaker AI's embedder: each part of each entry (hybrid.embed_parts) as its words
+    hashed into EMBED_BUCKETS counts (and one constant, so no vector is all zero). Texts with words in common point the
+    same way."""
     out = {}
     for label, entry in (request.get("listings") or {}).items():
-        vec = [0.0] * EMBED_BUCKETS + [1.0]
-        for w in _tokens(_json.dumps(entry, ensure_ascii=False)):
-            vec[int.from_bytes(_hashlib.sha256(w.encode()).digest()[:4], "big") % EMBED_BUCKETS] += 1.0
-        out[label] = vec
+        out[label] = {}
+        for part, text in embed_parts(entry).items():
+            vec = [0.0] * EMBED_BUCKETS + [1.0]
+            for w in _tokens(_json.dumps(text, ensure_ascii=False)):
+                vec[int.from_bytes(_hashlib.sha256(w.encode()).digest()[:4], "big") % EMBED_BUCKETS] += 1.0
+            out[label][part] = vec
     return {"vectors": out}
 
 

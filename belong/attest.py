@@ -195,9 +195,10 @@ POLICY = {
                     "checked by the Warden against the board as it is just before it goes (warden.exit_judge_request), "
                     "then audited again (leaks.py, A8: the last 2000 requests kept; the model client's record compared "
                     "with every request the Warden passed); the same entries go to its embedder",
-        "embeddings": "the same redacted entries, one text each, checked by the Warden just before they go "
-                      "(warden.exit_embed_request) and audited again (leaks.py, A32); the vectors only order which "
-                      "pairs are judged first",
+        "embeddings": "the same redacted entries, each sent as the entry and two fixed parts of it (what it wants, "
+                      "what it offers), checked by the Warden just before they go (warden.exit_embed_request) and "
+                      "audited again, the texts sent included (leaks.py, A32); the vectors only order which pairs are "
+                      "judged first, by how well each side's wants meet the other's offer",
         "answers": "verdicts only, read strictly: match, close or no each way, a fit from 0 to 1, and, asked about "
                    "one listing alone, whether it seems to hunt one person (which can only drop its pairs); it never "
                    "adds a pair the structured bounds refuse, and without its verdict no pair is proposed or refused "

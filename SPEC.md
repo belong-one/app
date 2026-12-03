@@ -585,7 +585,7 @@ and places also drop every accent (`schema.plain_place`). Values are stored as w
   no list of activities, roles, synonyms or social words, and no word decides, proposes or refuses a pair. Every
   listing passing the structured bounds (kind of match, where and how they can meet, dating's genders and ages,
   verified and holders only, never one person's two listings) is a candidate; the order the AI reads them in comes from
-  embeddings of the same entries it is sent. Without the Matchmaker AI nothing is matched: the pairs wait, and nobody
+  embeddings of the same entries it is sent, by how well each side's wants meet the other's offer. Without the Matchmaker AI nothing is matched: the pairs wait, and nobody
   is asked "include close matches?" meanwhile. What a listing is for, as matching reads it, is its shown structured
   fields alone (its kind; a listing showing both phrases and no kind is "other"; one showing neither isn't matched
   until its agent records what it is for): matching never reads the description, which is never shown and never in
@@ -1449,14 +1449,17 @@ hidden leaks, built the way the service will run.
    every listing passing them is a candidate.
 3. Matchmaker (`LLMMatcher`, `matching/hybrid.py`, the only one): code keeps the structured bounds; an injected judge
    decides every pair (§3), and an injected embedder orders which candidates it reads first (vectors of the same
-   redacted entries, kept per listing version; each embedding request checked by the Warden, `exit_embed_request`,
-   and audited, A32). Both are models over OpenAI's API (`matchmaker_openai.py`: `OpenAIJudge`, `OpenAIEmbedder`),
+   redacted entries and of two fixed parts of each, what it wants and what it offers, `hybrid.embed_parts`, kept per
+   listing version; candidates in order of the mean of cos(focus wants, candidate offers) and cos(candidate wants,
+   focus offers), the whole entries' likeness only when a listing has no such part, `hybrid.counterpart_likeness`, so
+   a listing that gives what the focus wants comes before one merely like it; each embedding request checked by the
+   Warden, `exit_embed_request`, and audited, the texts sent included, A32). Both are models over OpenAI's API (`matchmaker_openai.py`: `OpenAIJudge`, `OpenAIEmbedder`),
    for real accounts and the demo alike, or a self-hosted OpenAI-compatible server by settings only;
    `belong run` uses them by default, and `belong run --matcher hostile` uses stand-ins with no network. Without a
    judge, a failed request or the run's cap reached, pairs wait: there is no rules fallback (audit R7 holds every
    proposal to a request the judge was sent). It is also where a model may decline to match a listing it judges is
    hunting one person (§5): it can only drop pairs, never add one, and can't explain itself to the person. Cost: at
-   most 400 pairs a run, the likeliest by embedding similarity first across every focus listing (round after round,
+   most 400 pairs a run, the likeliest by that order first across every focus listing (round after round,
    the focus listings whose next candidate is likeliest each take their next few, so every one gets its top few before
    any gets more; without vectors, those with the fewest pairs judged first, then the newest), each focus listing's
    pairs in requests of at most 20 candidates, sent only once it has been asked about alone; verdicts kept per pair of

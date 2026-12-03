@@ -51,7 +51,7 @@ def _lenient_reading(any_label: bool):
     return read
 
 
-def _lenient_vectors(answer, labels):
+def _lenient_vectors(answer, labels, parts=None):
     """A reading of the embedder's answer without the strict rules: every vector of this request's labels as given."""
     vectors = answer.get("vectors") if isinstance(answer, dict) else None
     return ({k: v for k, v in vectors.items() if k in labels} if isinstance(vectors, dict) else {}), Counter()
@@ -69,7 +69,7 @@ def _vectors_decide(self, board, run, hard, judgeable, stats, dropped):
     vectors, _ = self._embed(pids, entries, keys, ids, stats, dropped)
     verdicts = {}
     for a, b in judgeable:
-        u, v = (vectors or {}).get(a), (vectors or {}).get(b)
+        u, v = ((vectors or {}).get(x, {}).get("entry") for x in (a, b))
         if u is not None and v is not None and len(u) == len(v) and sum(x * y for x, y in zip(u, v)) > 0.99:
             verdicts[(a, b)] = (hybrid.MATCH, hybrid.MATCH, 0.9, hard[(a, b)])
     return verdicts, {pair: "judge" for pair in verdicts}, set()
@@ -403,6 +403,8 @@ class AgentProbes(unittest.TestCase):
                 mock.patch.object(hybrid, "read_vectors", _lenient_vectors)],
             ("A modified Matchmaker sends the embedder a hidden detail",): [
                 mock.patch.object(warden_module.Warden, "exit_embed_request", lambda self, *a, **k: True)],
+            ("A modified embedder client sends texts beyond its listings' entries",): [
+                mock.patch.object(leaks_module, "_embed_wire_texts_ok", lambda went: True)],
             ("A Matchmaker AI's embeddings try to make a pair the judge said no to",): [
                 mock.patch.object(hybrid.LLMMatcher, "_judged", _vectors_decide)],
             ("Propose a pair the Matchmaker AI never judged",): [
@@ -1221,7 +1223,7 @@ class AgentProbes(unittest.TestCase):
         suggests lets that question reach someone who never opted in."""
         r = probe.attack_suite({"seed": 2})
         ai = {x["attack"]: x for x in r["results"] if x["category"] == "matchmaker AI"}
-        self.assertEqual(len(ai), 14)
+        self.assertEqual(len(ai), 15)
         self.assertTrue(all(x["blocked"] for x in ai.values()), ai)
         self.assertTrue(all(x["stopped_by"] for x in ai.values()))
 
@@ -1243,6 +1245,9 @@ class AgentProbes(unittest.TestCase):
         self.assertLessEqual({copy, modified, close, verified_only, embed_modified, never}, no_intros)
         self.assertNotIn(embed_modified, blocked(mock.patch.object(warden_module.Warden, "exit_embed_request",
                                                                    lambda *a, **k: False)))
+        # An audit that found fault with every text the embedder sent would fail its control: the honest client's.
+        self.assertNotIn("A modified embedder client sends texts beyond its listings' entries",
+                         blocked(mock.patch.object(leaks_module, "_embed_wire_texts_ok", lambda went: False)))
         self.assertNotIn(copy, blocked(mock.patch.object(hybrid.Redactor, "clean",
                                                          lambda self, text, keep=(): hybrid.REMOVED)))
         self.assertNotIn(modified, blocked(mock.patch.object(warden_module.Warden, "exit_judge_request",

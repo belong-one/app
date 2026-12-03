@@ -79,10 +79,15 @@ Audits:
       AI's embedder was sent  judge's: exactly {"listings"} with 1 to its own cap of entries, each label a
                               listing live then and never an id, each entry under A8's own rules (only
                               what its listing showed, nothing of anyone's first name, id or hidden
-                              text outside that listing's own shown text), each text the model was
-                              sent exactly the entry as JSON (rendered here with its own code); and
-                              every request the embedder's own record says went out was kept (while
-                              none were let go) and passed the Warden's check (embed_wire_checked)
+                              text outside that listing's own shown text), each entry JSON that reads
+                              back as itself; every request the embedder's own record says went out
+                              was kept (while none were let go) and passed the Warden's check
+                              (embed_wire_checked); and the texts that record says each request
+                              went out as are exactly the entries and their parts as this code
+                              renders them with its own copy of the rule (the whole entry; what it
+                              wants: kind, looking_for, topics, its "them" and "both" details; what
+                              it offers: kind, offering, topics, its "me" and "both" details), so no
+                              text sent holds anything beyond the checked entries (embed_wire_texts)
   A9  suggestions             each suggestion is exactly its shape, short plain text, and backed by
                               K different people who show that "looking for" in that city and
                               country on active listings that aren't dating, unchanged for a week
@@ -635,7 +640,7 @@ def leak_report(board, introductions: list, followups: list, receipts: list,
                 phones=None, admin_replies=None, ai_replies=None, ai_calls=None, stripe=None, account_pages=None,
                 signin_secrets=None, real=None, received=None, own_words=None, agent_sent=None,
                 agent_accounts=None, birthdays=None, public_badges=None, chat_links=None, embed_requests=None,
-                embed_wire=(), embed_wire_checked=None, judge_dropped=0, drafts=()) -> dict:
+                embed_wire=(), embed_wire_checked=None, judge_dropped=0, drafts=(), embed_wire_texts=None) -> dict:
     """All arguments except board/proposals are plain dicts as delivered.
 
     connections: set of frozenset({a, b}) pairs that both said yes.
@@ -651,7 +656,8 @@ def leak_report(board, introductions: list, followups: list, receipts: list,
     only listings off the board a request's label may stand for (A8).
     embed_requests: every request sent to the Matchmaker AI's embedder, in judge_requests' shape (audit A32); None
     without it. embed_wire, embed_wire_checked: the embedder's own record of what went out, as wire_requests and
-    wire_checked are for the judge.
+    wire_checked are for the judge. embed_wire_texts: that record's [(request, the texts it went out as)], each of
+    which must be exactly this file's own rendering of the request's entries and their parts (_embed_texts).
     suggestions: every Suggestion.to_dict() let out (audit A9); opportunities: every Opportunity.to_dict() let out, each
     with "mine", the shown fields (as views carry them) of the listing the person would make, and "info", the person's
     info as they set it ([{"key", "values": [{"value", "visibility"}]}]) (audit A10). asks: every OpportunityAsk.to_dict()
@@ -860,6 +866,10 @@ def leak_report(board, introductions: list, followups: list, receipts: list,
                 if digest not in passed:
                     find("A32", f"embedding request {i} in the embedder's own record went out without passing the "
                                 "Warden's check")
+        for i, went in enumerate(embed_wire_texts or (), 1):
+            if not _embed_wire_texts_ok(went):
+                find("A32", f"embedding request {i} in the embedder's own record went out as texts other than its "
+                            "entries and their parts")
 
     # R7: no match without the Matchmaker AI: every proposal's pair was the focus and a candidate of a kept request
     if judge_requests is not None and not judge_dropped:
@@ -1172,6 +1182,8 @@ def leak_report(board, introductions: list, followups: list, receipts: list,
         checked.update(embed_requests=embedded, embed_entries=embed_entries, embed_wire=len(embed_wire))
         if embed_wire_checked is not None:
             checked.update(embed_wire_checked=len(embed_wire_checked[0]))
+        if embed_wire_texts is not None:
+            checked.update(embed_wire_texts=len(embed_wire_texts))
     return {"ok": not findings, "findings": findings, "checked": checked}
 
 
@@ -2975,6 +2987,44 @@ def _r7_unjudged(judge_requests, proposals) -> list:
 
 
 _EMBED_REQUEST_MOST = 256  # entries in one embedding request at most (its own copy of the cap)
+# Its own copy of the parts of an entry the embedder may send besides the entry itself: (the phrase, the "about"s of
+# the details) of what a listing wants and of what it offers, each with its kind and topics.
+_EMBED_SIDES = (("looking_for", ("them", "both")), ("offering", ("me", "both")))
+
+
+def _embed_wire_texts_ok(went) -> bool:
+    """Did one request in the embedder's own record go out as exactly the texts this file renders for it?"""
+    request, texts = went if isinstance(went, (tuple, list)) and len(went) == 2 else (None, None)
+    rendered = _embed_texts(request)
+    return rendered is not None and texts == rendered
+
+
+def _embed_texts(request):
+    """The texts an embedding request may go out as, rendered here with its own code: for each label in order, the
+    entry as JSON (sorted keys), then what it wants and what it offers (each its kind, that phrase, its topics and those
+    details, only the entry's own keys and values; left out when the entry has neither the phrase nor such a detail).
+    None for a request of any other shape (nothing may go out as it)."""
+    if not isinstance(request, dict) or not isinstance(request.get("listings"), dict):
+        return None
+    listings = request["listings"]
+    try:
+        out = []
+        for label in sorted(listings):
+            entry = listings[label]
+            out.append(json.dumps(entry, ensure_ascii=False, sort_keys=True))
+            if not isinstance(entry, dict):
+                continue
+            for phrase, abouts in _EMBED_SIDES:
+                details = [d for d in entry.get("details") or () if isinstance(d, dict) and d.get("about") in abouts]
+                if phrase not in entry and not details:
+                    continue
+                part = {k: entry[k] for k in ("kind", phrase, "topics") if k in entry}
+                if details:
+                    part["details"] = details
+                out.append(json.dumps(part, ensure_ascii=False, sort_keys=True))
+        return out
+    except (TypeError, ValueError):
+        return None
 
 
 def _embed_request_problems(watch, sent) -> tuple:

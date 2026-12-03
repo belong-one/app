@@ -31,15 +31,19 @@ every one.
      Questions are the fixed ones (age range, "also offer", "include close matches?"); "also offer" is asked only of
      a listing whose wants the judge says are nearly met ("close"), through every gate (Bounds._offers).
   6. Which pairs it reads first: every listing passing the bounds is a candidate, and an injected embedder (plain data
-     in, plain vectors out, like the judge) turns the same entries the judge is sent into vectors (_vectors), so each
-     focus listing's candidates are read in order of cosine similarity, the likeliest first. Embedding requests are
-     built, labeled, kept and audited exactly like the judge's (embed_payloads, sent_embeddings; leaks.py, A32), and
-     their answer is read strictly (read_vectors). A vector only orders: it never proposes or refuses a pair. Without
-     an embedder (or one that failed this run), candidates go in board order, those updated in the last day first.
+     in, plain vectors out, like the judge) turns the same entries the judge is sent into vectors (_vectors): one for
+     the whole entry, one for what it wants and one for what it offers, each a fixed part of the entry (embed_parts).
+     Each focus listing's candidates are read in the order of how well each side's wants meet the other's offer
+     (counterpart_likeness: the mean of the two directions' cosines; the whole entries' only when a listing has no
+     such part), the likeliest first, so a listing that gives what it wants comes before one merely like it.
+     Embedding requests are built, labeled, kept and audited exactly like the judge's (embed_payloads,
+     sent_embeddings; leaks.py, A32), and their answer is read strictly (read_vectors). A vector only orders: it never
+     proposes or refuses a pair. Without an embedder (or one that failed this run), candidates go in board order, those
+     updated in the last day first.
   7. Cost: verdicts are kept per pair of listing versions (what the judge saw of each) and asked again only when one
      changes, or any other listing of the request it came from changes or goes; vectors are kept per listing version.
      At most max_pairs_per_run pairs are sent in a run, the likeliest first across every focus listing: round after
-     round, the focus listings whose next candidates are the likeliest (by embedding similarity; without vectors, those
+     round, the focus listings whose next candidates are the likeliest (by counterpart_likeness; without vectors, those
      with the fewest pairs judged so far, the newest first) each take their next few, so every focus listing gets its
      top few before any gets more; then each focus listing's pairs go in requests of at most max_per_request
      candidates. A focus listing's pairs are sent only once it has been asked about alone (8). Each run's counts are in
@@ -84,12 +88,17 @@ DROPS = ("answer", "key", "pair", "label", "verdict", "fit", "repeat", "hunt", "
 ENTRY_FIELDS = (("headline", "headline"), ("seeking", "looking_for"), ("offering", "offering"), ("topics", "topics"),
                 ("pay", "pay"))
 REMOVED = "…"  # what stands where a text was taken out
+# The parts of an entry the embedder turns into vectors (embed_parts): the whole entry, what it wants, what it offers.
+# A detail about "them" or "both" is wanted, one about "me" or "both" is offered; topics are the listing's subject, on
+# both sides. Only what the entry holds, never more.
+EMBED_PARTS = ("entry", "wants", "offers")
+_PART_OF = {"wants": ("looking_for", ("them", "both")), "offers": ("offering", ("me", "both"))}
 LABEL_LETTERS = "ckmqxz"  # a request's labels: the first of these whose labels are no id on the board
 
 MAX_PAIRS_PER_RUN = 400  # pairs sent to the judge in one run; the rest wait
 MAX_PER_REQUEST = 20  # candidates in one request: one focus listing with its next-best candidates
 MIN_SHARE = 5  # candidates a focus listing takes in one round of the run's cap, at least (when the cap is short)
-EMBED_BATCH = 100  # entries in one embedding request
+EMBED_BATCH = 32  # entries in one embedding request (up to three texts each: embed_parts)
 VECTOR_MAX = 8192  # numbers in one vector read back; more is no vector
 VECTORS_KEPT = 100_000  # vectors kept; all let go when there are more
 FIT_FLOOR = 0.0  # a proposal's fit is the judge's own, in [0, 1]: there is no word score to clear
@@ -301,6 +310,40 @@ def build_entry(view: ShownView, kind, redactor: Redactor, keep_own: bool = True
     return entry
 
 
+def embed_parts(entry: dict) -> dict:
+    """The parts of a checked entry the embedder turns into vectors: {"entry": the entry itself, "wants": its kind, what
+    it is looking for, its topics and its "them" and "both" details, "offers": its kind, what it offers, its topics and
+    its "me" and "both" details}, each built only of the entry's own keys and values (a part is left out when the entry
+    says nothing of that side). Deterministic: the same entry always gives the same parts (leaks.py renders them with
+    its own code, A32)."""
+    parts = {"entry": entry}
+    if not isinstance(entry, dict):
+        return parts
+    for part, (phrase, abouts) in _PART_OF.items():
+        details = [d for d in entry.get("details") or () if isinstance(d, dict) and d.get("about") in abouts]
+        if phrase not in entry and not details:
+            continue
+        got = {k: entry[k] for k in ("kind", phrase, "topics") if k in entry}
+        if details:
+            got["details"] = details
+        parts[part] = got
+    return parts
+
+
+def counterpart_likeness(focus: dict, candidate: dict) -> float:
+    """How likely a candidate is to give what the focus listing wants and want what it gives, from each one's part
+    vectors ({part: unit vector}, read_vectors): the mean of cos(focus wants, candidate offers) and cos(candidate
+    wants, focus offers), of the directions both listings have parts for; with neither, the whole entries' cosine.
+    Only orders which candidates the judge reads first."""
+    focus, candidate = focus or {}, candidate or {}
+    pairs = ((focus.get("wants"), candidate.get("offers")), (candidate.get("wants"), focus.get("offers")))
+    sides = [_cosine(w, o) for w, o in pairs if w is not None and o is not None]
+    if sides:
+        return sum(sides) / len(sides)
+    u, v = focus.get("entry"), candidate.get("entry")
+    return _cosine(u, v) if u is not None and v is not None else 0.0
+
+
 def _frozen(x):
     """Plain data as something that can be a key (the verdict cache's)."""
     if isinstance(x, dict):
@@ -394,11 +437,13 @@ def read_answer(answer, candidates, labels) -> tuple:
     return verdicts, hunting, +dropped
 
 
-def read_vectors(answer, labels) -> tuple:
-    """Read an embedder's answer strictly: ({label: unit vector as a tuple of new floats}, Counter of what was dropped
-    and why (DROPS)), or None if the answer isn't an object at all. Only {"vectors": {label: [numbers]}}; only labels
-    of this request; each vector a list of 1 to VECTOR_MAX plain finite numbers (never a bool or a string), all of one
-    length within the answer, and not all zero. Nothing else is kept: a vector becomes this code's own unit vector."""
+def read_vectors(answer, labels, parts: dict) -> tuple:
+    """Read an embedder's answer strictly: ({label: {part: unit vector as a tuple of new floats}}, Counter of what was
+    dropped and why (DROPS)), or None if the answer isn't an object at all. Only {"vectors": {label: {part:
+    [numbers]}}}; only labels of this request, each with exactly the parts asked for it (parts: {label: its part names,
+    embed_parts}); each vector a list of 1 to VECTOR_MAX plain finite numbers (never a bool or a string), all of one
+    length within the answer, and not all zero. A label with any part out of shape has no vectors. Nothing else is
+    kept: a vector becomes this code's own unit vector."""
     if type(answer) is not dict:
         return None
     dropped = Counter()
@@ -411,20 +456,29 @@ def read_vectors(answer, labels) -> tuple:
     dropped["label"] += sum(1 for k in vectors if not (type(k) is str and k in wanted))
     out, length = {}, None
     for label in labels:
-        vec = vectors.get(label)
-        if vec is None:
+        got = vectors.get(label)
+        if got is None:
             continue
-        if type(vec) is not list or not 1 <= len(vec) <= VECTOR_MAX \
-                or not all(type(x) in (int, float) and math.isfinite(x) for x in vec) \
-                or (length is not None and len(vec) != length):
+        asked = tuple(parts.get(label, ())) if isinstance(parts, dict) else ()
+        if type(got) is not dict or set(got) != set(asked) or not asked:
             dropped["vector"] += 1
             continue
-        norm = math.sqrt(sum(float(x) * float(x) for x in vec))
-        if not norm or not math.isfinite(norm):
+        mine, size = {}, length
+        for part in asked:
+            vec = got[part]
+            if type(vec) is not list or not 1 <= len(vec) <= VECTOR_MAX \
+                    or not all(type(x) in (int, float) and math.isfinite(x) for x in vec) \
+                    or (size is not None and len(vec) != size):
+                break
+            norm = math.sqrt(sum(float(x) * float(x) for x in vec))
+            if not norm or not math.isfinite(norm):
+                break
+            size = len(vec)
+            mine[part] = tuple(float(x) / norm for x in vec)
+        if len(mine) != len(asked):
             dropped["vector"] += 1
             continue
-        length = len(vec)
-        out[label] = tuple(float(x) / norm for x in vec)
+        out[label], length = mine, size
     return out, +dropped
 
 
@@ -452,7 +506,8 @@ class LLMMatcher:
     current version. With no judge, nothing is proposed: every pair the bounds allow waits.
 
     embedder(request) -> answer: plain data both ways. request = {"listings": {label: entry}} (the same entries the
-    judge is sent); answer = {"vectors": {label: [numbers]}} (read_vectors). Only orders which candidates are judged
+    judge is sent); answer = {"vectors": {label: {part: [numbers]}}}, one vector for each of the entry's parts
+    (embed_parts; read_vectors). Only orders which candidates are judged
     first; it may raise (JudgeWaiting: those listings' pairs wait; anything else: board order this run).
 
     Kept for the audit and the presenter panel, never sent anywhere from here: payloads (every request sent, exactly
@@ -487,7 +542,7 @@ class LLMMatcher:
         # ((id, entry), (id, entry)) -> (first one's wants, second one's wants, fit, the (id, entry) of every listing
         # in the request it came from): good only while every one of them is on the board unchanged
         self._cache = {}
-        self._vectors = {}  # (id, entry) -> its unit vector, from the embedder
+        self._vectors = {}  # (id, entry) -> {part: unit vector}, from the embedder (embed_parts)
         self._asked = {}  # listing id -> its (id, entry) when the judge was asked about it alone, and answered
         self._hunting = {}  # listing id -> its (id, entry) when the judge said it hunts one particular person
         self._secrets = None  # (board, its change, version, Redactor, ids, what the Redactor takes out)
@@ -611,10 +666,10 @@ class LLMMatcher:
         return {to_id[label]: v for label, v in verdicts.items()}, {to_id[label] for label in hunting}
 
     def _embed(self, pids: list, entries: dict, keys: dict, ids: frozenset, stats: Counter, dropped: Counter) -> tuple:
-        """Vectors for these listings: ({id: unit vector}, ids whose vector is still on its way), or (None, set()) with
-        no embedder or one that failed this run (then candidates go in board order). Each vector is kept per version
-        of the listing's entry, so only new or changed listings are sent, embed_batch to a request, each request labeled
-        like the judge's and kept for the audit (A32)."""
+        """Vectors for these listings: ({id: {part: unit vector}}, ids whose vectors are still on their way), or
+        (None, set()) with no embedder or one that failed this run (then candidates go in board order). Each listing's
+        vectors are kept per version of its entry, so only new or changed listings are sent, embed_batch to a request,
+        each request labeled like the judge's and kept for the audit (A32)."""
         if self.embedder is None:
             return None, set()
         missing = [pid for pid in pids if keys[pid] not in self._vectors]
@@ -639,18 +694,19 @@ class LLMMatcher:
             except Exception:  # the embedder's failure: board order this run
                 stats["embed_failed"] += 1
                 return None, set()
-            read = read_vectors(answer, labels)
+            read = read_vectors(answer, labels, {label: tuple(embed_parts(request["listings"][label]))
+                                                  for label in labels})
             if read is None:
                 dropped["answer"] += 1
                 stats["embed_failed"] += 1
                 return None, set()
             got, why = read
             dropped.update(why)
-            if set(got) != set(labels):  # a listing without a vector: board order this run
+            if set(got) != set(labels):  # a listing without its vectors: board order this run
                 stats["embed_failed"] += 1
                 return None, set()
-            length = len(next(iter(got.values())))
-            if self._vectors and len(next(iter(self._vectors.values()))) != length:
+            length = len(next(iter(got.values()))["entry"])
+            if self._vectors and len(next(iter(self._vectors.values()))["entry"]) != length:
                 self._vectors.clear()  # another model's vectors: never compared with these
             if len(self._vectors) + len(got) > VECTORS_KEPT:
                 self._vectors.clear()
@@ -818,9 +874,10 @@ class LLMMatcher:
             if left:
                 pending.append((f, left))
 
-        # The order each focus listing's candidates are judged in: by embedding similarity of what the judge is sent
-        # (the likeliest first), or without vectors, those updated in the last day first, then board order. Never
-        # words. A candidate whose vector is on its way waits for it.
+        # The order each focus listing's candidates are judged in: by how well each side's wants meet the other's
+        # offer, from the vectors of what the judge is sent (counterpart_likeness, the likeliest first), or without
+        # vectors, those updated in the last day first, then board order. Never words. A candidate whose vectors are
+        # on their way waits for them.
         needed = list(dict.fromkeys(x for f, left in pending for x in (f, *left)))
         vectors, embedding = self._embed(needed, entries, keys, ids, stats, dropped)
         order = {pid: i for i, pid in enumerate(run.listings)}
@@ -837,7 +894,8 @@ class LLMMatcher:
                 left = [b for b in left if not (f in embedding or b in embedding)]
                 vf = vectors.get(f)
                 for b in left:
-                    likeness[(f, b)] = _cosine(vf, vectors[b]) if vf is not None and b in vectors else 0.0
+                    likeness[(f, b)] = counterpart_likeness(vf, vectors[b]) if vf is not None and b in vectors \
+                        else 0.0
                 left.sort(key=lambda b: (-likeness[(f, b)], order[b]))
             else:
                 left.sort(key=lambda b: (b not in fresh, order[b]))
@@ -845,7 +903,7 @@ class LLMMatcher:
                 ready.append((f, left))
 
         # The run's cap, spent on the likeliest pairs first across every focus listing: round after round, the focus
-        # listings whose next candidate is the likeliest (by embedding similarity; without vectors, the fewest pairs
+        # listings whose next candidate is the likeliest (by counterpart_likeness; without vectors, the fewest pairs
         # judged so far, then the newest) each take up to `share` of their next-best candidates, until the cap is
         # reached, so every focus listing gets its top few before any gets more. The rest wait for a later run.
         newest = {f: run.listings[f].updated_at or "" for f, _ in ready}
@@ -1057,14 +1115,15 @@ class LLMMatcher:
                 for request, labels, change in zip(self.embed_payloads, self.embed_labels, self.embed_changes)]
 
     def vector_of(self, board: Marketboard, pid: str):
-        """The kept unit vector of a listing as it is now on the board, or None (ordering only: opportunities)."""
+        """The kept unit vector of a listing's whole entry as it is now on the board, or None (ordering only:
+        opportunities)."""
         if pid not in board or not board.listing(pid).active:
             return None
         version, redactor, _ = self._redactor(board)
         listing = board.listing(pid)
         view = ShownView(listing)
         key = self._entry(pid, listing, view, understood(view).kind, version, redactor)[1]
-        return self._vectors.get(key)
+        return (self._vectors.get(key) or {}).get("entry")
 
     # -- for the quality measure -------------------------------------------------------------------------------------
 
@@ -1087,8 +1146,9 @@ class LLMMatcher:
         return None if got is _WAITING else got
 
     def embed(self, board: Marketboard, pids: list) -> dict:
-        """The embedder's vectors for these listings ({id: unit vector}; those it gave none are left out), through the
-        same requests, kept and audited like every other. For the quality measure (tools/compare_judges.py)."""
+        """The embedder's vectors for these listings ({id: {part: unit vector}}; those it gave none are left out),
+        through the same requests, kept and audited like every other. For the quality measure
+        (tools/compare_judges.py)."""
         self._change = board.changes
         version, redactor, ids = self._redactor(board)
         entries, keys = {}, {}

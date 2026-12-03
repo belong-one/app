@@ -4723,8 +4723,9 @@ class Warden:
     def exit_embed_request(self, request, labels, board: Marketboard) -> bool:
         """EXIT (SPEC §8.3): one request to the Matchmaker AI's embedder, just before it is handed to the embedder's
         client, read against the board as it is now (embed_request_problems: exactly {"listings"}, and each entry under
-        the same rules as a judge request's). Writes a receipt; True if it may go, and then its digest is kept
-        (embed_passed)."""
+        the same rules as a judge request's). The embedder's client sends only these entries and fixed parts of each
+        (what it wants, what it offers: hybrid.embed_parts), and the audit checks the texts it sent against them
+        (leaks.py, A32). Writes a receipt; True if it may go, and then its digest is kept (embed_passed)."""
         problems = embed_request_problems(request, labels, board, self._watched_on(board))
         subject = {"request": request, "labels": labels}
         ok = self._receipt("embed_request", not problems, subject)

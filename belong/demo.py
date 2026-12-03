@@ -8300,14 +8300,14 @@ class DemoSession:
         receipts = [r.to_dict() for r in self.warden.receipts[self._seed_receipts:]]
         current = self.board.changes == self.last_proposals_at
         judge_requests, wire, checked = self._judge_sent()
-        embed_requests, embed_wire, embed_checked = self._embed_sent()
+        embed_requests, embed_wire, embed_checked, embed_texts = self._embed_sent()
         report = leak_report(self.board, intros, self.outputs["followups"], receipts,
                              self.last_proposals if current else [], self.connections, K_CROWD,
                              APPROACH_LIMIT, details_lists=self.outputs["details_in_use"],
                              judge_requests=judge_requests, wire_requests=wire, wire_checked=checked,
                              judge_dropped=self.matcher.payloads_dropped, drafts=self.outputs["drafts"],
                              embed_requests=embed_requests,
-                             embed_wire=embed_wire, embed_wire_checked=embed_checked,
+                             embed_wire=embed_wire, embed_wire_checked=embed_checked, embed_wire_texts=embed_texts,
                              suggestions=self.outputs["suggestions"], opportunities=self.outputs["opportunities"],
                              asks=self.outputs["asks"], channel=self.channel.audit_input(),
                              close_passed=dict(self.close_passed),
@@ -8451,15 +8451,18 @@ class DemoSession:
         return sent, ([] if self.matcher.payloads_dropped else wire), (wire, self.warden.judge_passed)
 
     def _embed_sent(self) -> tuple:
-        """For the leak audit (A32): the same as _judge_sent, for the embedder."""
+        """For the leak audit (A32): the same as _judge_sent, for the embedder, and the texts each request in its own
+        record went out as ([(request, texts)])."""
         sent = self.matcher.sent_embeddings()
         embed = getattr(self._embedder, "judge", None)
         if not isinstance(embed, OpenAIEmbedder):
-            return sent, (), None
-        wire = embed.sent[max(0, self._embed_wire_from - embed.sent_dropped):]
+            return sent, (), None, ()
+        start = max(0, self._embed_wire_from - embed.sent_dropped)
         before = getattr(self, "_embed_wire_before", set())
-        wire = [r for r in wire if not before or json.dumps(r, ensure_ascii=False, sort_keys=True) not in before]
-        return sent, ([] if self.matcher.embed_dropped else wire), (wire, self.warden.embed_passed)
+        went = [(r, t) for r, t in zip(embed.sent[start:], embed.sent_inputs[start:])
+                if not before or json.dumps(r, ensure_ascii=False, sort_keys=True) not in before]
+        wire = [r for r, _ in went]
+        return sent, ([] if self.matcher.embed_dropped else wire), (wire, self.warden.embed_passed), went
 
     def _judge_sent_count(self) -> tuple:
         """How many requests the Matchmaker AI's judge and embedder have been sent, by both records (the audit runs

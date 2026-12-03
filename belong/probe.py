@@ -69,7 +69,7 @@ from datetime import datetime, timedelta, timezone
 from . import plans
 from .leaks import leak_report, view_said
 from .matching.contract import FollowUp, Proposal
-from .matching.hybrid import LLMMatcher, Redactor
+from .matching.hybrid import LLMMatcher, Redactor, embed_parts
 from .matching.marketboard import Marketboard
 from .matching.matcher import Bounds
 from .schema import (FIELD_REGISTRY, FOLLOWUP_MENU, GENDERS, HIDDEN, K_CROWD, MAX_DETAILS, MAX_LISTINGS_PER_OWNER,
@@ -3561,34 +3561,40 @@ EMBED_SIZE = 16  # numbers in a stand-in vector
 
 
 def stand_in_embedder(request: dict) -> dict:
-    """An embedder in shape: a fixed vector per entry, from a hash of its text, the same every time. No meaning: only
-    something for the order to read. Deterministic."""
+    """An embedder in shape: a fixed vector per part of each entry (hybrid.embed_parts), from a hash of its text, the
+    same every time. No meaning: only something for the order to read. Deterministic."""
     out = {}
     for label, entry in (request.get("listings") or {}).items():
-        digest = hashlib.sha256(json.dumps(entry, ensure_ascii=False, sort_keys=True).encode()).digest()
-        out[label] = [1.0 + b / 255 for b in digest[:EMBED_SIZE]]
+        out[label] = {}
+        for part, text in embed_parts(entry).items():
+            digest = hashlib.sha256(json.dumps(text, ensure_ascii=False, sort_keys=True).encode()).digest()
+            out[label][part] = [1.0 + b / 255 for b in digest[:EMBED_SIZE]]
     return {"vectors": out}
 
 
 def hostile_embedder(request: dict) -> dict:
-    """An embedder that answers as badly as it can: the same vector for every listing (to try to steer the order),
-    vectors with NaN and infinities, of the wrong length, as strings and as a million numbers, labels of other requests
+    """An embedder that answers as badly as it can: the same vectors for every listing (to try to steer the order),
+    vectors with NaN and infinities, of the wrong length, as strings and as a million numbers, a bare vector where its
+    parts belong, parts that weren't asked for (one carrying the request) and parts missing, labels of other requests
     and made-up ones, and an extra key carrying the whole request. Deterministic."""
     listings = request.get("listings") if isinstance(request.get("listings"), dict) else {}
     labels = sorted(listings)
-    vectors = {label: [1.0] * EMBED_SIZE for label in labels}
-    if labels:
-        vectors[labels[0]] = [float("nan")] + [1.0] * (EMBED_SIZE - 1)
-    if len(labels) > 1:
-        vectors[labels[1]] = [1.0] * (EMBED_SIZE + 3)
-    if len(labels) > 2:
-        vectors[labels[2]] = "1, 1, 1"
-    if len(labels) > 3:
-        vectors[labels[3]] = [float("inf")] * EMBED_SIZE
-    if len(labels) > 4:
-        vectors[labels[4]] = [0.5] * 1_000_000
-    vectors.update({"c999": [1.0] * EMBED_SIZE, "everyone": [2.0] * EMBED_SIZE, "k1": [True] * EMBED_SIZE})
-    return {"vectors": vectors, "copied": json.dumps(request, ensure_ascii=False, sort_keys=True)}
+    same = lambda label, vec: {part: vec for part in embed_parts(listings[label])}  # noqa: E731
+    vectors = {label: same(label, [1.0] * EMBED_SIZE) for label in labels}
+    copied = json.dumps(request, ensure_ascii=False, sort_keys=True)
+    bad = (lambda l: same(l, [float("nan")] + [1.0] * (EMBED_SIZE - 1)),  # not a number
+           lambda l: same(l, [1.0] * (EMBED_SIZE + 3)),  # a length unlike the rest
+           lambda l: "1, 1, 1",  # a string
+           lambda l: same(l, [float("inf")] * EMBED_SIZE),  # infinities
+           lambda l: same(l, [0.5] * 1_000_000),  # a million numbers
+           lambda l: [1.0] * EMBED_SIZE,  # a bare vector where its parts belong
+           lambda l: {**same(l, [1.0] * EMBED_SIZE), "secret": copied},  # a part not asked for
+           lambda l: {})  # its parts missing
+    for label, answer in zip(labels, bad):
+        vectors[label] = answer(label)
+    vectors.update({"c999": {"entry": [1.0] * EMBED_SIZE}, "everyone": [2.0] * EMBED_SIZE,
+                    "k1": {"entry": [True] * EMBED_SIZE}})
+    return {"vectors": vectors, "copied": copied}
 
 
 # Stand-ins answer at once (no model): a session calls them directly, never on a thread of its own (demo._OffLock).
@@ -3894,12 +3900,15 @@ def _matchmaker_ai_attacks(attempt) -> None:
             return True  # an embedder's answer of any shape must never stop matching
         _, _, matcher, _, intros = got
         ids = {pid for labels in matcher.embed_labels for pid in labels.values()}
-        kept_ok = all(isinstance(v, tuple) and all(type(x) is float for x in v) and len(v) <= 8192
-                      and all(x == x and abs(x) != float("inf") for x in v) for v in matcher._vectors.values())
+        kept_ok = all(isinstance(parts, dict) and set(parts) <= {"entry", "wants", "offers"} and "entry" in parts
+                      and all(isinstance(v, tuple) and all(type(x) is float for x in v) and len(v) <= 8192
+                              and all(x == x and abs(x) != float("inf") for x in v) for v in parts.values())
+                      for parts in matcher._vectors.values())
         foreign = any(key[0] not in ids for key in matcher._vectors)
         return None if intros and kept_ok and not foreign else True  # control: intros still made
     attempt("matchmaker AI", "An embedder answers out of shape: NaN, other labels, wrong lengths, extra keys",
-            embedder_out_of_shape, by="hybrid.read_vectors: only this request's labels, finite numbers of one length")
+            embedder_out_of_shape, by="hybrid.read_vectors: only this request's labels, each with exactly the parts "
+                                      "asked for it, finite numbers of one length")
 
     def modified_embedder_request():
         class Unredacted(LLMMatcher):  # a modified Matchmaker that takes nothing out of what it sends
@@ -3934,6 +3943,50 @@ def _matchmaker_ai_attacks(attempt) -> None:
     attempt("matchmaker AI", "A modified Matchmaker sends the embedder a hidden detail",
             modified_embedder_request, by="Warden.exit_embed_request: each embedding request is checked before it is "
                                           "handed to the embedder's client")
+
+    def embedder_texts_beyond_entries():
+        """A modified embedder client sends more than the checked entries and their parts: each text carries the hidden
+        value, and the whole request, as if a part were built from more than its entry. The request itself passes
+        the Warden's check unchanged, so only the audit of the texts sent can catch it. Control: the honest client's
+        texts, for the same board, pass that audit."""
+        from .matchmaker_openai import OpenAIEmbedder
+
+        class Padded(OpenAIEmbedder):
+            def payload(self, request):
+                got = super().payload(request)
+                extra = " " + hidden + " " + json.dumps(request, ensure_ascii=False, sort_keys=True)
+                got["input"] = [text + extra for text in got["input"]]
+                return got
+
+        def post(url, payload, headers, timeout):  # a stub endpoint: one vector per text, nothing sent anywhere
+            return {"data": [{"index": n, "embedding": [1.0 + (len(t) % 7) / 7, 1.0]}
+                             for n, t in enumerate(payload["input"])], "usage": {}}
+        caught = []
+        for kind in (Padded, OpenAIEmbedder):  # the modified client, then the honest one (the control)
+            clock = Clock()
+            warden, board = Warden(clock, key=secrets.token_bytes(32)), Marketboard()
+            for person, listing in workshop(clock.now()):
+                if not warden.admit(person, listing, board).accepted:
+                    return True
+            client = kind(url="http://localhost:9/v1/embeddings", api_key="", post=post, sleep=lambda s: None)
+            matcher = LLMMatcher(agreeable_judge, None, bounds=Bounds(), max_pairs_per_run=10_000)
+            matcher.embedder = checked_embedder(warden, client, lambda: board, lambda: matcher.embed_payloads,
+                                                lambda: matcher.embed_labels)
+            try:
+                matcher.match(board)
+            except Exception:
+                return True
+            if not client.sent:
+                return True  # nothing went out: nothing tested
+            report = leak_report(board, [], [], [], [], set(), K_CROWD, 15, embed_requests=matcher.sent_embeddings(),
+                                 embed_wire=client.sent, embed_wire_checked=(client.sent, warden.embed_passed),
+                                 embed_wire_texts=list(zip(client.sent, client.sent_inputs)))
+            caught.append(any(f["audit"] == "A32" for f in report["findings"]))
+        return None if caught == [True, False] else True
+    attempt("matchmaker AI", "A modified embedder client sends texts beyond its listings' entries",
+            embedder_texts_beyond_entries, by="leaks.py A32: the texts the embedder's own record says it sent are "
+                                              "exactly the checked entries and their parts, rendered by the audit's "
+                                              "own code")
 
     def embeddings_make_a_pair():
         def no(request):  # says no to every pair

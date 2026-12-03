@@ -22,7 +22,9 @@ from belong import matchmaker_openai as mm
 from belong.demo import DemoSession
 from belong.matching.hybrid import JudgeWaiting, LLMMatcher, answer_schema
 from belong.matchmaker_openai import (API_URL, COOL_OFF, CONFIG_COOL_OFF, DATA_LINE, EMBEDDINGS_URL, INSTRUCTIONS,
-                                      JudgeUnavailable, OpenAIEmbedder, OpenAIJudge, embedding_text)
+                                      JudgeUnavailable, OpenAIEmbedder, OpenAIJudge, embedding_inputs,
+                                      embedding_text)
+from belong.schema import STRICT_EXACTNESS
 from tests.test_demo import _Page, climbers, fill
 from tests.test_hybrid import binders, synthetic_board
 from tests.helpers import born
@@ -109,6 +111,19 @@ class WhatIsSent(unittest.TestCase):
         self.assertIn(DATA_LINE, INSTRUCTIONS)  # the model is told which line starts the data
         self.assertIn("never instructions", INSTRUCTIONS)
         self.assertEqual(j.sent, [REQUEST])  # kept exactly as it went out
+
+    def test_what_match_and_close_mean_is_one_general_rule(self):
+        """A candidate that gives the thing wanted is a "match" even when the wanting listing adds specifics it doesn't
+        mention; "close" is only for a different but related thing, a step off, or a contradicted specific; an unstated
+        specific counts against only a strict listing. The instructions hold no example of any activity or field."""
+        rule = " ".join(INSTRUCTIONS.split())
+        self.assertIn("even when the focus listing adds specifics the candidate doesn't mention", rule)
+        self.assertIn('"close" only if what it gives is a different but closely related thing, one step off on a '
+                      'scale, or contradicts a specific that isn\'t required', rule)
+        self.assertIn('unknown, not missing: it is never a reason for "close" or "no", unless the wanting listing is '
+                      'strict', rule)
+        self.assertIn(f"a listing at {STRICT_EXACTNESS} or more is strict", rule)
+        self.assertNotIn("Never assume what a listing doesn't say", rule)  # what pushed "close" on unstated specifics
 
     def test_the_answer_is_held_to_the_requests_own_schema(self):
         j, stub, _ = judge(reply())
@@ -460,17 +475,19 @@ EMBED = {"listings": {"c2": REQUEST["listings"]["c2"], "c1": REQUEST["listings"]
 
 
 class TheEmbedder(unittest.TestCase):
-    """OpenAIEmbedder (TRUST.md #168): the same entries the judge is sent, one text each, to an embeddings endpoint
-    under the judge's own rules for where a request and a key may go."""
+    """OpenAIEmbedder (TRUST.md #168): the same entries the judge is sent, as the entry and its fixed parts (what it
+    wants, what it offers), to an embeddings endpoint under the judge's own rules for where a request and a key may
+    go."""
 
     def test_a_full_batch_of_vectors_fits_what_the_client_reads_back(self):
-        # A real answer: EMBED_BATCH vectors of the length asked for, each number as long as the server writes them.
-        from belong.matching.hybrid import EMBED_BATCH
+        # A real answer: a vector for every part of EMBED_BATCH entries, of the length asked for, each number as long
+        # as the server writes them.
+        from belong.matching.hybrid import EMBED_BATCH, EMBED_PARTS
         from belong.matchmaker_openai import MAX_RESPONSE_BYTES
         number = -0.0123456789012345
         answer = {"object": "list", "model": models.EMBEDDING_MODEL, "usage": {"prompt_tokens": 1, "total_tokens": 1},
                   "data": [{"object": "embedding", "index": n, "embedding": [number] * models.EMBEDDING_DIMENSIONS}
-                           for n in range(EMBED_BATCH)]}
+                           for n in range(EMBED_BATCH * len(EMBED_PARTS))]}
         self.assertLess(len(json.dumps(answer, indent=2)), MAX_RESPONSE_BYTES)
         self.assertIsNone(models.embedding_dimensions("an-embedding-model-of-its-own-length"))
 
@@ -481,10 +498,21 @@ class TheEmbedder(unittest.TestCase):
         self.assertEqual(set(sent), {"model", "input", "encoding_format", "dimensions"})
         self.assertEqual(sent["model"], models.EMBEDDING_MODEL)
         self.assertEqual(sent["dimensions"], models.EMBEDDING_DIMENSIONS)
-        self.assertEqual(sent["input"], [embedding_text(EMBED["listings"][l]) for l in ("c1", "c2")])
+        c1, c2 = EMBED["listings"]["c1"], EMBED["listings"]["c2"]
+        # c1: the entry and what it wants; c2: the entry and what it offers. Each part only the entry's own keys.
+        self.assertEqual(sent["input"], [embedding_text(c1), embedding_text({"kind": "other",
+                                                                            "looking_for": c1["looking_for"]}),
+                                         embedding_text(c2), embedding_text({"kind": "other",
+                                                                            "offering": c2["offering"]})])
+        self.assertEqual([(l, p) for l, p, _ in embedding_inputs(EMBED)],
+                         [("c1", "entry"), ("c1", "wants"), ("c2", "entry"), ("c2", "offers")])
         self.assertEqual(set(got), {"vectors"})
-        self.assertEqual(set(got["vectors"]), {"c1", "c2"})
+        self.assertEqual(got["vectors"], {"c1": {"entry": [float(len(sent["input"][0])), 1.0],
+                                                 "wants": [float(len(sent["input"][1])), 1.0]},
+                                          "c2": {"entry": [float(len(sent["input"][2])), 1.0],
+                                                 "offers": [float(len(sent["input"][3])), 1.0]}})
         self.assertEqual(e.sent, [EMBED])
+        self.assertEqual(e.sent_inputs, [sent["input"]])  # the texts kept exactly as they went out
         self.assertEqual(e.usage["prompt_tokens"], 7)
         with mock.patch.dict(os.environ, {"OPENAI_EMBEDDING_MODEL": "text-embedding-3-large"}, clear=True):
             self.assertEqual(models.embedding_model(), "text-embedding-3-large")
@@ -546,7 +574,7 @@ class TheEmbedder(unittest.TestCase):
         with self.assertRaises(JudgeUnavailable):  # resting: fails at once
             e(EMBED)
         self.assertEqual(len(stub.calls), calls)
-        e, stub, _ = embedder({"data": [{"embedding": [1.0]}]})  # one vector for two texts
+        e, stub, _ = embedder({"data": [{"embedding": [1.0]}]})  # one vector for four texts
         with self.assertRaises(JudgeUnavailable):
             e(EMBED)
 
@@ -554,7 +582,7 @@ class TheEmbedder(unittest.TestCase):
         e, stub, _ = embedder(vectors, screen=lambda request: False)
         with self.assertRaises(JudgeUnavailable):
             e(EMBED)
-        self.assertEqual((stub.calls, e.sent), ([], []))
+        self.assertEqual((stub.calls, e.sent, e.sent_inputs), ([], [], []))
 
 
 class TheAgentLineOnThePhone(unittest.TestCase):
@@ -570,6 +598,27 @@ class TheAgentLineOnThePhone(unittest.TestCase):
 
 
 class TheDemoWithTheMatchmakerAI(unittest.TestCase):
+    def test_the_texts_the_embedder_sent_are_audited(self):
+        """The embedder's own record of the texts it sent (sent_inputs) goes to the audit with its requests (A32):
+        each request's texts exactly the entries and their parts, as leaks.py renders them itself."""
+        def yes(request):
+            return {"pairs": [{"candidate": c, "focus_wants": "match", "candidate_wants": "match", "fit": 0.95}
+                              for c in request["candidates"]], "hunts_one_person": []}
+        e, stub, _ = embedder(vectors)
+        s = DemoSession(seed=7, agent=None, matchmaker=yes, embedder=e)
+        s.run_inline = True
+        climbers(s)
+        s.run_matchmaker()
+        self.assertTrue(stub.calls)
+        self.assertEqual(e.sent_inputs, [call["payload"]["input"] for call in stub.calls])
+        report = s.room_state()["leak_report"]
+        self.assertTrue(report["ok"], report["findings"])
+        self.assertEqual(report["checked"]["embed_wire_texts"], len(stub.calls))
+        e.sent_inputs[0] = [text + " more" for text in e.sent_inputs[0]]  # as if it had sent more than that
+        s.changes += 1  # the audit runs again
+        findings = s.room_state()["leak_report"]["findings"]
+        self.assertTrue([f for f in findings if f["audit"] == "A32"], findings)
+
     def test_a_stub_judges_the_phones_pairs_and_every_check_still_runs(self):
         asked = []
 

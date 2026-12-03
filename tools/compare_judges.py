@@ -30,7 +30,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from belong.evaluate import compatible  # noqa: E402
 from belong.leaks import leak_report  # noqa: E402
-from belong.matching.hybrid import MATCH, MAX_PER_REQUEST, LLMMatcher  # noqa: E402
+from belong.matching.hybrid import MATCH, MAX_PER_REQUEST, LLMMatcher, counterpart_likeness  # noqa: E402
 from belong.matching.marketboard import Marketboard  # noqa: E402
 from belong.matching.matcher import Bounds  # noqa: E402
 from belong.schema import K_CROWD  # noqa: E402
@@ -120,7 +120,7 @@ def measure(n: int, seed: int, judge, embedder=None, pairs: int = 200, k: int = 
             vectors = matcher.embed(board, [f, *cands])
             if f not in vectors:
                 continue
-            ranked = sorted(cands, key=lambda b: -sum(x * y for x, y in zip(vectors[f], vectors.get(b, ()))))
+            ranked = sorted(cands, key=lambda b: -counterpart_likeness(vectors[f], vectors.get(b)))
             good = {b for b in cands if compatible(personas[f], personas[b])}
             found += len(good & set(ranked[:k]))
             total += len(good)

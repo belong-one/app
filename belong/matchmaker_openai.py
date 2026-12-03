@@ -31,8 +31,11 @@ Configuration (environment variables):
                              both to the TERRA tier (DEFAULT_MODEL, OPENAI_TERRA_MODEL), and to the LUNA tier
                              (OPENAI_LUNA_MODEL) only if the server doesn't have TERRA's model; a flag stands
   BELONG_MATCHMAKER_TIMEOUT  seconds to wait for one answer, default TIMEOUT
-  BELONG_EMBEDDINGS_URL      the embedder's endpoint, default OpenAI's (EMBEDDINGS_URL), held to the same rules; its key
-                             is BELONG_MATCHMAKER_KEY, else OPENAI_API_KEY only to OpenAI's own endpoint
+  BELONG_EMBEDDINGS_URL      the embedder's endpoint, held to the same rules; default OpenAI's (EMBEDDINGS_URL), except
+                             when BELONG_MATCHMAKER_URL names another server: then there is no embedder unless this is
+                             set (listing text never goes to OpenAI by default when the judge is elsewhere)
+  BELONG_EMBEDDINGS_KEY      optional: the bearer token for the embedder's endpoint; else OPENAI_API_KEY, only to
+                             OpenAI's own endpoint. BELONG_MATCHMAKER_KEY never goes to the embedder
   OPENAI_EMBEDDING_MODEL     the embedder's model (models.embedding_model)
 
 Each request is tried up to 1 + RETRIES times (a timeout, a lost connection, a rate limit or a server error), then
@@ -210,11 +213,12 @@ def json_object(text: str):
 
 class _Client:
     """What the judge and the embedder share, so the two never drift: the endpoint's rules (https, or http to this
-    machine; never a redirect), which key goes where (BELONG_MATCHMAKER_KEY, else OPENAI_API_KEY only to OpenAI's own
-    host), the timeout, one HTTP call and how its failures are read (_post_once), retries with backoff (_retrying), the
+    machine; never a redirect), which key goes where (each client's own key setting, else OPENAI_API_KEY only to
+    OpenAI's own host), the timeout, one HTTP call and how its failures are read (_post_once), retries with backoff (_retrying), the
     rest after a failure, and the record of every request exactly as it went out (_keep)."""
 
-    def _setup(self, url, url_env: str, default_url: str, api_key, timeout, retries, post, sleep, clock, screen):
+    def _setup(self, url, url_env: str, default_url: str, api_key, timeout, retries, post, sleep, clock, screen,
+               key_env: str = "BELONG_MATCHMAKER_KEY"):
         env = os.environ
         self.url = (url or env.get(url_env) or default_url).strip()
         problem = endpoint_problem(self.url, url_env)
@@ -222,7 +226,7 @@ class _Client:
             raise JudgeUnavailable(problem)
         host = urllib.parse.urlsplit(self.url).hostname or ""
         self.openai = host == OPENAI_HOST
-        key = api_key or env.get("BELONG_MATCHMAKER_KEY") or (env.get("OPENAI_API_KEY") if self.openai else "")
+        key = api_key or env.get(key_env) or (env.get("OPENAI_API_KEY") if self.openai else "")
         if self.openai and not key:
             raise JudgeUnavailable("OPENAI_API_KEY isn't set")
         self._key = key or ""
@@ -512,12 +516,20 @@ class OpenAIEmbedder(_Client):
     """embedder(request) -> answer, as hybrid.LLMMatcher calls it: one embeddings request per call, request =
     {"listings": {label: entry}}, answer = {"vectors": {label: [numbers]}} (hybrid.read_vectors reads it strictly).
     Each entry goes as one text (embedding_text), in label order. Raises JudgeUnavailable when there is no answer
-    (those listings go in board order meanwhile). The same endpoint and key rules, retries, rest and record as the
-    judge (_Client); the model is models.embedding_model."""
+    (those listings go in board order meanwhile). The same endpoint rules, retries, rest and record as the judge
+    (_Client), with a key of its own: BELONG_EMBEDDINGS_KEY, else OPENAI_API_KEY only to OpenAI's own host, never the
+    judge's BELONG_MATCHMAKER_KEY. When the judge is on another server (BELONG_MATCHMAKER_URL) and no endpoint is
+    named for the embedder (url, BELONG_EMBEDDINGS_URL), there is none (JudgeUnavailable): listing text never goes to
+    OpenAI by default when the operator chose another server. The model is models.embedding_model."""
 
     def __init__(self, url: str = None, api_key: str = None, model: str = None, timeout: float = None,
                  retries: int = RETRIES, post=None, sleep=time.sleep, clock=time.monotonic, screen=None):
-        self._setup(url, "BELONG_EMBEDDINGS_URL", EMBEDDINGS_URL, api_key, timeout, retries, post, sleep, clock, screen)
+        judge_url = (os.environ.get("BELONG_MATCHMAKER_URL") or "").strip()
+        if not url and not (os.environ.get("BELONG_EMBEDDINGS_URL") or "").strip() and judge_url \
+                and (urllib.parse.urlsplit(judge_url).hostname or "") != OPENAI_HOST:
+            raise JudgeUnavailable("the Matchmaker AI is on another server and BELONG_EMBEDDINGS_URL isn't set")
+        self._setup(url, "BELONG_EMBEDDINGS_URL", EMBEDDINGS_URL, api_key, timeout, retries, post, sleep, clock, screen,
+                    key_env="BELONG_EMBEDDINGS_KEY")
         self.model = (model or "").strip() or embedding_model()
         self.usage = {"calls": 0, "answered": 0, "failed": 0, "retries": 0, "prompt_tokens": 0, "total_tokens": 0}
 

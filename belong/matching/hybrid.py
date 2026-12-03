@@ -18,7 +18,8 @@ every one.
      (what it is for, never where or how it meets, dating's ages and genders, or a first name) and its description,
      every text in canonical form (schema.canonical). Every first name and listing or person id on the board is taken
      out of every text, and every hidden text of anyone (a value, an open detail's name or steps) too, unless it stands
-     inside a text the listing shows itself (Redactor). Never a hidden field, never a first name, never an id: each
+     inside a text the listing shows itself (Redactor); in a listing off the board (an opportunity's would-be listing,
+     ask_pair), wherever it stands. Never a hidden field, never a first name, never an id: each
      listing goes by a label of that request only ("c1", "c2" ...), mapped back here. Every request is kept, exactly
      as sent, with the board change it was built at (payloads, payload_changes, sent_requests), and the independent
      audit checks each one (leaks.py, A8).
@@ -37,8 +38,12 @@ every one.
      an embedder (or one that failed this run), candidates go in board order, those updated in the last day first.
   7. Cost: verdicts are kept per pair of listing versions (what the judge saw of each) and asked again only when one
      changes, or any other listing of the request it came from changes or goes; vectors are kept per listing version.
-     At most max_pairs_per_run pairs are sent in a run, shared out in turn between the focus listings, max_per_request
-     candidates a request. Each run's counts are in last_run.
+     At most max_pairs_per_run pairs are sent in a run, the likeliest first across every focus listing: round after
+     round, the focus listings whose next candidates are the likeliest (by embedding similarity; without vectors, those
+     with the fewest pairs judged so far, the newest first) each take their next few, so every focus listing gets its
+     top few before any gets more; then each focus listing's pairs go in requests of at most max_per_request
+     candidates. A focus listing's pairs are sent only once it has been asked about alone (8). Each run's counts are in
+     last_run.
   8. Pairs wait, never decided otherwise: with no judge, a request the judge fails on or leaves unanswered, a pair over
      the run's cap, a judge still getting its answer elsewhere (it raises JudgeWaiting, as the demo's does while a model
      answers off its lock), or a vector still on its way, the pair is neither proposed nor refused, and its listings
@@ -81,14 +86,15 @@ ENTRY_FIELDS = (("headline", "headline"), ("seeking", "looking_for"), ("offering
 REMOVED = "…"  # what stands where a text was taken out
 LABEL_LETTERS = "ckmqxz"  # a request's labels: the first of these whose labels are no id on the board
 
-MAX_PAIRS_PER_RUN = 400  # pairs sent to the judge in one run (about 20 focus listings' requests); the rest wait
+MAX_PAIRS_PER_RUN = 400  # pairs sent to the judge in one run; the rest wait
 MAX_PER_REQUEST = 20  # candidates in one request: one focus listing with its next-best candidates
+MIN_SHARE = 5  # candidates a focus listing takes in one round of the run's cap, at least (when the cap is short)
 EMBED_BATCH = 100  # entries in one embedding request
 VECTOR_MAX = 8192  # numbers in one vector read back; more is no vector
 VECTORS_KEPT = 100_000  # vectors kept; all let go when there are more
 FIT_FLOOR = 0.0  # a proposal's fit is the judge's own, in [0, 1]: there is no word score to clear
 CACHE_MAX = 50_000  # verdicts kept; all let go when there are more
-PAYLOADS_KEPT = 2_000  # requests kept for the audit; older ones are let go and counted
+PAYLOADS_KEPT = 2_000  # requests kept for the audit by default; older ones are let go and counted
 
 
 class JudgeWaiting(Exception):
@@ -242,7 +248,13 @@ class _Both:
         self.first, self.second = first, second
 
     def clean(self, text, keep=()) -> str:
-        return self.second.clean(self.first.clean(text, keep), keep)
+        # The second reads only what the first left, piece by piece: its marks (REMOVED) are never read again (as text,
+        # canonical form would turn one into three dots).
+        out = []
+        for piece in self.first.clean(text, keep).split(REMOVED):
+            cleaned = self.second.clean(piece, keep) if piece.strip() else ""
+            out.append((" " if piece[:1].isspace() else "") + cleaned + (" " if piece[-1:].isspace() else ""))
+        return " ".join(REMOVED.join(out).split())
 
 
 def shown_texts(view: ShownView) -> set:
@@ -253,11 +265,13 @@ def shown_texts(view: ShownView) -> set:
     return out - {""}
 
 
-def build_entry(view: ShownView, kind, redactor: Redactor) -> dict:
+def build_entry(view: ShownView, kind, redactor: Redactor, keep_own: bool = True) -> dict:
     """One listing as the judge receives it: what it is for (kind and exactness, as the bounds read them), its shown
     headline, phrases, topics and pay, its shown open details, and its description, each text cleaned by the
-    redactor. Built from a ShownView, so nothing hidden is there to send."""
-    keep = shown_texts(view)
+    redactor. Built from a ShownView, so nothing hidden is there to send. keep_own: leave a hidden text of someone else
+    where it stands inside a text this listing shows itself (a listing on the board, whose shown text is there for
+    anyone it is introduced to); False for a listing off the board, which has no such excuse."""
+    keep = shown_texts(view) if keep_own else set()
     clean = lambda text: redactor.clean(text, keep)  # noqa: E731
     try:
         exactness = round(min(1.0, max(0.0, float(view.exactness))), 2)
@@ -414,15 +428,9 @@ def read_vectors(answer, labels) -> tuple:
     return out, +dropped
 
 
-def draft_data(listing) -> dict:
-    """A listing as plain data, for the audit's record of a request with a listing that wasn't on the board: its ids,
-    description, exactness and fields (each with its value, shown or hidden, and an open detail's compare, steps and
-    whether it is required)."""
-    return {"person_id": listing.person_id, "owner": listing.owner, "intent_text": listing.intent_text,
-            "exactness": listing.exactness,
-            "fields": [{"key": f.key, "value": list(f.value) if isinstance(f.value, tuple) else f.value,
-                        "visibility": f.visibility, "sensitive": f.sensitive, "compare": f.compare,
-                        "steps": list(f.steps), "required": f.required} for f in listing.fields]}
+def _desc(text: str) -> tuple:
+    """A sort key that orders texts (ISO times) newest first."""
+    return tuple(-ord(c) for c in text) + (1,)
 
 
 def _cosine(u, v) -> float:
@@ -460,7 +468,10 @@ class LLMMatcher:
     judge's verdict, whether it was proposed, and to whom if a close match})."""
 
     def __init__(self, judge=None, embedder=None, bounds: Bounds = None, max_pairs_per_run: int = MAX_PAIRS_PER_RUN,
-                 max_per_request: int = MAX_PER_REQUEST, embed_batch: int = EMBED_BATCH):
+                 max_per_request: int = MAX_PER_REQUEST, embed_batch: int = EMBED_BATCH,
+                 payloads_kept=PAYLOADS_KEPT):
+        """payloads_kept: requests kept for the audit (judge and embedder each), or None to keep every one (the
+        simulation's leak run, so every request sent is audited)."""
         self.judge = judge
         self.embedder = embedder
         self.bounds = bounds or Bounds()
@@ -469,9 +480,7 @@ class LLMMatcher:
         self.embed_batch = max(1, int(embed_batch))
         self.payloads, self.labels, self.payloads_dropped, self.run_payloads = [], [], 0, []
         self.payload_changes = []  # the board change each kept request was built at (parallel to payloads)
-        # The listings of each kept request that weren't on the board, by id (an opportunity's would-be listing,
-        # ask_pair), or None (parallel to payloads): the Warden checks their entries against them, and so does the audit.
-        self.payload_drafts = []
+        self.payloads_kept = None if payloads_kept is None else max(1, int(payloads_kept))
         self.embed_payloads, self.embed_labels, self.embed_changes, self.embed_dropped = [], [], [], 0
         self._change = 0  # the board change the current run reads
         self.last_run, self.decisions = {}, {}
@@ -565,8 +574,7 @@ class LLMMatcher:
         holds it alone (no candidates), so what one listing says can never get another flagged."""
         return labels[:1] if len(labels) == 1 else []
 
-    def _send(self, focus: str, cands: list, entries: dict, ids: frozenset, stats: Counter, dropped: Counter,
-              drafts: dict = None):
+    def _send(self, focus: str, cands: list, entries: dict, ids: frozenset, stats: Counter, dropped: Counter):
         """One request: the focus listing and its candidates, or (no candidates) the focus listing alone, to ask
         whether it seems to hunt one particular person. Returns ({candidate id: (focus_wants, candidate_wants, fit)},
         {ids said to hunt one particular person}), None if the judge failed or answered nothing readable, or _WAITING
@@ -579,10 +587,9 @@ class LLMMatcher:
         self.payloads.append(request)
         self.labels.append(dict(to_id))
         self.payload_changes.append(self._change)
-        self.payload_drafts.append(dict(drafts) if drafts else None)
         self.run_payloads.append(request)
-        while len(self.payloads) > PAYLOADS_KEPT:
-            del self.payloads[0], self.labels[0], self.payload_changes[0], self.payload_drafts[0]
+        while self.payloads_kept is not None and len(self.payloads) > self.payloads_kept:
+            del self.payloads[0], self.labels[0], self.payload_changes[0]
             self.payloads_dropped += 1
         stats["requests" if cands else "hunt_requests"] += 1
         stats["sent"] += len(cands)
@@ -620,7 +627,7 @@ class LLMMatcher:
             self.embed_payloads.append(request)
             self.embed_labels.append(dict(to_id))
             self.embed_changes.append(self._change)
-            while len(self.embed_payloads) > PAYLOADS_KEPT:
+            while self.payloads_kept is not None and len(self.embed_payloads) > self.payloads_kept:
                 del self.embed_payloads[0], self.embed_labels[0], self.embed_changes[0]
                 self.embed_dropped += 1
             stats["embed_requests"] += 1
@@ -737,7 +744,10 @@ class LLMMatcher:
         self.decisions = decisions
         self.last_run = {**{k: n for k, n in stats.items()}, "dropped": dict(dropped)}
         result = bounds.finish(board, run, candidates, also_offer, focus, load)
-        if waiting:  # "no match yet" isn't known while a pair of theirs waits for the judge
+        if self.judge is None:  # matching can't run: "no match yet" is never known, so nobody is asked to widen
+            result = MatchResult(proposals=result.proposals, followups=[
+                fu for fu in result.followups if fu.question_id not in ("broaden", "also_offer")])
+        elif waiting:  # "no match yet" isn't known while a pair of theirs waits for the judge
             result = MatchResult(proposals=result.proposals, followups=[
                 fu for fu in result.followups if not (fu.question_id == "broaden" and fu.person_id in waiting)])
         return result
@@ -815,8 +825,10 @@ class LLMMatcher:
         vectors, embedding = self._embed(needed, entries, keys, ids, stats, dropped)
         order = {pid: i for i, pid in enumerate(run.listings)}
         fresh = recently_updated(run.listings[x] for x in needed) if vectors is None else set()
-        ready = []
+        judged_before = {f: len(cands) for f, cands in groups}
+        ready, likeness = [], {}
         for f, left in pending:
+            judged_before[f] -= len(left)
             if vectors is not None:
                 late = [b for b in left if f in embedding or b in embedding]
                 for b in late:
@@ -824,38 +836,54 @@ class LLMMatcher:
                     stats["embedding"] += 1
                 left = [b for b in left if not (f in embedding or b in embedding)]
                 vf = vectors.get(f)
-                left.sort(key=lambda b: (-_cosine(vf, vectors[b]) if vf is not None and b in vectors else 0.0,
-                                         order[b]))
+                for b in left:
+                    likeness[(f, b)] = _cosine(vf, vectors[b]) if vf is not None and b in vectors else 0.0
+                left.sort(key=lambda b: (-likeness[(f, b)], order[b]))
             else:
                 left.sort(key=lambda b: (b not in fresh, order[b]))
             if left:
                 ready.append((f, left))
 
-        # The run's cap, shared out in turn: each focus listing takes up to max_per_request of its next-best
-        # candidates, round after round, until the cap is reached. The rest wait for a later run.
-        chosen, taken, budget = {f: [] for f, _ in ready}, {f: 0 for f, _ in ready}, self.max_pairs_per_run
-        while budget > 0 and any(taken[f] < len(left) for f, left in ready):
-            for f, left in ready:
+        # The run's cap, spent on the likeliest pairs first across every focus listing: round after round, the focus
+        # listings whose next candidate is the likeliest (by embedding similarity; without vectors, the fewest pairs
+        # judged so far, then the newest) each take up to `share` of their next-best candidates, until the cap is
+        # reached, so every focus listing gets its top few before any gets more. The rest wait for a later run.
+        newest = {f: run.listings[f].updated_at or "" for f, _ in ready}
+        share = min(self.max_per_request, max(MIN_SHARE, self.max_pairs_per_run // max(1, len(ready))))
+        taken, budget = {f: 0 for f, _ in ready}, self.max_pairs_per_run
+
+        def turn(item):
+            f, left = item
+            if vectors is not None:
+                return (-likeness[(f, left[taken[f]])], order[f])
+            return (judged_before[f] + taken[f], _desc(newest[f]), order[f])
+        while budget > 0:
+            round_ = sorted((item for item in ready if taken[item[0]] < len(item[1])), key=turn)
+            if not round_:
+                break
+            for f, left in round_:
                 if budget <= 0:
                     break
-                part = left[taken[f]:taken[f] + min(self.max_per_request, budget)]
-                if part:
-                    chosen[f].append(part)
-                    taken[f] += len(part)
-                    budget -= len(part)
+                n = min(share, budget, len(left) - taken[f])
+                taken[f] += n
+                budget -= n
+        chosen = {}
         for f, left in ready:
+            mine = left[:taken[f]]
+            if mine:
+                chosen[f] = [mine[i:i + self.max_per_request] for i in range(0, len(mine), self.max_per_request)]
             for b in left[taken[f]:]:
                 source[pair_of(f, b)] = "cap"
                 stats["over_cap"] += 1
 
         # Each focus listing is asked about alone once per version of it, before its pairs' verdicts count: those with
-        # a request this run now, the others when they have one.
+        # pairs chosen this run now, the others when they have some.
         alone = {}
         for f, _ in groups:
             alone[f] = "asked" if self._asked.get(f) == keys[f] else "later"
-        # Those whose pairs are sent this run: each focus listing with a request, and each candidate that is a listing
-        # this run matches too (its own verdicts count only once it has been asked about alone as well).
-        to_ask = list(dict.fromkeys([f for f, parts in chosen.items() if parts] + [
+        # Those whose pairs are chosen this run: each focus listing with a request, and each candidate that is a
+        # listing this run matches too (its own verdicts count only once it has been asked about alone as well).
+        to_ask = list(dict.fromkeys([f for f in chosen] + [
             b for parts in chosen.values() for part in parts for b in part if b in run.lists]))
         for x in to_ask:
             if self._asked.get(x) == keys[x]:
@@ -874,6 +902,10 @@ class LLMMatcher:
                 else:
                     self._hunting.pop(x, None)
 
+        def unready(x):
+            """Why a pair of x can't be sent yet: its own question alone is on its way or failed, else None."""
+            return alone.get(x) if alone.get(x) in ("waiting", "failed") else None
+
         for f, parts in chosen.items():
             if self._hunting.get(f) == keys[f]:
                 for part in parts:  # it seems to hunt one particular person: its pairs go, so they aren't asked about
@@ -881,6 +913,16 @@ class LLMMatcher:
                         source[pair_of(f, b)] = "hunting"
                 continue
             for part in parts:
+                # A pair is sent only once its focus listing, and each candidate this run matches too, has been asked
+                # about alone: else its verdict couldn't count yet, so it waits unsent (nothing is paid for it).
+                held = [b for b in part if unready(f) or unready(b)]
+                for b in held:
+                    why = unready(f) or unready(b)
+                    source[pair_of(f, b)] = why
+                    stats[why] += 1
+                part = [b for b in part if b not in held]
+                if not part:
+                    continue
                 got = self._send(f, part, entries, ids, stats, dropped)
                 if got is _WAITING:
                     for b in part:
@@ -934,24 +976,11 @@ class LLMMatcher:
 
     def sent_requests(self) -> list:
         """Every kept request, for the independent audit (leaks.leak_report's judge_requests): {"request": exactly as
-        sent, "labels": {label: listing id}, "board_change": the board change it was built at}, and for a request with
-        a listing that wasn't on the board (ask_pair), "drafts": {label: that listing as plain data (draft_data)}."""
-        out = []
-        for request, labels, change, drafts in zip(self.payloads, self.labels, self.payload_changes,
-                                                   self.payload_drafts):
-            sent = {"request": request, "labels": dict(labels), "board_change": change}
-            if drafts:
-                sent["drafts"] = {label: draft_data(drafts[pid]) for label, pid in labels.items() if pid in drafts}
-            out.append(sent)
-        return out
-
-    def kept_drafts(self, request) -> dict:
-        """The listings off the board of the newest kept request exactly like this one ({id: Listing}), {} if it had
-        none, or None if no request like it was kept (for the Warden's check, which needs them)."""
-        for kept, drafts in zip(reversed(self.payloads), reversed(self.payload_drafts)):
-            if kept == request:
-                return dict(drafts or {})
-        return None
+        sent, "labels": {label: listing id}, "board_change": the board change it was built at}. A label for a listing
+        that wasn't on the board (ask_pair) is checked by the audit against the session's own record of the would-be
+        listings, never against anything kept here."""
+        return [{"request": request, "labels": dict(labels), "board_change": change}
+                for request, labels, change in zip(self.payloads, self.labels, self.payload_changes)]
 
     # -- one pair of a listing that may not be on the board: an opportunity (your_info.ai_pair) ------------------------
 
@@ -959,17 +988,17 @@ class LLMMatcher:
         """The judge's verdict on one listing (on the board or not: an opportunity's would-be listing) and one listing
         on the board: (focus_wants, candidate_wants, fit) for (listing, other), "waiting" if its answer is on its way,
         or None (no judge, the judge failed or left it out, or the other listing seems to hunt one particular person).
-        One request like any other, kept, its listing off the board kept with it for the Warden's check and the audit
-        (A8); its own first name and hidden texts are taken out like everyone's. A verdict is kept while both listings
-        are as they were."""
+        One request like any other, kept and audited (A8). A listing off the board goes only if the session registered
+        it with the Warden first (Warden.expect_draft, your_info.ai_pair): its own first name, ids and hidden texts are
+        taken out like everyone's, and so is every hidden text of anyone on the board wherever it stands in it (it has
+        no shown text on the board to excuse one). A verdict is kept while both listings are as they were."""
         if self.judge is None or other_id not in board or not board.listing(other_id).active:
             return None
         self._change = board.changes
         version, redactor, ids = self._redactor(board)
         other = board.listing(other_id)
-        drafts = {} if listing.person_id in board and board.listing(listing.person_id) is listing \
-            else {listing.person_id: listing}
-        if drafts:
+        off_board = not (listing.person_id in board and board.listing(listing.person_id) is listing)
+        if off_board:
             # Its own first name, ids and hidden texts are taken out too, after everything the board's redactor takes
             # out (a small redactor of its own, kept per what it takes out).
             names = {s for f in listing.fields if f.key == "first_name" for s in f.strings()}
@@ -985,7 +1014,7 @@ class LLMMatcher:
         entries = {}
         for pid, l in ((listing.person_id, listing), (other_id, other)):
             view = ShownView(l)
-            entries[pid] = build_entry(view, understood(view).kind, redactor)
+            entries[pid] = build_entry(view, understood(view).kind, redactor, keep_own=not (off_board and l is listing))
         key = ((listing.person_id, _frozen(entries[listing.person_id])), (other_id, _frozen(entries[other_id])))
         if self._hunting.get(other_id) == (other_id, _frozen(entries[other_id])):
             return None
@@ -993,7 +1022,7 @@ class LLMMatcher:
         if got is not None:
             return got[:3]
         stats, dropped = Counter(), Counter()
-        sent = self._send(listing.person_id, [other_id], entries, ids, stats, dropped, drafts)
+        sent = self._send(listing.person_id, [other_id], entries, ids, stats, dropped)
         if sent is _WAITING:
             return "waiting"
         if sent is None or other_id not in sent[0]:

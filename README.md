@@ -191,11 +191,12 @@ nothing never hides any of these rules. A looks word counts only where it descri
 English sentences with a few words for looks, marks, workplaces, homes, meeting someone and people;
 anything else is left to the model agent's judgment (its instructions, untested against a live model),
 and the rule-based agent has only the rule (TRUST.md limit 26).
-Matching uses these details first. Your description is never shown to anyone and is never part of a
-reason, but matching does read it: to tell dating from the rest, for who and what ages a dating
-listing wants and how a listing meets when those details aren't shown, and as text similarity, which
-counts toward a pair's score and orders shortlists (TRUST.md §5, limit 4). A detail you hide never decides a match:
-matching then reads your description as if the detail weren't there.
+Matching code reads only these shown structured details (the kind of match, both phrases being there, for dating who
+and what ages, the format, in person when none is shown); a listing missing its kind, its phrases or (for dating) who
+it wants isn't matched until its agent records them. Your description is never shown to anyone and is never part of a
+reason, and matching code never reads it or the words of your phrases: the Matchmaker AI does, with every first name,
+id and hidden text taken out, and its verdict decides whether a pair fits; its embeddings of the same text only order
+which candidates it reads first (TRUST.md §5, limit 4). A detail you hide never decides a match.
 
 **Then the Matchmaker** ([matcher.py](belong/matching/matcher.py), [narrow.py](belong/matching/narrow.py),
 [hybrid.py](belong/matching/hybrid.py)) looks at every listing in the same order, using only what people show (and
@@ -322,11 +323,15 @@ pair verdicts and the check of one listing alone both on gpt-6.1-terra, `belong/
 to use another server that speaks the Chat Completions format (a self-hosted open-weights model behind vLLM, llama.cpp
 or Ollama; https, or http on this machine only, and no redirect is followed) with `BELONG_MATCHMAKER_KEY` if it needs
 one (the OpenAI key only ever goes to OpenAI); `BELONG_MATCHMAKER_TIMEOUT` (seconds, default 120); and for its
-embeddings `BELONG_EMBEDDINGS_URL` (OpenAI's by default, the same rules) and `OPENAI_EMBEDDING_MODEL` (default
-text-embedding-3-small). `BELONG_MATCHMAKER` and `BELONG_LOCAL_MATCHMAKER` are no longer read: there is no rules
-option. Only the phones' listings are matched in the demo, so only their pairs reach it. **Cost:** each focus listing
-is embedded once per version of it (about 300 tokens), and judged with its 20 likeliest candidates a request, plus one
-small request about it alone (once per version), at most 400 pairs a run, the rest waiting for the next run; each
+embeddings `BELONG_EMBEDDINGS_URL` (the same rules; OpenAI's by default, but when `BELONG_MATCHMAKER_URL` names another
+server there are no embeddings unless it is set), `BELONG_EMBEDDINGS_KEY` (its own key: `BELONG_MATCHMAKER_KEY` never
+goes to it, and the OpenAI key only to OpenAI) and `OPENAI_EMBEDDING_MODEL` (default text-embedding-3-small).
+`BELONG_MATCHMAKER` and `BELONG_LOCAL_MATCHMAKER` are no longer read: there is no rules option. Only the phones'
+listings are matched in the demo, so only their pairs reach it. **Cost:** each focus listing is embedded once per
+version of it (about 300 tokens) and asked about alone once per version (a small request) before any of its pairs is
+sent; at most 400 pairs a run go to the judge, the likeliest by embedding similarity first across every focus listing
+(each takes its next few best candidates in turn, so every listing gets its top few before any gets more), at most 20
+candidates a request, the rest waiting for the next run; each
 verdict is kept until a listing of its request changes; the presenter panel shows the tokens used. If it fails, or the
 Warden's check stops a request, those pairs wait.
 

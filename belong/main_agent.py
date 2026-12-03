@@ -27,6 +27,7 @@ import json
 import re
 
 from . import preferences
+from .schema import ASK_ANY
 from .badges import AGAIN, APP_CLOSED, BADGE_CHANGED, PROOF_KINDS, PROOF_NOT_YET, REFUSALS, again_words
 from .schema import AGE_BANDS, GENDERS
 
@@ -66,7 +67,8 @@ ASK_YES = "Opportunities are on. Tell me anytime what to include or leave out, a
 
 
 def ask_no(category: str) -> str:
-    return f"All right, I won't ask about {category} again. You can ask me for opportunities anytime."
+    about = "that" if category == ASK_ANY else category
+    return f"All right, I won't ask about {about} again. You can ask me for opportunities anytime."
 
 
 NOTHING_DONE = "I didn't change anything. Tell me what you'd like to do."

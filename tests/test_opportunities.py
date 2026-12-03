@@ -512,7 +512,7 @@ class Limits(unittest.TestCase):
             s.slots["A"].opportunities = (None, [])
             self.assertEqual(s.phone_state("A")["opportunities"], [])
         refused = {(r.check, r.result) for r in s.warden.receipts}
-        self.assertTrue({("opportunity_own_listing", "fail"), ("judge_request", "fail")} & refused)
+        self.assertTrue({("opportunity_own_listing", "fail"), ("judge_draft", "fail")} & refused)
         lid = live(s)
         self.assertEqual(len(s.phone_state("A")["opportunities"]), OPPORTUNITIES_MAX)
         s.set_active("A", lid, False)  # paused: none again
@@ -655,6 +655,10 @@ class TheSimulation(unittest.TestCase):
         self.assertGreater(tab["opportunities"], 0)
         self.assertTrue(tab["leak_report"]["ok"], tab["leak_report"]["findings"][:5])
         self.assertEqual(tab["leak_report"]["checked"]["opportunities"], tab["opportunities"])
+        # Every request sent to the Matchmaker AI is audited, none let go before the audit reads it (A8; R7 runs).
+        self.assertEqual(tab["judge_dropped"], 0)
+        self.assertGreater(tab["judge_requests"], 0)
+        self.assertEqual(tab["leak_report"]["checked"]["judge_requests"], tab["judge_requests"])
         # And the main agent's questions before opportunities are on (A11, TRUST.md #52).
         self.assertGreater(tab["asks"], 0)
         self.assertEqual(tab["leak_report"]["checked"]["asks"], tab["asks"])

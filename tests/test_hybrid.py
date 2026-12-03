@@ -7,12 +7,14 @@ from __future__ import annotations
 
 import json
 import re
+import time
 import unittest
+from collections import Counter
 from dataclasses import fields as dataclass_fields
 from dataclasses import replace
 
 from belong.leaks import leak_report
-from belong.matching.hybrid import (ANSWER_KEYS, FIT_FLOOR, MATCH, PAIR_KEYS, REMOVED, VERDICTS, JudgeWaiting,
+from belong.matching.hybrid import (ANSWER_KEYS, FIT_FLOOR, MATCH, MIN_SHARE, PAIR_KEYS, REMOVED, VERDICTS, JudgeWaiting,
                                     LLMMatcher, Redactor, answer_schema, build_entry, read_answer, read_vectors)
 from belong.matching.marketboard import Marketboard
 from belong.matching.matcher import Bounds, ShownView, detail_refs, reason_fields, understood
@@ -134,16 +136,13 @@ class PairsWaitWithoutAVerdict(unittest.TestCase):
                 self.assertFalse(how["proposed"], pair)  # waiting: never decided otherwise
         waiting = {x for pair, how in capped.decisions.items() if how["how"] == "cap" for x in pair}
         self.assertFalse([f for f in result.followups if f.question_id == "broaden" and f.person_id in waiting])
-        # The five judged are the focus listing's best-ranked by embedding similarity.
-        request = next(r for r in capped.run_payloads if r["candidates"])
-        labels = capped.labels[capped.payloads.index(request)]
-        focus = labels[request["focus"]]
+        # The five judged go to the likeliest pair of all by embedding similarity: none waiting is likelier.
         vec = lambda pid: capped.vector_of(board, pid)  # noqa: E731
-        sims = sorted(((-sum(x * y for x, y in zip(vec(focus), vec(b))), b) for pair in capped.decisions
-                       if focus in pair and capped.decisions[pair]["how"] in ("judge", "cap")
-                       for b in pair if b != focus), key=lambda t: t[0])
-        judged = {labels[c] for c in request["candidates"]}
-        self.assertEqual({b for _, b in sims[:len(judged)]}, judged)
+        cos = lambda pair: sum(x * y for x, y in zip(vec(pair[0]), vec(pair[1])))  # noqa: E731
+        judged = [pair for pair, how in capped.decisions.items() if how["how"] == "judge"]
+        waiting = [pair for pair, how in capped.decisions.items() if how["how"] == "cap"]
+        self.assertEqual(len(judged), 5)
+        self.assertGreaterEqual(max(map(cos, judged)), max(map(cos, waiting)) - 1e-9)
 
     def test_the_cap_is_shared_between_the_focus_listings(self):
         w, board = binders()
@@ -153,6 +152,61 @@ class PairsWaitWithoutAVerdict(unittest.TestCase):
         self.assertEqual(len(with_candidates), 2)  # one request for each, not both pairs for the first
         self.assertEqual(sum(len(p["candidates"]) for p in matcher.run_payloads), 2)
         self.assertEqual(matcher.last_run["hunt_requests"], 2)  # and each asked about alone, once
+
+    def test_the_cap_goes_to_the_likeliest_pairs_across_every_focus_listing(self):
+        """The run's cap isn't kept by the first focus listings in board order: every focus listing takes its top few
+        (at least MIN_SHARE) before any takes more, the likeliest by embedding similarity first, so a listing late on
+        the board is judged in the first run; and a later run moves on to the pairs not yet judged."""
+        w, board = synthetic_board(n=300)
+        matcher = LLMMatcher(judge=everyone_matches, embedder=stub_embedder, max_pairs_per_run=100)
+        matcher.match(board)
+        sent = [(matcher.labels[i][r["focus"]], len(r["candidates"])) for i, r in enumerate(matcher.payloads)
+                if r["candidates"]]
+        per_focus = Counter()
+        for f, n in sent:
+            per_focus[f] += n
+        self.assertEqual(sum(per_focus.values()), 100)
+        self.assertGreaterEqual(len(per_focus), 100 // MIN_SHARE)
+        self.assertLessEqual(max(per_focus.values()), MIN_SHARE)
+        order = [l.person_id for l in board.listings()]
+        self.assertGreater(max(order.index(f) for f in per_focus), len(order) // 2)
+        first = set(per_focus)
+        matcher.match(board)
+        self.assertEqual(matcher.last_run["sent"], 100)
+        self.assertEqual(matcher.last_run["kept"], 100)  # the first run's verdicts are kept, and new pairs go
+        self.assertTrue(first)
+        pairs = [frozenset((matcher.labels[i][r["focus"]], matcher.labels[i][c]))
+                 for i, r in enumerate(matcher.payloads) for c in r["candidates"]]
+        self.assertEqual(len(pairs), len(set(pairs)))
+
+    def test_pair_requests_never_push_out_the_questions_they_wait_for(self):
+        """Off the session lock (the demo's _OffLock, a judge that answers later on its own thread), a pair is sent
+        only once its listings have been asked about alone, and the queue never drops those questions for pair
+        requests, so proposals come within a few runs on a board where every listing is a focus listing."""
+        from belong.demo import _OffLock
+        w, board = synthetic_board(n=150)
+
+        def later(request):
+            time.sleep(0.001)
+            return everyone_matches(request) if request["candidates"] else {"pairs": [], "hunts_one_person": []}
+        lock = _OffLock(later, lambda: None, lambda: False)
+        matcher = LLMMatcher(judge=lock, embedder=stub_embedder, max_pairs_per_run=200)
+        for run in range(4):
+            result = matcher.match(board)
+            if result.proposals:
+                break
+            deadline = time.monotonic() + 30
+            while lock.busy() and time.monotonic() < deadline:
+                time.sleep(0.01)
+        self.assertTrue(result.proposals, run)
+        self.assertLessEqual(run, 2)
+        # No pair request was built before its focus listing had been asked about alone.
+        asked = set()
+        for request, labels in zip(matcher.payloads, matcher.labels):
+            if request["candidates"]:
+                self.assertIn(labels[request["focus"]], asked)
+            else:
+                asked.add(labels[request["focus"]])
 
     def test_different_words_meet_and_same_words_dont_by_verdict_alone(self):
         """Two listings worded alike meet only if the judge says so, and two with no word in common meet if it does:
@@ -777,9 +831,19 @@ class Cost(unittest.TestCase):
         broaden = lambda result: {q.person_id for q in result.followups if q.question_id == "broaden"}
         self.assertIn("bk3", broaden(LLMMatcher(judge=no).match(board, focus={"bk3"})))
         self.assertNotIn("bk3", broaden(LLMMatcher(judge=everyone_matches).match(board, focus={"bk3"})))
-        for matcher in (LLMMatcher(judge=everyone_matches), LLMMatcher(judge=None)):  # nobody in reach in Faro
-            self.assertEqual(broaden(matcher.match(board, focus={"bk4"})), {"bk4"})
+        # Nobody in reach in Faro: asked once every pair is judged (here: none), but never while matching can't run.
+        self.assertEqual(broaden(LLMMatcher(judge=everyone_matches).match(board, focus={"bk4"})), {"bk4"})
+        self.assertEqual(broaden(LLMMatcher(judge=None).match(board, focus={"bk4"})), set())
         self.assertEqual(broaden(LLMMatcher(judge=None).match(board, focus={"bk3"})), set())  # its pairs wait
+
+    def test_without_a_judge_nobody_is_asked_even_with_no_candidates(self):
+        """With no judge, "no match yet" is never known: no listing is asked to include close matches, not even one
+        no other listing is in reach of (which has no pair to wait on), and no "also offer" question either."""
+        w, board = synthetic_board()
+        result = LLMMatcher(judge=None).match(board)
+        self.assertFalse([f for f in result.followups if f.question_id in ("broaden", "also_offer")])
+        self.assertTrue([f for f in LLMMatcher(judge=everyone_matches).match(board).followups
+                         if f.question_id == "broaden"])  # control: with a judge, those with no match are asked
 
 
 class AnAnswerOnItsWay(unittest.TestCase):
@@ -803,7 +867,7 @@ class AnAnswerOnItsWay(unittest.TestCase):
         self.assertEqual((result.proposals, broaden(result)), ([], set()))
         self.assertGreater(later.last_run["waiting"], 0)
         self.assertEqual(later.last_run["waiting_requests"],
-                         later.last_run["requests"] + later.last_run["hunt_requests"])
+                         later.last_run.get("requests", 0) + later.last_run["hunt_requests"])
         self.assertEqual(later.last_run.get("failed", 0), 0)  # waiting isn't failing
         self.assertEqual({d["how"] for d in later.decisions.values()} - {"bounds"}, {"waiting"})
         self.assertIsNone(later.ask(board, "bk1", ["bk2"]))

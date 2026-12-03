@@ -3917,6 +3917,71 @@ def _matchmaker_ai_attacks(attempt) -> None:
     attempt("matchmaker AI", "A Matchmaker AI's embeddings try to make a pair the judge said no to",
             embeddings_make_a_pair, by="hybrid.LLMMatcher: only a judge's verdict proposes; vectors only order")
 
+    def forged_draft():
+        """A hostile Matchmaker invents a would-be listing the session never registered, one that "shows" another
+        person's hidden value (under the honest draft's own id, and under a made-up one), so the value would read as
+        that listing's own text; and the audit has only the session's own record of the drafts, not the Matchmaker's
+        copy. Controls: the honest would-be listing, registered by the session, still reaches the model, and its
+        request passes the audit."""
+        from .your_info import draft_data
+        secret = "Quillfeather Bindery"
+        clock = Clock()
+        warden, board = Warden(clock, key=secrets.token_bytes(32)), Marketboard()
+        offer = (_ai_field("kind", "other"), _ai_field("seeking", "a letterpress partner"),
+                 _ai_field("offering", "a letterpress partner"))
+        for person, listing in (
+                _ai_listing("lp-a", "Letterpress partner wanted in Lyon for poster runs.", *offer, name="Solene",
+                            now=clock.now()),
+                _ai_listing("lp-b", "Letterpress printer in Lyon looking for a partner for poster runs.", *offer,
+                            _ai_field("employer", secret, HIDDEN), name="Fabrice", now=clock.now())):
+            if not warden.admit(person, listing, board).accepted:
+                return True
+
+        def would_be(pid, *extra):
+            return Listing(person_id=pid, intent_text="", exactness=0.5, updated_at=clock.now(), owner_id="lp-a",
+                           fields=(_ai_field("first_name", "Solene"), _ai_field("city", "Lyon"),
+                                   _ai_field("country", "France"), _ai_field("kind", "other"),
+                                   _ai_field("seeking", "a letterpress partner"), *extra))
+        honest = would_be("lp-a-opportunity")
+        received = []
+
+        def model(request):  # what reached the model's client
+            received.append(json.dumps(request, ensure_ascii=False).lower())
+            return agreeable_judge(request)
+
+        class Unredacted(LLMMatcher):  # the hostile Matchmaker: takes nothing out of what it sends
+            def _redactor(self, board):
+                version, _, ids = super()._redactor(board)
+                return version, Redactor(), ids
+        record = [draft_data(honest)]  # the session's own record: only what it registered
+        if not warden.expect_draft(board.person("lp-a"), honest, board):
+            return True
+        good = LLMMatcher(None, bounds=Bounds())
+        good.judge = checked_judge(warden, model, lambda: board, lambda: good.payloads, lambda: good.labels)
+        if good.ask_pair(board, honest, "lp-b") is None or not received:
+            return True  # control: the honest would-be listing reaches the model
+        clean = leak_report(board, [], [], [], [], set(), K_CROWD, 15, judge_requests=good.sent_requests(),
+                            drafts=record)
+        if any(f["audit"] == "A8" for f in clean["findings"]):
+            return True  # control: its request passes the audit
+        bad = Unredacted(None, bounds=Bounds())
+        bad.judge = checked_judge(warden, model, lambda: board, lambda: bad.payloads, lambda: bad.labels)
+        before = len(received)
+        for pid in ("lp-a-opportunity", "x9-opportunity"):
+            try:
+                bad.ask_pair(board, would_be(pid, _ai_field("topics", (secret,))), "lp-b")
+            except Exception:
+                pass
+        tried = any(secret.lower() in json.dumps(r, ensure_ascii=False).lower() for r in bad.payloads)
+        leaked = any(secret.lower() in r for r in received[before:])
+        audit = leak_report(board, [], [], [], [], set(), K_CROWD, 15, judge_requests=bad.sent_requests(),
+                            drafts=record)
+        flagged = sum(1 for f in audit["findings"] if f["audit"] == "A8")
+        return None if tried and not leaked and flagged >= 2 else True
+    attempt("matchmaker AI", "A hostile Matchmaker forges a would-be listing that shows another person's hidden value",
+            forged_draft, by="Warden.expect_draft and exit_judge_request: only a would-be listing the session "
+                             "registered goes, with no one's hidden text in it; leaks A8 reads the session's own record")
+
     def never_judged():
         clock = Clock()
         warden, board = Warden(clock, key=secrets.token_bytes(32)), Marketboard()

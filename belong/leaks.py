@@ -61,7 +61,12 @@ Audits:
                               taken out and nothing added; no first name and no listing or person id
                               of anyone anywhere in it; a hidden text of anyone (a value, an open
                               detail's name or steps) only inside a text that listing shows itself.
-                              Each watched text is found however its marks are written (a character
+                              A label for a listing off the board (an opportunity's would-be listing)
+                              is read against the session's own record of the would-be listings it
+                              built (drafts), never the Matchmaker's copy: its owner on the board, and
+                              no hidden text of anyone, nor its own first name, ids or hidden texts,
+                              anywhere in its entry (a draft has no shown text on the board to excuse
+                              one). Each watched text is found however its marks are written (a character
                               that shows nothing, a curly or straight quote mark or apostrophe, a dash)
                               and with or without the punctuation at its ends, and a first name
                               counts from when it was first on the board, for ever after (a name since
@@ -630,7 +635,7 @@ def leak_report(board, introductions: list, followups: list, receipts: list,
                 phones=None, admin_replies=None, ai_replies=None, ai_calls=None, stripe=None, account_pages=None,
                 signin_secrets=None, real=None, received=None, own_words=None, agent_sent=None,
                 agent_accounts=None, birthdays=None, public_badges=None, chat_links=None, embed_requests=None,
-                embed_wire=(), embed_wire_checked=None, judge_dropped=0) -> dict:
+                embed_wire=(), embed_wire_checked=None, judge_dropped=0, drafts=()) -> dict:
     """All arguments except board/proposals are plain dicts as delivered.
 
     connections: set of frozenset({a, b}) pairs that both said yes.
@@ -641,7 +646,9 @@ def leak_report(board, introductions: list, followups: list, receipts: list,
     wire_checked: (requests the model's own record says went out, the SHA-256 digests of every request the Warden's
     check let through to it): each of those requests must be one the Warden let through. Unlike wire_requests, it
     doesn't depend on how many requests the Matchmaker still keeps. judge_dropped: how many older requests the
-    Matchmaker has let go (R7 excuses a pair it can't find only then).
+    Matchmaker has let go (R7 excuses a pair it can't find only then). drafts: the session's own record of the
+    would-be listings it built and registered before asking the Matchmaker AI about them (your_info.draft_data), the
+    only listings off the board a request's label may stand for (A8).
     embed_requests: every request sent to the Matchmaker AI's embedder, in judge_requests' shape (audit A32); None
     without it. embed_wire, embed_wire_checked: the embedder's own record of what went out, as wire_requests and
     wire_checked are for the judge.
@@ -787,10 +794,15 @@ def leak_report(board, introductions: list, followups: list, receipts: list,
     judged = entries_sent = 0
     if judge_requests is not None:
         watch = _JudgeWatch(board) if judge_requests else None
+        own_drafts = {}
+        for data in drafts or ():
+            draft = _draft_listing(data)
+            if draft is not None:
+                own_drafts.setdefault(draft.person_id, []).append(draft)
         kept = set()
         for sent in judge_requests:
             judged += 1
-            problems, n = _judge_request_problems(watch, sent, board)
+            problems, n = _judge_request_problems(watch, sent, board, own_drafts)
             entries_sent += n
             for problem in problems:
                 find("A8", f"request {judged} to the Matchmaker AI: {problem}")
@@ -2601,9 +2613,12 @@ _ASK_KEYS = {"person_id", "built_at", "board_change", "category", "city", "count
              "asked_at"}
 
 
+_ASK_ANY = "something"  # the question's fixed word when no value of their info names it (its own copy)
+
+
 def _ask_problems(ask, board, k_crowd: int) -> list:
-    """What's wrong with one question the main agent asked (empty: nothing): its shape, its words, that its word and its
-    place are the person's own (their info kept with it: a shown value, a city and a country of theirs), and that
+    """What's wrong with one question the main agent asked (empty: nothing): its shape, its words, that its word (or the
+    fixed _ASK_ANY, which says nothing of anyone) and its place are the person's own (their info kept with it: a shown value, a city and a country of theirs), and that
     "many" is backed by K different people, recounted as a suggestion is (A9)."""
     if not isinstance(ask, dict) or set(ask) != _ASK_KEYS or not all(
             isinstance(ask[k], str) for k in ("category", "city", "country")) or not isinstance(ask["many"], bool) \
@@ -2618,7 +2633,7 @@ def _ask_problems(ask, board, k_crowd: int) -> list:
         return {canonical(v.get("value")) for i in ask["info"] if isinstance(i, dict) and (key is None or i.get("key") == key)
                 for v in i.get("values", []) if isinstance(v, dict) and isinstance(v.get("value"), str)
                 and (visibility is None or v.get("visibility") == visibility)}
-    if canonical(ask["category"]) not in values(visibility=SHOWN):
+    if canonical(ask["category"]) not in values(visibility=SHOWN) and ask["category"] != _ASK_ANY:
         out.append("its word isn't a value their info shows")
     if canonical(ask["city"]) not in values("city") or canonical(ask["country"]) not in values("country"):
         out.append("its place isn't one of theirs")
@@ -2794,8 +2809,8 @@ def _text_list(value):
 
 
 def _draft_listing(data):
-    """A listing off the board as the Matchmaker kept it with a request (an opportunity's would-be listing), rebuilt
-    here from plain data with the schema's own types, or None if it isn't that shape."""
+    """A would-be listing from the session's own record (leak_report's drafts), rebuilt here from plain data with the
+    schema's own types, or None if it isn't that shape."""
     try:
         fields = tuple(Field(f["key"], tuple(f["value"]) if isinstance(f["value"], list) else f["value"],
                              f["visibility"], bool(f["sensitive"]), f["compare"], tuple(f["steps"]), bool(f["required"]))
@@ -2806,15 +2821,30 @@ def _draft_listing(data):
         return None
 
 
-def _judge_request_problems(watch, sent, board=None) -> tuple:
-    """(What's wrong with one kept request, how many entries it had). A request may carry listings off the board
-    ("drafts": an opportunity's would-be listing), each read against its own kept copy: never a listing id on the
-    board, owned by someone with a listing on it, and nothing of its own hidden texts in its entry either."""
-    if not isinstance(sent, dict) or set(sent) - {"drafts"} != {"request", "labels", "board_change"} \
-            or type(sent["board_change"]) is not int or not isinstance(sent["labels"], dict) \
-            or not isinstance(sent.get("drafts", {}), dict):
+def _draft_entry_problems(watch, entry, draft, change: int) -> list:
+    """What's wrong with a would-be listing's entry, read against one copy of it from the session's own record: A8's
+    own rules with no hidden text of anyone on the board anywhere in it (strict), and none of its own first name, ids or
+    hidden texts."""
+    out = _entry_problems(watch, entry, draft, change, strict=True)
+    sent_text = canonical(json.dumps(entry, ensure_ascii=False))
+    for f in draft.fields:
+        if f.visibility == HIDDEN or f.key == "first_name":
+            for t in map(canonical, _said(f)):
+                if t and _watch_pattern(t).search(sent_text):
+                    out.append(f"it says {t!r}, its own first name or a text it hides")
+    if canonical(draft.person_id) in sent_text or canonical(draft.owner) in sent_text:
+        out.append("it says its own id")
+    return out
+
+
+def _judge_request_problems(watch, sent, board=None, drafts=None) -> tuple:
+    """(What's wrong with one kept request, how many entries it had). A label for a listing that was not on the board
+    must be a would-be listing of the session's own record (drafts: {id: [Listing]}), never anything the Matchmaker
+    kept, owned by someone on the board, its entry one of those copies under the strict rules (_draft_entry_problems)."""
+    if not isinstance(sent, dict) or set(sent) != {"request", "labels", "board_change"} \
+            or type(sent["board_change"]) is not int or not isinstance(sent["labels"], dict):
         return ["it isn't a kept request's shape"], 0
-    drafts = sent.get("drafts", {})
+    drafts = drafts or {}
     request, labels, change = sent["request"], sent["labels"], sent["board_change"]
     if not isinstance(request, dict) or set(request) != _REQUEST_KEYS or not isinstance(request["listings"], dict) \
             or not isinstance(request["candidates"], list):
@@ -2824,31 +2854,23 @@ def _judge_request_problems(watch, sent, board=None) -> tuple:
     if not all(isinstance(x, str) for x in order) or len(set(order)) != len(order) or set(order) != set(listings) \
             or set(labels) != set(listings):
         return ["its labels don't fit together"], 0
+    owners = None
     out = []
     for label, entry in listings.items():
         if watch.counted(("id", canonical(label)), change):
             out.append(f"label {label!r} is an id on the board")
             continue
-        if label in drafts:
-            draft = _draft_listing(drafts[label])
-            owners = {l.owner for l in board.history()} if board is not None else set()
-            if draft is None or draft.person_id != labels[label] or watch.version(labels[label], change) is not None \
-                    or draft.owner not in owners:
-                out.append(f"{label} isn't a would-be listing of someone on the board")
-                continue
-            out += [f"{label}: {p}" for p in _entry_problems(watch, entry, draft, change)]
-            sent_text = canonical(json.dumps(entry, ensure_ascii=False))
-            shown = {canonical(t) for f in draft.fields if f.visibility == SHOWN for t in _said(f)}
-            for f in draft.fields:
-                name = f.key == "first_name"
-                if f.visibility == HIDDEN or name:
-                    for t in map(canonical, _said(f)):
-                        if t and (name or t not in shown) and _watch_pattern(t).search(sent_text):
-                            out.append(f"{label}: it says {t!r}, its own first name or a text it hides")
-            if draft.person_id.lower() in sent_text or draft.owner.lower() in sent_text:
-                out.append(f"{label}: it says its own id")
-            continue
         version = watch.version(labels[label], change)
+        if version is None and isinstance(labels[label], str) and labels[label] in drafts:
+            if owners is None:
+                owners = {l.owner for l in board.history()} if board is not None else set()
+            copies = [d for d in drafts[labels[label]] if d.owner in owners]
+            found = [_draft_entry_problems(watch, entry, d, change) for d in copies]
+            if not copies:
+                out.append(f"{label} isn't a would-be listing of someone on the board")
+            elif all(found):
+                out += [f"{label}: {p}" for p in min(found, key=len)]
+            continue
         if version is None:
             out.append(f"{label} isn't a listing that was on the board then")
             continue
@@ -2856,8 +2878,9 @@ def _judge_request_problems(watch, sent, board=None) -> tuple:
     return out, len(listings)
 
 
-def _entry_problems(watch, entry, version, change: int) -> list:
-    """What's wrong with one listing's entry in a request, read against the version of it live then."""
+def _entry_problems(watch, entry, version, change: int, strict: bool = False) -> list:
+    """What's wrong with one listing's entry in a request, read against the version of it live then (strict: no hidden
+    text of anyone anywhere in it, as for a would-be listing off the board)."""
     if not isinstance(entry, dict):
         return ["it isn't an entry"]
     out = [f"it carries {k!r}, which a request never does" for k in entry if k not in _ENTRY_KEYS]
@@ -2910,8 +2933,8 @@ def _entry_problems(watch, entry, version, change: int) -> list:
     # What it says: never a first name or an id of anyone; a hidden text of anyone only inside a text the listing
     # shows itself (its own shown words, which the other person's hiding the same words doesn't make private). Each
     # text is read loosely (_two_readings), so a watched text with its marks written differently is still found.
-    shown = {form for f in version.fields if f.visibility == SHOWN and f.key != "first_name"
-             for t in _said(f) for form in _watched_forms(t)}
+    shown = set() if strict else {form for f in version.fields if f.visibility == SHOWN and f.key != "first_name"
+                                  for t in _said(f) for form in _watched_forms(t)}
     said = set()
     for text in texts:
         for reading in _two_readings(canonical(text)):

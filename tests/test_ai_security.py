@@ -341,6 +341,50 @@ class TheWardensCheckBeforeARequestGoes(unittest.TestCase):
         self.assertEqual(len(w.judge_passed), len(received))
         self.assertEqual(matcher.last_run.get("failed_requests", 0), 0)
 
+    def test_a_would_be_listing_goes_only_if_registered_and_never_with_anyones_hidden_text(self):
+        """An opportunity's would-be listing may stand in a request only once the session registered it with the
+        Warden (expect_draft), never because the Matchmaker kept it with the request; and no hidden text of anyone on
+        the board may be anywhere in its entry, even inside a text it shows (it has no shown text on the board)."""
+        w, board = mirror_makers()
+        received = []
+
+        def model(request):
+            received.append(json.dumps(request))
+            return yes(request)
+        matcher = LLMMatcher(judge=None)
+        matcher.judge = checked_judge(w, model, lambda: board, lambda: matcher.payloads, lambda: matcher.labels)
+        owner = board.listing("tm2").owner
+
+        def would_be(pid="tm2-opportunity", *extra, owner=owner):
+            return replace(listing(pid, "", [fld("first_name", "Jonas"), fld("country", "Austria"),
+                                             fld("city", "Graz"), fld("kind", "other"),
+                                             fld("seeking", "a mirror grinding student"), *extra]), owner_id=owner)
+        honest = would_be()
+        self.assertIsNone(matcher.ask_pair(board, honest, "tm1"))  # never registered: it doesn't go
+        self.assertEqual(received, [])
+        self.assertIn(("judge_request", "fail"), {(r.check, r.result) for r in w.receipts})
+        self.assertTrue(w.expect_draft(person(owner), honest, board))
+        self.assertIsNotNone(matcher.ask_pair(board, honest, "tm1"))  # registered: it goes
+        self.assertEqual(len(received), 1)
+        # Someone without a live listing, someone else's draft, and a draft with a board listing's id: never taken.
+        self.assertFalse(w.expect_draft(person("nobody"), would_be("x-opportunity", owner="nobody"), board))
+        self.assertFalse(w.expect_draft(person(owner), would_be("y-opportunity", owner="tm3"), board))
+        self.assertFalse(w.expect_draft(person(owner), would_be("tm3"), board))
+        # A registered draft that shows another person's hidden text: the Matchmaker takes it out, wherever it is,
+        # and the Warden refuses an entry that keeps it.
+        shows = would_be("tm2-opportunity", fld("topics", ("sternwerk optics",)))
+        self.assertTrue(w.expect_draft(person(owner), shows, board))
+        self.assertIsNotNone(matcher.ask_pair(board, shows, "tm1"))
+        self.assertNotIn("sternwerk", received[-1])
+        request = copy.deepcopy(matcher.payloads[-1])
+        focus = request["focus"]
+        request["listings"][focus]["topics"] = ["sternwerk optics"]
+        matcher.payloads.append(request)
+        matcher.labels.append(dict(matcher.labels[-2]))
+        with self.assertRaises(Exception):
+            matcher.judge(request)
+        self.assertNotIn("sternwerk", " ".join(received))
+
     def test_planted_leaks_never_go(self):
         w, board, matcher, _ = self.honest()
         kept = next(i for i, r in enumerate(matcher.payloads) if r["candidates"])

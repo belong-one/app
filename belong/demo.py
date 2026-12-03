@@ -241,6 +241,11 @@ PAY_ON_PHONE = "Get verified or change your plan from your phone's Plan screen."
 PAY_FORM_SIGNUP = "Use a text message to sign up; you can get verified from your phone."
 
 
+def _alone(request) -> bool:
+    """Is this a request to the Matchmaker AI about one listing alone (no candidates: whether it hunts one person)?"""
+    return isinstance(request, dict) and request.get("candidates") == []
+
+
 class _OffLock:
     """The Matchmaker AI's judge (or its embedder) as the demo calls it. A model takes seconds to answer and the Matchmaker runs with the
     session lock held, so a request goes to the judge on a thread of its own and the run goes on without it (the
@@ -256,8 +261,11 @@ class _OffLock:
     and its pairs wait). forget() drops everything queued or answered (on a reset). Whatever the judge
     raises, the thread always lets the request go and ends cleanly, so later requests are still asked."""
 
-    QUEUED = 8  # requests waiting for the thread; the oldest goes when there are more (a later run asks again)
-    KEPT = 64  # answers waiting for a run to read them
+    # Requests waiting for the thread; when there are more, the oldest that isn't a question about one listing alone
+    # goes first (a later run asks again): a pair's verdict counts only once its listings have been asked about alone,
+    # so those questions are never pushed out by the pair requests that need them.
+    QUEUED = 512
+    KEPT = 1024  # answers waiting for a run to read them (more than a run queues, so none is lost before it is read)
     FAILED_FOR = 60.0  # seconds a request the judge failed on waits before it is asked again
 
     def __init__(self, judge, done, inline, screen=None, lock=None):
@@ -311,7 +319,9 @@ class _OffLock:
                 self._busy.add(key)
                 self._queue.append((key, request))
                 while len(self._queue) > self.QUEUED:
-                    self._busy.discard(self._queue.popleft()[0])
+                    gone = next((item for item in self._queue if not _alone(item[1])), self._queue[0])
+                    self._queue.remove(gone)
+                    self._busy.discard(gone[0])
             if self._queue and self._thread is None:
                 self._thread = threading.Thread(target=self._work, daemon=True)
                 self._thread.start()
@@ -975,7 +985,7 @@ class DemoSession:
         if not isinstance(self.matcher, LLMMatcher):
             return False
         labels = kept_labels(request, self.matcher.payloads, self.matcher.labels)
-        return self.warden.exit_judge_request(request, labels, self.board, self.matcher.kept_drafts(request))
+        return self.warden.exit_judge_request(request, labels, self.board)
 
     def _embed_screen(self, request) -> bool:
         """The Warden's check on a request to the Matchmaker AI's embedder (warden.exit_embed_request), as
@@ -1085,8 +1095,10 @@ class DemoSession:
                 seeded = replace(seeded, verified_only=False)
             self.warden.admit(p.person, seeded, self.board, history=True)
         self.events = []
+        # drafts: the session's own record of the would-be listings it registered with the Warden before asking the
+        # Matchmaker AI about them (your_info.ai_pair), what the audit reads such a request against (A8).
         self.outputs = {"followups": [], "details_in_use": [], "suggestions": [], "opportunities": [],
-                        "asks": []}
+                        "asks": [], "drafts": []}
         self._event("inside", "Matching service started",
                     "Real accounts only: no synthetic listings." if self.real else
                     f"{len(self.board.listings())} synthetic listings, all accepted by the Warden's entry check.")
@@ -7403,7 +7415,8 @@ class DemoSession:
         found = your_info.opportunity_ask(self.warden, self.board, st.person, st.name, st.info, offering, skip, K_CROWD,
                                           st.asked, lambda shown: preferences.keeps(st.scope, shown, places),
                                           st.settings["always_verified"] and self.verify_on, self.matcher,
-                                          self._looks_order(st))
+                                          self._looks_order(st), self.outputs["drafts"])
+        del self.outputs["drafts"][:-your_info.DRAFTS_RECORDED]
         self._receipts_since(start, st.slot)
         if found is None:
             return  # tried again once anything it reads changes, or the next day
@@ -7544,7 +7557,9 @@ class DemoSession:
         start = len(self.warden.receipts)
         found = your_info.opportunity(self.warden, self.board, st.person, st.name, st.info, other,
                                       f"{st.person_id}-opportunity", K_CROWD,
-                                      st.settings["always_verified"] and self.verify_on, self.matcher)
+                                      st.settings["always_verified"] and self.verify_on, self.matcher,
+                                      self.outputs["drafts"])
+        del self.outputs["drafts"][:-your_info.DRAFTS_RECORDED]
         self._receipts_since(start, st.slot)
         if found is None:
             return None
@@ -8290,7 +8305,8 @@ class DemoSession:
                              self.last_proposals if current else [], self.connections, K_CROWD,
                              APPROACH_LIMIT, details_lists=self.outputs["details_in_use"],
                              judge_requests=judge_requests, wire_requests=wire, wire_checked=checked,
-                             judge_dropped=self.matcher.payloads_dropped, embed_requests=embed_requests,
+                             judge_dropped=self.matcher.payloads_dropped, drafts=self.outputs["drafts"],
+                             embed_requests=embed_requests,
                              embed_wire=embed_wire, embed_wire_checked=embed_checked,
                              suggestions=self.outputs["suggestions"], opportunities=self.outputs["opportunities"],
                              asks=self.outputs["asks"], channel=self.channel.audit_input(),
@@ -8316,7 +8332,8 @@ class DemoSession:
         for listing in self.board.as_of(self.last_proposals_at):
             then.put(self.board.person_as_of(listing.person_id, self.last_proposals_at), listing)
         run = leak_report(then, [], [], [], self.last_proposals, set(), K_CROWD, APPROACH_LIMIT,
-                          judge_requests=judge_requests, judge_dropped=self.matcher.payloads_dropped)
+                          judge_requests=judge_requests, judge_dropped=self.matcher.payloads_dropped,
+                          drafts=self.outputs["drafts"])
         return {"ok": report["ok"] and run["ok"], "findings": report["findings"] + run["findings"],
                 "checked": {**report["checked"], "proposals": run["checked"]["proposals"]}}
 

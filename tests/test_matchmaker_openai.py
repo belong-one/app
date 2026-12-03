@@ -25,6 +25,7 @@ from belong.matchmaker_openai import (API_URL, COOL_OFF, CONFIG_COOL_OFF, DATA_L
                                       JudgeUnavailable, OpenAIEmbedder, OpenAIJudge, embedding_text)
 from tests.test_demo import _Page, climbers, fill
 from tests.test_hybrid import binders, synthetic_board
+from tests.helpers import born
 
 LOCAL = "http://localhost:8000/v1/chat/completions"
 REQUEST = {"focus": "c1", "candidates": ["c2", "c3"],
@@ -488,6 +489,34 @@ class TheEmbedder(unittest.TestCase):
         with self.assertRaises(JudgeUnavailable):
             embedder(vectors, url="http://example.org/v1/embeddings")  # plain http elsewhere
 
+    def test_each_key_goes_only_to_its_own_endpoint(self):
+        """The embedder has a key of its own (BELONG_EMBEDDINGS_KEY): the judge's BELONG_MATCHMAKER_KEY never goes to
+        it, OPENAI_API_KEY only to OpenAI's own host, and with the judge on another server and no embeddings endpoint
+        named there is no embedder at all, so no listing text goes to OpenAI by default."""
+        elsewhere = {"BELONG_MATCHMAKER_URL": "https://llm.example.org/v1/chat/completions",
+                     "BELONG_MATCHMAKER_KEY": "third-party-secret"}
+        for env in (elsewhere, {**elsewhere, "OPENAI_API_KEY": "sk-openai"}):
+            with self.assertRaises(JudgeUnavailable):
+                embedder(vectors, env=env, url=None)
+        named = {**elsewhere, "BELONG_EMBEDDINGS_URL": "https://emb.example.org/v1/embeddings",
+                 "OPENAI_API_KEY": "sk-openai"}
+        e, stub, _ = embedder(vectors, env=named, url=None)
+        e(EMBED)
+        self.assertEqual(stub.calls[0]["url"], "https://emb.example.org/v1/embeddings")
+        self.assertNotIn("Authorization", stub.calls[0]["headers"])
+        e, stub, _ = embedder(vectors, env={**named, "BELONG_EMBEDDINGS_KEY": "emb-secret"}, url=None)
+        e(EMBED)
+        self.assertEqual(stub.calls[0]["headers"]["Authorization"], "Bearer emb-secret")
+        on_openai = {"OPENAI_API_KEY": "sk-openai", "BELONG_MATCHMAKER_KEY": "judge-secret"}
+        for env in (on_openai, {**on_openai, "BELONG_MATCHMAKER_URL": API_URL}):
+            e, stub, _ = embedder(vectors, env=env, url=None)
+            e(EMBED)
+            self.assertEqual(stub.calls[0]["url"], EMBEDDINGS_URL)
+            self.assertEqual(stub.calls[0]["headers"]["Authorization"], "Bearer sk-openai")
+        with self.assertRaises(JudgeUnavailable):  # the judge's key alone never reaches OpenAI's embeddings
+            embedder(vectors, env={"BELONG_MATCHMAKER_KEY": "judge-secret"}, url=None)
+        self.assertNotIn("secret", json.dumps(stub.calls))
+
     def test_embedder_never_follows_a_redirect(self):
         e, stub, _ = embedder(http_error(302))
         with self.assertRaises(JudgeUnavailable):
@@ -585,6 +614,23 @@ class TheDemoWithTheMatchmakerAI(unittest.TestCase):
                               if q.get("question_id") == "broaden"])
             self.assertNotIn("atchmaker", json.dumps(phone))
 
+    def test_without_a_matchmaker_ai_a_listing_alone_is_never_asked_about_close_matches(self):
+        """With no Matchmaker AI nobody is asked to include close matches, not even a listing no one is in reach of
+        (it has no pair to wait on); with one that answers, that listing is asked once everything is judged."""
+        for judge, asked in ((None, False), (lambda request: {"pairs": [], "hunts_one_person": []}, True)):
+            s = DemoSession(seed=7, agent=None, people=0, matchmaker=judge)
+            s.run_inline = True
+            s.verify("A", "Yuki", born(27), "woman")
+            lid = s.new_listing("A")
+            rows = [{"key": k, "value": v, "visibility": "shown"} for k, v in
+                    {"first_name": "Yuki", "city": "Ghent", "country": "Belgium", "kind": "other",
+                     "seeking": "a chess partner", "offering": "a chess partner"}.items()]
+            s.submit("A", {"intent_text": "Looking for a chess partner in Ghent.", "exactness": 0.5, "fields": rows}, lid)
+            self.assertTrue(s.slots["A"].listing(lid).entry["accepted"])
+            s.run_matchmaker()
+            questions = [q for l in s.slots["A"].listings for q in l.followups if q["question_id"] == "broaden"]
+            self.assertEqual(bool(questions), asked, judge)
+
     def test_off_the_lock_its_pairs_wait_then_its_answers_come_in(self):
         """The model answers on a thread of its own: the run doesn't wait, its pairs wait (nobody is asked about
         close matches meanwhile), the answer counts as a change, and the next run uses it."""
@@ -620,7 +666,15 @@ class TheDemoWithTheMatchmakerAI(unittest.TestCase):
         while s.changes == before and time.monotonic() < deadline:
             time.sleep(0.02)
         self.assertGreater(s.changes, before)  # the answer counts as a change: the Matchmaker runs again
-        s.run_matchmaker()
+        # The first answers are the listings asked about alone; their pairs go next (never before them), so the
+        # verdicts are in within a run or two more.
+        for _ in range(3):
+            s.run_matchmaker()
+            if not s.matchmaker_state()["decided"].get("waiting", 0):
+                break
+            deadline = time.monotonic() + 10
+            while s.matcher.judge.busy() and time.monotonic() < deadline:
+                time.sleep(0.02)
         self.assertEqual(s.matchmaker_state()["decided"].get("waiting", 0), 0)
         self.assertGreater(s.matchmaker_state()["decided"].get("judge", 0), 0)
         self.assertTrue(s.room_state()["leak_report"]["ok"])

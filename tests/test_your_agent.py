@@ -122,6 +122,31 @@ class TheQuestionBeforeOpportunities(unittest.TestCase):
         self.assertNotIn(WANTED, found[0]["text"])
         self.assertNotRegex(found[0]["text"], r"\d")
 
+    def test_a_listing_the_matchmaker_ai_approves_backs_the_question_whatever_its_words(self):
+        """Which listings back the question is the Matchmaker AI's verdict alone: with no value of their info sharing a
+        word with what those listings look for, the question still comes, worded with the fixed ASK_ANY (the word is
+        only wording, never a gate), and a no is kept for it."""
+        from belong.probe import agreeable_judge
+        from belong.schema import ASK_ANY
+        from tests.test_opportunities import InfoAgent
+        s = DemoSession(seed=7, agent=InfoAgent([{"name": "craft", "values": ["paper conservation"], "hidden": False}]),
+                        matchmaker=agreeable_judge)
+        s.run_inline = True
+        seed(s, K_CROWD + 2, "wr")
+        s.clock.advance(days=1)
+        s.verify("A", "Ines", born(34), "woman")
+        answer_greeting(s, text="I live in Ghent, Belgium.")
+        tell(s)
+        live(s)
+        s.phone_state("A")
+        self.assertEqual([m["text"] for m in asks(s)], [main_agent.ask_text(ASK_ANY, "Ghent", True)])
+        self.assertIn("We noticed something in your info", asks(s)[0]["text"])
+        report = s.room_state()["leak_report"]
+        self.assertTrue(report["ok"], report["findings"])
+        self.assertEqual(report["checked"]["asks"], 1)
+        s.answer_ask("A", False)
+        self.assertIn("I won't ask about that again", s.phone_state("A")["main_chat"][-1]["text"])
+
     def test_many_only_when_the_wardens_demand_backs_it(self):
         s = asked_session(wanters=3)  # three people: a card would pass, but no crowd backs "many"
         self.assertEqual(asks(s)[0]["text"], main_agent.ask_text("bookbinding", "Ghent", False))

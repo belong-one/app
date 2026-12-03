@@ -27,7 +27,7 @@ os.environ["BELONG_CHANNEL"] = "on"
 # A model agent's key likewise: real accounts' sessions pick OpenAI's model agent whenever OPENAI_API_KEY is set, so a
 # test sets one itself (with a stub HTTP layer) when it wants one.
 for _name in ("STRIPE_SECRET_KEY", "STRIPE_PUBLISHABLE_KEY", "STRIPE_WEBHOOK_SECRET", "OPENAI_API_KEY",
-              "BELONG_MATCHMAKER_KEY", "BELONG_MATCHMAKER_URL", "BELONG_EMBEDDINGS_URL"):
+              "BELONG_MATCHMAKER_KEY", "BELONG_MATCHMAKER_URL", "BELONG_EMBEDDINGS_URL", "BELONG_EMBEDDINGS_KEY"):
     os.environ.pop(_name, None)
 
 

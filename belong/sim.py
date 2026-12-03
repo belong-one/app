@@ -346,10 +346,11 @@ def belong_tab(n: int = TAB_PEOPLE, seed: int = 7, k_crowd: int = 20, approach_l
     for pid, p in personas.items():
         warden.admit(p.person, draft_listing(p, clock.now()), board, history=True)
     clock.advance(days=1)
-    matcher = LLMMatcher(None, bounds=Bounds(k_crowd=k_crowd))
+    # Every request is kept (payloads_kept=None), so the audit reads every one sent (A8), and R7 runs.
+    matcher = LLMMatcher(None, bounds=Bounds(k_crowd=k_crowd), payloads_kept=None)
     if judge is not None:
-        matcher.judge = checked_judge(warden, judge, lambda: board, lambda: matcher.payloads, lambda: matcher.labels,
-                                      matcher.kept_drafts)
+        matcher.judge = checked_judge(warden, judge, lambda: board, lambda: matcher.payloads, lambda: matcher.labels)
+    drafts = []  # this run's own record of the would-be listings registered with the Warden (your_info.ai_pair)
     live = [l for l in board.listings() if l.active]
     topics = sorted({t for l in live for t in (l.shown().get("topics") or ()) if isinstance(t, str)})
     suggestions, opportunities, asks = [], [], []
@@ -372,14 +373,15 @@ def belong_tab(n: int = TAB_PEOPLE, seed: int = 7, k_crowd: int = 20, approach_l
             # Opportunities still off: their main agent's one question about them, by the demo's own search
             # (your_info.opportunity_ask), let out by Warden.exit_opportunity_ask.
             found = your_info.opportunity_ask(warden, board, p.person, name, info, offering, {listing.person_id},
-                                              k_crowd, matcher=matcher)
+                                              k_crowd, matcher=matcher, record=drafts)
             if found is not None:
                 asks.append(found[1])
             continue
         cards = 0
         for pid in your_info.looks(board, p.person.id, info, offering, {listing.person_id}):
             found = your_info.opportunity(warden, board, p.person, name, info, board.listing(pid),
-                                          f"{listing.person_id}-opportunity", k_crowd, matcher=matcher)
+                                          f"{listing.person_id}-opportunity", k_crowd, matcher=matcher,
+                                          record=drafts)
             if found is not None:
                 opportunities.append(found[4])
                 cards += 1
@@ -388,8 +390,10 @@ def belong_tab(n: int = TAB_PEOPLE, seed: int = 7, k_crowd: int = 20, approach_l
     receipts = [r.to_dict() for r in warden.receipts]
     report = leak_report(board, [], [], receipts, [], set(), k_crowd, approach_limit,
                          suggestions=suggestions, opportunities=opportunities, asks=asks,
-                         judge_requests=matcher.sent_requests(), judge_dropped=matcher.payloads_dropped)
+                         judge_requests=matcher.sent_requests(), judge_dropped=matcher.payloads_dropped,
+                         drafts=drafts)
     return {"people": n, "suggestions": len(suggestions), "opportunities": len(opportunities), "asks": len(asks),
+            "judge_requests": len(matcher.payloads) + matcher.payloads_dropped, "judge_dropped": matcher.payloads_dropped,
             "leak_report": report}
 
 

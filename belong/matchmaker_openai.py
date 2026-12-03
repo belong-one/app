@@ -57,7 +57,7 @@ import urllib.parse
 import urllib.request
 from collections import deque
 
-from .models import ROUTES, TIER_MODELS, embedding_model, fallback_for, model_for, table
+from .models import ROUTES, TIER_MODELS, embedding_dimensions, embedding_model, fallback_for, model_for, table
 from .models import effort as reasoning_for
 from .matching.hybrid import REMOVED, answer_schema
 from .schema import MATCH_KINDS, STRICT_EXACTNESS
@@ -541,8 +541,12 @@ class OpenAIEmbedder(_Client):
 
     def payload(self, request: dict) -> dict:
         listings = request["listings"]
-        return {"model": self.model, "input": [embedding_text(listings[label]) for label in sorted(listings)],
-                "encoding_format": "float"}
+        payload = {"model": self.model, "input": [embedding_text(listings[label]) for label in sorted(listings)],
+                   "encoding_format": "float"}
+        dimensions = embedding_dimensions(self.model)
+        if dimensions:
+            payload["dimensions"] = dimensions
+        return payload
 
     def __call__(self, request: dict, recheck=None) -> dict:
         """recheck: as the judge's (the Warden's check again before every later attempt)."""

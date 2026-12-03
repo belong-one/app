@@ -463,12 +463,24 @@ class TheEmbedder(unittest.TestCase):
     """OpenAIEmbedder (TRUST.md #168): the same entries the judge is sent, one text each, to an embeddings endpoint
     under the judge's own rules for where a request and a key may go."""
 
+    def test_a_full_batch_of_vectors_fits_what_the_client_reads_back(self):
+        # A real answer: EMBED_BATCH vectors of the length asked for, each number as long as the server writes them.
+        from belong.matching.hybrid import EMBED_BATCH
+        from belong.matchmaker_openai import MAX_RESPONSE_BYTES
+        number = -0.0123456789012345
+        answer = {"object": "list", "model": models.EMBEDDING_MODEL, "usage": {"prompt_tokens": 1, "total_tokens": 1},
+                  "data": [{"object": "embedding", "index": n, "embedding": [number] * models.EMBEDDING_DIMENSIONS}
+                           for n in range(EMBED_BATCH)]}
+        self.assertLess(len(json.dumps(answer, indent=2)), MAX_RESPONSE_BYTES)
+        self.assertIsNone(models.embedding_dimensions("an-embedding-model-of-its-own-length"))
+
     def test_what_is_sent_and_read_back(self):
         e, stub, _ = embedder(vectors)
         got = e(EMBED)
         sent = stub.calls[0]["payload"]
-        self.assertEqual(set(sent), {"model", "input", "encoding_format"})
+        self.assertEqual(set(sent), {"model", "input", "encoding_format", "dimensions"})
         self.assertEqual(sent["model"], models.EMBEDDING_MODEL)
+        self.assertEqual(sent["dimensions"], models.EMBEDDING_DIMENSIONS)
         self.assertEqual(sent["input"], [embedding_text(EMBED["listings"][l]) for l in ("c1", "c2")])
         self.assertEqual(set(got), {"vectors"})
         self.assertEqual(set(got["vectors"]), {"c1", "c2"})

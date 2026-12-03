@@ -73,6 +73,10 @@ EFFORTS = ("none", "low", "medium", "high", "xhigh", "max")
 
 EMBEDDING_MODEL = "text-embedding-3-small"
 EMBEDDING_ENV = "OPENAI_EMBEDDING_MODEL"
+# Numbers per vector asked of a model that can shorten its vectors (the text-embedding-3 family): a full batch of
+# vectors at full length is bigger than the client reads back (matchmaker_openai.MAX_RESPONSE_BYTES), and ordering
+# candidates needs no more.
+EMBEDDING_DIMENSIONS = 512
 EMBEDDING_WHY = ("orders which candidates the judge reads first, never decides; cheap, multilingual, sent again only "
                  "when a listing changes")
 
@@ -182,6 +186,11 @@ def effort(model: str, wanted: str):
     if _O.match(model):
         return "low" if wanted in ("none", "low") else wanted if wanted in ("medium", "high") else "high"
     return None
+
+
+def embedding_dimensions(model: str):
+    """The vector length to ask this embeddings model for, or None (it can't be asked: its own length)."""
+    return EMBEDDING_DIMENSIONS if str(model or "").startswith("text-embedding-3") else None
 
 
 def embedding_model(env=None) -> str:

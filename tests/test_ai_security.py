@@ -23,7 +23,7 @@ from belong.matching.contract import Proposal
 from belong.matching.hybrid import REMOVED, LLMMatcher
 from belong.matching.marketboard import Marketboard
 from belong.matchmaker_openai import OpenAIJudge
-from belong.schema import HIDDEN
+from belong.schema import HIDDEN, canonical
 from belong.warden import checked_judge
 from tests.helpers import detail, fld, listing, person, warden
 from tests.test_demo import climbers
@@ -85,7 +85,7 @@ class TheAuditOfWhatTheAIIsSent(unittest.TestCase):
         report = audit(board, matcher.sent_requests())
         self.assertTrue(report["ok"], report["findings"])
         entry = next(e for r in matcher.payloads for e in r["listings"].values() if "first telescope" in e["description"])
-        self.assertEqual(entry["description"], f"grinding my first telescope mirror in graz; i work at {REMOVED} and "
+        self.assertEqual(entry["description"], f"Grinding my first telescope mirror in Graz; I work at {REMOVED} and "
                                                f"{REMOVED} sent me.")
 
     def test_planted_leaks_are_found(self):
@@ -112,6 +112,9 @@ class TheAuditOfWhatTheAIIsSent(unittest.TestCase):
         self.assertTrue(any("isn't its owner's" in f for f in planted(
             lambda s, e: e.update(description=s["request"]["listings"][other]["description"]))))
         self.assertTrue(any("exactness" in f for f in planted(lambda s, e: e.update(exactness=0.5000001))))
+        # Each text goes as its owner wrote it: one that differs only in its capitals is not its owner's.
+        self.assertTrue(any("isn't its owner's" in f for f in planted(
+            lambda s, e: e.update(description=e["description"].lower()))))
         self.assertTrue(any("isn't on" in f or "on the board then" in f for f in planted(
             lambda s, e: s["labels"].update({label: "nobody"}))))
         self.assertTrue(any("is an id" in f for f in planted(
@@ -218,7 +221,7 @@ class TheAuditOfWhatTheAIIsSent(unittest.TestCase):
         matcher = LLMMatcher(judge=yes)
         matcher.match(board, focus={"tm1"})
         self.assertTrue(audit(board, matcher.sent_requests())["ok"])
-        self.assertNotIn("jonas", json.dumps(matcher.payloads))  # the redactor still takes it out
+        self.assertNotIn("jonas", canonical(json.dumps(matcher.payloads, ensure_ascii=False)))  # still taken out
         sent = copy.deepcopy(next(r for r in matcher.sent_requests() if r["request"]["candidates"]))
         next(iter(sent["request"]["listings"].values()))["description"] += " jonas"
         self.assertTrue(any("'jonas'" in f and "first name" in f for f in a8(audit(board, [sent]))))
@@ -375,7 +378,7 @@ class TheWardensCheckBeforeARequestGoes(unittest.TestCase):
         shows = would_be("tm2-opportunity", fld("topics", ("sternwerk optics",)))
         self.assertTrue(w.expect_draft(person(owner), shows, board))
         self.assertIsNotNone(matcher.ask_pair(board, shows, "tm1"))
-        self.assertNotIn("sternwerk", received[-1])
+        self.assertNotIn("sternwerk", canonical(received[-1]))
         request = copy.deepcopy(matcher.payloads[-1])
         focus = request["focus"]
         request["listings"][focus]["topics"] = ["sternwerk optics"]
@@ -383,7 +386,7 @@ class TheWardensCheckBeforeARequestGoes(unittest.TestCase):
         matcher.labels.append(dict(matcher.labels[-2]))
         with self.assertRaises(Exception):
             matcher.judge(request)
-        self.assertNotIn("sternwerk", " ".join(received))
+        self.assertNotIn("sternwerk", canonical(" ".join(received)))
 
     def test_planted_leaks_never_go(self):
         w, board, matcher, _ = self.honest()
@@ -408,11 +411,12 @@ class TheWardensCheckBeforeARequestGoes(unittest.TestCase):
                 lambda s, e: e.update(description=s["listings"][theirs]["description"]),
                 lambda s, e: e.update(exactness=0.9),
                 lambda s, e: e.update(description=e["description"] + " and more"),  # words its listing never wrote
+                lambda s, e: e.update(description=e["description"].lower()),  # not as its listing wrote it
         ):
             self.assertFalse(planted(refused))
         self.assertFalse(w.exit_judge_request(request, None, board))  # a request the Matchmaker didn't keep
         self.assertFalse(w.exit_judge_request(request, {**labels, mine: labels[theirs]}, board))  # the wrong listing
-        self.assertEqual([r.result for r in w.receipts if r.check == "judge_request"][-11:], ["fail"] * 11)
+        self.assertEqual([r.result for r in w.receipts if r.check == "judge_request"][-12:], ["fail"] * 12)
 
     def test_it_reads_the_board_as_it_is_when_the_request_goes(self):
         """A request that was true when it was built goes only if it still is: not once a detail in it is hidden, its

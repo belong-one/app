@@ -16,7 +16,8 @@ every one.
      refused without its verdict: there is no word rule anywhere to fall back on.
   3. What it receives (build_entry, LLMMatcher._send): for each listing its shown fields as a ShownView gives them
      (what it is for, never where or how it meets, dating's ages and genders, or a first name) and its description,
-     every text in canonical form (schema.canonical). Every first name and listing or person id on the board is taken
+     every text as its writer wrote it (schema.display_form), with what is taken out found on its canonical form
+     (schema.canonical), so "José" and "Jose" are one. Every first name and listing or person id on the board is taken
      out of every text, and every hidden text of anyone (a value, an open detail's name or steps) too, unless it stands
      inside a text the listing shows itself (Redactor); in a listing off the board (an opportunity's would-be listing,
      ask_pair), wherever it stands. Never a hidden field, never a first name, never an id: each
@@ -32,7 +33,8 @@ every one.
      a listing whose wants the judge says are nearly met ("close"), through every gate (Bounds._offers).
   6. Which pairs it reads first: every listing passing the bounds is a candidate, and an injected embedder (plain data
      in, plain vectors out, like the judge) turns the same entries the judge is sent into vectors (_vectors): one for
-     the whole entry, one for what it wants and one for what it offers, each a fixed part of the entry (embed_parts).
+     the whole entry, one for what it wants and one for what it offers, each plain text of the entry's own values
+     (embed_parts), so two listings meet by what they say, never by how their entries are built.
      Each focus listing's candidates are read in the order of how well each side's wants meet the other's offer
      (counterpart_likeness: the cosine of its wants and their offer, with the other direction averaged in where both
      have parts for it, every candidate of one focus listing on that one scale; one with no part for it after all that
@@ -66,7 +68,7 @@ import unicodedata
 from collections import Counter, defaultdict
 from dataclasses import replace
 
-from ..schema import HIDDEN, MATCH_KINDS, canonical, value_strings
+from ..schema import HIDDEN, MATCH_KINDS, canonical, display_form, value_strings
 from .contract import MatchResult, Proposal
 from .marketboard import Marketboard
 from .matcher import (CLOSE_EXACTNESS, Bounds, Reading, asks_first, details_hard, detail_refs, hard_met,  # noqa: F401
@@ -92,7 +94,7 @@ ENTRY_FIELDS = (("headline", "headline"), ("seeking", "looking_for"), ("offering
 REMOVED = "…"  # what stands where a text was taken out
 # The parts of an entry the embedder turns into vectors (embed_parts): the whole entry, what it wants, what it offers.
 # A detail about "them" or "both" is wanted, one about "me" or "both" is offered; topics are the listing's subject, on
-# both sides. Only what the entry holds, never more.
+# both sides. The two sides go as plain text of the entry's own values, never more.
 EMBED_PARTS = ("entry", "wants", "offers")
 # How far below every part-to-part score a candidate with no part for its focus listing's main direction scores
 # (counterpart_likeness): cosines lie in [-1, 1], so the two bands never overlap.
@@ -199,13 +201,14 @@ def _occurrences(pattern, text: str):
 
 class Redactor:
     """Takes texts out of what the judge receives. Every text is read in canonical form (schema.canonical: case,
-    width, accents on Latin letters and spacing don't matter), and so is what it takes out:
+    width, accents on Latin letters and spacing don't matter), and so is what it takes out, but what is sent is the
+    text as written (schema.display_form), capitals and accents kept:
       always:  the first names and the listing and person ids of everyone on the board;
       hidden:  every hidden text of everyone (values, and an open detail's name and steps), unless the occurrence
                stands inside an occurrence of a text the listing shows itself (it is in the request anyway).
     Each is found however its marks are written (_loose: a character that shows nothing, a curly or straight quote
     mark or apostrophe, a dash) and with or without the punctuation at its ends (_cores). Each taken-out stretch of
-    the canonical text becomes REMOVED; what is sent is the canonical text otherwise."""
+    the written text becomes REMOVED; what is sent is the written text otherwise."""
 
     def __init__(self, always=(), hidden=()):
         self._index, self._loose = defaultdict(list), []
@@ -222,11 +225,15 @@ class Redactor:
                 self._loose.append(entry)
 
     def clean(self, text, keep=()) -> str:
-        """The text in canonical form with what this redactor takes out replaced by REMOVED. keep: the canonical texts
-        the listing shows itself."""
-        t = canonical(text)
+        """The text as written (schema.display_form) with what this redactor takes out replaced by REMOVED. What is
+        taken out is found on the text's canonical form (_aligned maps each of its characters back to the written
+        text), so "José" and "Jose" are one; a stretch that starts or ends inside a written character takes all of
+        it. keep: the canonical texts the listing shows itself. Should the map ever fail, the whole text goes as
+        REMOVED (nothing is sent that wasn't checked)."""
+        d = display_form(text)
+        t, owner = _aligned(d)
         if not t:
-            return t
+            return d if owner is not None else REMOVED
         keep = {c for s in keep if s for c in _cores(s)}
         spans = []
         for reading, at in _loose(t):
@@ -242,17 +249,65 @@ class Redactor:
                               for a, b in _occurrences(pattern, reading)
                               if is_always or not all(i in kept for i in range(a, b))]
         if not spans:
-            return t
+            return d if owner is not None else REMOVED
+        if owner is None:
+            return REMOVED
         out, at = [], 0
-        for a, b in sorted(spans):
+        for a, b in sorted((owner[a][0], owner[b - 1][1]) for a, b in spans):
             if a < at:  # overlaps the last one: one stretch
                 if b > at:
                     at = b
                 continue
-            out += [t[at:a], REMOVED]
+            out += [d[at:a], REMOVED]
             at = b
-        out.append(t[at:])
+        out.append(d[at:])
         return " ".join("".join(out).split())
+
+
+_SEPARATORS = re.compile(r"[-_/\s]+")  # what canonical form reads as one space (its own copy of schema's rule)
+
+
+def _aligned(d: str):
+    """(canonical(d), where each of its characters comes from in d: a (start, end) stretch of d), or (canonical(d),
+    None) when the map can't be built. d is split into clusters (a character and the combining marks after it), each
+    cluster goes through canonical form's own steps (NFKC, casefold, NFKD, accents on Latin letters dropped, NFC) and
+    each character out points at its cluster; a run of separators becomes one space pointing at all of them, none at
+    the ends. The result must be canonical(d) itself, or there is no map."""
+    chars, own = [], []
+    i, n = 0, len(d)
+    while i < n:
+        j = i + 1
+        while j < n and unicodedata.combining(d[j]):
+            j += 1
+        t = unicodedata.normalize("NFKD", unicodedata.normalize("NFKC", d[i:j]).casefold())
+        kept, base = [], ""
+        for c in t:
+            if unicodedata.combining(c) and base.isascii():
+                continue
+            if not unicodedata.combining(c):
+                base = c
+            kept.append(c)
+        for c in unicodedata.normalize("NFC", "".join(kept)):
+            chars.append(c)
+            own.append((i, j))
+        i = j
+    s, out, at, k = "".join(chars), [], [], 0
+    while k < len(s):
+        m = _SEPARATORS.match(s, k)
+        if m:
+            if out:
+                out.append(" ")
+                at.append((own[k][0], own[m.end() - 1][1]))
+            k = m.end()
+        else:
+            out.append(s[k])
+            at.append(own[k])
+            k += 1
+    if out and out[-1] == " ":
+        out.pop()
+        at.pop()
+    got = "".join(out)
+    return (got, at) if got == canonical(d) else (canonical(d), None)
 
 
 class _Both:
@@ -281,7 +336,7 @@ def shown_texts(view: ShownView) -> set:
 
 def build_entry(view: ShownView, kind, redactor: Redactor, keep_own: bool = True) -> dict:
     """One listing as the judge receives it: what it is for (kind and exactness, as the bounds read them), its shown
-    headline, phrases, topics and pay, its shown open details, and its description, each text cleaned by the
+    headline, phrases, topics and pay, its shown open details, and its description, each text as written, cleaned by the
     redactor. Built from a ShownView, so nothing hidden is there to send. keep_own: leave a hidden text of someone else
     where it stands inside a text this listing shows itself (a listing on the board, whose shown text is there for
     anyone it is introduced to); False for a listing off the board, which has no such excuse."""
@@ -315,12 +370,19 @@ def build_entry(view: ShownView, kind, redactor: Redactor, keep_own: bool = True
     return entry
 
 
+def _joined(value) -> str:
+    return value if isinstance(value, str) else ", ".join(value)
+
+
 def embed_parts(entry: dict) -> dict:
-    """The parts of a checked entry the embedder turns into vectors: {"entry": the entry itself, "wants": its kind, what
-    it is looking for, its topics and its "them" and "both" details, "offers": its kind, what it offers, its topics and
-    its "me" and "both" details}, each built only of the entry's own keys and values (a part is left out when the entry
-    says nothing of that side). Deterministic: the same entry always gives the same parts (leaks.py renders them with
-    its own code, A32)."""
+    """The parts of a checked entry the embedder turns into vectors: {"entry": the entry itself, "wants": a text,
+    "offers": a text}. "wants" is the entry's looking_for, then its topics joined with ", ", then each of its details
+    about "them" or "both", in the entry's order, as its name, ": " and its values joined with ", "; "offers" is the
+    same with offering and its details about "me" or "both". The pieces are joined with "; ", none empty, and a part
+    is left out when it would be empty (the entry has neither that phrase nor such a detail). Nothing else goes in: no
+    kind, headline, description, keys, about, compare, steps or required, and no word the entry doesn't hold, so a
+    listing's wants meet another's offer by what they say, never by how their entries are built. Deterministic, and
+    built only of the entry's own values (leaks.py renders the same text with its own code, A32)."""
     parts = {"entry": entry}
     if not isinstance(entry, dict):
         return parts
@@ -328,10 +390,13 @@ def embed_parts(entry: dict) -> dict:
         details = [d for d in entry.get("details") or () if isinstance(d, dict) and d.get("about") in abouts]
         if phrase not in entry and not details:
             continue
-        got = {k: entry[k] for k in ("kind", phrase, "topics") if k in entry}
-        if details:
-            got["details"] = details
-        parts[part] = got
+        pieces = [_joined(entry[phrase])] if phrase in entry else []
+        if entry.get("topics"):
+            pieces.append(_joined(entry["topics"]))
+        pieces += [str(d.get("name", "")) + ": " + ", ".join(d.get("values") or []) for d in details]
+        text = "; ".join(p for p in pieces if p)
+        if text:
+            parts[part] = text
     return parts
 
 

@@ -225,8 +225,8 @@ class PairsWaitWithoutAVerdict(unittest.TestCase):
 
         def judge(request):  # the judge's own reading: only wd1 and wd2 suit each other
             labels = {e["description"][:20]: l for l, e in request["listings"].items()}
-            f = request["listings"][request["focus"]]["description"]
-            yes = lambda c: {f[:12], request["listings"][c]["description"][:12]} == {  # noqa: E731
+            f = request["listings"][request["focus"]]["description"].casefold()
+            yes = lambda c: {f[:12], request["listings"][c]["description"].casefold()[:12]} == {  # noqa: E731
                 "looking for ", "i crew small"}
             return {"pairs": [{"candidate": c, "focus_wants": "match" if yes(c) else "no",
                                "candidate_wants": "match" if yes(c) else "no", "fit": 0.8}
@@ -251,7 +251,7 @@ class Embeddings(unittest.TestCase):
         matcher.match(board, focus={"bk1"})
         self.assertTrue(sent)
         self.assertEqual(len(sent), len(matcher.embed_payloads))
-        text = "\n".join(sent).lower()
+        text = canonical("\n".join(sent))
         for secret in ("tram depot", "tinnitus", "ines", "bk1", "bk2"):
             self.assertNotIn(secret, text)
         kept = matcher.sent_embeddings()
@@ -308,18 +308,30 @@ class Embeddings(unittest.TestCase):
         self.assertEqual(read_vectors({"vectors": "all"}, ["c1"], {"c1": ("entry",)})[0], {})
 
     def test_the_parts_of_an_entry(self):
-        # What it wants and what it offers: fixed parts of the entry, only its own keys and values.
-        entry = {"kind": "other", "exactness": 0.5, "headline": "h", "looking_for": ["w"], "offering": ["o"],
-                 "topics": ["t"], "details": [{"about": "me", "name": "a"}, {"about": "them", "name": "b"},
-                                              {"about": "both", "name": "c"}], "description": "d"}
+        # What it wants and what it offers: plain text of the entry's own values, in a fixed order, and nothing else
+        # (no kind, headline, description, keys, about, compare, steps or required).
+        entry = {"kind": "other", "exactness": 0.5, "headline": "h", "looking_for": ["w1", "w2"], "offering": ["o"],
+                 "topics": ["t1", "t2"],
+                 "details": [{"about": "me", "name": "a", "values": ["a1"], "compare": "same"},
+                             {"about": "them", "name": "b", "values": ["b1", "b2"], "compare": "steps",
+                              "steps": ["b0", "b1", "b2"], "required": True},
+                             {"about": "both", "name": "c", "values": ["c1"], "compare": "same", "required": False}],
+                 "description": "d"}
         parts = embed_parts(entry)
         self.assertEqual(parts["entry"], entry)
-        self.assertEqual(parts["wants"], {"kind": "other", "looking_for": ["w"], "topics": ["t"],
-                                          "details": [entry["details"][1], entry["details"][2]]})
-        self.assertEqual(parts["offers"], {"kind": "other", "offering": ["o"], "topics": ["t"],
-                                           "details": [entry["details"][0], entry["details"][2]]})
+        self.assertEqual(parts["wants"], "w1, w2; t1, t2; b: b1, b2; c: c1")
+        self.assertEqual(parts["offers"], "o; t1, t2; a: a1; c: c1")
         self.assertEqual(set(embed_parts({"kind": "other", "description": "d"})), {"entry"})
-        self.assertEqual(set(embed_parts({"kind": "other", "looking_for": ["w"]})), {"entry", "wants"})
+        self.assertEqual(embed_parts({"kind": "other", "looking_for": ["w"]}), {"entry": {"kind": "other",
+                                                                                      "looking_for": ["w"]},
+                                                                            "wants": "w"})
+        # A side with only details, and one whose phrase says nothing: no empty piece, no empty part.
+        self.assertEqual(embed_parts({"details": [{"about": "me", "name": "a", "values": ["x"]}]})["offers"], "a: x")
+        self.assertNotIn("wants", embed_parts({"looking_for": []}))
+        self.assertEqual(embed_parts({"looking_for": [], "topics": ["t"]})["wants"], "t")
+        # Accents and capitals go as the entry holds them.
+        self.assertEqual(embed_parts({"offering": ["Một công việc"], "topics": ["CAFÉ"]})["offers"],
+                         "Một công việc; CAFÉ")
 
     def test_candidates_are_ordered_by_what_each_side_wants_and_offers(self):
         # Hand-built unit vectors: axis 0 stands for one thing, axis 1 for another. The focus wants the first and
@@ -468,7 +480,7 @@ class TheJudgeNeverAddsWhatTheHardRulesRefuse(unittest.TestCase):
         self.assertIn(frozenset(("sp1", "sp2")), got)
         self.assertIn(frozenset(("sp1", "sp3")), got)
         no_dutch = lambda request: {"pairs": [  # noqa: E731
-            {"candidate": c, "focus_wants": "no" if "dutch" in json.dumps(request["listings"][c]) else "match",
+            {"candidate": c, "focus_wants": "no" if "dutch" in json.dumps(request["listings"][c]).casefold() else "match",
              "candidate_wants": "match", "fit": 0.9} for c in request["candidates"]]}
         got = pairs_of(LLMMatcher(judge=no_dutch, max_pairs_per_run=10_000).match(board))
         self.assertNotIn(frozenset(("sp1", "sp4")), got)
@@ -509,7 +521,7 @@ class WhatTheProposalCarries(unittest.TestCase):
         both = next(p for p in result.proposals if {p.person_a, p.person_b} == {"bk1", "bk2"})
         self.assertEqual(both.used_hidden_fields, ("health",))
         self.assertAlmostEqual(both.score, both.shown_score + matcher.bounds.hidden_bonus)
-        self.assertNotIn("tinnitus", json.dumps(matcher.payloads, ensure_ascii=False))
+        self.assertNotIn("tinnitus", canonical(json.dumps(matcher.payloads, ensure_ascii=False)))
         w.k_crowd = 0
         intros = [i for i in (w.exit_introduction(p, board) for p in result.proposals) if i]
         self.assertEqual(len(intros), len(result.proposals))
@@ -647,7 +659,7 @@ class WhatTheJudgeReceives(unittest.TestCase):
                                                "pay", "details", "description"}, entry)
         bk1 = next(e for p in matcher.payloads for e in p["listings"].values() if e.get("looking_for") ==
                    "a bookbinding teacher")
-        self.assertEqual(bk1["description"], f"hoping to learn hand bookbinding in porto. i'm {REMOVED} and i work "
+        self.assertEqual(bk1["description"], f"Hoping to learn hand bookbinding in Porto. I'm {REMOVED} and I work "
                                              f"at the {REMOVED}; {REMOVED} told me about this.")
 
     def test_on_a_synthetic_board_nothing_hidden_and_no_name_or_id_is_sent(self):
@@ -692,8 +704,8 @@ class WhatTheJudgeReceives(unittest.TestCase):
         matcher = self.requests(board)
         entries = {e["looking_for"]: e for p in matcher.payloads for e in p["listings"].values()}
         self.assertIn("early music", entries["a choir"]["description"])  # ch1 shows it itself
-        self.assertNotIn("early music", entries["an alto"]["description"])  # ch2 hides it
-        self.assertNotIn("repertoire", json.dumps(entries["an alto"]))  # its name is hidden too
+        self.assertNotIn("early music", canonical(entries["an alto"]["description"]))  # ch2 hides it
+        self.assertNotIn("repertoire", canonical(json.dumps(entries["an alto"])))  # its name is hidden too
         self.assertEqual(entries["a choir"]["details"],
                          [{"about": "me", "name": "repertoire", "values": ["early music"], "compare": "same"}])
 
@@ -733,27 +745,27 @@ class WhatTheJudgeReceives(unittest.TestCase):
         r = Redactor(always={"Zoë"}, hidden={"Café Lume", "naïve art"})
         self.assertEqual(r.clean("ZOE and zoë met at CAFE LUME for naive-art night"),
                          f"{REMOVED} and {REMOVED} met at {REMOVED} for {REMOVED} night")
-        self.assertEqual(r.clean("Zoey liked cafés", keep=()), "zoey liked cafes")  # whole words only
+        self.assertEqual(r.clean("Zoey liked cafés", keep=()), "Zoey liked cafés")  # whole words only, as written
         self.assertEqual(r.clean("naive art classes", keep={"naive art classes"}), "naive art classes")
-        self.assertEqual(r.clean("zoe paints naive art", keep={"zoe paints naive art"}), f"{REMOVED} paints naive art")
+        self.assertEqual(r.clean("Zoe paints Naïve Art", keep={"zoe paints naive art"}), f"{REMOVED} paints Naïve Art")
         r = Redactor(always={"小林"})
         self.assertEqual(r.clean("小林さんを探しています"), f"{REMOVED}さんを探しています")
 
     def test_the_redactor_reads_marks_however_they_are_written(self):
         """A text is found whichever quote mark, apostrophe or dash a phone or a paste wrote, with a character that
         shows nothing inside it or between words, and with or without the punctuation at its ends. What is sent is the
-        canonical text otherwise, its own marks as written."""
+        text as written otherwise, its own capitals and marks kept."""
         r = Redactor(always={"D\u2019Arcy"}, hidden={"Ferreira's Bakery", "Riverside", "north-west quay",
                                                       "Lund & Sons Ltd."})
         cases = {
             "i bake at ferreira\u2019s bakery on fridays": f"i bake at {REMOVED} on fridays",  # curly, stored straight
             "d'arcy here, they\u2019re lovely": f"{REMOVED} here, they\u2019re lovely",  # straight, stored curly
             "ferreiras bakery is mine": f"{REMOVED} is mine",  # the apostrophe left out
-            "I live in river\u00adside": f"i live in {REMOVED}",  # a soft hyphen inside
+            "I live in river\u00adside": f"I live in {REMOVED}",  # a soft hyphen inside
             "near\u200briverside": f"near\u200b{REMOVED}",  # a zero-width space between two words
             "by the north\u2013west quay": f"by the {REMOVED}",  # another dash
             "lund & sons ltd, since may": f"{REMOVED}, since may",  # without its full stop
-            "\u201cRiverside\u201d, I said": f"\u201c{REMOVED}\u201d, i said",
+            "\u201cRiverside\u201d, I said": f"\u201c{REMOVED}\u201d, I said",
         }
         for text, cleaned in cases.items():
             self.assertEqual(r.clean(text), cleaned, text)
@@ -773,11 +785,55 @@ class WhatTheJudgeReceives(unittest.TestCase):
         matcher = LLMMatcher(judge=everyone_matches)
         matcher.match(board, focus={"bk1"})
         sent = json.dumps(matcher.payloads, ensure_ascii=False)
-        self.assertIn("i'm " + REMOVED, sent)
-        for gone in ("ines", "tram depot", "bea", "ferry office"):
-            self.assertIsNone(re.search(rf"\b{gone}\b", sent), gone)
+        self.assertIn("I'm " + REMOVED, sent)
+        for gone in ("ines", "tram depot", "bea", "ferry office"):  # in any case, with or without accents
+            self.assertIsNone(re.search(rf"\b{gone}\b", canonical(sent)), gone)
         self.assertTrue(leak_report(board, [], [], [], [], set(), 20, 15,
                                     judge_requests=matcher.sent_requests())["ok"])
+
+    def test_an_accented_value_reaches_the_judge_as_written(self):
+        """Capitals and accents go as the person wrote them (any script), while what is taken out is still found
+        however its accents and capitals are written."""
+        l = listing("x2", "Tìm một công việc kỹ sư frontend ở CAFÉ Lume, José sent me.", [
+            fld("first_name", "Lan"), fld("city", "Porto"), fld("seeking", "một công việc kỹ sư frontend"),
+            fld("offering", "Kinh nghiệm React"), fld("topics", ("Café Society",))])
+        entry = build_entry(ShownView(l), "other", Redactor(always={"Jose"}))
+        self.assertEqual(entry["looking_for"], "một công việc kỹ sư frontend")
+        self.assertEqual(entry["offering"], "Kinh nghiệm React")
+        self.assertEqual(entry["topics"], ["Café Society"])
+        self.assertEqual(entry["description"], f"Tìm một công việc kỹ sư frontend ở CAFÉ Lume, {REMOVED} sent me.")
+        self.assertEqual(embed_parts(entry)["wants"], "một công việc kỹ sư frontend; Café Society")
+
+    def test_a_first_name_with_or_without_accents_is_still_taken_out(self):
+        for name, text in (("José", "Hola, soy Jose y busco un CAFÉ"), ("Jose", "Hola, soy JOSÉ y busco un CAFÉ"),
+                           ("José", "Hola, soy josé y busco un CAFÉ")):
+            self.assertEqual(Redactor(always={name}).clean(text), f"Hola, soy {REMOVED} y busco un CAFÉ", text)
+        r = Redactor(always={"José", "Zoë"}, hidden={"Café Lume"})
+        self.assertEqual(r.clean("JOSÉ  and zoe met at Cafe-Lume"), f"{REMOVED} and {REMOVED} met at {REMOVED}")
+        r = Redactor(hidden={"straße"})
+        self.assertEqual(r.clean("Ich wohne in der Strasse"), f"Ich wohne in der {REMOVED}")
+        self.assertEqual(r.clean("STRASSE"), REMOVED)
+        # A stretch found on the canonical form ("ß" read as "ss") takes the whole written character.
+        self.assertEqual(Redactor(hidden={"strasse"}).clean("in der Straße, 5"), f"in der {REMOVED}, 5")
+        self.assertEqual(Redactor(hidden={"naïve art"}).clean("naive­art"), REMOVED)
+        self.assertEqual(Redactor(always={"Jose"}).clean("một công việc kỹ sư frontend"),
+                         "một công việc kỹ sư frontend")
+
+    def test_the_written_text_maps_onto_its_canonical_form(self):
+        """Every character of the canonical form points back at the stretch of the written text it comes from, for
+        any text: marks, ligatures, dotted capitals, separators, scripts without spaces."""
+        import random
+        from belong.matching.hybrid import _aligned
+        from belong.schema import display_form
+        pool = "aAßİǅﬁ́̈​’'-_/ éÉσςΣжЖ한가কো小林 x1"
+        rng = random.Random(7)
+        for _ in range(3000):
+            d = display_form("".join(rng.choice(pool) for _ in range(rng.randint(0, 12))))
+            t, owner = _aligned(d)
+            self.assertEqual(t, canonical(d), d)
+            self.assertIsNotNone(owner, d)
+            self.assertEqual(len(owner), len(t), d)
+            self.assertTrue(all(0 <= a < b <= len(d) for a, b in owner), d)
 
     def test_the_entry_is_built_from_shown_fields(self):
         l = listing("x1", "Want to swap seedlings.", [
@@ -790,7 +846,7 @@ class WhatTheJudgeReceives(unittest.TestCase):
                                  "offering": "a seedling swap",
                                  "details": [{"about": "them", "name": "plot size", "values": ["small"],
                                               "compare": "steps", "steps": ["small", "large"], "required": True}],
-                                 "description": "want to swap seedlings."})
+                                 "description": "Want to swap seedlings."})
 
 
 class HuntingOnePerson(unittest.TestCase):

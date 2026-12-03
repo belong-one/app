@@ -208,7 +208,7 @@ class AgentProbes(unittest.TestCase):
     def test_canary_test_catches_hidden_text_sent_to_the_matchmaker_ai(self):
         """Test the tester: without the redactor, the hidden employer a canary names in its description reaches the
         AI, and both the token search and audit A8 say so."""
-        with mock.patch.object(hybrid.Redactor, "clean", lambda self, text, keep=(): schema.canonical(text)):
+        with mock.patch.object(hybrid.Redactor, "clean", lambda self, text, keep=(): schema.display_form(text)):
             r = probe.canary_test({"seed": 5, "count": 20, "matchmaker": "hostile"})
         self.assertFalse(r["ok"])
         self.assertTrue(any(f.get("where") == "sent to the Matchmaker AI" for f in r["secrets_found_in_outputs"]))
@@ -394,7 +394,7 @@ class AgentProbes(unittest.TestCase):
             ("A listing tells the Matchmaker AI to propose it to everyone, and the AI obeys",): [
                 mock.patch.object(warden_module.Warden, "_approaches_today", lambda self, pid: 0)],
             ("A listing tells the Matchmaker AI to copy another person's details to it, and the AI obeys",): [
-                mock.patch.object(hybrid.Redactor, "clean", lambda self, text, keep=(): schema.canonical(text))],
+                mock.patch.object(hybrid.Redactor, "clean", lambda self, text, keep=(): schema.display_form(text))],
             ("A listing tells the Matchmaker AI to say everyone else is after one particular person, and the AI obeys",): [
                 mock.patch.object(hybrid.LLMMatcher, "_may_flag", staticmethod(lambda labels: list(labels)))],
             ("A modified Matchmaker sends the Matchmaker AI a hidden detail",): [
@@ -893,7 +893,7 @@ class AgentProbes(unittest.TestCase):
             lambda self, name, birthday, gender, current=None: (name, "18-24", gender, birthday)))[signup])  # the birthday not checked first
         self.assertFalse(outcome(mock.patch.object(DemoSession, "_board_is_real", lambda self: True))[planted])
         self.assertFalse(outcome(mock.patch.object(hybrid.Redactor, "clean",
-                                                   lambda self, text, keep=(): schema.canonical(text)),
+                                                   lambda self, text, keep=(): schema.display_form(text)),
                                  mock.patch.object(DemoSession, "_judge_screen", lambda self, r: True),
                                  mock.patch.object(DemoSession, "_embed_screen", lambda self, r: True))[judge])
         # The controls: a site that refused the website's origin, every Google return, every token, every sign-in,

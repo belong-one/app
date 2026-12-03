@@ -57,8 +57,9 @@ Audits:
                               built, from the board's own record of changes): only the fixed shape;
                               each label a listing that was live then and never an id; each entry
                               only what its listing shows (its shown phrases, topics, pay and open
-                              details) and its description, each its owner's own text with stretches
-                              taken out and nothing added; no first name and no listing or person id
+                              details) and its description, each its owner's own text as written
+                              (display form, capitals and accents kept) with stretches taken out and
+                              nothing added; no first name and no listing or person id
                               of anyone anywhere in it; a hidden text of anyone (a value, an open
                               detail's name or steps) only inside a text that listing shows itself.
                               A label for a listing off the board (an opportunity's would-be listing)
@@ -84,10 +85,11 @@ Audits:
                               was kept (while none were let go) and passed the Warden's check
                               (embed_wire_checked); and the texts that record says each request
                               went out as are exactly the entries and their parts as this code
-                              renders them with its own copy of the rule (the whole entry; what it
-                              wants: kind, looking_for, topics, its "them" and "both" details; what
-                              it offers: kind, offering, topics, its "me" and "both" details), so no
-                              text sent holds anything beyond the checked entries (embed_wire_texts)
+                              renders them with its own copy of the rule (the whole entry as JSON;
+                              what it wants, as plain text: looking_for, topics, then each "them" and
+                              "both" detail as its name and values; what it offers: offering, topics,
+                              then each "me" and "both" detail), so no text sent holds anything
+                              beyond the checked entries' own values (embed_wire_texts)
   A9  suggestions             each suggestion is exactly its shape, short plain text, and backed by
                               K different people who show that "looking for" in that city and
                               country on active listings that aren't dating, unchanged for a week
@@ -295,7 +297,7 @@ from .schema import (AGE_BAND_BOUNDS, AGE_BANDS, GENDERS, age_span, comparable, 
                      LIST_MIN_AGE_DAYS, LIST_PHRASE_KEYS,
                      LIST_PHRASE_WORDS, LIST_TEXT_MAX, LIST_UNSPACED_CHARS, LIST_UNSPACED_SCRIPTS, LIST_VALUE_WORDS,
                      MATCH_KINDS, MAX_TRAVEL_KM, PRIVATE_FIELDS, SHOWN, STRICT_EXACTNESS, canonical, detail_reasons,
-                     Field, Listing, km_apart, mentions_sensitive, plain_place)
+                     display_form, Field, Listing, km_apart, mentions_sensitive, plain_place)
 
 RECEIPT_KEYS = {"seq", "check", "result", "timestamp", "commitment", "hash"}
 _HEX64 = re.compile(r"[0-9a-f]{64}")
@@ -2796,7 +2798,7 @@ class _JudgeWatch:
 
 
 def _cut_of(sent, source: str) -> bool:
-    """Is a text sent its source (canonical) with stretches taken out (each marked _TAKEN_OUT) and nothing added: the
+    """Is a text sent its source as written (display form) with stretches taken out (each marked _TAKEN_OUT) and nothing added: the
     rest, in order, all from the source?"""
     if not isinstance(sent, str):
         return False
@@ -2919,7 +2921,7 @@ def _entry_problems(watch, entry, version, change: int, strict: bool = False) ->
             out.append(f"{name} isn't shown by its owner")
         elif sent is None:
             out.append(f"{name} isn't text")
-        elif not all(any(_cut_of(t, canonical(s)) for s in f.strings()) for t in sent):
+        elif not all(any(_cut_of(t, display_form(s)) for s in f.strings()) for t in sent):
             out.append(f"{name} isn't what its owner shows")
         texts += sent or []
     details = entry.get("details", [])
@@ -2934,15 +2936,15 @@ def _entry_problems(watch, entry, version, change: int, strict: bool = False) ->
 
         def same(f) -> bool:
             return (f.visibility == SHOWN and _about(f.key) == d["about"]
-                    and _cut_of(d["name"], canonical(f.key.partition(":")[2]))
+                    and _cut_of(d["name"], display_form(f.key.partition(":")[2]))
                     and d.get("compare", "same") == ("steps" if f.compare == "steps" else "same")
                     and ("required" not in d or (type(d["required"]) is bool and d["required"] == bool(f.required)))
-                    and all(any(_cut_of(v, canonical(s)) for s in f.strings()) for v in values)
-                    and all(any(_cut_of(t, canonical(s)) for s in f.steps) for t in steps))
+                    and all(any(_cut_of(v, display_form(s)) for s in f.strings()) for v in values)
+                    and all(any(_cut_of(t, display_form(s)) for s in f.steps) for t in steps))
         if not any(same(f) for f in version.fields):
             out.append(f"detail {d['name']!r} isn't one its owner shows")
     description = entry.get("description", "")
-    if not isinstance(description, str) or not _cut_of(description, canonical(version.intent_text)):
+    if not isinstance(description, str) or not _cut_of(description, display_form(version.intent_text)):
         out.append("its description isn't its owner's")
     if isinstance(description, str):
         texts.append(description)
@@ -2988,7 +2990,7 @@ def _r7_unjudged(judge_requests, proposals) -> list:
 
 _EMBED_REQUEST_MOST = 256  # entries in one embedding request at most (its own copy of the cap)
 # Its own copy of the parts of an entry the embedder may send besides the entry itself: (the phrase, the "about"s of
-# the details) of what a listing wants and of what it offers, each with its kind and topics.
+# the details) of what a listing wants and of what it offers, each rendered as plain text of the entry's own values.
 _EMBED_SIDES = (("looking_for", ("them", "both")), ("offering", ("me", "both")))
 
 
@@ -2999,11 +3001,31 @@ def _embed_wire_texts_ok(went) -> bool:
     return rendered is not None and texts == rendered
 
 
+def _embed_side_text(entry: dict, phrase: str, abouts) -> str:
+    """One side of an entry as the embedder may get it, rendered here with its own code: the phrase, the topics joined
+    with ", ", then each detail of those abouts as "name: values" (values joined with ", "), the pieces joined with
+    "; ", none empty. "" when the entry has neither the phrase nor such a detail (the side is left out)."""
+    details = [d for d in entry.get("details") or () if isinstance(d, dict) and d.get("about") in abouts]
+    if phrase not in entry and not details:
+        return ""
+    pieces = []
+    if phrase in entry:
+        v = entry[phrase]
+        pieces.append(v if isinstance(v, str) else ", ".join(v))
+    topics = entry.get("topics")
+    if topics:
+        pieces.append(topics if isinstance(topics, str) else ", ".join(topics))
+    for d in details:
+        values = d.get("values") or []
+        pieces.append(str(d.get("name", "")) + ": " + ", ".join(values))
+    return "; ".join(p for p in pieces if p)
+
+
 def _embed_texts(request):
     """The texts an embedding request may go out as, rendered here with its own code: for each label in order, the
-    entry as JSON (sorted keys), then what it wants and what it offers (each its kind, that phrase, its topics and those
-    details, only the entry's own keys and values; left out when the entry has neither the phrase nor such a detail).
-    None for a request of any other shape (nothing may go out as it)."""
+    entry as JSON (sorted keys), then what it wants and what it offers as plain text (_embed_side_text: only the
+    entry's own values, no keys, kind, headline or description; a side left out when the entry has neither its phrase
+    nor such a detail). None for a request of any other shape (nothing may go out as it)."""
     if not isinstance(request, dict) or not isinstance(request.get("listings"), dict):
         return None
     listings = request["listings"]
@@ -3015,15 +3037,11 @@ def _embed_texts(request):
             if not isinstance(entry, dict):
                 continue
             for phrase, abouts in _EMBED_SIDES:
-                details = [d for d in entry.get("details") or () if isinstance(d, dict) and d.get("about") in abouts]
-                if phrase not in entry and not details:
-                    continue
-                part = {k: entry[k] for k in ("kind", phrase, "topics") if k in entry}
-                if details:
-                    part["details"] = details
-                out.append(json.dumps(part, ensure_ascii=False, sort_keys=True))
+                text = _embed_side_text(entry, phrase, abouts)
+                if text:
+                    out.append(text)
         return out
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, AttributeError):
         return None
 
 

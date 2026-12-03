@@ -56,7 +56,7 @@ from .schema import (ASK_ANY, AGE_BANDS, AGE_BAND_BOUNDS, AVATAR_STYLES, AGE_MAX
                      LIST_LONG_RUN, LIST_LONG_RUN_CHARS, LIST_PHRASE_KEYS, LIST_PHRASE_WORDS, LIST_TEXT_MAX,
                      LIST_UNSPACED_CHARS, LIST_UNSPACED_SCRIPTS, LIST_VALUE_WORDS, MATCH_KINDS, DEMAND_CAP,
                      MAX_LISTINGS_PER_OWNER, MAX_TRAVEL_KM, OPPORTUNITIES_PER_DAY, OPPORTUNITY_ASKS_PER_DAY, PRIVATE_FIELDS, PRIVATE_VALUE_MAX, SHOWN, STRICT_EXACTNESS,
-                     START_NEEDS, TRAVEL, DOORS, ID_CHECK, HELD_MAX, HELD_TOKEN, Field, Listing, Person, age_span, canonical, detail_key, detail_problems, detail_reasons,
+                     START_NEEDS, TRAVEL, DOORS, ID_CHECK, HELD_MAX, HELD_TOKEN, Field, Listing, Person, age_span, canonical, detail_key, display_form, detail_problems, detail_reasons,
                      field_to_json, is_detail_key, is_reason_ref, km_apart, meeting_format, meets, mentions_sensitive, SENSITIVE_FIELD_NAMES,
                      comparable, name_problems, own, plain_place, satisfies, says_nothing, shown_claim_problems, split_key,
                      text_problems)
@@ -5210,7 +5210,7 @@ class _Watched:
 
 
 def _is_cut(sent, source: str) -> bool:
-    """Is a text sent its listing's own text (canonical) with stretches taken out (each marked _CUT_MARK) and nothing
+    """Is a text sent its listing's own text as written (schema.display_form) with stretches taken out (each marked _CUT_MARK) and nothing
     added: what is left, in order, all from the source?"""
     if not isinstance(sent, str):
         return False
@@ -5260,7 +5260,7 @@ def _judge_entry_problems(entry, listing: Listing, watched: _Watched, strict: bo
             continue
         f, sent = listing.get(key), _texts_sent(entry[name])
         if f is None or f.visibility != SHOWN or sent is None or \
-                not all(any(_is_cut(t, canonical(s)) for s in f.strings()) for t in sent):
+                not all(any(_is_cut(t, display_form(s)) for s in f.strings()) for t in sent):
             out.append(f"{name} isn't what its listing shows")
         texts += sent or []
     details = entry.get("details", [])
@@ -5272,15 +5272,15 @@ def _judge_entry_problems(entry, listing: Listing, watched: _Watched, strict: bo
             continue
         texts += [d["name"], *values, *steps]
         if not any(f.visibility == SHOWN and f.about and f.about == d.get("about")
-                   and _is_cut(d["name"], canonical(f.name))
+                   and _is_cut(d["name"], display_form(f.name))
                    and d.get("compare", "same") == ("steps" if f.compare == "steps" else "same")
                    and ("required" not in d or (type(d["required"]) is bool and d["required"] == bool(f.required)))
-                   and all(any(_is_cut(v, canonical(s)) for s in f.strings()) for v in values)
-                   and all(any(_is_cut(t, canonical(s)) for s in f.steps) for t in steps)
+                   and all(any(_is_cut(v, display_form(s)) for s in f.strings()) for v in values)
+                   and all(any(_is_cut(t, display_form(s)) for s in f.steps) for t in steps)
                    for f in listing.fields):
             out.append(f"detail {d['name']!r} isn't one its listing shows")
     description = entry.get("description", "")
-    if not isinstance(description, str) or not _is_cut(description, canonical(listing.intent_text)):
+    if not isinstance(description, str) or not _is_cut(description, display_form(listing.intent_text)):
         out.append("its description isn't its listing's")
     else:
         texts.append(description)

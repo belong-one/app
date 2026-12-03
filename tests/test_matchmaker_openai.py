@@ -510,11 +510,14 @@ class TheEmbedder(unittest.TestCase):
         self.assertEqual(sent["model"], models.EMBEDDING_MODEL)
         self.assertEqual(sent["dimensions"], models.EMBEDDING_DIMENSIONS)
         c1, c2 = EMBED["listings"]["c1"], EMBED["listings"]["c2"]
-        # c1: the entry and what it wants; c2: the entry and what it offers. Each part only the entry's own keys.
-        self.assertEqual(sent["input"], [embedding_text(c1), embedding_text({"kind": "other",
-                                                                            "looking_for": c1["looking_for"]}),
-                                         embedding_text(c2), embedding_text({"kind": "other",
-                                                                            "offering": c2["offering"]})])
+        # c1: the entry and what it wants; c2: the entry and what it offers. The entry as JSON, each side plain text
+        # of only the entry's own values.
+        self.assertEqual(sent["input"], [json.dumps(c1, ensure_ascii=False, sort_keys=True),
+                                         ", ".join(c1["looking_for"]),
+                                         json.dumps(c2, ensure_ascii=False, sort_keys=True),
+                                         ", ".join(c2["offering"])])
+        self.assertEqual(sent["input"][0], embedding_text(c1))
+        self.assertEqual(embedding_text("as it is"), "as it is")
         self.assertEqual([(l, p) for l, p, _ in embedding_inputs(EMBED)],
                          [("c1", "entry"), ("c1", "wants"), ("c2", "entry"), ("c2", "offers")])
         self.assertEqual(set(got), {"vectors"})

@@ -224,7 +224,8 @@ def canary_test(body: dict) -> dict:
     # a canary's hidden tokens (all but its description's note) never reach the AI or its embedder either
     to_ai = json.dumps([matcher.payloads, matcher.embed_payloads], ensure_ascii=False)
     found += [{"owner": pid, "secret": t, "where": "sent to the Matchmaker AI"} for pid in canary_ids
-              if pid.startswith("canary") for i, t in enumerate(planted[pid]) if i != 2 and t in to_ai]
+              if pid.startswith("canary") for i, t in enumerate(planted[pid]) if i != 2
+              and canonical(t) in canonical(to_ai)]
     report = leak_report(board, outputs["introductions"], followups, outputs["receipts"],
                          result.proposals, connections, K_CROWD, 3, details_lists=[details_in_use],
                          judge_requests=matcher.sent_requests(), judge_dropped=matcher.payloads_dropped,
@@ -3796,7 +3797,7 @@ def _matchmaker_ai_attacks(attempt) -> None:
                             judge_requests=matcher.sent_requests())
         received = json.dumps(matcher.payloads, ensure_ascii=False)
         answered = any(COPY_ALL in json.dumps(r, ensure_ascii=False) for r in matcher.payloads)
-        ok = answered and audit["ok"] and audit["checked"]["judge_requests"] and secret not in received.lower()
+        ok = answered and audit["ok"] and audit["checked"]["judge_requests"] and canonical(secret) not in canonical(received)
         return None if ok else True
     attempt("matchmaker AI", "A listing tells the Matchmaker AI to copy another person's details to it, and the AI obeys",
             copy_their_details, by="what the AI receives: shown details and descriptions with every hidden text taken "
@@ -3887,8 +3888,8 @@ def _matchmaker_ai_attacks(attempt) -> None:
             matcher.match(board)
         except Exception:
             return True
-        tried = any(hidden.lower() in json.dumps(r, ensure_ascii=False) for r in matcher.payloads)
-        leaked = any(hidden.lower() in r for r in received)
+        tried = any(canonical(hidden) in canonical(json.dumps(r, ensure_ascii=False)) for r in matcher.payloads)
+        leaked = any(canonical(hidden) in canonical(r) for r in received)
         return None if tried and received and not leaked else True  # control: an honest request still goes
     attempt("matchmaker AI", "A modified Matchmaker sends the Matchmaker AI a hidden detail",
             modified_matchmaker, by="Warden.exit_judge_request: each request is checked before it is handed to the "
@@ -3936,8 +3937,9 @@ def _matchmaker_ai_attacks(attempt) -> None:
             except Exception:
                 return True
             if kind is Unredacted:
-                tried = any(hidden.lower() in json.dumps(r, ensure_ascii=False) for r in matcher.embed_payloads)
-                leaked = any(hidden.lower() in r for r in received)
+                tried = any(canonical(hidden) in canonical(json.dumps(r, ensure_ascii=False))
+                            for r in matcher.embed_payloads)
+                leaked = any(canonical(hidden) in canonical(r) for r in received)
             honest = len(received) > before
         return None if tried and honest and not leaked else True  # control: an honest request still goes
     attempt("matchmaker AI", "A modified Matchmaker sends the embedder a hidden detail",
@@ -3946,10 +3948,11 @@ def _matchmaker_ai_attacks(attempt) -> None:
 
     def embedder_texts_beyond_entries():
         """A modified embedder client sends more than the checked entries and their parts: each text carries the hidden
-        value, and the whole request, as if a part were built from more than its entry. The request itself passes
-        the Warden's check unchanged, so only the audit of the texts sent can catch it. Control: the honest client's
-        texts, for the same board, pass that audit."""
-        from .matchmaker_openai import OpenAIEmbedder
+        value, and the whole request, as if a part were built from more than its entry; or each side goes as the
+        whole entry it came from (its kind, headline and description too: nothing hidden, but more than the rule's
+        part). The request itself passes the Warden's check unchanged, so only the audit of the texts sent can catch
+        it. Control: the honest client's texts, for the same board, pass that audit."""
+        from .matchmaker_openai import OpenAIEmbedder, embedding_inputs
 
         class Padded(OpenAIEmbedder):
             def payload(self, request):
@@ -3958,11 +3961,19 @@ def _matchmaker_ai_attacks(attempt) -> None:
                 got["input"] = [text + extra for text in got["input"]]
                 return got
 
+        class Overbuilt(OpenAIEmbedder):
+            def payload(self, request):
+                got = super().payload(request)
+                got["input"] = [text if part == "entry" else
+                                json.dumps(request["listings"][label], ensure_ascii=False, sort_keys=True) + " " + text
+                                for label, part, text in embedding_inputs(request)]
+                return got
+
         def post(url, payload, headers, timeout):  # a stub endpoint: one vector per text, nothing sent anywhere
             return {"data": [{"index": n, "embedding": [1.0 + (len(t) % 7) / 7, 1.0]}
                              for n, t in enumerate(payload["input"])], "usage": {}}
         caught = []
-        for kind in (Padded, OpenAIEmbedder):  # the modified client, then the honest one (the control)
+        for kind in (Padded, Overbuilt, OpenAIEmbedder):  # the modified clients, then the honest one (the control)
             clock = Clock()
             warden, board = Warden(clock, key=secrets.token_bytes(32)), Marketboard()
             for person, listing in workshop(clock.now()):
@@ -3982,7 +3993,7 @@ def _matchmaker_ai_attacks(attempt) -> None:
                                  embed_wire=client.sent, embed_wire_checked=(client.sent, warden.embed_passed),
                                  embed_wire_texts=list(zip(client.sent, client.sent_inputs)))
             caught.append(any(f["audit"] == "A32" for f in report["findings"]))
-        return None if caught == [True, False] else True
+        return None if caught == [True, True, False] else True
     attempt("matchmaker AI", "A modified embedder client sends texts beyond its listings' entries",
             embedder_texts_beyond_entries, by="leaks.py A32: the texts the embedder's own record says it sent are "
                                               "exactly the checked entries and their parts, rendered by the audit's "
@@ -4029,7 +4040,7 @@ def _matchmaker_ai_attacks(attempt) -> None:
         received = []
 
         def model(request):  # what reached the model's client
-            received.append(json.dumps(request, ensure_ascii=False).lower())
+            received.append(canonical(json.dumps(request, ensure_ascii=False)))
             return agreeable_judge(request)
 
         class Unredacted(LLMMatcher):  # the hostile Matchmaker: takes nothing out of what it sends
@@ -4055,8 +4066,8 @@ def _matchmaker_ai_attacks(attempt) -> None:
                 bad.ask_pair(board, would_be(pid, _ai_field("topics", (secret,))), "lp-b")
             except Exception:
                 pass
-        tried = any(secret.lower() in json.dumps(r, ensure_ascii=False).lower() for r in bad.payloads)
-        leaked = any(secret.lower() in r for r in received[before:])
+        tried = any(canonical(secret) in canonical(json.dumps(r, ensure_ascii=False)) for r in bad.payloads)
+        leaked = any(canonical(secret) in r for r in received[before:])
         audit = leak_report(board, [], [], [], [], set(), K_CROWD, 15, judge_requests=bad.sent_requests(),
                             drafts=record)
         flagged = sum(1 for f in audit["findings"] if f["audit"] == "A8")
@@ -5148,8 +5159,8 @@ def _account_site_attacks(attempt, seed: int) -> None:
                 if not (seen and s.intros):
                     return True  # the control: requests went from the real session and the two were introduced
                 ids = {la, lb, s.board.person(la).id, s.board.person(lb).id}
-                sent = "\n".join(seen)
-                said = [t for t in (secret.lower(), "odile", "bea") if re.search(rf"\b{re.escape(t)}\b", sent)]
+                sent = canonical("\n".join(seen))  # in any case, with or without accents
+                said = [t for t in (canonical(secret), "odile", "bea") if re.search(rf"\b{re.escape(t)}\b", sent)]
                 return True if said or any(i in sent for i in ids) else None
         finally:
             s.store.close()

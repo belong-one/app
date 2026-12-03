@@ -14,8 +14,9 @@ about a person.
     DOMINANT times the people of the biggest in any other country; otherwise no place (shared_by says where they
     are, so the agent can ask). A country's name or code is never read as a city of another country: with no
     country given, only as a city of that country by its own name.
-  - sole_country(text): the country when every city a name can stand for (by its own name or another) is in it,
-    so a save fills that country in, says so, and the city is then read in it (agent_llm.build_draft).
+  - sole_country(text): the country of the one city a name can stand for (by its own name or another), so a save
+    fills that country in, says so, and the city is then read in it (agent_llm.build_draft); other_name_of(text)
+    says when that was only another name, so the agent is told which city it was read as and can check.
   - country(text): a country by its English name, or its two- or three-letter ISO code.
   - countries_named(text): the countries a person's own words name by those same names and codes, for the app's
     agent check that a country it saves is one the person gave (agent_llm.own_country): a name in any case, a code
@@ -220,12 +221,22 @@ def shared_by(text) -> list:
 
 
 def sole_country(text) -> Optional[str]:
-    """The country (its English name) when every city a name can stand for, by its own name or another the list
-    carries, is in that one country, else None (no city of that name, or cities of it in more than one country). Such
-    a name isn't ambiguous: read in that country it is a city (resolve), so a save may fill the country in and say so.
-    A country's name or code is never read as a city here either (candidates)."""
-    found = {p.country for p in candidates(text)}
-    return next(iter(found)) if len(found) == 1 else None
+    """The country (its English name) of the one city a name can stand for, by its own name or another the list
+    carries, else None: no city of that name, or more than one city (in one country or several), since another name
+    shared by several cities is a district's or a common word's as often as a city's. Such a name isn't ambiguous:
+    read in that country it is that city (resolve), so a save may fill the country in and say so, and, when it is
+    only another name, say which city it was read as, so the agent can check it's the place the person meant. A
+    country's name or code is never read as a city here either (candidates)."""
+    found = {(p.name, p.code, p.lat, p.lon) for p in candidates(text)}
+    return candidates(text)[0].country if len(found) == 1 else None
+
+
+def other_name_of(text) -> Optional[Place]:
+    """The city a name stands for only as another name the list carries for it (never its own name), when it is the
+    one city of that name (sole_country), else None."""
+    if sole_country(text) is None or candidates(text, None, own_name=True):
+        return None
+    return candidates(text)[0]
 
 
 def center(city, country_text) -> Optional[tuple]:

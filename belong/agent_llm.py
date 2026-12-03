@@ -888,6 +888,11 @@ PLACE_NAMED = ("Saved the place as {place}: the names the world city list knows 
                "if it isn't where they meant, ask them.")
 PLACE_COUNTRY_FILLED = ("Saved the country as {country}, from the city {city}. If they're in a {city} in another "
                         "country, ask them and save that country.")
+# A name that is only another name the list carries for one city (places.other_name_of): which city it was read as is
+# said, so the agent itself can tell a city's other name from a district or a word the list also carries.
+PLACE_READ_AS = ("Saved the city as {city} and the country as {country}: '{typed}' is another name the world city list "
+                 "has for that city. If that isn't the place they meant (a smaller place, or a word that isn't a "
+                 "city's name), ask them which city or town they're in and save that.")
 PLACE_WHICH_COUNTRY = ("The world city list has more than one {city} ({countries}), so no country was saved for it and "
                        "no distance to anyone can be worked out. Ask them which country they're in and save it.")
 PLACE_WHICH_COUNTRY_ASKED = ("The world city list has more than one {city} ({countries}), and they were already asked "
@@ -924,6 +929,10 @@ PLACE_NOT_A_CITY = ("'{city}' isn't a city or town the world city list knows{whe
                     "district, a park, a beach, a landmark), ask them which city or town it's in, save that as the "
                     "city, and the smaller place can go in the hidden neighborhood detail. If it is a small town of "
                     "its own, keep it.")
+# Added to PLACE_NOT_A_CITY when a part of it after a comma or in brackets is a city the list knows (_known_part): the
+# agent decides whether that part is the city they're in or a region with a city's name, and asks if unsure.
+PLACE_PART_KNOWN = (" The world city list does have a city called '{part}' ({countries}): if that's the city they're "
+                    "in (not a region or state of that name), save it as the city with its country; if unsure, ask.")
 PLACE_COUNTRY_UNKNOWN = ("'{country}' isn't a country the world city list knows, so no distance to anyone can be "
                          "worked out: save the country's English name instead.")
 WISH_IDEALLY = ("'{name}' was saved as ideally, not as a must: none of its values is in anything they typed. Keep it "
@@ -1082,21 +1091,44 @@ def _theirs_before(city: str, texts: list, current):
     return was if places.key(_value_of(current, "city")) == places.key(city) else None
 
 
-def _split_city(city: str, texts: list) -> tuple:
+def _a_city(text, country=None) -> bool:
+    """Whether the list reads `text` as a city: in `country` when one is given (candidates); without one, by a city's
+    own name, or as another name of one city only (sole_country). Another name the list carries for several cities is
+    a district's or a common word's as often as a city's, so it isn't read as one."""
+    if country and str(country).strip():
+        return bool(places.candidates(text, country))
+    return bool(places.candidates(text, None, own_name=True) or places.sole_country(text))
+
+
+def _known_part(city: str, country) -> tuple:
+    """(part, countries) for the first part of a city written as "Name, More" or "Name (More)" after its first that
+    the list knows as a city (in `country` when one is given), or ("", "") when none is."""
+    parts = [x.strip() for x in re.split(r"[,()]", city or "") if x.strip()][1:]
+    for part in parts:
+        found = places.candidates(part, country or None) if not places.country(part) else []
+        if found:
+            names = list(dict.fromkeys(p.country for p in found))
+            return part, ", ".join(names[:3]) + (" and others" if len(names) > 3 else "")
+    return "", ""
+
+
+def _split_city(city: str, texts: list, country=None) -> tuple:
     """A city written with more after its name ("Name, More" or "Name (More)"), as (city, country, rest dropped,
     smaller place).
 
     When the text as a whole is no city the list knows and the name before it is: a country after it is read as the
     save's country (so the same check runs on it), and anything else is kept only if the person typed it, else left
     off (never a region the agent chose). When the name before it is no city the list knows and the part after it is
-    one (in one country, or the one city of that name it can be), that part is the city and the first is a smaller
-    place in it (a district, a park), never kept as the city. Anything else is returned as it is."""
+    a city of the country the save gives (`country`), that part is the city and the first is a smaller place in it (a
+    district, a park), never kept as the city. Without a country the two are kept as written: the part after may be
+    a region or state that shares a city's name somewhere else, so the agent is told and decides (PLACE_PART_KNOWN).
+    Anything else is returned as it is."""
     m = re.fullmatch(r"\s*(.+?)\s*(?:,\s*(.+?)|\(\s*(.+?)\s*\))\s*", city or "")
     if not m or places.candidates(city):
         return city, None, None, None
     lead, rest = m.group(1), m.group(2) or m.group(3)
-    if not places.candidates(lead):
-        if not places.country(rest) and (places.resolve(rest) or places.sole_country(rest)):
+    if not _a_city(lead):
+        if country and str(country).strip() and not places.country(rest) and places.candidates(rest, country):
             return rest, None, None, lead
         return city, None, None, None
     if places.country(rest):
@@ -1319,7 +1351,7 @@ def build_draft(args: dict, first_name: str, age_band: str, current=None, in_use
     else:
         if typed is not None and city:
             # A region or country the save wrote into the city itself is read as if written apart (_split_city).
-            lead, also, rest, smaller = _split_city(city, typed[0])
+            lead, also, rest, smaller = _split_city(city, typed[0], where)
             if lead != city:
                 by["city"]["value"] = city = lead
                 if also and not (where and where.strip()) and "country" in by:
@@ -1381,11 +1413,17 @@ def build_draft(args: dict, first_name: str, age_band: str, current=None, in_use
             # Read in that country, the city takes its own name in the list (a save never rewrites what the person
             # wrote themselves after a change they made: edit).
             named = places.canonical_place(city, country)[0] if not edit else city
+            typed_city, other = city, places.other_name_of(city) if not edit else None
             if named and named != city:
                 by["city"]["value"] = city = named
-            notes.append(PLACE_COUNTRY_FILLED.format(country=country, city=city))
+            if other and places.key(typed_city) != places.key(city):
+                notes.append(PLACE_READ_AS.format(city=city, country=country, typed=typed_city))
+            else:
+                notes.append(PLACE_COUNTRY_FILLED.format(country=country, city=city))
     elif city and no_country:
-        shared = places.shared_by(city)  # a name more than one country's cities have: never a guess, the agent asks
+        # A city's own name more than one country's cities have: never a guess, the agent asks which country. (Another
+        # name several cities carry isn't read as a city at all: _a_city, and PLACE_NOT_A_CITY below.)
+        shared = places.shared_by(city) if places.candidates(city, None, own_name=True) else []
         if shared:
             asked = _asked(current, city)
             answered = typed is not None and asked and len(typed[0]) > asked["typed"]
@@ -1410,8 +1448,10 @@ def build_draft(args: dict, first_name: str, age_band: str, current=None, in_use
     saved_country = _value_of(draft, "country")
     saved_country = saved_country if isinstance(saved_country, str) and saved_country.strip() else None
     if isinstance(city, str) and city.strip() and not (saved_country and places.country(saved_country) is None) \
-            and not places.candidates(city, saved_country):
-        notes.append(PLACE_NOT_A_CITY.format(city=city, where=f" in {saved_country}" if saved_country else ""))
+            and not _a_city(city, saved_country):
+        part, in_countries = _known_part(city, saved_country)
+        notes.append(PLACE_NOT_A_CITY.format(city=city, where=f" in {saved_country}" if saved_country else "")
+                     + (PLACE_PART_KNOWN.format(part=part, countries=in_countries) if part else ""))
     if typed is not None and isinstance(city, str) and places.shared_by(city):
         # The listing's own words never name a country for a shared city name that the person hasn't said.
         said_codes = set().union(*(places.countries_named(t) for t in typed[0] if isinstance(t, str))) \
@@ -1819,14 +1859,14 @@ def _roles_line(draft: dict) -> str:
     seeking, offering = _value_of(draft, "seeking"), _value_of(draft, "offering")
     if not (isinstance(seeking, str) and seeking and isinstance(offering, str) and offering):
         return ""
-    return (f" Roles: matching will look for {seeking}, and will tell that person they are {offering} to them. If "
-            f"that's the wrong way round for what they asked, save it again with the two swapped.")
+    return (f" Roles: matching will look for {seeking}, and will tell each one it finds that the person posting this "
+            f"is {offering}. If that's the wrong way round for what they asked, save it again with the two swapped.")
 
 
 def _place_line(draft: dict) -> str:
     """For a listing that meets in person, whether its shown city can be placed on the world city list (the center
-    the Warden puts on it, places.placed). A city it can't place gives no distance, so nobody near them can be found
-    in person until they say a city the list knows: said plainly, whatever else the summary says (it changes nothing
+    the Warden puts on it, places.placed). A city it can't place gives no distance, so in person only someone showing
+    the very same city can be found (narrow.within_reach) until they say a city the list knows: said plainly, whatever else the summary says (it changes nothing
     about what the listing needs to go live)."""
     shown = {f["key"]: f["value"] for f in draft["fields"]
              if f["value"] and f["enabled"] and f["visibility"] == SHOWN}
@@ -1838,8 +1878,9 @@ def _place_line(draft: dict) -> str:
         return ""
     online = draft.get("kind") != "dating" and shown.get("format") == "In person or online"
     return (f" Their city, {city}{', ' + where if isinstance(where, str) else ''}, can't be placed on the world city "
-            f"list, so nobody near them can be found in person{' (online matches still can be)' if online else ''} "
-            f"until it is: ask them which city or town they're in, and its country.")
+            f"list, so no distance to anyone can be worked out: in person, only someone showing that very same city "
+            f"can be found{' (online matches still can be)' if online else ''} until it is placed. Ask them which "
+            f"city or town they're in, and its country.")
 
 
 def _wishes_line(draft: dict) -> str:

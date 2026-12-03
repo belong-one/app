@@ -39,17 +39,36 @@ def where(draft):
 
 
 class ANameInOneCountry(unittest.TestCase):
-    def test_every_city_of_the_name_in_one_country_fills_it_in_and_writes_the_citys_own_name(self):
-        """Another name the list carries for a city, every city of which is in one country, is not ambiguous: the
-        country is filled in and said, and the city takes its own name, so the listing is placed."""
+    def test_another_name_of_one_city_fills_it_in_and_says_which_city_it_was_read_as(self):
+        """Another name the list carries for one city is not ambiguous: the country is filled in, the city takes its
+        own name, so the listing is placed, and which city it was read as is said so the agent can check."""
         for typed in ("Muenchen", "Lisboa", "Praha"):
             draft, notes = build(save(typed))
             city, country = where(draft)
             self.assertEqual(places.sole_country(typed), country, typed)
             self.assertEqual(city, places.canonical_place(typed, country)[0], typed)
-            self.assertIn(agent_llm.PLACE_COUNTRY_FILLED.format(country=country, city=city), notes)
+            self.assertIn(agent_llm.PLACE_READ_AS.format(country=country, city=city, typed=typed), notes)
             self.assertFalse(any("more than one" in n for n in notes), notes)
             self.assertIsNotNone(places.center(city, country), typed)
+
+    def test_another_name_several_cities_carry_is_kept_as_written(self):
+        """A name the list carries for several cities only as another name (a district's name in more than one city,
+        say) fills in no country, and the city stays as written, so the agent is told it can't place it."""
+        typed = next(t for t in ("New Town", "Old Town") if places.candidates(t)
+                     and not places.candidates(t, None, own_name=True))
+        draft, notes = build(save(typed))
+        self.assertEqual(where(draft), (typed, None))
+        self.assertFalse(any(n.startswith("Saved the country") or n.startswith("Saved the city as") for n in notes))
+        self.assertFalse(any("more than one" in n for n in notes), notes)  # no "which country?": it isn't a city
+        self.assertTrue(any(n.startswith(f"'{typed}' isn't a city or town") for n in notes), notes)
+        # Written before a city of the country saved, it is a smaller place in that city.
+        draft, notes = build(save(f"{typed}, Porto", "Portugal"), said=("I live in Portugal",))
+        self.assertEqual(where(draft), ("Porto", "Portugal"))
+
+    def test_a_citys_own_name_in_one_country_still_says_the_filled_country(self):
+        draft, notes = build(save("Porto"))
+        self.assertEqual(where(draft), ("Porto", "Portugal"))
+        self.assertIn(agent_llm.PLACE_COUNTRY_FILLED.format(country="Portugal", city="Porto"), notes)
 
     def test_more_than_one_is_said_only_of_a_name_in_several_countries(self):
         for typed in ("Kingston", "Valencia", "Córdoba"):
@@ -59,22 +78,36 @@ class ANameInOneCountry(unittest.TestCase):
             self.assertTrue(said, notes)
             self.assertGreater(len(places.shared_by(typed)), 1)
 
-    def test_without_the_rule_the_country_would_be_asked_about(self):
+    def test_without_the_rule_it_would_not_be_placed(self):
         from unittest import mock
         with mock.patch.object(places, "sole_country", return_value=None):
             draft, notes = build(save("Muenchen"))
         self.assertEqual(where(draft), ("Muenchen", None))
-        self.assertTrue(any(n.startswith("The world city list has more than one") for n in notes), notes)
+        self.assertTrue(any(n.startswith("'Muenchen' isn't a city or town") for n in notes), notes)  # unplaced
 
     def test_the_agent_is_told_to_write_the_citys_full_name(self):
         self.assertIn("written in full as the world city list would write it", agent_llm.SYSTEM_PROMPT)
 
 
 class APlaceThatIsNoCity(unittest.TestCase):
-    def test_a_smaller_place_before_a_city_leaves_the_city_as_the_city(self):
-        draft, notes = build(save("Harbour Steps, Praha"))
+    def test_a_smaller_place_before_a_city_of_the_saved_country_leaves_the_city_as_the_city(self):
+        draft, notes = build(save("Harbour Steps, Praha", "Czechia"), said=("I'm in Czechia, learning pottery",))
         self.assertEqual(where(draft), ("Prague", "Czechia"))
         self.assertIn(agent_llm.PLACE_SMALLER.format(city="Prague", smaller="Harbour Steps"), notes)
+
+    def test_without_a_country_the_part_after_is_said_never_taken(self):
+        """With no country, the part after a smaller place may be a region that shares a city's name elsewhere: it is
+        never made the city (nor its country filled in); the agent is told the list knows a city of that name."""
+        for typed, part in (("Harbour Steps, Praha", "Praha"), ("Cobble Row, Tuscany", "Tuscany")):
+            draft, notes = build(save(typed))
+            self.assertEqual(where(draft), (typed, None), typed)
+            said = [n for n in notes if n.startswith(f"'{typed}' isn't a city or town")]
+            self.assertTrue(said and f"does have a city called '{part}'" in said[0], notes)
+
+    def test_a_region_that_is_no_city_of_the_saved_country_is_not_the_city(self):
+        draft, notes = build(save("Cobble Row, Tuscany", "Italy"), said=("I'm in Italy, learning pottery",))
+        self.assertEqual(where(draft), ("Cobble Row, Tuscany", "Italy"))
+        self.assertFalse(any("smaller place in" in n for n in notes), notes)
 
     def test_a_city_before_a_region_is_kept_as_before(self):
         draft, notes = build(save("Hamilton, Ontario"))
@@ -87,9 +120,10 @@ class APlaceThatIsNoCity(unittest.TestCase):
         self.assertIn(agent_llm.PLACE_NOT_A_CITY.format(city="Lantern Quay", where=" in Portugal"), notes)
         self.assertTrue(agent.ready(draft))  # what a listing needs to go live is unchanged
         summary = _summary(draft)
-        self.assertIn("Their city, Lantern Quay, Portugal, can't be placed on the world city list, so nobody near "
-                      "them can be found in person until it is", summary)
-        self.assertIn("ask them which city or town they're in", summary)
+        self.assertIn("Their city, Lantern Quay, Portugal, can't be placed on the world city list, so no distance to "
+                      "anyone can be worked out: in person, only someone showing that very same city can be found",
+                      summary)
+        self.assertIn("Ask them which city or town they're in", summary)
 
     def test_a_placed_city_or_an_online_listing_says_nothing_of_it(self):
         for args in (save("Porto", "Portugal"), save("Lantern Quay", "Portugal", fmt="Online")):
@@ -106,8 +140,8 @@ class APlaceThatIsNoCity(unittest.TestCase):
 class TheRoles(unittest.TestCase):
     def test_the_summary_restates_both_roles_in_plain_sentences(self):
         draft, _ = build(save("Porto", "Portugal"))
-        self.assertIn("Roles: matching will look for a pottery teacher, and will tell that person they are a pottery "
-                      "student to them.", _summary(draft))
+        self.assertIn("Roles: matching will look for a pottery teacher, and will tell each one it finds that the "
+                      "person posting this is a pottery student.", _summary(draft))
 
     def test_the_same_phrase_on_both_sides_is_pointed_out_once_and_never_refused(self):
         args = save("Porto", "Portugal", seeking="a kite surfing coach", offering="a kite surfing coach")

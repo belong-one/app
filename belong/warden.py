@@ -880,8 +880,8 @@ def _list_names(fields=()) -> list:
     list's name for its shown city read in its shown country (the place its center is read from, places.placed), and
     the list's English name for its shown country. Only the shown city and country, both shown for the city's name,
     and only the one name the list gives that place: never another name it carries for it, and never any other place
-    in the list, since a name can be a place too (cities named after people). So "SF" shown in the United States
-    unlocks "San Francisco", a name the listing could show itself, and nothing a hidden or open field says."""
+    in the list, since a name can be a place too (cities named after people). So "Saigon" shown in Vietnam
+    unlocks "Ho Chi Minh City", a name the listing could show itself, and nothing a hidden or open field says."""
     shown = {f.key: f.value for f in fields
              if f.key in PLACE_KEYS and f.visibility == SHOWN and isinstance(f.value, str) and f.value.strip()}
     out = []

@@ -498,13 +498,16 @@ DetailsInUse  (the shared list every personal agent sees, built by the Warden; Â
   Portugal -> Lisbon, Portugal), and a place the list doesn't know is kept as written and has no distance, never a
   guess. A city without a country is read only by its own name and only if it can be one city (all of that name in
   one country, or the biggest ten times any elsewhere; a country's name is never another country's city): otherwise
-  no country is filled in and the agent is told to ask. A model agent's save also fills in the country of a name every
-  city of which (by its own name or another the list carries) is in one country, and the city then takes its own
-  name (`places.sole_country`). A country filled in from the city is said to the agent and follows the city's shown
-  or hidden until the person chooses its own. `city` holds a city or town: a smaller place written before a city the
-  list knows ("smaller place, city") leaves the city as the city, a city the list can't place is said to the agent
+  no country is filled in and the agent is told to ask. A model agent's save also fills in the country of a name that
+  stands for one city only (by its own name or another the list carries), and the city then takes its own name
+  (`places.sole_country`); for another name it says which city it read it as (`places.other_name_of`), and another
+  name several cities carry fills in nothing. A country filled in from the city is said to the agent and follows the city's shown
+  or hidden until the person chooses its own. `city` holds a city or town: a smaller place written before a city of the
+  country the save gives ("smaller place, city") leaves the city as the city (without a country the agent is told
+  the list knows a city of that name and decides, since it may be a region), a city the list can't place is said to the agent
   so it asks which city or town it is (the smaller place goes in the hidden `neighborhood`), and for a listing that
-  meets in person the save's summary says nobody near them can be found until it is placed (what the listing needs
+  meets in person the save's summary says no distance can be worked out (in person only the very same
+  city can be found) until it is placed (what the listing needs
   to go live is unchanged).
   The app's own agent never picks a country for such a city itself (`agent_llm.own_country`): for a city name the
   list has in more than one country, a country it saves is kept only if the person gave it (their own words for the

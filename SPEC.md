@@ -1453,7 +1453,8 @@ hidden leaks, built the way the service will run.
    own values so listings meet by what they say, not by how their entries are built, `hybrid.embed_parts`, kept per
    listing version; every text sent to the judge and the embedder as its writer wrote it, capitals and accents kept,
    with what is taken out found on its canonical form; candidates in order of the mean of cos(focus wants, candidate offers) and cos(candidate wants,
-   focus offers), the whole entries' likeness only when a listing has no such part, `hybrid.counterpart_likeness`, so
+   focus offers), the whole entries' likeness only when the focus listing has neither part (a candidate without the
+   main direction's part scored by it below every candidate that has one), `hybrid.counterpart_likeness`, so
    a listing that gives what the focus wants comes before one merely like it; each embedding request checked by the
    Warden, `exit_embed_request`, and audited, the texts sent included, A32). Both are models over OpenAI's API (`matchmaker_openai.py`: `OpenAIJudge`, `OpenAIEmbedder`),
    for real accounts and the demo alike, or a self-hosted OpenAI-compatible server by settings only;

@@ -201,7 +201,7 @@ def _occurrences(pattern, text: str):
 
 class Redactor:
     """Takes texts out of what the judge receives. Every text is read in canonical form (schema.canonical: case,
-    width, accents on Latin letters and spacing don't matter), and so is what it takes out, but what is sent is the
+    width, accents written as marks on Latin letters and spacing don't matter), and so is what it takes out, but what is sent is the
     text as written (schema.display_form), capitals and accents kept:
       always:  the first names and the listing and person ids of everyone on the board;
       hidden:  every hidden text of everyone (values, and an open detail's name and steps), unless the occurrence
@@ -227,9 +227,10 @@ class Redactor:
     def clean(self, text, keep=()) -> str:
         """The text as written (schema.display_form) with what this redactor takes out replaced by REMOVED. What is
         taken out is found on the text's canonical form (_aligned maps each of its characters back to the written
-        text), so "José" and "Jose" are one; a stretch that starts or ends inside a written character takes all of
+        text), so "José" and "Jose" are one (an accent Unicode writes as a mark; a letter of its own such as ø or ł
+        stays itself); a stretch that starts or ends inside a written character takes all of
         it. keep: the canonical texts the listing shows itself. Should the map ever fail, the whole text goes as
-        REMOVED (nothing is sent that wasn't checked)."""
+        REMOVED, even when nothing would be taken out (it fails closed)."""
         d = display_form(text)
         t, owner = _aligned(d)
         if not t:

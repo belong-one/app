@@ -73,6 +73,15 @@ class Entry(unittest.TestCase):
         dating = listing(fields=[kinks, fld("kind", "dating")])
         self.assertTrue(warden().admit(person(), dating, Marketboard()).accepted)
 
+    def test_no_format_on_a_dating_listing(self):
+        """Dating is always in person, so a dating listing never shows a format matching would ignore."""
+        fmt = fld("format", "Online")
+        dating = warden().admit(person(), listing(fields=[fmt, fld("kind", "dating")]), Marketboard())
+        self.assertIn("listing_schema", dating.failed_checks)
+        self.assertTrue(any("'format' is not for dating listings" in p for p in dating.problems), dating.problems)
+        self.assertTrue(warden().admit(person(), listing(fields=[fmt, fld("kind", "other")]), Marketboard()).accepted)
+        self.assertTrue(warden().admit(person(), listing(fields=[fld("kind", "dating")]), Marketboard()).accepted)
+
     def test_unknown_field_is_rejected(self):
         for key in ("home_address", "level", "interests", "us:level", "me:", ":level"):
             l = listing(fields=[Field(key, "1-2-3 Namba", SHOWN, False)])

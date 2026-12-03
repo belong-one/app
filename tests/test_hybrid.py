@@ -17,7 +17,7 @@ from dataclasses import replace
 from belong.leaks import leak_report
 from belong.matching.hybrid import (ANSWER_KEYS, FIT_FLOOR, MATCH, MIN_SHARE, PAIR_KEYS, REMOVED, VERDICTS, JudgeWaiting,
                                     LLMMatcher, Redactor, answer_schema, build_entry, counterpart_likeness,
-                                    embed_parts, read_answer, read_vectors)
+                                    counterpart_order, embed_parts, read_answer, read_vectors, VARIETY_POOL)
 from belong.matching.marketboard import Marketboard
 from belong.matching.matcher import Bounds, ShownView, detail_refs, reason_fields, understood
 from belong.schema import HIDDEN, canonical
@@ -343,13 +343,59 @@ class Embeddings(unittest.TestCase):
         complementary = {"entry": (0.6, 0.8), "wants": y, "offers": x}
         like_me = {"entry": mid, "wants": x, "offers": y}
         self.assertAlmostEqual(counterpart_likeness(focus, complementary), 1.0)
-        self.assertAlmostEqual(counterpart_likeness(focus, like_me), 0.0)
+        # The like-me candidate gives nothing the focus wants (0), and is wholly on its side: half of that comes off.
+        self.assertAlmostEqual(counterpart_likeness(focus, like_me), -0.5)
         self.assertGreater(counterpart_likeness(focus, complementary), counterpart_likeness(focus, like_me))
         # The same either way round; one direction alone when only it can be read; the whole entries with neither.
         self.assertAlmostEqual(counterpart_likeness(complementary, focus), 1.0)
         self.assertAlmostEqual(counterpart_likeness({"entry": mid, "wants": x}, complementary), 1.0)
         self.assertAlmostEqual(counterpart_likeness({"entry": mid}, {"entry": mid}), 1.0)
         self.assertAlmostEqual(counterpart_likeness({"entry": x}, {"entry": y, "offers": x}), 0.0)
+
+    def test_one_on_the_focus_listings_own_side_falls_behind_one_who_gives_what_it_wants(self):
+        # Axis 0 is what the focus wants, axis 1 what it offers. A peer wants the same and offers the same, worded so
+        # its offer reads a little like the focus's want; a counterpart offers the want a little less exactly and wants
+        # nothing the focus offers. Without the same-side part the peer would come first (0.3 against 0.275).
+        x, y, z = (1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)
+        mix = lambda a, b, c: tuple(math.sqrt(c) * p + math.sqrt(1 - c) * q for p, q in zip(a, b))  # noqa: E731
+        focus = {"entry": x, "wants": x, "offers": y}
+        peer = {"entry": x, "wants": x, "offers": mix(x, y, 0.36)}
+        counterpart = {"entry": z, "wants": z, "offers": mix(x, z, 0.3025)}
+        self.assertAlmostEqual(counterpart_likeness(focus, peer), (0.6 + 0.0) / 2 - 0.5 * (1.0 + 0.8) / 2)
+        self.assertAlmostEqual(counterpart_likeness(focus, counterpart), (0.55 + 0.0) / 2)
+        self.assertGreater(counterpart_likeness(focus, counterpart), counterpart_likeness(focus, peer))
+        # Only the sides both listings have count: a candidate with no "wants" part is compared by its offer alone.
+        self.assertAlmostEqual(counterpart_likeness(focus, {"entry": x, "offers": y}), 0.0 - 0.5 * 1.0)
+        # A listing that wants what it offers keeps its order: its own kind still comes before one that gives the
+        # thing but wants something else.
+        mirror = {"entry": x, "wants": x, "offers": x}
+        self.assertAlmostEqual(counterpart_likeness(mirror, mirror), 1.0 - 0.5)
+        self.assertGreater(counterpart_likeness(mirror, mirror),
+                           counterpart_likeness(mirror, {"entry": z, "wants": z, "offers": x}))
+
+    def test_near_copies_are_spread_out_and_none_is_dropped(self):
+        # Three near-copies lead on likeness; a different listing is just behind them. It is read second, the copies
+        # keep their own order among themselves, and every candidate is still there.
+        x, y = (1.0, 0.0), (0.0, 1.0)
+        vectors = {"c1": {"entry": x}, "c2": {"entry": x}, "c3": {"entry": x}, "d": {"entry": y}, "e": {}}
+        likeness = {"c1": 0.9, "c2": 0.89, "c3": 0.88, "d": 0.8, "e": 0.1}
+        order = counterpart_order(["c1", "c2", "c3", "d", "e"], likeness, vectors)
+        self.assertEqual(order, ["c1", "d", "c2", "c3", "e"])
+        # The weights exactly: d's 0.8 * 0.8 - 0.2 * 0 = 0.64 beats c2's 0.8 * 0.89 - 0.2 * 1 = 0.512; a gap wider than
+        # the variety part keeps the likeness order.
+        likeness["d"] = 0.4
+        self.assertEqual(counterpart_order(["c1", "c2", "c3", "d", "e"], likeness, vectors), ["c1", "c2", "c3", "d", "e"])
+        # Ties keep the order given, and past the pool everything follows in the order given.
+        many = [f"n{i:03d}" for i in range(VARIETY_POOL + 5)]
+        same = {b: 0.5 for b in many}
+        self.assertEqual(counterpart_order(many, same, {}), many)
+        copies = {b: {"entry": x} for b in many}
+        self.assertEqual(counterpart_order(many, same, copies), many)
+        # Only one request's first places are chosen for variety: past them, the rest keep the likeness order.
+        self.assertEqual(counterpart_order(["c1", "c2", "c3", "d", "e"], {**likeness, "d": 0.8}, vectors, places=1),
+                         ["c1", "c2", "c3", "d", "e"])
+        self.assertEqual(counterpart_order(["c1", "c2", "c3", "d", "e"], {**likeness, "d": 0.8}, vectors, places=2),
+                         ["c1", "d", "c2", "c3", "e"])
 
     def test_every_candidate_of_one_focus_is_scored_on_one_scale(self):
         # The focus shows only what it wants. A like-me candidate shows only the same want, so it has no offer to

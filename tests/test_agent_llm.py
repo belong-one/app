@@ -418,7 +418,8 @@ class Drafting(unittest.TestCase):
         from belong.agent_llm import SYSTEM_PROMPT
         self.assertIn("travel", SYSTEM_PROMPT)
         self.assertIn("- travel (default shown): Same city, Up to 30 km, Up to 100 km", SYSTEM_PROMPT)
-        self.assertIn("- format (default shown): In person, Online, In person or online", SYSTEM_PROMPT)
+        self.assertIn('- format (default shown, only for listings of kind "other"): In person, Online, In person or online',
+                      SYSTEM_PROMPT)
 
     def test_dating_needs_who_they_want_to_meet(self):
         args = {"kind": "dating", "exactness": 0.6, "intent_text": "Looking for a relationship in Lisbon, aged 30 to 39.",
@@ -826,8 +827,8 @@ class InstantProfile(unittest.TestCase):
             self.assertEqual("gender" in keys, kind != "other", kind)  # dating's, or kept until the kind is known
             self.assertEqual("wants_gender" in keys, kind == "dating", kind)
             self.assertNotIn("me:level", keys)  # an open detail is never filled in
-        draft = {"kind": "dating", "fields": [{"key": "format", "value": None}]}  # one the agent set is still filled
-        self.assertEqual(fill_gaps(draft, {"format": "Online"}), ["format"])
+        draft = {"kind": "dating", "fields": [{"key": "format", "value": None}]}  # not even a row already there
+        self.assertEqual(fill_gaps(draft, {"format": "Online"}), [])
 
     def test_a_format_noted_early_doesnt_stick_to_a_kind_without_one(self):
         """"Online works for me" before the kind is known is noted, but a dating draft doesn't take it (the

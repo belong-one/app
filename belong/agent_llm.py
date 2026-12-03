@@ -280,14 +280,19 @@ STRICT_KEYS = {"gender", "format", "travel", "kind", "wants_gender"}
 _NORMALIZE = {"format": meeting_format, "travel": travel_choice}
 
 
+def _of_kind(kinds) -> str:
+    """Kinds named as the kind field's own values, so a kind called "other" never reads as other people's."""
+    return f"listings of kind {' or '.join(chr(34) + k + chr(34) for k in kinds) or 'none'}"
+
+
 def _options_catalog() -> str:
     lines = []
     options = field_options()
 
     def only(key):  # a detail only dating has (agent.carries): said, so it's never set on another kind
         kinds, others = [k for k in _BY_KIND if carries(k, key)], [k for k in _BY_KIND if not carries(k, key)]
-        return "" if not others else f", only for {' or '.join(kinds)} listings" if len(kinds) <= len(others) \
-            else f", not for {' or '.join(others)} listings"
+        return "" if not others else f", only for {_of_kind(kinds)}" if len(kinds) <= len(others) \
+            else f", not for {_of_kind(others)}"
     for key in EDITABLE_KEYS:
         spec = FIELD_REGISTRY[key]
         tag = "sensitive, always hidden unless the person shows it themselves" if spec.sensitive else \
@@ -1162,10 +1167,10 @@ def build_draft(args: dict, first_name: str, age_band: str, current=None, in_use
     # The kind the agent chose is what it understood: it goes on the listing as the "kind" detail (shown
     # unless the person chose hidden), and matching uses it before anything in the description.
     values["kind"] = kind
-    for key in [k for k in values if not carries(kind, k)]:  # a detail only dating has (agent.carries)
+    for key in [k for k in values if not carries(kind, k)]:  # a detail this kind doesn't have (agent.carries)
         values.pop(key)
         visibility.pop(key, None)
-        notes.append(f"{key} was left out: it's only used for dating.")
+        notes.append(f"{key} was left out: it's only used for {_of_kind([k for k in _BY_KIND if carries(k, key)])}.")
     their_words = {}  # the words the agent quotes as the person's own for each must (agent.ground_wishes)
     details, problems_of_form = _clean_details(args.get("details"), their_words)
     problems += problems_of_form

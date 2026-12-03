@@ -338,14 +338,47 @@ class TheModelAgentRecordsWhatItUnderstood(unittest.TestCase):
         draft, problems, notes = build_draft(args, "Ken", "35-39")
         self.assertEqual(problems, [])
         self.assertNotIn("wants_gender", {f["key"] for f in draft["fields"]})
-        self.assertTrue(any("only used for dating" in n for n in notes))
+        self.assertTrue(any('only used for listings of kind "dating"' in n for n in notes))
+
+    def test_a_kind_without_a_format_carries_none_on_every_build_path(self):
+        """Dating is always in person (matching reads no format on it), so every way a draft is built agrees that a
+        dating listing has no format: the rule (carries follows has_format and kind_keys), a model agent's save, the
+        gaps filled from what was said, the details carried over, and a save from the phone."""
+        for kind in (None, *MATCH_KINDS):
+            self.assertEqual(agent.carries(kind, "format"), agent.has_format(kind), kind)
+            if kind is not None:
+                self.assertEqual(agent.carries(kind, "format"), "format" in agent.kind_keys(kind), kind)
+        # A model agent's save: left out, and said so.
+        draft, problems, notes = self.dating(fields=[{"key": "wants_gender", "values": ["woman"], "visibility": SHOWN},
+                                                     {"key": "format", "values": ["Online"], "visibility": SHOWN}])
+        self.assertEqual(problems, [])
+        self.assertNotIn("format", {f["key"] for f in draft["fields"]})
+        self.assertTrue(any(n.startswith("format was left out") for n in notes), notes)
+        # Gaps filled in, even onto a format row the draft already has.
+        dated = {"kind": "dating", "fields": [{"key": "format", "label": "Format", "value": None, "visibility": SHOWN,
+                                              "sensitive": False, "multi": False, "enabled": True}]}
+        self.assertNotIn("format", agent.fill_gaps(dated, {"format": "Online"}))
+        # Carried over from an earlier dating draft that had one, onto the next.
+        old = {"kind": "dating", "fields": [{"key": "format", "value": "Online", "visibility": SHOWN, "enabled": True}]}
+        self.assertNotIn("format", agent.carry_over({"kind": "dating", "fields": []}, old))
+        # A save from the phone that sends one anyway never goes live with it.
+        s = DemoSession(seed=7, agent=None)
+        s.verify("A", "Ken", born(37), "man")
+        s.agent_message("A", "Looking for a relationship with a woman in Osaka, 30 to 39. I'm a man.")
+        body = fill(s.slots["A"].draft)
+        body["fields"] = [f for f in body["fields"] if f["key"] != "format"] + [
+            {"key": "format", "value": "Online", "visibility": SHOWN}]
+        s.submit("A", body)
+        live = s.board.listing("demoA-1")
+        self.assertEqual(live.get("kind").value, "dating")
+        self.assertIsNone(live.get("format"))
 
     def test_the_tool_and_instructions_offer_the_new_details(self):
         keys = UPDATE_LISTING_TOOL["input_schema"]["properties"]["fields"]["items"]["properties"]["key"]["enum"]
         self.assertTrue({"wants_gender", "wants_age"} <= set(keys))
         values = UPDATE_LISTING_TOOL["input_schema"]["properties"]["fields"]["items"]["properties"]["values"]
         self.assertIn("wants_age", values["description"])
-        self.assertIn("- wants_gender (default shown, only for dating listings): woman, man, nonbinary", SYSTEM_PROMPT)
+        self.assertIn("- wants_gender (default shown, only for listings of kind \"dating\"): woman, man, nonbinary", SYSTEM_PROMPT)
         self.assertIn("what they want to meet someone FOR, never a hobby", SYSTEM_PROMPT)
 
 

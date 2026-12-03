@@ -491,8 +491,8 @@ DetailsInUse  (the shared list every personal agent sees, built by the Warden; Â
 
 - account facts (stated at sign-up, or the ID check's once verified): `first_name`, `age_band`, and on a dating
   listing `gender` (filled in from the account; the person chooses only shown or hidden);
-- where and how to meet: `city`, `country` (free text), `format` (in person, online, or either),
-  `travel` (same city, up to 30 km, up to 100 km). Where a city is comes from the world city list
+- where and how to meet: `city`, `country` (free text), `format` (in person, online, or either;
+  never on a dating listing, which is always in person), `travel` (same city, up to 30 km, up to 100 km). Where a city is comes from the world city list
   (`places.py`, reading `places.tsv`: every city of 15,000 people or more, from GeoNames, CC BY 4.0), a city
   read only in the country shown with it; a model agent's save takes the list's names for both ("lisboa",
   Portugal -> Lisbon, Portugal), and a place the list doesn't know is kept as written and has no distance, never a
@@ -1454,8 +1454,14 @@ hidden leaks, built the way the service will run.
    listing version; every text sent to the judge and the embedder as its writer wrote it, capitals and accents kept,
    with what is taken out found on its canonical form; candidates in order of the mean of cos(focus wants, candidate offers) and cos(candidate wants,
    focus offers), the whole entries' likeness only when the focus listing has neither part (a candidate without the
-   main direction's part scored by it below every candidate that has one), `hybrid.counterpart_likeness`, so
-   a listing that gives what the focus wants comes before one merely like it; each embedding request checked by the
+   main direction's part scored by it below every candidate that has one), less half the mean of cos(focus wants,
+   candidate wants) and cos(focus offers, candidate offers) over the parts both have, `hybrid.counterpart_likeness`, so
+   a listing that gives what the focus wants comes before one merely like it, or one more seeker of the same thing;
+   one request's first places (20) then chosen from the likeliest 80 for variety, each next one by 0.8 times its
+   likeness less 0.2 times its highest whole-entry cosine with one already placed, the rest in likeness order, so
+   near-copies don't fill the first places, and none dropped (a candidate with no vector as likely as the least likely
+   scored one),
+   `hybrid.counterpart_order`; each embedding request checked by the
    Warden, `exit_embed_request`, and audited, the texts sent included, A32). Both are models over OpenAI's API (`matchmaker_openai.py`: `OpenAIJudge`, `OpenAIEmbedder`),
    for real accounts and the demo alike, or a self-hosted OpenAI-compatible server by settings only;
    `belong run` uses them by default, and `belong run --matcher hostile` uses stand-ins with no network. Without a

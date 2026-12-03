@@ -114,6 +114,11 @@ thing in any words or any language), even when the focus listing adds specifics 
 specific that isn't required. "no" if it isn't what is wanted, or if you can't tell what it gives.
 - candidate_wants: does the focus listing give what the candidate wants? The same three answers.
 - fit: a number from 0 to 1 for how well the two suit each other, both directions together, for ranking.
+Before you answer for a pair, check each direction on its own: what the candidate offers against what the focus \
+listing looks for, then what the focus listing offers against what the candidate looks for. Two listings that look for \
+the same thing and offer the same thing, where what they look for is not what they offer, are on the same side: each \
+wants what neither gives, so both directions are "no". Shared topics, similar wording and details that agree never make \
+up for an offering that isn't what the other looks for.
 Judge meaning, not wording: different words for the same thing agree, and details two writers named or scaled \
 differently can still agree. A specific that isn't required and that the giving listing doesn't mention is unknown, not \
 missing: it is never a reason for "close" or "no", unless the wanting listing is strict. Respect exactness: a listing \

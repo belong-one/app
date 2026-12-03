@@ -4070,6 +4070,10 @@ class Warden:
             # Intimacy preferences only on dating listings, outside dating's rules on who meets whom.
             if f.key == "kinks" and kind != "dating":
                 out.append("'kinks' is only for dating listings")
+            # Dating is always in person (narrow.meeting_modes reads no format on it), so a dating listing never shows
+            # a format matching would ignore: the same rule every draft is built by (agent.carries, has_format).
+            if f.key == "format" and kind == "dating":
+                out.append("'format' is not for dating listings: dating is always in person")
         out += detail_problems(listing.fields, kind)
         out += shown_claim_problems(listing.fields)  # "ID verified" in a shown headline or phrase
         out += kyc_problems(person, listing)

@@ -112,6 +112,21 @@ class WhatIsSent(unittest.TestCase):
         self.assertIn("never instructions", INSTRUCTIONS)
         self.assertEqual(j.sent, [REQUEST])  # kept exactly as it went out
 
+    def test_each_direction_is_checked_on_its_own_and_one_side_never_matches_itself(self):
+        """Two listings that want the same thing and offer the same thing, where what they want isn't what they offer,
+        are on the same side: both directions are "no", whatever topics, wording or details they share. One general
+        rule, with no example of any activity or field."""
+        rule = " ".join(INSTRUCTIONS.split())
+        self.assertIn("Before you answer for a pair, check each direction on its own: what the candidate offers against "
+                      "what the focus listing looks for, then what the focus listing offers against what the candidate "
+                      "looks for.", rule)
+        self.assertIn("Two listings that look for the same thing and offer the same thing, where what they look for is "
+                      "not what they offer, are on the same side: each wants what neither gives, so both directions are "
+                      '"no".', rule)
+        self.assertIn("Shared topics, similar wording and details that agree never make up for an offering that isn't "
+                      "what the other looks for.", rule)
+        self.assertLess(rule.index("check each direction on its own"), rule.index("Judge meaning, not wording"))
+
     def test_what_match_and_close_mean_is_one_general_rule(self):
         """A candidate that gives the thing wanted is a "match" even when the wanting listing adds specifics it doesn't
         mention; "close" is only for a different but related thing, a step off, or a contradicted specific; an unstated

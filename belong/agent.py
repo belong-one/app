@@ -1007,7 +1007,7 @@ def _kept_from(old: dict, v: dict, kind, same: bool, here=(None, None)) -> dict:
     A different request: only what's about the person and isn't sensitive (never the old request's own details),
     as carry_over keeps for a model agent. Where they are is one place: once the message says they are somewhere
     else (here: where_they_are, a city or a country), none of the earlier place comes over (its city, country or
-    neighborhood). Nothing that kind can't have (carries, and a format only where it has one: has_format), as
+    neighborhood). Nothing that kind can't have (carries: a format only where it has one, has_format), as
     fill_gaps keeps it."""
     rows = {f["key"]: f for f in old.get("fields", []) or [] if isinstance(f, dict) and isinstance(f.get("key"), str)
             and f["key"] in FIELD_REGISTRY and f.get("enabled", True) and f.get("value") not in (None, "", [])}
@@ -1016,8 +1016,7 @@ def _kept_from(old: dict, v: dict, kind, same: bool, here=(None, None)) -> dict:
     phrased = same and bool(_seeking_of(old))
     out = {}
     for key, f in rows.items():
-        if key in ("kind", "first_name", "age_band") or not carries(kind, key) \
-                or (key == "format" and not has_format(kind)):
+        if key in ("kind", "first_name", "age_band") or not carries(kind, key):
             continue
         if moved and key in ("city", "country", "neighborhood"):
             continue
@@ -1737,8 +1736,8 @@ def country_follows_city(draft, choices=None) -> bool:
 
 def fill_gaps(draft: dict, facts: dict, visibilities=None) -> list:
     """Put built-in facts into empty fields of a draft (never overwriting anything set). Returns the
-    keys filled. Fields the draft doesn't have yet are added, except a format on a kind that has
-    none (has_format): a dating listing isn't made online only by "online works for me". The kind
+    keys filled. Fields the draft doesn't have yet are added, never a format on a kind that has
+    none (carries, has_format): a dating listing isn't made online only by "online works for me". The kind
     of match is the agent's to record, never carried over, and a detail only dating has (carries) never
     goes on another kind. Open details are never filled in: an agent writes them in full each time. A built-in
     the draft's agent cleared on purpose (CLEARED) stays empty.
@@ -1753,8 +1752,6 @@ def fill_gaps(draft: dict, facts: dict, visibilities=None) -> list:
         if spec is None or spec.sensitive or key == "kind" or not carries(draft.get("kind"), key) or key in cleared:
             continue
         f = by_key.get(key)
-        if f is None and key == "format" and not has_format(draft.get("kind")):
-            continue
         if f is None:
             f = {"key": key, "label": LABELS[key], "value": None, "visibility": spec.default, "sensitive": False,
                  "multi": spec.multi, "enabled": True, "locked": False, "options": options.get(key, [])}
@@ -1943,7 +1940,11 @@ def carries(kind, key) -> bool:
     agent's save, details carried over, the instant draft, a save from the phone). Most details mean the same
     on any listing, so an agent sets them wherever they apply, and every open detail goes on either kind (the
     Warden keeps intimacy to dating, schema.detail_problems). Who someone would like to meet and their ages are
-    only for dating; their own gender and intimacy preferences only for dating too, once the kind is known."""
+    only for dating; their own gender and intimacy preferences only for dating too, once the kind is known. A format
+    only where the kind has one (has_format): dating is always in person, so a dating listing never carries or shows a
+    format that matching would not read (narrow.meeting_modes), and the Warden refuses one."""
+    if key == "format":
+        return has_format(kind)
     if key in DATING_ONLY:
         return kind == "dating"
     if key in ("gender", "kinks"):

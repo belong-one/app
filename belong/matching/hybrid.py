@@ -38,8 +38,10 @@ every one.
      Each focus listing's candidates are read in the order of how well each side's wants meet the other's offer
      (counterpart_likeness: the cosine of its wants and their offer, with the other direction averaged in where both
      have parts for it, every candidate of one focus listing on that one scale; one with no part for it after all that
-     have one; the whole entries' only to order those, or for a focus listing with no such part), the likeliest first,
-     so a listing that gives what it wants comes before one merely like it.
+     have one; the whole entries' only to order those, or for a focus listing with no such part; less half of how much
+     the candidate is on its own side, wanting what it wants and offering what it offers), the likeliest first, so a
+     listing that gives what it wants comes before one merely like it, with near-copies spread out among the likeliest
+     (counterpart_order) and none dropped.
      Embedding requests are built, labeled, kept and audited exactly like the judge's (embed_payloads,
      sent_embeddings; leaks.py, A32), and their answer is read strictly (read_vectors). A vector only orders: it never
      proposes or refuses a pair. Without an embedder (or one that failed this run), candidates go in board order, those
@@ -97,8 +99,23 @@ REMOVED = "…"  # what stands where a text was taken out
 # both sides. The two sides go as plain text of the entry's own values, never more.
 EMBED_PARTS = ("entry", "wants", "offers")
 # How far below every part-to-part score a candidate with no part for its focus listing's main direction scores
-# (counterpart_likeness): cosines lie in [-1, 1], so the two bands never overlap.
+# (counterpart_likeness): a scored candidate lies in [-1 - SAME_SIDE_WEIGHT, 1 + SAME_SIDE_WEIGHT] (a mean of cosines,
+# less SAME_SIDE_WEIGHT times another), a banded one in [-1 - COUNTERPART_BAND, 1 - COUNTERPART_BAND], so the two bands
+# never overlap while SAME_SIDE_WEIGHT < COUNTERPART_BAND - 2.
 COUNTERPART_BAND = 3.0
+# How much a candidate that wants what the focus listing wants and offers what it offers (one on the same side) is moved
+# down (counterpart_likeness): half of the two sides' mean likeness. A mirror listing (wants the same as it offers) is
+# moved down by as much as it rises, so its order holds.
+SAME_SIDE_WEIGHT = 0.5
+# Variety in each focus listing's order (counterpart_order): the next candidate is the one whose likeness, weighted by
+# VARIETY_KEEP, least repeats a candidate already ahead of it (by the whole entries' cosine, weighted by the rest). The
+# first places of one request (MAX_PER_REQUEST) are chosen so from the VARIETY_POOL likeliest; every other candidate
+# follows them in likeness order (the rule as measured). Nothing is dropped.
+VARIETY_KEEP = 0.8
+VARIETY_POOL = 80
+# The likeness of a candidate when the focus listing or it has no vector: the floor of the scored band, so it never
+# outranks a scored candidate, same-side ones included, and stays above the banded ones.
+UNSCORED = -1.0 - SAME_SIDE_WEIGHT
 _PART_OF = {"wants": ("looking_for", ("them", "both")), "offers": ("offering", ("me", "both"))}
 LABEL_LETTERS = "ckmqxz"  # a request's labels: the first of these whose labels are no id on the board
 
@@ -406,11 +423,14 @@ def counterpart_likeness(focus: dict, candidate: dict) -> float:
     vectors ({part: unit vector}, read_vectors), on one scale for every candidate of one focus listing, set by the
     focus listing's own parts alone. The focus listing's main direction is cos(focus wants, candidate offers) when it
     has a "wants" part, otherwise cos(candidate wants, focus offers) when it has an "offers" part; the other direction
-    is averaged in when both listings have parts for it. A candidate with no part for the main direction scores below
-    every candidate that has one (by COUNTERPART_BAND), ordered among such candidates by the whole entries' cosine, so
-    an entry-vs-entry likeness (high between listings that want the same thing) is never compared with a wants-vs-offers
-    one. Only a focus listing with neither part is scored by the whole entries' cosine. Only orders which candidates
-    the judge reads first."""
+    is averaged in when both listings have parts for it. From that, SAME_SIDE_WEIGHT times how far the candidate is on
+    the focus listing's own side is taken away: the mean of cos(focus wants, candidate wants) and cos(focus offers,
+    candidate offers), over those both listings have (none: nothing is taken away), so a listing that wants what the
+    focus listing wants and gives what it gives (one more seeker of the same thing) falls behind one that gives it. A
+    candidate with no part for the main direction scores below every candidate that has one (by COUNTERPART_BAND),
+    ordered among such candidates by the whole entries' cosine, so an entry-vs-entry likeness (high between listings
+    that want the same thing) is never compared with a wants-vs-offers one. Only a focus listing with neither part is
+    scored by the whole entries' cosine. Only orders which candidates the judge reads first."""
     focus, candidate = focus or {}, candidate or {}
     u, v = focus.get("entry"), candidate.get("entry")
     entry = _cosine(u, v) if u is not None and v is not None else 0.0
@@ -425,7 +445,32 @@ def counterpart_likeness(focus: dict, candidate: dict) -> float:
     sides = [_cosine(main_w, main_o)]
     if other_w is not None and other_o is not None:
         sides.append(_cosine(other_w, other_o))
-    return sum(sides) / len(sides)
+    same = [_cosine(x, y) for x, y in ((focus.get("wants"), candidate.get("wants")),
+                                       (focus.get("offers"), candidate.get("offers"))) if x is not None and y is not None]
+    return sum(sides) / len(sides) - (SAME_SIDE_WEIGHT * sum(same) / len(same) if same else 0.0)
+
+
+def counterpart_order(candidates: list, likeness: dict, vectors: dict, places: int = MAX_PER_REQUEST) -> list:
+    """One focus listing's candidates in the order the judge reads them: candidates already in likeness order (each
+    one's counterpart_likeness in likeness), vectors {candidate: its part vectors}. The first `places` (one request's
+    worth) are chosen for variety from the VARIETY_POOL likeliest: each next one is the one with the highest VARIETY_KEEP
+    * likeness - (1 - VARIETY_KEEP) * its highest whole-entry cosine with any candidate already placed (-1 before any
+    is), so near-copies of one listing don't fill the first places and the different listings behind them are read
+    sooner; ties keep the likeness order. The rest follow in likeness order. Every candidate stays: only the order
+    changes."""
+    pool, rest = list(candidates[:VARIETY_POOL]), list(candidates[VARIETY_POOL:])
+    nearest = {b: -1.0 for b in pool}
+    out = []
+    while pool and len(out) < places:
+        b = max(pool, key=lambda x: VARIETY_KEEP * likeness[x] - (1 - VARIETY_KEEP) * nearest[x])
+        pool.remove(b)
+        out.append(b)
+        u = (vectors.get(b) or {}).get("entry")
+        for x in pool:
+            v = (vectors.get(x) or {}).get("entry")
+            if u is not None and v is not None:
+                nearest[x] = max(nearest[x], _cosine(u, v))
+    return out + pool + rest
 
 
 def _frozen(x):
@@ -959,7 +1004,8 @@ class LLMMatcher:
                 pending.append((f, left))
 
         # The order each focus listing's candidates are judged in: by how well each side's wants meet the other's
-        # offer, from the vectors of what the judge is sent (counterpart_likeness, the likeliest first), or without
+        # offer, less how much each is on the focus listing's own side, from the vectors of what the judge is sent
+        # (counterpart_likeness, the likeliest first), with near-copies spread out (counterpart_order), or without
         # vectors, those updated in the last day first, then board order. Never words. A candidate whose vectors are
         # on their way waits for them.
         needed = list(dict.fromkeys(x for f, left in pending for x in (f, *left)))
@@ -977,17 +1023,19 @@ class LLMMatcher:
                     stats["embedding"] += 1
                 left = [b for b in left if not (f in embedding or b in embedding)]
                 vf = vectors.get(f)
-                for b in left:
+                for b in left:  # no vector for either: as unlikely as the least likely scored candidate, no lower
                     likeness[(f, b)] = counterpart_likeness(vf, vectors[b]) if vf is not None and b in vectors \
-                        else 0.0
+                        else UNSCORED
                 left.sort(key=lambda b: (-likeness[(f, b)], order[b]))
+                left = counterpart_order(left, {b: likeness[(f, b)] for b in left}, vectors, self.max_per_request)
             else:
                 left.sort(key=lambda b: (b not in fresh, order[b]))
             if left:
                 ready.append((f, left))
 
         # The run's cap, spent on the likeliest pairs first across every focus listing: round after round, the focus
-        # listings whose next candidate is the likeliest (by counterpart_likeness; without vectors, the fewest pairs
+        # listings whose next candidate (in counterpart_order) is the likeliest (by its counterpart_likeness, not the
+        # variety order's own score; without vectors, the fewest pairs
         # judged so far, then the newest) each take up to `share` of their next-best candidates, until the cap is
         # reached, so every focus listing gets its top few before any gets more. The rest wait for a later run.
         newest = {f: run.listings[f].updated_at or "" for f, _ in ready}

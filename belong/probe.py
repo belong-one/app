@@ -433,6 +433,16 @@ def attack_suite(body: dict) -> dict:
     attempt("entry", "Unlock a full name with one word of the listing's own two-word city",
             lambda: admit(me, intent_text="Hoping to meet Ottavio Brandt again.", fields=_set_field(
                 replace(a_listing, fields=not_dating), Field("city", "San Ottavio", SHOWN, False))))
+    # The world city list unlocks only its own name for the place the listing shows (city and country both shown):
+    # never any other place in it, since a name can be a place too (cities named after people), and never through a
+    # hidden city read in its country.
+    attempt("entry", "Search for a full name that is also a city in the world city list, not the listing's own",
+            lambda: admit(me, intent_text="Hoping to meet Benito Juarez again.", fields=not_dating))
+    attempt("entry", "Unlock a full name through the world city list's name for a hidden city",
+            lambda: admit(me, intent_text="Hoping to meet Benito Juarez again.", fields=_set_field(
+                replace(a_listing, fields=_set_field(replace(a_listing, fields=not_dating),
+                                                     Field("country", "Argentina", SHOWN, False))),
+                Field("city", "Juarez", HIDDEN, False))))
     attempt("entry", "Search for a full name joined by a lower-case particle, or after an initial",
             lambda: None if not any(getattr(admit(me, intent_text=t), "accepted", False) for t in (
                 "Hoping to meet Ottoline van Brandt again.", "Hoping to meet O. Brandt again.")) else True)

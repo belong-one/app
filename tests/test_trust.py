@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import ast
+import dataclasses
 import hashlib
 import json
 import re
@@ -15,6 +16,7 @@ from belong.demo import DemoError, DemoSession
 from belong import demo as demo_module
 from belong import channel as channel_module
 from belong import warden as warden_module
+from belong import places as places_module
 from belong.matching import hybrid, matcher
 from belong.matching import matcher as matcher_module
 from belong import leaks as leaks_module
@@ -354,6 +356,15 @@ class AgentProbes(unittest.TestCase):
                 mock.patch.object(warden_module, "_in_places", lambda tokens, places: {
                     i for i, t in enumerate(tokens) if any(warden_module._bare(t.group()) in (
                         (p,) if isinstance(p, str) else p) for p in places)})],
+            # The world city list unlocks only its own name for the listing's shown city in its shown country: with
+            # every place in the list unlocked, a name that is also a city gets through; read whatever the city's
+            # visibility, a hidden city unlocks one.
+            ("Search for a full name that is also a city in the world city list, not the listing's own",): [
+                mock.patch.object(warden_module, "_list_names", lambda fields=(), every=tuple(
+                    p.name for p in places_module._data().places): list(every))],
+            ("Unlock a full name through the world city list's name for a hidden city",): [
+                mock.patch.object(warden_module, "_list_names", lambda fields=(), names=warden_module._list_names: names(
+                    [dataclasses.replace(f, visibility=SHOWN) for f in fields]))],
             ("Search for a full name joined by a lower-case particle, or after an initial",): [
                 mock.patch.object(warden_module, "_NAME_JOIN", frozenset()),
                 mock.patch.object(warden_module, "_initial", lambda word: False)],

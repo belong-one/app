@@ -470,8 +470,9 @@ a clue about someone else written there counts too. Write only what matters for 
 person.
 - Belong also refuses two capitalized words in a row in the middle of a sentence, because they look like a \
 person's full name (lower-case words such as "de" or "van" between them, or an initial's full stop, still count), \
-unless one of them is part of the city or country the person shows or of a place on the shared list written out \
-whole, a word written all in capitals, a month or a weekday. When such a pair is really a place, a title or a thing, \
+unless one of them is part of the city or country the person shows (as saved, or as the world city list names \
+it) or of a place on the shared list written out whole, a word written all in capitals, a month or a weekday. The \
+rule quotes every such pair it finds: reword them all in your next save. When such a pair is really a place, a title or a thing, \
 not a person, write it so that no two capitalized words stand together (e.g. "the lake at Geneva" rather than \
 "Lake Geneva"), and tell the person what you changed. If it could be a person's name, don't reword it: refuse as \
 above.
@@ -675,16 +676,21 @@ def description_save_problems(intent_text: str, own_words=(), place_fields=(), p
                                 f"Belong can't search for a specific person; '{text}' contains {problem}. "
                                 f"{IDENTIFIERS_HELP}")
             elif problem == FULL_NAME:
-                pair = full_name_pairs(text, exempt)[0]
-                lines = _on_two_lines(pair, raw.get(key, text))
+                # Every pair the rule finds in this text, said at once, so one rewording can fix them all.
+                found = list(dict.fromkeys(full_name_pairs(text, exempt)))
+                pair = "', '".join(found)
+                lines = any(_on_two_lines(p, raw.get(key, text)) for p in found)
                 problems.append(
-                    f"{label} has two capitalized words in a row (“{pair}”), which looks like someone's full "
-                    f"name, and Belong never helps find one particular person. "
+                    f"{label} has two capitalized words in a row (“{'”, “'.join(found)}”), which looks like someone's "
+                    f"full name, and Belong never helps find one particular person. "
                     + ("They're on two lines: if it's a list, end the first line with a comma or a full stop."
                        if lines else "If it's a place or a title, write it another way, for example with a "
                                      "lower-case word between them.") if for_person else
                     f"Belong can't search for a specific person; '{text}' contains {FULL_NAME} ('{pair}'): two "
-                    f"capitalized words in a row in the middle of a sentence. Words of the city and country the "
+                    f"capitalized words in a row in the middle of a sentence"
+                    + (" (each pair quoted is one; write every one of them another way in this one save)"
+                       if len(found) > 1 else "") +
+                    f". Words of the city and country the "
                     f"person shows, and of places on the shared list, are never read as a name where the whole place "
                     f"is written out. If it names or points "
                     f"at a person, don't save it: set singles_out and tell the person why. If it's really a place, a "

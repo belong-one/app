@@ -50,7 +50,8 @@ from .banned import problems as banned_problems
 from .clients import KNOWN_AIS
 from .matching.marketboard import Marketboard
 from .matching.contract import FollowUp, Proposal
-from .places import country as world_country, km_between, placed
+from .places import country as world_country, country_name as world_country_name, km_between, placed, \
+    resolve as world_city
 from .schema import (ASK_ANY, AGE_BANDS, AGE_BAND_BOUNDS, AVATAR_STYLES, AGE_MAX, AGE_MIN, BADGE, COMPARES, CONTACT_RULES, FIELD_REGISTRY, FOLLOWUP_MENU, FORMATS,
                      FREE_TEXT_FIELDS, FREE_TEXT_MAX, GENDERS, HIDDEN, K_CROWD, LIST_CAPS, LIST_MIN_AGE_DAYS,
                      LIST_LONG_RUN, LIST_LONG_RUN_CHARS, LIST_PHRASE_KEYS, LIST_PHRASE_WORDS, LIST_TEXT_MAX,
@@ -308,8 +309,8 @@ def _parse(ts: str) -> datetime:
 # the middle of a sentence look like a person's full name, unless either is a word that is never part of a name
 # (_never_a_name). No typed list of places, languages or titles: the words it lets through come from fixed forms (the
 # pronoun I, a word in capitals, a month or a weekday from the standard library) and from the listing's own shown
-# place and the Warden's own shared list (never_names). Judging meaning (a name in lower case, a first name alone, a
-# nickname) is left to the person's own model agent, which can only refuse more (agent_llm.SYSTEM_PROMPT,
+# place (as written, and as the world city list names it) and the Warden's own shared list (never_names). Judging
+# meaning (a name in lower case, a first name alone, a nickname) is left to the person's own model agent, which can only refuse more (agent_llm.SYSTEM_PROMPT,
 # singles_out), never let through what this refuses.
 FULL_NAME = "what looks like a full name"
 _TOKEN = re.compile(r"[^\W\d_][\w'’-]*")
@@ -865,12 +866,32 @@ def never_names(fields=(), places=()) -> frozenset:
     (_never_a_name): the listing's own city and country as it shows them (the built-in fields, PLACE_KEYS, and only
     shown: never an open detail, which could carry a name to unlock it, and never a hidden value), and each place on
     the Warden's own shared list (places: its "places" entries, a city with its country, which K_CROWD different people
-    show). Each place as the tuple of its words, compared without a possessive, accents or case (_bare): it unlocks
+    show), and the world city list's own name for that shown city and country (_list_names). Each place as the tuple of its words, compared without a possessive, accents or case (_bare): it unlocks
     only where its words all stand together, in order (_in_places), never one of its words alone."""
     texts = [s for f in fields if f.key in PLACE_KEYS and f.visibility == SHOWN for s in f.strings()]
+    texts += _list_names(fields)
     texts += [e[k] for e in places if isinstance(e, dict) for k in PLACE_KEYS if isinstance(e.get(k), str)]
     return frozenset(words for text in texts for words in [tuple(_bare(t.group()) for t in _TOKEN.finditer(text))]
                      if words)
+
+
+def _list_names(fields=()) -> list:
+    """The world city list's own names for the place a listing shows (places.py, published with the Warden): the
+    list's name for its shown city read in its shown country (the place its center is read from, places.placed), and
+    the list's English name for its shown country. Only the shown city and country, both shown for the city's name,
+    and only the one name the list gives that place: never another name it carries for it, and never any other place
+    in the list, since a name can be a place too (cities named after people). So "SF" shown in the United States
+    unlocks "San Francisco", a name the listing could show itself, and nothing a hidden or open field says."""
+    shown = {f.key: f.value for f in fields
+             if f.key in PLACE_KEYS and f.visibility == SHOWN and isinstance(f.value, str) and f.value.strip()}
+    out = []
+    if "country" in shown:
+        named = world_country_name(shown["country"])
+        out += [named] if named else []
+        if "city" in shown:
+            place = world_city(shown["city"], shown["country"])
+            out += [place.name] if place else []
+    return out
 
 
 def _bare(word: str) -> str:

@@ -1041,6 +1041,47 @@ class NeverOneParticularPerson(unittest.TestCase):
         _, draft = OpenAIAgent(api_key="test", post=post).respond([], "climbing on Mount Kenya", "Yuki", "25-29")
         self.assertEqual(draft["intent_text"], reworded["intent_text"])
 
+    def test_the_floor_quotes_every_pair_at_once(self):
+        """Every pair the floor finds in one text is quoted in one refusal, so one rewording fixes them all, for the
+        model and for the person on their phone."""
+        from belong.agent_llm import description_save_problems
+        text = "Rides up Harbor Ridge and out to Cedar Point, starting at Pine Square."
+        [said] = description_save_problems(text, place_fields=[("city", "Lisbon", SHOWN)])
+        self.assertIn("('Harbor Ridge', 'Cedar Point', 'Pine Square')", said)
+        self.assertIn("write every one of them another way in this one save", said)
+        [told] = description_save_problems(text, place_fields=[("city", "Lisbon", SHOWN)], for_person=True)
+        self.assertIn("“Harbor Ridge”, “Cedar Point”, “Pine Square”", told)
+        [one] = description_save_problems("Rides up Harbor Ridge on weekends.", place_fields=[("city", "Lisbon", SHOWN)])
+        self.assertIn("('Harbor Ridge'): two capitalized words in a row in the middle of a sentence. Words", one)
+
+    def test_the_listings_own_place_unlocks_under_the_city_lists_name_only(self):
+        """The city and country a listing shows unlock the world city list's own name for that place too (the city
+        read in its shown country), so a description may write the city in full while the city field holds another
+        form of it. Never a hidden city or a city read in a hidden country, never another name the list carries for
+        it, and never any other place in the list: a name can be a place too."""
+        from belong.agent_llm import description_save_problems
+        from belong.warden import specific_person_problems
+        from belong.schema import Field
+        f = lambda k, v, vis=SHOWN: Field(k, v, vis, False)
+        text = "Looking for a pottery partner around Ho Chi Minh City on weekends."
+        self.assertEqual(specific_person_problems(text, [f("city", "Saigon"), f("country", "Vietnam")]), [])
+        self.assertEqual(description_save_problems(text, place_fields=[("city", "Saigon", SHOWN),
+                                                                       ("country", "VN", SHOWN)]), [])
+        self.assertEqual(specific_person_problems("Kite surfing trips along the South Africa coast.",
+                                                  [f("country", "ZA")]), [])
+        for fields in ([f("city", "Saigon")], [f("city", "Saigon"), f("country", "Vietnam", HIDDEN)],
+                       [f("city", "Saigon", HIDDEN), f("country", "Vietnam")], [f("country", "Vietnam")]):
+            self.assertTrue(specific_person_problems(text, fields), fields)
+        # A name that is also a city in the list stays a name unless it is the listing's own place, as before.
+        sought = "Hoping to meet Benito Juarez again."
+        for fields in ([f("city", "Lisbon"), f("country", "Portugal")],
+                       [f("city", "Juarez", HIDDEN), f("country", "Argentina")],
+                       [f("city", "Rio"), f("country", "Brazil")]):
+            self.assertTrue(specific_person_problems(sought, fields), fields)
+        # Another name the list carries for the listing's own city is not its name in the list: it unlocks nothing.
+        self.assertTrue(specific_person_problems("Hoping to meet Benito Xwares again.",
+                                                 [f("city", "Benito Juárez"), f("country", "Argentina")]))
+
     def test_the_identifiers_rule_is_in_the_instructions_and_says_how_to_fix_it(self):
         """Both providers' instructions state the identifiers rule; a save it refuses tells the model how to fix it (or
         to set singles_out), and the model's next save, with a clue left out, is checked again by the same rule."""
@@ -1099,7 +1140,8 @@ class NeverOneParticularPerson(unittest.TestCase):
         self.assertEqual(build_draft(no_city, "Yuki", "25-29", None, listed)[1], [])
         headline = {**CLIMBER, "fields": CLIMBER["fields"] + [
             {"key": "headline", "values": ["Looking for a Gibson Les Paul teacher"], "visibility": SHOWN}]}
-        self.assertTrue(any("('Gibson Les')" in p for p in build_draft(headline, "Yuki", "25-29")[1]))
+        # Every pair in the text is quoted at once.
+        self.assertTrue(any("('Gibson Les', 'Les Paul')" in p for p in build_draft(headline, "Yuki", "25-29")[1]))
 
 
 class WhatThePhoneShows(unittest.TestCase):

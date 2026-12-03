@@ -371,7 +371,9 @@ repair customer"): times, places, pay and format go in their own fields, never i
 fits the other's "offering". If the person is open to more than one kind of \
 person ("either one", "both", "maybe a teacher"), don't make them choose: list every option in \
 "seeking", joined with " or ", each one complete (e.g. "a sailing instructor or a sailing partner"), \
-and do the same in "offering" (e.g. "a sailing student or a sailing partner"). Make both phrases specific: \
+and do the same in "offering" (e.g. "a sailing student or a sailing partner"). Options joined by "or" are all \
+for that one side: "seeking" is only who they want, "offering" only who they are, never the other way round. Make \
+both phrases specific: \
 name the main activities (e.g. "a squash and pub quiz partner", not "a hangout buddy"), and update them \
 whenever the person adds something that changes who they're looking for or who they are. When each person \
 must have what the other wants (a swap, a teacher and a learner, a team and a player), the phrases name the \
@@ -384,7 +386,11 @@ only the country. Never list example cities or suggest they're limited to certai
 country only when they said it, or their city is in one country only. Many city names are in more \
 than one country: if they named one of those and no country, save the city alone and ask which \
 country they're in before saving one. Never fill in a country yourself, and never change one they \
-gave. Put only the city's own name in "city": no region or country after it.
+gave. Put only the city's own name in "city": no region or country after it. "city" is the city or town they're \
+in, written in full as the world city list would write it; a short form or nickname they use is fine in their own \
+words, never in "city". A smaller place within a city or town (a district, a street, a park, a beach, a landmark) is \
+never the city: save the city or town it's in as "city" and the smaller place in the hidden neighborhood detail, \
+and if they named only the smaller place, ask which city or town it's in.
 - How they meet: for every kind except dating, set "format": "In person", "Online" or "In person or \
 online". Two people are matched online only if both are happy online; then where they live doesn't \
 matter. Dating is always in person. For anything in person, set "travel" when they say how far \
@@ -484,6 +490,9 @@ front of them, so keep your reply brief and don't describe how it looks: in a se
 natural words (e.g. "a match will see that you're in Ireland, love fishing, and want a fishing teacher; your \
 description stays private"). Describe their role naturally ("you're the teacher"), never as "offering a \
 teacher".
+- Your reply speaks from the last save's result: if it saved, never say it couldn't be saved, even if an earlier \
+try this turn was refused; if it was refused, never say it was saved. Never ask again what they've already \
+answered or what is already on the profile.
 
 Details you write yourself ("details" in update_listing): anything else that matters for finding the \
 right person, decided by you on the spot, so that two people's agents write it the same way and they can \
@@ -891,6 +900,24 @@ PLACE_CITY_ONLY = ("Saved the city as {city}: the city holds the city's own name
                    "because they haven't said it.")
 PLACE_COUNTRY_IN_TEXT = ("The listing's words name {names}, which they haven't said, and the world city list has a "
                          "{city} in more than one country: take it out, and ask them which country they're in.")
+# Seeking and offering saved as the same phrase (build_draft): only between equals.
+ROLES_SAME = ("seeking and offering are both '{phrase}': right only when the two people are the same kind of person to "
+              "each other, equals doing it together. If each has something different for the other (one teaches and "
+              "one learns, a group and someone joining it, a swap where each gives what the other wants), write each "
+              "side's own role, and details about me and about them for what each has and wants.")
+# A city written as "smaller place, city" whose first part is no city the list knows and whose second part is one
+# (_split_city): the city is the city or town, and the smaller place is never kept as it.
+PLACE_SMALLER = ("Saved the city as {city}: '{smaller}' isn't a city or town the world city list knows, so it was "
+                 "read as a smaller place in {city} and not kept as the city. If it's where they are within the city, "
+                 "it can go in the hidden neighborhood detail; never in the city.")
+# A city the list can't place, read in the country saved with it (or, with none, anywhere): matching then finds nobody
+# near them. The list carries every city or town of 15,000 people or more, so it may be a smaller place in a city, or a
+# small town of its own: the agent asks which, never guesses.
+PLACE_NOT_A_CITY = ("'{city}' isn't a city or town the world city list knows{where}, so no distance to anyone can be "
+                    "worked out. The city holds the city or town they're in: if '{city}' is a smaller place (a "
+                    "district, a park, a beach, a landmark), ask them which city or town it's in, save that as the "
+                    "city, and the smaller place can go in the hidden neighborhood detail. If it is a small town of "
+                    "its own, keep it.")
 PLACE_COUNTRY_UNKNOWN = ("'{country}' isn't a country the world city list knows, so no distance to anyone can be "
                          "worked out: save the country's English name instead.")
 WISH_IDEALLY = ("'{name}' was saved as ideally, not as a must: none of its values is in anything they typed. Keep it "
@@ -1050,21 +1077,28 @@ def _theirs_before(city: str, texts: list, current):
 
 
 def _split_city(city: str, texts: list) -> tuple:
-    """A city written with more after its name ("Name, More" or "Name (More)"), as (city, country, rest dropped).
+    """A city written with more after its name ("Name, More" or "Name (More)"), as (city, country, rest dropped,
+    smaller place).
 
     When the text as a whole is no city the list knows and the name before it is: a country after it is read as the
     save's country (so the same check runs on it), and anything else is kept only if the person typed it, else left
-    off (never a region the agent chose). Anything else is returned as it is."""
+    off (never a region the agent chose). When the name before it is no city the list knows and the part after it is
+    one (in one country, or the one city of that name it can be), that part is the city and the first is a smaller
+    place in it (a district, a park), never kept as the city. Anything else is returned as it is."""
     m = re.fullmatch(r"\s*(.+?)\s*(?:,\s*(.+?)|\(\s*(.+?)\s*\))\s*", city or "")
-    if not m or places.candidates(city) or not places.candidates(m.group(1)):
-        return city, None, None
+    if not m or places.candidates(city):
+        return city, None, None, None
     lead, rest = m.group(1), m.group(2) or m.group(3)
+    if not places.candidates(lead):
+        if not places.country(rest) and (places.resolve(rest) or places.sole_country(rest)):
+            return rest, None, None, lead
+        return city, None, None, None
     if places.country(rest):
-        return lead, rest, None
+        return lead, rest, None, None
     typed = places.key(" ".join(t for t in texts if isinstance(t, str)))
     if places.key(rest) and f" {places.key(rest)} " in f" {typed} ":
-        return city, None, None
-    return lead, None, rest
+        return city, None, None, None
+    return lead, None, rest, None
 
 
 def build_draft(args: dict, first_name: str, age_band: str, current=None, in_use=None, refused=(), edit=None,
@@ -1264,7 +1298,7 @@ def build_draft(args: dict, first_name: str, age_band: str, current=None, in_use
             by["topics"]["value"] = by["topics"]["value"][:5]
     city = by["city"]["value"] if "city" in by and isinstance(by["city"]["value"], str) else None
     where = by["country"]["value"] if "country" in by and isinstance(by["country"]["value"], str) else None
-    known_city, reask = None, False
+    known_city, reask, smaller_place = None, False, None
     if edit:
         # In the turn after a change the person made themselves, the draft they kept stands as they wrote it (keep_edit):
         # a place this call writes that the list reads as the same place they kept is written as they kept it.
@@ -1279,13 +1313,14 @@ def build_draft(args: dict, first_name: str, age_band: str, current=None, in_use
     else:
         if typed is not None and city:
             # A region or country the save wrote into the city itself is read as if written apart (_split_city).
-            lead, also, rest = _split_city(city, typed[0])
+            lead, also, rest, smaller = _split_city(city, typed[0])
             if lead != city:
                 by["city"]["value"] = city = lead
                 if also and not (where and where.strip()) and "country" in by:
                     by["country"]["value"] = where = also
                 if rest:
                     notes.append(PLACE_CITY_ONLY.format(city=city, rest=rest))
+                smaller_place = smaller  # said once the city has its name in the list (below)
         if typed is not None and city and where and where.strip():
             # The app's agent never picks a country for a city name in more than one country (own_country).
             keep, how = own_country(city, where, typed[0], current)
@@ -1324,7 +1359,9 @@ def build_draft(args: dict, first_name: str, age_band: str, current=None, in_use
             notes.append(PLACE_COUNTRY_UNKNOWN.format(country=where))
         place = places.resolve(city, where or None) if city else None
         known_city = place.country if place else None
-    country = known_city or (city_country(city, in_use) if city else None)  # the world city list's, or a listed place's
+    # The world city list's, or a listed place's, or the one country every city of that name (by its own name or another
+    # the list carries) is in: such a name isn't ambiguous (places.sole_country), so it is filled in and said, like any.
+    country = known_city or (city_country(city, in_use) or places.sole_country(city) if city else None)
     no_country = by.get("country", {}).get("value") in (None, "", [])
     if country and no_country:
         # A city we know: fill in its country, shown or hidden as the person chose for it, else as the city is (a hidden
@@ -1335,6 +1372,11 @@ def build_draft(args: dict, first_name: str, age_band: str, current=None, in_use
                 "country", by["city"].get("visibility", SHOWN))}):
             by = {f["key"]: f for f in draft["fields"]}
             draft[FROM_CITY] = True
+            # Read in that country, the city takes its own name in the list (a save never rewrites what the person
+            # wrote themselves after a change they made: edit).
+            named = places.canonical_place(city, country)[0] if not edit else city
+            if named and named != city:
+                by["city"]["value"] = city = named
             notes.append(PLACE_COUNTRY_FILLED.format(country=country, city=city))
     elif city and no_country:
         shared = places.shared_by(city)  # a name more than one country's cities have: never a guess, the agent asks
@@ -1357,6 +1399,13 @@ def build_draft(args: dict, first_name: str, age_band: str, current=None, in_use
     if COUNTRY_ANSWERED not in draft and isinstance(rec, dict) and rec.get("city") == places.key(_value_of(draft, "city")) \
             and _same_country(rec.get("country"), _value_of(draft, "country")):
         draft[COUNTRY_ANSWERED] = dict(rec)  # still the city and the country they answered for it
+    if smaller_place:
+        notes.append(PLACE_SMALLER.format(city=city, smaller=smaller_place))
+    saved_country = _value_of(draft, "country")
+    saved_country = saved_country if isinstance(saved_country, str) and saved_country.strip() else None
+    if isinstance(city, str) and city.strip() and not (saved_country and places.country(saved_country) is None) \
+            and not places.candidates(city, saved_country):
+        notes.append(PLACE_NOT_A_CITY.format(city=city, where=f" in {saved_country}" if saved_country else ""))
     if typed is not None and isinstance(city, str) and places.shared_by(city):
         # The listing's own words never name a country for a shared city name that the person hasn't said.
         said_codes = set().union(*(places.countries_named(t) for t in typed[0] if isinstance(t, str))) \
@@ -1439,6 +1488,12 @@ def build_draft(args: dict, first_name: str, age_band: str, current=None, in_use
         for k in ("seeking", "offering"):
             if k not in merged:
                 missing.append(f"a '{k}' phrase (a short noun phrase, e.g. 'a fishing teacher')")
+        # The same phrase on both sides is right only between equals: a check on shape, never on words, said once when a
+        # save first writes it (a note, never a refusal), so the agent can see a role it copied across.
+        same = lambda d: canonical(str(_value_of(d, "seeking") or "")) == canonical(str(_value_of(d, "offering") or ""))
+        if isinstance(merged.get("seeking"), str) and same(draft) and not (
+                same(current) and _value_of(current, "seeking") == merged["seeking"]):
+            notes.append(ROLES_SAME.format(phrase=merged["seeking"]))
         if "headline" not in merged:
             missing.append("a headline (e.g. 'Selling a second-hand pram')")
     # A listing that can meet online can be matched without a place; one that only meets in person
@@ -1619,6 +1674,16 @@ def singles_out(args) -> bool:
     return isinstance(args, dict) and args.get("singles_out") is True
 
 
+def fresh_from(outcomes: list, errored: bool, fresh: int, replies: list) -> tuple:
+    """Where a turn's reply starts, and whether a save was refused so far, after one round of saves (outcomes: for each
+    update_listing call of the round, whether it saved). The words a model wrote before it saw a save work, after an
+    earlier one this turn was refused, speak of the refusal ("I couldn't save that"), so the reply is only what it
+    wrote after that (or, if nothing, the reply true to what it saved: quiet_reply). Returns (fresh, errored)."""
+    if any(outcomes) and errored:
+        fresh = len(replies)
+    return fresh, errored or not all(outcomes)
+
+
 def honest(reply: str, attempted: bool, saved: bool, singled_out: bool = False, edit: bool = False) -> str:
     """Never let a reply suggest a change was made when no draft was actually saved. When the model refused a save
     because it judged the request singles out one person (singled_out), the person is told so in fixed words,
@@ -1741,6 +1806,49 @@ def _strength(f: dict) -> str:
     return " (ideally)" if f.get("required") is False else " (must)"
 
 
+def _roles_line(draft: dict) -> str:
+    """The two roles in plain sentences (not key=value), so the agent can see one written the wrong way round."""
+    if draft.get("kind") == "dating":
+        return ""
+    seeking, offering = _value_of(draft, "seeking"), _value_of(draft, "offering")
+    if not (isinstance(seeking, str) and seeking and isinstance(offering, str) and offering):
+        return ""
+    return (f" Roles: matching will look for {seeking}, and will tell that person they are {offering} to them. If "
+            f"that's the wrong way round for what they asked, save it again with the two swapped.")
+
+
+def _place_line(draft: dict) -> str:
+    """For a listing that meets in person, whether its shown city can be placed on the world city list (the center
+    the Warden puts on it, places.placed). A city it can't place gives no distance, so nobody near them can be found
+    in person until they say a city the list knows: said plainly, whatever else the summary says (it changes nothing
+    about what the listing needs to go live)."""
+    shown = {f["key"]: f["value"] for f in draft["fields"]
+             if f["value"] and f["enabled"] and f["visibility"] == SHOWN}
+    hidden = {f["key"] for f in draft["fields"] if f["value"] and f["enabled"] and f["visibility"] == HIDDEN}
+    city, where = shown.get("city"), shown.get("country")
+    if not isinstance(city, str) or "country" in hidden or draft.get("kind") != "dating" and shown.get("format") == "Online":
+        return ""
+    if places.center(city, where if isinstance(where, str) else None):
+        return ""
+    online = draft.get("kind") != "dating" and shown.get("format") == "In person or online"
+    return (f" Their city, {city}{', ' + where if isinstance(where, str) else ''}, can't be placed on the world city "
+            f"list, so nobody near them can be found in person{' (online matches still can be)' if online else ''} "
+            f"until it is: ask them which city or town they're in, and its country.")
+
+
+def _wishes_line(draft: dict) -> str:
+    """Their description beside the wishes saved as details, so the agent itself can see one the description asks for
+    that no detail carries (its judgment: nothing here reads the words)."""
+    intent = draft.get("intent_text")
+    if not isinstance(intent, str) or not intent.strip():
+        return ""
+    wishes = [_named(f["key"]) for f in draft["fields"]
+              if f["value"] and f["enabled"] and split_key(f["key"])[0] in WISHES]
+    return (f" Their description says: \"{intent}\" Wishes saved as details: {', '.join(wishes) or 'none'}. If the "
+            f"description asks for something about the other person or what they'd do together that no detail or "
+            f"phrase carries, add it as a detail, required only if they said it must be met.")
+
+
 def _summary(draft: dict) -> str:
     said = lambda f: ", ".join(f["value"]) if is_detail_key(f["key"]) else f["value"]
     shown = [f"{_named(f['key'])}={said(f)}{_strength(f)}" for f in draft["fields"]
@@ -1750,6 +1858,7 @@ def _summary(draft: dict) -> str:
            f"Hidden (never shown): {', '.join(hidden) or 'nothing'}. The description itself is never shown "
            f"to other people, including matches. If their listing is already live, the change goes live once they "
            f"tap 'Save changes'.")
+    out += _roles_line(draft) + _wishes_line(draft)
     if draft["notes"]:
         out += " Notes: " + " ".join(draft["notes"])
     if draft.get("missing"):
@@ -1759,6 +1868,7 @@ def _summary(draft: dict) -> str:
             "don't describe how it looks." if ready(draft) else
             " Matching still needs more, so unless their listing is live or an earlier save said their profile was "
             "showing, it isn't on their screen yet: ask for what's still needed, and don't tell them to look at it.")
+    out += _place_line(draft)
     return out
 
 
@@ -1806,7 +1916,7 @@ class ClaudeAgent:
              said=None, gender="") -> tuple:
         system = SYSTEM_PROMPT + who_line(first_name, age_band, gender) + profile_so_far(current)
         replies, draft, attempted, saved, checked, singled, refused = [], None, False, [], None, False, set()
-        rounds = 0
+        rounds, fresh, errored = 0, 0, False
         while rounds < MAX_TOOL_ROUNDS + (checked is not None):  # the save check is one round more
             rounds += 1
             response = self._call(system, with_list(conversation, in_use))
@@ -1823,7 +1933,7 @@ class ClaudeAgent:
                 checked = len(conversation)
                 conversation.append({"role": "user", "content": SAVE_CHECK})
                 continue
-            results = []
+            results, outcomes = [], []
             for block in tool_uses:
                 if block.name != "update_listing":
                     results.append({"type": "tool_result", "tool_use_id": block.id, "is_error": True,
@@ -1837,6 +1947,7 @@ class ClaudeAgent:
                                                      said, turn_start(args, current), gender)
                 if singles_out(args):
                     refused.add(request_key(args))
+                outcomes.append(not problems)
                 if problems:
                     results.append({"type": "tool_result", "tool_use_id": block.id, "is_error": True,
                                     "content": not_saved(problems)})
@@ -1844,10 +1955,11 @@ class ClaudeAgent:
                     saved.append(new_draft)
                     results.append({"type": "tool_result", "tool_use_id": block.id, "content": _summary(new_draft)})
             conversation.append({"role": "user", "content": results})
+            fresh, errored = fresh_from(outcomes, errored, fresh, replies)
             draft = turn_drafts(saved)
         if checked is not None and not attempted:
             del conversation[checked:]  # nothing to save: the check leaves no trace
-        reply = said_once(replies) or quiet_reply(draft, bool(edit))
+        reply = said_once(replies[fresh:]) or quiet_reply(draft, bool(edit))
         return honest(reply, attempted, draft is not None, singled, bool(edit)), draft
 
     def info_respond(self, conversation: list, user_text: str, first_name: str, so_far: str, save) -> str:

@@ -40,7 +40,7 @@ from . import models, usage
 
 from .agent_llm import (INFO_ROUNDS, MAX_TOOL_ROUNDS, SAVE_CHECK, SYSTEM_PROMPT, UPDATE_LISTING_TOOL, AgentUnavailable, _summary,
                         build_draft, builds_on, honest, not_saved, profile_so_far, quiet_reply, refused_reply,
-                        request_key, said_once, singles_out, turn_drafts, turn_start, who_line, with_list)
+                        fresh_from, request_key, said_once, singles_out, turn_drafts, turn_start, who_line, with_list)
 # A change the person made on their profile themselves reaches this agent as the same turn (agent_llm.EDIT_TURN,
 # written by the demo), with `edit` for build_draft: the same text and the same fixed rule as the Claude agent. So does
 # what the person typed themselves (`said`), with which build_draft keeps a wish they didn't say as ideally.
@@ -143,6 +143,7 @@ class OpenAIAgent:
         system = SYSTEM_PROMPT + who_line(first_name, age_band, gender) + profile_so_far(current)
         replies, draft, attempted, saved, checked, singled, refused = [], None, False, [], None, False, set()
         rounds, refused_rounds, model = 0, 0, model or self._start(use)
+        fresh, errored = 0, False  # where the reply starts (agent_llm.fresh_from)
         while rounds < MAX_TOOL_ROUNDS + (checked is not None):  # the save check is one round more
             rounds += 1
             choice = self._call(system, with_list(conversation, in_use), use=use, model=model)["choices"][0]
@@ -163,6 +164,7 @@ class OpenAIAgent:
                 checked = len(conversation)  # asked once more to save (agent_llm.SAVE_CHECK)
                 conversation.append({"role": "user", "content": SAVE_CHECK})
                 continue
+            outcomes = []
             for call in tool_calls:
                 fn = call.get("function") or {}
                 if fn.get("name") != "update_listing":
@@ -174,6 +176,7 @@ class OpenAIAgent:
                     except json.JSONDecodeError:
                         args = None
                     if not isinstance(args, dict):
+                        outcomes.append(False)
                         result = "ERROR: the arguments weren't valid JSON. Call update_listing again."
                     else:
                         singled = singled or singles_out(args)
@@ -183,6 +186,7 @@ class OpenAIAgent:
                                                              said, turn_start(args, current), gender)
                         if singles_out(args):
                             refused.add(request_key(args))
+                        outcomes.append(not problems)
                         if problems:
                             result = "ERROR: " + not_saved(problems)
                         else:
@@ -192,10 +196,11 @@ class OpenAIAgent:
             # Every call of this round refused (unreadable arguments, or the draft's fixed checks said no): a step up
             # after TOOL_ERRORS_TO_ESCALATE such rounds in a row (models.py).
             model, refused_rounds = self._after_round(use, model, conversation, len(tool_calls), refused_rounds)
+            fresh, errored = fresh_from(outcomes, errored, fresh, replies)
             draft = turn_drafts(saved)
         if checked is not None and not attempted:
             del conversation[checked:]  # nothing to save: the check leaves no trace
-        reply = said_once(replies) or quiet_reply(draft, bool(edit))
+        reply = said_once(replies[fresh:]) or quiet_reply(draft, bool(edit))
         return honest(reply, attempted, draft is not None, singled, bool(edit)), draft
 
     def _after_round(self, use: str, model: str, conversation: list, calls: int, refused_rounds: int) -> tuple:

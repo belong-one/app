@@ -14,6 +14,8 @@ about a person.
     DOMINANT times the people of the biggest in any other country; otherwise no place (shared_by says where they
     are, so the agent can ask). A country's name or code is never read as a city of another country: with no
     country given, only as a city of that country by its own name.
+  - sole_country(text): the country when every city a name can stand for (by its own name or another) is in it,
+    so a save fills that country in, says so, and the city is then read in it (agent_llm.build_draft).
   - country(text): a country by its English name, or its two- or three-letter ISO code.
   - countries_named(text): the countries a person's own words name by those same names and codes, for the app's
     agent check that a country it saves is one the person gave (agent_llm.own_country): a name in any case, a code
@@ -215,6 +217,15 @@ def shared_by(text) -> list:
     if resolve(text) is not None:
         return []
     return list(dict.fromkeys(p.country for p in candidates(text)))
+
+
+def sole_country(text) -> Optional[str]:
+    """The country (its English name) when every city a name can stand for, by its own name or another the list
+    carries, is in that one country, else None (no city of that name, or cities of it in more than one country). Such
+    a name isn't ambiguous: read in that country it is a city (resolve), so a save may fill the country in and say so.
+    A country's name or code is never read as a city here either (candidates)."""
+    found = {p.country for p in candidates(text)}
+    return next(iter(found)) if len(found) == 1 else None
 
 
 def center(city, country_text) -> Optional[tuple]:

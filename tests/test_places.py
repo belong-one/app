@@ -65,7 +65,8 @@ class Resolve(unittest.TestCase):
         anyone on its own."""
         for text in ("Saigon", "Bombay", "Wien", "Praha", "NYC", "st. gallen"):
             self.assertIsNone(resolve(text), text)
-        self.assertEqual(places.shared_by("Wien"), ["Austria"])  # the agent is asked to say which country
+        self.assertEqual(places.shared_by("Wien"), ["Austria"])
+        self.assertEqual(places.sole_country("Wien"), "Austria")  # one country: an agent's save fills it in and says so
 
     def test_a_small_towns_other_name_never_places_anyone_at_it(self):
         """cities15000 doesn't say which other names are historic, so the list keeps only those of a big city or
@@ -281,8 +282,11 @@ class AgentsSaveTheListsNames(unittest.TestCase):
                            {"key": "offering", "values": ["a chess partner"], "visibility": "shown"}]}
         draft, problems, notes = agent_llm.build_draft(args, "Ana", "30-34")
         by = {f["key"]: f["value"] for f in draft["fields"]}
-        self.assertEqual((by["city"], by["country"]), ("saigon", None))  # another name alone: no guess, it asks
-        self.assertTrue(any("Ask them which country" in n and "Vietnam" in n for n in notes), notes)
+        # Another name alone, every city of which is in one country: not ambiguous, so the country is filled in and
+        # said, and the city read in it takes its own name (places.sole_country). Nobody is asked which country.
+        self.assertEqual((by["city"], by["country"]), ("Ho Chi Minh City", "Vietnam"))
+        self.assertIn(agent_llm.PLACE_COUNTRY_FILLED.format(country="Vietnam", city="Ho Chi Minh City"), notes)
+        self.assertFalse(any("more than one" in n for n in notes), notes)
         args["fields"].append({"key": "country", "values": ["vietnam"], "visibility": "shown"})
         draft, problems, notes = agent_llm.build_draft(args, "Ana", "30-34")
         by = {f["key"]: f["value"] for f in draft["fields"]}

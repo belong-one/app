@@ -1,0 +1,173 @@
+"""What a model agent's save tells it about the listing it just wrote (agent_llm.build_draft and _summary, SPEC §4):
+where the person is as the world city list reads it, the two roles in plain sentences, the description's wishes beside
+the details, and a reply that speaks from the last save. Stub models only: no network. The places, activities and
+roles here are none of the demo's and none of a reported case."""
+from __future__ import annotations
+
+import unittest
+
+from belong import agent, agent_llm, places
+from belong.agent_llm import ClaudeAgent, _summary, build_draft
+from belong.agent_openai import OpenAIAgent
+from belong.schema import SHOWN
+from tests.test_agent_llm import ScriptedClient, ScriptedPost, det, oa_text, oa_tool, reply, text, tool
+
+
+def save(city=None, country=None, seeking="a pottery teacher", offering="a pottery student", fmt=None,
+         intent="Looking for someone to teach me pottery.", details=()):
+    fields = [{"key": "seeking", "values": [seeking], "visibility": SHOWN},
+              {"key": "offering", "values": [offering], "visibility": SHOWN},
+              {"key": "headline", "values": ["Learning to throw pots"], "visibility": SHOWN}]
+    if city:
+        fields.append({"key": "city", "values": [city], "visibility": SHOWN})
+    if country:
+        fields.append({"key": "country", "values": [country], "visibility": SHOWN})
+    if fmt:
+        fields.append({"key": "format", "values": [fmt], "visibility": SHOWN})
+    return {"kind": "other", "exactness": 0.6, "intent_text": intent, "fields": fields, "details": list(details)}
+
+
+def build(args, current=None, said=("I'd like to learn pottery",)):
+    draft, problems, notes = build_draft(args, "Ines", "30-34", current, said=list(said))
+    assert not problems, problems
+    return draft, notes
+
+
+def where(draft):
+    by = {f["key"]: f["value"] for f in draft["fields"]}
+    return by.get("city"), by.get("country")
+
+
+class ANameInOneCountry(unittest.TestCase):
+    def test_every_city_of_the_name_in_one_country_fills_it_in_and_writes_the_citys_own_name(self):
+        """Another name the list carries for a city, every city of which is in one country, is not ambiguous: the
+        country is filled in and said, and the city takes its own name, so the listing is placed."""
+        for typed in ("Muenchen", "Lisboa", "Praha"):
+            draft, notes = build(save(typed))
+            city, country = where(draft)
+            self.assertEqual(places.sole_country(typed), country, typed)
+            self.assertEqual(city, places.canonical_place(typed, country)[0], typed)
+            self.assertIn(agent_llm.PLACE_COUNTRY_FILLED.format(country=country, city=city), notes)
+            self.assertFalse(any("more than one" in n for n in notes), notes)
+            self.assertIsNotNone(places.center(city, country), typed)
+
+    def test_more_than_one_is_said_only_of_a_name_in_several_countries(self):
+        for typed in ("Kingston", "Valencia", "Córdoba"):
+            draft, notes = build(save(typed))
+            self.assertIsNone(where(draft)[1], typed)
+            said = [n for n in notes if n.startswith("The world city list has more than one")]
+            self.assertTrue(said, notes)
+            self.assertGreater(len(places.shared_by(typed)), 1)
+
+    def test_without_the_rule_the_country_would_be_asked_about(self):
+        from unittest import mock
+        with mock.patch.object(places, "sole_country", return_value=None):
+            draft, notes = build(save("Muenchen"))
+        self.assertEqual(where(draft), ("Muenchen", None))
+        self.assertTrue(any(n.startswith("The world city list has more than one") for n in notes), notes)
+
+    def test_the_agent_is_told_to_write_the_citys_full_name(self):
+        self.assertIn("written in full as the world city list would write it", agent_llm.SYSTEM_PROMPT)
+
+
+class APlaceThatIsNoCity(unittest.TestCase):
+    def test_a_smaller_place_before_a_city_leaves_the_city_as_the_city(self):
+        draft, notes = build(save("Harbour Steps, Praha"))
+        self.assertEqual(where(draft), ("Prague", "Czechia"))
+        self.assertIn(agent_llm.PLACE_SMALLER.format(city="Prague", smaller="Harbour Steps"), notes)
+
+    def test_a_city_before_a_region_is_kept_as_before(self):
+        draft, notes = build(save("Hamilton, Ontario"))
+        self.assertEqual(where(draft)[0], "Hamilton")
+        self.assertFalse(any("smaller place" in n for n in notes), notes)
+
+    def test_a_city_the_list_cant_place_is_said_with_a_question_and_readiness_is_unchanged(self):
+        draft, notes = build(save("Lantern Quay", "Portugal"))
+        self.assertEqual(where(draft), ("Lantern Quay", "Portugal"))
+        self.assertIn(agent_llm.PLACE_NOT_A_CITY.format(city="Lantern Quay", where=" in Portugal"), notes)
+        self.assertTrue(agent.ready(draft))  # what a listing needs to go live is unchanged
+        summary = _summary(draft)
+        self.assertIn("Their city, Lantern Quay, Portugal, can't be placed on the world city list, so nobody near "
+                      "them can be found in person until it is", summary)
+        self.assertIn("ask them which city or town they're in", summary)
+
+    def test_a_placed_city_or_an_online_listing_says_nothing_of_it(self):
+        for args in (save("Porto", "Portugal"), save("Lantern Quay", "Portugal", fmt="Online")):
+            draft, notes = build(args)
+            self.assertNotIn("can't be placed", _summary(draft))
+        draft, _ = build(save("Lantern Quay", "Portugal", fmt="In person or online"))
+        self.assertIn("(online matches still can be)", _summary(draft))
+
+    def test_the_agent_is_told_a_smaller_place_is_never_the_city(self):
+        self.assertIn("is never the city: save the city or town it's in", agent_llm.SYSTEM_PROMPT)
+        self.assertIn("hidden neighborhood detail", agent_llm.SYSTEM_PROMPT)
+
+
+class TheRoles(unittest.TestCase):
+    def test_the_summary_restates_both_roles_in_plain_sentences(self):
+        draft, _ = build(save("Porto", "Portugal"))
+        self.assertIn("Roles: matching will look for a pottery teacher, and will tell that person they are a pottery "
+                      "student to them.", _summary(draft))
+
+    def test_the_same_phrase_on_both_sides_is_pointed_out_once_and_never_refused(self):
+        args = save("Porto", "Portugal", seeking="a kite surfing coach", offering="a kite surfing coach")
+        draft, notes = build(args)
+        self.assertIn(agent_llm.ROLES_SAME.format(phrase="a kite surfing coach"), notes)
+        again, notes = build(args, current=draft)  # kept as it was: not said again
+        self.assertFalse(any(n.startswith("seeking and offering are both") for n in notes), notes)
+        _, notes = build(save("Porto", "Portugal", seeking="a kite surfing coach", offering="a kite surfing learner"))
+        self.assertFalse(any(n.startswith("seeking and offering are both") for n in notes), notes)
+
+    def test_options_joined_by_or_stay_on_one_side(self):
+        self.assertIn('Options joined by "or" are all for that one side', agent_llm.SYSTEM_PROMPT)
+
+
+class TheDescriptionsWishes(unittest.TestCase):
+    def test_the_summary_sets_the_description_beside_the_wishes_saved_as_details(self):
+        args = save("Porto", "Portugal", intent="Looking for a pottery teacher who works in stoneware.",
+                    details=[det("clay body", "stoneware", about="them", required=False)])
+        draft, _ = build(args)
+        summary = _summary(draft)
+        self.assertIn('Their description says: "Looking for a pottery teacher who works in stoneware."',
+                      summary)
+        self.assertIn("Wishes saved as details: clay body (about them).", summary)
+        draft, _ = build(save("Porto", "Portugal"))
+        self.assertIn("Wishes saved as details: none.", _summary(draft))
+
+
+GOOD = save("Porto", "Portugal")
+BAD = {**GOOD, "kind": "nonsense"}  # refused: kind must be one of its fixed choices
+
+
+class TheReplySpeaksFromTheLastSave(unittest.TestCase):
+    def test_words_from_before_a_save_that_worked_after_a_refused_one_are_left_out(self):
+        client = ScriptedClient(reply(text("Sorry, I couldn't save that."), tool(BAD, "t1")),
+                                reply(tool(GOOD, "t2")), reply(text("Your listing is saved.")))
+        message, draft = ClaudeAgent(client=client).respond([], "pottery lessons in Porto", "Ines", "30-34")
+        self.assertIsNotNone(draft)
+        self.assertNotIn("couldn't save", message)
+        self.assertIn("Your listing is saved.", message)
+        post = ScriptedPost(oa_tool(BAD, "c1", t="Sorry, I couldn't save that."), oa_tool(GOOD, "c2"),
+                            oa_text("Your listing is saved."))
+        message, draft = OpenAIAgent(api_key="test", post=post).respond([], "pottery lessons", "Ines", "30-34")
+        self.assertIsNotNone(draft)
+        self.assertNotIn("couldn't save", message)
+        self.assertIn("Your listing is saved.", message)
+
+    def test_nothing_written_after_it_gives_the_reply_true_to_what_was_saved(self):
+        post = ScriptedPost(oa_tool(BAD, "c1", t="That didn't save."), oa_tool(GOOD, "c2"), oa_text(""))
+        message, draft = OpenAIAgent(api_key="test", post=post).respond([], "pottery lessons", "Ines", "30-34")
+        self.assertEqual(message, agent_llm.quiet_reply(draft))
+
+    def test_without_a_refusal_words_beside_the_save_still_count(self):
+        post = ScriptedPost(oa_tool(GOOD, "c1", t="Which mornings suit you?"), oa_text(""))
+        message, _ = OpenAIAgent(api_key="test", post=post).respond([], "pottery lessons", "Ines", "30-34")
+        self.assertIn("Which mornings suit you?", message)
+
+    def test_the_agent_is_told_to_speak_from_the_last_result(self):
+        self.assertIn("Your reply speaks from the last save's result", agent_llm.SYSTEM_PROMPT)
+        self.assertIn("Never ask again what they've already answered", agent_llm.SYSTEM_PROMPT)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -115,11 +115,13 @@ specific that isn't required. "no" if it isn't what is wanted, or if you can't t
 - candidate_wants: does the focus listing give what the candidate wants? The same three answers.
 - fit: a number from 0 to 1 for how well the two suit each other, both directions together, for ranking.
 Judge meaning, not wording: different words for the same thing agree, and details two writers named or scaled \
-differently can still agree. A specific the giving listing doesn't mention is unknown, not missing: it is never a \
-reason for "close" or "no", unless the wanting listing is strict. Respect exactness: a listing at {STRICT_EXACTNESS} \
-or more is strict, and wants exactly what it asks for, so for it a specific the other listing doesn't show makes \
-that direction "close" at most. A required "them" or "both" detail that the other listing contradicts makes that \
-direction "no"; one that isn't required and is contradicted makes it "close" at most. Where and how they would meet, \
+differently can still agree. A specific that isn't required and that the giving listing doesn't mention is unknown, not \
+missing: it is never a reason for "close" or "no", unless the wanting listing is strict. Respect exactness: a listing \
+at {STRICT_EXACTNESS} or more is strict, and wants exactly what it asks for, so for it a specific the other listing \
+doesn't show makes that direction "close" at most. A required "them" detail that the other listing doesn't show \
+something to meet makes that direction "no", strict or not. A required "them" or "both" detail that the other listing \
+contradicts makes that direction "no"; one that isn't required and is contradicted makes it "close" at most. What a \
+listing says nothing of about the arrangement itself (a "both" detail it has no detail for) is open to it. Where and how they would meet, \
 ages and genders were already checked: leave them out. Judge only what the listings say: never invent what one gives \
 or wants.
 

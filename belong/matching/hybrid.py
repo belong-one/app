@@ -34,8 +34,10 @@ every one.
      in, plain vectors out, like the judge) turns the same entries the judge is sent into vectors (_vectors): one for
      the whole entry, one for what it wants and one for what it offers, each a fixed part of the entry (embed_parts).
      Each focus listing's candidates are read in the order of how well each side's wants meet the other's offer
-     (counterpart_likeness: the mean of the two directions' cosines; the whole entries' only when a listing has no
-     such part), the likeliest first, so a listing that gives what it wants comes before one merely like it.
+     (counterpart_likeness: the cosine of its wants and their offer, with the other direction averaged in where both
+     have parts for it, every candidate of one focus listing on that one scale; one with no part for it after all that
+     have one; the whole entries' only to order those, or for a focus listing with no such part), the likeliest first,
+     so a listing that gives what it wants comes before one merely like it.
      Embedding requests are built, labeled, kept and audited exactly like the judge's (embed_payloads,
      sent_embeddings; leaks.py, A32), and their answer is read strictly (read_vectors). A vector only orders: it never
      proposes or refuses a pair. Without an embedder (or one that failed this run), candidates go in board order, those
@@ -92,6 +94,9 @@ REMOVED = "…"  # what stands where a text was taken out
 # A detail about "them" or "both" is wanted, one about "me" or "both" is offered; topics are the listing's subject, on
 # both sides. Only what the entry holds, never more.
 EMBED_PARTS = ("entry", "wants", "offers")
+# How far below every part-to-part score a candidate with no part for its focus listing's main direction scores
+# (counterpart_likeness): cosines lie in [-1, 1], so the two bands never overlap.
+COUNTERPART_BAND = 3.0
 _PART_OF = {"wants": ("looking_for", ("them", "both")), "offers": ("offering", ("me", "both"))}
 LABEL_LETTERS = "ckmqxz"  # a request's labels: the first of these whose labels are no id on the board
 
@@ -332,16 +337,29 @@ def embed_parts(entry: dict) -> dict:
 
 def counterpart_likeness(focus: dict, candidate: dict) -> float:
     """How likely a candidate is to give what the focus listing wants and want what it gives, from each one's part
-    vectors ({part: unit vector}, read_vectors): the mean of cos(focus wants, candidate offers) and cos(candidate
-    wants, focus offers), of the directions both listings have parts for; with neither, the whole entries' cosine.
-    Only orders which candidates the judge reads first."""
+    vectors ({part: unit vector}, read_vectors), on one scale for every candidate of one focus listing, set by the
+    focus listing's own parts alone. The focus listing's main direction is cos(focus wants, candidate offers) when it
+    has a "wants" part, otherwise cos(candidate wants, focus offers) when it has an "offers" part; the other direction
+    is averaged in when both listings have parts for it. A candidate with no part for the main direction scores below
+    every candidate that has one (by COUNTERPART_BAND), ordered among such candidates by the whole entries' cosine, so
+    an entry-vs-entry likeness (high between listings that want the same thing) is never compared with a wants-vs-offers
+    one. Only a focus listing with neither part is scored by the whole entries' cosine. Only orders which candidates
+    the judge reads first."""
     focus, candidate = focus or {}, candidate or {}
-    pairs = ((focus.get("wants"), candidate.get("offers")), (candidate.get("wants"), focus.get("offers")))
-    sides = [_cosine(w, o) for w, o in pairs if w is not None and o is not None]
-    if sides:
-        return sum(sides) / len(sides)
     u, v = focus.get("entry"), candidate.get("entry")
-    return _cosine(u, v) if u is not None and v is not None else 0.0
+    entry = _cosine(u, v) if u is not None and v is not None else 0.0
+    directions = ((focus.get("wants"), candidate.get("offers")), (candidate.get("wants"), focus.get("offers")))
+    if focus.get("wants") is None:
+        directions = directions[::-1]
+    (main_w, main_o), (other_w, other_o) = directions
+    if focus.get("wants") is None and focus.get("offers") is None:
+        return entry
+    if main_w is None or main_o is None:
+        return entry - COUNTERPART_BAND
+    sides = [_cosine(main_w, main_o)]
+    if other_w is not None and other_o is not None:
+        sides.append(_cosine(other_w, other_o))
+    return sum(sides) / len(sides)
 
 
 def _frozen(x):

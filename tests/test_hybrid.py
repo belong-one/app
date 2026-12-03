@@ -339,6 +339,29 @@ class Embeddings(unittest.TestCase):
         self.assertAlmostEqual(counterpart_likeness({"entry": mid}, {"entry": mid}), 1.0)
         self.assertAlmostEqual(counterpart_likeness({"entry": x}, {"entry": y, "offers": x}), 0.0)
 
+    def test_every_candidate_of_one_focus_is_scored_on_one_scale(self):
+        # The focus shows only what it wants. A like-me candidate shows only the same want, so it has no offer to
+        # compare, and its whole entry is nearly the focus's; a counterpart offers what the focus wants, a little less
+        # exactly than the like-me entry resembles it. The counterpart still comes first: an entry-vs-entry likeness
+        # is never set against a wants-vs-offers one.
+        x, y = (1.0, 0.0, 0.0), (0.0, 1.0, 0.0)
+        near = lambda a, c: tuple(math.sqrt(c) * p + math.sqrt(1 - c) * q for p, q in zip(a, (0.0, 0.0, 1.0)))  # noqa
+        focus = {"entry": x, "wants": x}
+        like_me = {"entry": near(x, 0.95 ** 2), "wants": x}
+        counterpart = {"entry": y, "wants": y, "offers": near(x, 0.77 ** 2)}
+        self.assertAlmostEqual(counterpart_likeness(focus, counterpart), 0.77)
+        self.assertGreater(counterpart_likeness(focus, counterpart), counterpart_likeness(focus, like_me))
+        # Among candidates with no offer, the whole entries still order them, all below every one that has an offer.
+        far = {"entry": y, "wants": y}
+        self.assertGreater(counterpart_likeness(focus, like_me), counterpart_likeness(focus, far))
+        opposite = {"entry": x, "offers": tuple(-c for c in x)}
+        self.assertGreater(counterpart_likeness(focus, opposite), counterpart_likeness(focus, like_me))
+        # A focus that shows only what it offers is scored by what candidates want of it, the same way.
+        giver = {"entry": x, "offers": x}
+        self.assertAlmostEqual(counterpart_likeness(giver, {"entry": y, "wants": x}), 1.0)
+        self.assertGreater(counterpart_likeness(giver, {"entry": y, "wants": y}),
+                           counterpart_likeness(giver, {"entry": x, "offers": x}))
+
     def test_the_matcher_judges_a_complementary_candidate_first(self):
         # The order the run's cap is spent in, end to end, with an embedder that gives hand-built vectors per part.
         # bk1's candidates in reach are bk2 and bk3, in that board order; bk3 is made the complementary one.

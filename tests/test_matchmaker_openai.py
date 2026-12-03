@@ -115,7 +115,8 @@ class WhatIsSent(unittest.TestCase):
     def test_what_match_and_close_mean_is_one_general_rule(self):
         """A candidate that gives the thing wanted is a "match" even when the wanting listing adds specifics it doesn't
         mention; "close" is only for a different but related thing, a step off, or a contradicted specific; an unstated
-        specific counts against only a strict listing. The instructions hold no example of any activity or field."""
+        specific that isn't required counts against only a strict listing, and a required "them" wish the other listing doesn't
+        show something to meet makes that direction "no". The instructions hold no example of any activity or field."""
         rule = " ".join(INSTRUCTIONS.split())
         self.assertIn("even when the focus listing adds specifics the candidate doesn't mention", rule)
         self.assertIn('"close" only if what it gives is a different but closely related thing, one step off on a '
@@ -124,6 +125,16 @@ class WhatIsSent(unittest.TestCase):
                       'strict', rule)
         self.assertIn(f"a listing at {STRICT_EXACTNESS} or more is strict", rule)
         self.assertNotIn("Never assume what a listing doesn't say", rule)  # what pushed "close" on unstated specifics
+        # Unknown-not-missing is only for a specific that isn't required: a required "them" wish the other listing
+        # doesn't show something to meet still shuts it out (SPEC 5, "A wish is required only from the person's own
+        # words"), strict or not; an unstated "both" detail is open to the other listing, as schema.open_on reads it.
+        self.assertIn('A specific that isn\'t required and that the giving listing doesn\'t mention is unknown, not '
+                      'missing', rule)
+        self.assertIn('A required "them" detail that the other listing doesn\'t show something to meet makes that '
+                      'direction "no", strict or not.', rule)
+        self.assertIn('A required "them" or "both" detail that the other listing contradicts makes that direction "no"',
+                      rule)
+        self.assertIn('(a "both" detail it has no detail for) is open to it', rule)
 
     def test_the_answer_is_held_to_the_requests_own_schema(self):
         j, stub, _ = judge(reply())

@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import unittest
 
-from belong import agent
+from belong import agent, main_agent
 from belong.agent_llm import build_draft, profile_so_far
 from belong.demo import DemoSession
 from belong.schema import HIDDEN, SHOWN
@@ -233,6 +233,7 @@ class OnlyWhatBearsOnTheNewListing(unittest.TestCase):
         def __init__(self, about_by_turn, calls=()):
             self.about, self.calls = list(about_by_turn), list(calls)
             self.currents, self.contexts, self.results, self.texts = [], [], [], []
+            self.conversations = []
 
         def respond(self, conversation, text, name, band, current, **kw):
             self.currents.append(current or {})
@@ -247,8 +248,15 @@ class OnlyWhatBearsOnTheNewListing(unittest.TestCase):
             return "Here it is. " + str((current or {}).get("your_info", "")), draft
 
         def main_respond(self, conversation, user_text, first_name, context, run):
+            # Keeps its record of the chat as the model agents do: their message, each call and its result, its reply.
             self.contexts.append(context)
+            self.conversations.append([dict(m) for m in conversation])
+            conversation.append({"role": "user", "content": user_text})
             self.results = [run(name, args) for name, args in self.calls]
+            for (name, args), (_, result) in zip(self.calls, self.results):
+                conversation.append({"role": "assistant", "content": "", "tool_calls": [{"name": name, "args": args}]})
+                conversation.append({"role": "tool", "content": result})
+            conversation.append({"role": "assistant", "content": "All done."})
             return "All done."
 
     def session(self, stub):
@@ -274,6 +282,32 @@ class OnlyWhatBearsOnTheNewListing(unittest.TestCase):
         self.assertNotIn("motorbike", str(stub.results))  # nor what the listing's turn hands back to it
         self.assertNotIn("motorbike", str(new.draft))
         self.assertNotIn("motorbike", str(s.phone_state("A")))
+
+    def test_a_deleted_listings_turns_leave_the_main_agents_record_and_a_live_ones_stay(self):
+        stub = self.Stub([[], [], []], [("create_listing", {"request": "someone to restore old motorbikes with in Tallinn"})])
+        s = self.session(stub)
+        s.main_message("A", "Find me someone to restore old motorbikes with in Tallinn")
+        gone = s.slots["A"].listings[-1].id
+        stub.calls = [("create_listing", {"request": "a partner to play go with in Tallinn"})]
+        s.main_message("A", "Find me someone to play go with in Tallinn")
+        kept = s.slots["A"].listings[-1].id
+        stub.calls = []
+        s.main_message("A", "Thanks")
+        self.assertIn("motorbike", str(stub.conversations[-1]))  # still theirs: still in the record
+        s.delete_listing("A", gone)
+        stub.calls = [("create_listing", {"request": "a partner for long walks in Tallinn"})]
+        s.main_message("A", "And someone for long walks in Tallinn")
+        record = str(stub.conversations[-1])
+        self.assertNotIn("motorbike", record)  # what the deleted listing was for never goes back to the model
+        self.assertNotIn(gone, record)
+        self.assertIn("play go", record)  # a listing still theirs keeps its turns, and so does a turn on nothing
+        self.assertIn(kept, record)
+        self.assertIn("Thanks", record)
+        new = s.slots["A"].listings[-1]
+        self.assertNotIn("motorbike", str(stub.currents[-1]))
+        self.assertNotIn("motorbike", stub.contexts[-1])
+        self.assertNotIn("motorbike", str(new.draft))
+        self.assertIn("isn't among their listings below was deleted", main_agent.MAIN_SYSTEM)
 
     def test_a_fact_that_bears_on_a_new_listing_still_reaches_its_agent(self):
         stub = self.Stub([[]])

@@ -608,6 +608,9 @@ class _Slot:
         # call: only their phone ever shows it.
         self.main_chat = [{"from": "agent", "text": main_agent.MAIN_CHAT_START}]
         self.main_conversation, self.main_busy = [], False
+        # Each finished model turn of that chat that acted on listings of theirs: (start, end) in main_conversation and
+        # the listing ids, so a turn only about listings since deleted leaves the model's record (_forget_gone_turns).
+        self.main_turns = []
         self.main_cards = True  # whether this turn's surface draws the chat's cards (main_message's `cards`)
         self.main_bare = None  # what this turn's own message only asks to be made, saying nothing of what for
         # Greeted on their first sign-in and not answered yet (verify): their next message is about themselves.
@@ -3093,6 +3096,24 @@ class DemoSession:
         st.current = st.listings[-1].id if st.listings else None
         self._event("in", f"{st.name} deleted a listing", "It's off the board and won't be matched again.",
                     receipts=self._receipts_since(start, slot), slots=[slot])
+
+    @staticmethod
+    def _forget_gone_turns(st: _Slot) -> None:
+        """The main agent's record of its chat (main_conversation) loses each finished turn whose every listing it acted
+        on (started, or passed a message to) has since been deleted: what the person asked for there, its calls and their
+        results, so a deleted listing's request never comes back into a later reply or a new listing's request. Run at
+        the start of a main turn, never while one is in flight; a whole turn goes (from their message to its last
+        entry), so the record stays well formed, and a turn that also acted on a listing still theirs stays."""
+        live = {l.id for l in st.listings}
+        kept, cut = [], 0
+        for start, end, ids in st.main_turns:
+            start, end = start - cut, end - cut
+            if ids.isdisjoint(live):
+                del st.main_conversation[start:end]
+                cut += end - start
+            else:
+                kept.append((start, end, ids))
+        st.main_turns = kept
 
     def set_prefs(self, slot: str, listing_id: str, prefs, why: str = "", start: int = None) -> None:
         """Change a listing's choices: its notification choices and verified people only (PREFS; one not sent keeps
@@ -5609,11 +5630,13 @@ class DemoSession:
             st.main_chat.append({"from": "me", "text": text, "about": about, "at": at})
             st.main_busy, st.main_cards = True, bool(cards)
             generation, llm = self.generation, self.llm
+            self._forget_gone_turns(st)
             name, conversation = st.name, st.main_conversation
             greeted, st.greeted = st.greeted, False
             if not conversation and st.main_chat and st.main_chat[0].get("greeting"):
                 # The model's own record of the chat starts with the greeting it is continuing from.
                 conversation.append({"role": "assistant", "content": st.main_chat[0]["text"]})
+            begin = len(conversation)  # where this turn starts in the model's record
         done, refused, opened = [], [], []
 
         def run(tool, args):
@@ -5782,6 +5805,8 @@ class DemoSession:
                     picks = [list(x[1]) for x in opened if isinstance(x, tuple) and len(x) == 2 and x[0] == "choices"]
                     if listed:
                         entry["listings"] = list(dict.fromkeys(listed))
+                        if modeled and len(conversation) > begin:  # a model turn that stayed in its record
+                            st.main_turns.append((begin, len(conversation), frozenset(listed)))
                     if cards:
                         entry["cards"] = [dict(c) for c in {(c["kind"], c["id"]): c for c in cards}.values()]
                     if picks:

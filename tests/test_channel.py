@@ -23,7 +23,7 @@ from belong import probe, server
 from belong.demo import DemoError, DemoSession
 from belong.leaks import leak_report
 from belong.schema import BADGE, HIDDEN, K_CROWD, SHOWN
-from tests.helpers import gender_of
+from tests.helpers import gender_of, nearly_for
 from tests.test_demo import fill, repair_people
 from tests.test_main_agent import MainStub
 from tests.helpers import born
@@ -35,8 +35,8 @@ YUKI_SAYS = ("Looking for a climbing partner in Osaka. I'm free on weekends, I'm
              "bouldering and ramen.")
 
 
-def session(agent=None) -> DemoSession:
-    s = DemoSession(seed=7, agent=agent)
+def session(agent=None, **kw) -> DemoSession:
+    s = DemoSession(seed=7, agent=agent, **kw)
     s.run_inline = True
     return s
 
@@ -459,7 +459,9 @@ class MatchesByChannel(unittest.TestCase):
 class UpdatesFollowTheListingsOwnChoices(unittest.TestCase):
     def test_questions_are_sent_only_when_the_listing_opted_in_and_updates_are_on(self):
         for questions in (True, False):
-            s = session()
+            # A judge that finds Ken nearly what Mia wants, so he may be asked whether he also offers it (as in
+            # test_demo.Notifications); the suite's default stand-in finds a match or nothing and asks nobody.
+            s = session(matchmaker=nearly_for("a repair customer"))
             a, b = repair_people(s, questions=questions)
             confirmed(s, "B", REN)
             s.run_matchmaker()
@@ -469,7 +471,10 @@ class UpdatesFollowTheListingsOwnChoices(unittest.TestCase):
             asked = [m for m in s.channel.sent if m["kind"] == "question"]
             shown = [q for l in s.phone_state("B")["listings"] for q in l["followups"]]
             self.assertEqual(len(asked), len(shown))  # exactly what the phone shows
-            self.assertEqual(bool(asked), questions)
+            # "Want to include close matches?" is the opt-in question itself, sent whatever the questions switch says
+            # (TRUST.md #25); every other question only to a listing with questions on.
+            opted = [q for q in shown if q["question_id"] != "broaden"]
+            self.assertEqual(bool(opted), questions)
             if asked:
                 send(s, reply_address(s, REN, "l", shown[0]["question_text"]), "no")
                 self.assertEqual([q for l in s.phone_state("B")["listings"] for q in l["followups"]], [])

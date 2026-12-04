@@ -335,6 +335,8 @@ const mineInConcierge = () => conciergeLog().filter(m => m.from === "me").length
 const stillSending = p => !!p && p.mine === p.count();
 const unread = i => { const t = threadOf(i), seen = ui.seen[i.intro_id]; return seen === undefined ? true : t.length > seen && !t[t.length - 1].mine; };
 const foundDot = i => unread(i) && (threadOf(i).length === 0 ? ui.seen[i.intro_id] === undefined : !threadOf(i)[threadOf(i).length - 1].mine);
+// Read but not answered: the last message in the chat is theirs.
+const awaitingReply = i => { const t = threadOf(i); return t.length > 0 && !t[t.length - 1].mine; };
 const markSeen = i => { if (i) ui.seen[i.intro_id] = threadOf(i).length; };
 // Found's order, as a messaging app's: the most recent first, by each chat's latest message; a match nobody has written
 // in yet is the newest of all (it just happened), so it stays on top while its first messages are written. Unread chats
@@ -984,12 +986,14 @@ function notifications() {
       : ["questions", q === 1 ? "You have a question from Belong" : "You have questions from Belong", "Any new questions?", q]);
   }
   const found = foundAll(), first = i => { const n = i.view && i.view.fields && i.view.fields.first_name; return typeof n === "string" ? n.trim() : ""; };
-  for (const i of found.filter(foundDot).sort(foundOrder)) {
+  // A chat stays here while the last word is theirs (the owner's choice): unread, or read and not yet answered.
+  for (const i of found.filter(i => foundDot(i) || awaitingReply(i)).sort(foundOrder)) {
     const n = first(i), one = nameable(n) && found.filter(o => first(o).toLowerCase() === n.toLowerCase()).length === 1;
     // How many of theirs came since the person last read it (the dot's own rule): a new connection has none yet.
     const t = threadOf(i), from = ui.seen[i.intro_id] === undefined ? 0 : ui.seen[i.intro_id];
     const k = t.slice(from).filter(m => !m.mine).length;
     const shown = !t.length ? (one ? `You're connected with ${n}` : "You have a new connection")
+      : !foundDot(i) ? (one ? `${n} is waiting for your reply` : "A chat is waiting for your reply")
       : `You have ${k > 1 ? "new messages" : "a new message"}${one ? ` from ${n}` : ""}`;
     out.push(one ? ["c-" + idPart(i.intro_id), shown, `Open my chat with ${n}`, t.length] : ["connections", shown, "Show my connections", t.length]);
   }

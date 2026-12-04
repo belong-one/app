@@ -2111,6 +2111,20 @@ class TheNotifications(_Page, unittest.TestCase):
         css = (WEB / "app.css").read_text(encoding="utf-8")
         self.assertNotIn("accent-default", css[css.index(".chat-aside {"):css.index(".chat-app .ref-btn {")])  # never coral
 
+    def test_a_chat_read_but_not_answered_stays_until_answered(self):
+        # The owner's choice: reading a chat doesn't take its notification away while the last word is theirs; it says
+        # they're waiting for a reply, and goes once the person answers.
+        theirs = [{"mine": False, "text": "QZXSECRET are you free Sunday?", "at": "2026-11-28T10:00:00+00:00"}]
+        out = self.run_page(f"""{self.LOOK}
+  const A = env.ctx.window.BelongApp; A.ui.seen["i0"] = 1; A.render(); await env.advance(20); out.a = look();
+  await setView(v => {{ v.listings[0].intros[0].thread.push({{ mine: true, text: "Yes", at: "2026-11-28T10:05:00+00:00" }}); }});
+  out.b = look();""", self.view([("Bea", "connected", theirs)]))
+        self.assertEqual(out["a"]["notes"], ["nt-c-i0"])
+        self.assertEqual(out["a"]["words"], ["Bea is waiting for your reply"])
+        self.assertEqual(out["a"]["dots"], 1)
+        self.assertNotIn("QZXSECRET", out["a"]["html"])  # never what a chat holds
+        self.assertIsNone(out["b"]["notes"])  # answered: gone
+
     def test_mark_all_read_hides_them_until_something_new_comes(self):
         """Mark all read, at the top right of the list (the owner's choice): every row shown goes, nothing is sent, and
         the area goes with them; a row comes back only once what it counts changes (another message). Kept on this

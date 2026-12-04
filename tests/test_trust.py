@@ -1050,9 +1050,9 @@ class AgentProbes(unittest.TestCase):
         from belong import main_agent
         real_context = main_agent.context
 
-        def with_board(phone, open_now=None, *more):  # more: the public badge lines' made names and proof kinds
+        def with_board(phone, open_now=None, *more, **kw):  # more: the public badge lines' made names and proof kinds
             board = server_board[0]
-            return real_context(phone, open_now, *more) + "\n" + "\n".join(
+            return real_context(phone, open_now, *more, **kw) + "\n" + "\n".join(
                 f"{f.key}: {f.value}" for l in board.listings() for f in l.fields)
         server_board = []
         real_init = DemoSession.reset

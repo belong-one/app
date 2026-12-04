@@ -271,10 +271,17 @@ def info_so_far(info: list) -> str:
     return "Their info so far:\n" + "\n".join(lines)
 
 
-def items_from_model(raw) -> tuple:
+def items_from_model(raw, info=()) -> tuple:
     """A save_info call, read strictly: (rows to add, what was refused and why). Each item is a built-in about them (by
     its name) or an open detail about "me", held to item_problems; anything sensitive is hidden whatever the model said;
-    anything else (a wish, another person, an odd shape) is refused, never guessed."""
+    anything else (a wish, another person, an odd shape) is refused, never guessed.
+
+    Merged with their info as it is (info: its items, each with a key and values): a value the item already holds is
+    not counted again, so values new to an item are what this call adds. The limits stay as they are (at most
+    MAX_VALUES["me"] values go into one item at a time, and an item holds at most INFO_VALUES_MAX); a new value past
+    them is never cut silently: each one left out is refused by name, with the limit that left it out, so what the
+    model is told and what the person is told name every value that wasn't kept. An item whose values are all held
+    already comes back as it is, and the caller says it is already there."""
     rows, refused = [], []
     items = raw.get("items") if isinstance(raw, dict) else None
     for it in items if isinstance(items, list) else []:
@@ -285,14 +292,32 @@ def items_from_model(raw) -> tuple:
             refused.append((it["name"], [f"your {FROM_ID_CHECK[name]} {ACCOUNT_FACT}"]))
             continue
         key = _BUILT_IN_NAMES.get(name) or f"me:{name}"
-        values = _values(it.get("values"))[:MAX_VALUES["me"]]
-        problems = item_problems(key, values)
+        values, seen = [], set()
+        for v in _values(it.get("values")):  # each value once, as schema.canonical compares it
+            if canonical(v) not in seen:
+                seen.add(canonical(v))
+                values.append(v)
+        held = {canonical(v) for i in info if isinstance(i, dict) and i.get("key") == key
+                for v in i.get("values") or [] if isinstance(v, str)}
+        new = [v for v in values if canonical(v) not in held]
+        left, why = [], ""
+        if not new:  # all held already: the caller says so, never as something added
+            values = values[:MAX_VALUES["me"]]
+        else:
+            fit = max(0, min(MAX_VALUES["me"], INFO_VALUES_MAX - len(held)))
+            values, left = new[:fit], new[fit:]
+            why = (f"at most {MAX_VALUES['me']} values go into one item at a time" if fit == MAX_VALUES["me"]
+                   else f"an item in your info holds at most {INFO_VALUES_MAX} values")
+        problems = item_problems(key, values) if values or not left else []
         if problems:
             refused.append((it["name"], problems))
             continue
-        hidden = it.get("hidden") is True or _sensitive(key)
-        rows.append({"key": key, "value": values, "visibility": HIDDEN if hidden else SHOWN, "compare": "same",
-                     "steps": []})
+        if values:
+            hidden = it.get("hidden") is True or _sensitive(key)
+            rows.append({"key": key, "value": values, "visibility": HIDDEN if hidden else SHOWN, "compare": "same",
+                         "steps": []})
+        if left:  # every new value past the limits, by name, never dropped silently
+            refused.append((f"{it['name']}: {', '.join(left)}", [why]))
     return rows, refused
 
 
@@ -317,9 +342,23 @@ def removals_from_model(raw, info: list) -> list:
     return out
 
 
-def save_result(rows: list, refused: list) -> str:
-    """What the save_info tool answers the model: what was added and what wasn't, and why."""
-    parts = [f"Added: {', '.join(agent.label_for(r['key']) for r in rows)}." if rows else "Nothing was added."]
+def save_result(rows: list, refused: list, info=()) -> str:
+    """What the save_info tool answers the model: each item with the values this call added to it, the values it
+    already held (info: their info before the call), and each item or value not added, by name, and why, so the model
+    can say only what was kept."""
+    held = {(i.get("key"), canonical(v)) for i in info if isinstance(i, dict) for v in i.get("values") or []
+            if isinstance(v, str)}
+    kept, there = [], []
+    for r in rows:
+        new = [v for v in _values(r["value"]) if (r["key"], canonical(v)) not in held]
+        old = [v for v in _values(r["value"]) if (r["key"], canonical(v)) in held]
+        if new:
+            kept.append(f"{agent.label_for(r['key'])} ({', '.join(new)})")
+        if old:
+            there.append(f"{agent.label_for(r['key'])} ({', '.join(old)})")
+    parts = ["Kept: " + "; ".join(kept) + "." if kept else "Nothing was added."]
+    if there:
+        parts.append("Already in their info, so not added again: " + "; ".join(there) + ".")
     parts += [f"Not added: {name!r}: {problems[0]}." for name, problems in refused]
     return " ".join(parts)
 

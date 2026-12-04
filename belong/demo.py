@@ -110,7 +110,7 @@ from .matching.intent import parse_intent
 from .matching.matcher import Bounds
 from .matchmaker_openai import JudgeUnavailable, OpenAIEmbedder, OpenAIJudge
 from .schema import (AGE_BANDS, AVATAR_STYLES, DOORS, SIGN_UP_DOORS, SIGN_UP_DOORS_WITHOUT_TEXTS, FIELD_REGISTRY, FOLLOWUP_MENU, GENDERS, HIDDEN, K_CROWD, MATCH_KINDS, MAX_LISTINGS_PER_OWNER,
-                     INFO_ITEMS_MAX, OPPORTUNITIES_MAX, SHOWN, Field, Listing, Person, age_band_index, age_band_on, age_span_choice, birthday_problem, canonical,
+                     INFO_ITEMS_MAX, INFO_VALUES_MAX, OPPORTUNITIES_MAX, SHOWN, Field, Listing, Person, age_band_index, age_band_on, age_span_choice, birthday_problem, canonical,
                      ID_CHECK, OLDEST, YOUNGEST, age_on, calendar_date, display_form, field_to_json, is_detail_key,
                      name_problems, split_key, value_to_json,
                      strip_invisible, text_problems, vouching_problems)
@@ -5446,13 +5446,13 @@ class DemoSession:
         info_now = [dict(i) for i in st.info]
         if llm is not None and hasattr(llm, "info_respond"):
             def save(args):
-                rows, no = your_info.items_from_model(args)
+                rows, no = your_info.items_from_model(args, info_now)
                 added_rows.extend(rows)
                 refused.extend(no)
                 out = your_info.removals_from_model(args, info_now)
                 removals.extend(out)
                 saved.append(True)
-                return your_info.save_result(rows, no) + (f" Taken out: {len(out)}." if out else "")
+                return your_info.save_result(rows, no, info_now) + (f" Taken out: {len(out)}." if out else "")
             with usage.metering() as meter:  # what the model's calls use, for their plan's allowance
                 try:
                     reply = self._agent_call(st, llm.info_respond, conversation, text, name, so_far, save)
@@ -5540,15 +5540,21 @@ class DemoSession:
             self._hold_if_paused(st)
             # Before their message: the question they answer is in it, and what they have open.
             phone = self.phone_state(slot)
+            last_agent = next((m for m in reversed(st.main_chat) if m.get("from") == "agent"), None)
+            # What the chat is about: with nothing open in the web app, the one listing of theirs its last reply started
+            # or passed a message to (its entry's "listings"), while it is still theirs. A turn about anything else (a
+            # card, their info) or about several listings at once ends it, so it is only ever the listing the person is
+            # answering. Facts about themselves told now go to that listing (run, below; SPEC §6.2, TRUST.md #50).
+            ids = [x for x in (last_agent or {}).get("listings") or [] if any(l.id == x for l in st.listings)]
+            subject = ids[0] if context is None and len(ids) == 1 else None
             ctx = main_agent.context(phone, context, self._made_badge_names(st),
-                                     badge_review.allowed_kinds(self.verify_on))
+                                     badge_review.allowed_kinds(self.verify_on), subject=subject)
             if not cards:
                 ctx += "\n" + main_agent.NO_CARDS_CONTEXT
             offered, asking = st.offered_suggestion, st.asking
             # Its question about opportunities is answered by typing only in the turn right after it, with nothing open
             # (a listing's own agent gets what is typed to it), and only by a message that is the answer and nothing
             # else: the same one-turn hold as the suggestion's, so words meant for anything else never decide it.
-            last_agent = next((m for m in reversed(st.main_chat) if m.get("from") == "agent"), None)
             if not (context is None and last_agent is not None and last_agent.get("ask") and _bare_answer(text)):
                 asking = None
             # Each turn keeps what it was about (a listing of theirs, their profile, a new listing, the suggestion it
@@ -5576,6 +5582,14 @@ class DemoSession:
             # carry whether to keep it hidden), so a detail they asked for on the listing never lands only in Your info.
             if tool == "update_info" and context not in (None, "me", "new"):
                 tool, args = "message_listing", {"listing_id": context, "text": text}
+            # With nothing open, the same for the listing the chat is about (subject): a save to Your info goes to that
+            # listing with their own words, unless the agent marked it general (update_info's own "general": they said
+            # it is about them in general, for all their listings, or to keep it in their info), so the details they
+            # give for a listing they just started land on it, through build_draft, never only in Your info.
+            elif tool == "update_info" and subject is not None and args.get("general") is not True:
+                tool, args = "message_listing", {"listing_id": subject, "text": text}
+                if subject in opened:  # their words already went to it this turn: never twice
+                    return True, "Their message already went to that listing this turn: its result says what it kept."
             return self._main_tool(slot, generation, tool, args, done, refused, opened, text)
 
         reply, meter, modeled = None, None, llm is not None and hasattr(llm, "main_respond")
@@ -7081,7 +7095,9 @@ class DemoSession:
         """Your info's own rules: each item read strictly (your_info.items_from_model), each removal against their info
         as it is (your_info.removals_from_model), kept as their info chat keeps it (_apply_info). Each item and each
         removal asked for is then checked against their info as it now is: one that is already there, matches nothing
-        or wasn't kept is said as not done."""
+        or wasn't kept is said as not done. Values new to an item are merged into it; each value not kept (past the
+        limits items_from_model and absorb keep) is named, with the limit, to the model and in the reply, and "already
+        has it" is said only when every value asked for was already there."""
         asked = [r for r in (args.get("remove") if isinstance(args.get("remove"), list) else [])
                  if isinstance(r, dict) and isinstance(r.get("name"), str)]
         if not (args.get("items") if isinstance(args.get("items"), list) else []) and not asked:
@@ -7089,8 +7105,8 @@ class DemoSession:
         with self.lock:
             st = self._main_check(slot, generation)
             self._absorb_info(st)
-            rows, no = your_info.items_from_model(args)
-            info_was = [dict(i) for i in st.info]
+            rows, no = your_info.items_from_model(args, st.info)
+            info_was = [{**i, "values": list(i["values"])} for i in st.info]  # as it was, not as absorb changes it
             had = {(i["key"], canonical(v)) for i in info_was for v in i["values"]}
             removals, unmatched = [], []
             for r in asked:  # one at a time, so a removal that matches nothing is known
@@ -7101,23 +7117,33 @@ class DemoSession:
                     unmatched.append(r["name"])
             added, gone = self._apply_info(st, rows, removals)
             has = {(i["key"], canonical(v)) for i in st.info for v in i["values"]}
+            keys = {i["key"] for i in st.info}
         if added:
             done.append("I added to your info: " + ", ".join(added) + ".")
         if gone:
             done.append("I took out of your info: " + ", ".join(gone) + ".")
         refused += [(f"add {name!r} to your info", f"{problems[0]}.") for name, problems in no]
+        lost = []
         for r in rows:
-            values = {(r["key"], canonical(v)) for v in your_info._values(r["value"])}
+            values = your_info._values(r["value"])
             label = agent.label_for(r["key"])
-            if values <= had:
+            if all((r["key"], canonical(v)) in had for v in values):
                 refused.append((f"add {label!r} to your info", "Your info already has it."))
-            elif not values <= has:
-                refused.append((f"add {label!r} to your info", "It couldn't be kept."))
+                continue
+            left = [v for v in values if (r["key"], canonical(v)) not in has]
+            if left:  # what absorb's own limits left out, each value by name, with the limit
+                why = (f"An item in your info holds at most {INFO_VALUES_MAX} values." if r["key"] in keys
+                       else f"Your info holds at most {INFO_ITEMS_MAX} items.")
+                refused.append((f"add {', '.join(map(repr, left))} to {label!r} in your info", why))
+                lost.append(f"{label} ({', '.join(left)}): {why[:-1]}")
         refused += [(f"take {name!r} out of your info", "Your info doesn't have it.") for name in unmatched]
         for key, value in removals:
             if any(k == key and (value is None or v == canonical(value)) for k, v in has):
                 refused.append((f"take {value or agent.label_for(key)!r} out of your info", "It couldn't be taken out."))
-        return your_info.save_result(rows, no) + (f" Taken out: {len(gone)}." if gone else "") + (
+        rows = [{**r, "value": [v for v in your_info._values(r["value"]) if (r["key"], canonical(v)) in has]}
+                for r in rows]  # what the model is told was kept is only what their info now holds
+        return your_info.save_result([r for r in rows if r["value"]], no, info_was) + (
+            f" Not kept after all: {'; '.join(lost)}." if lost else "") + (f" Taken out: {len(gone)}." if gone else "") + (
             f" Not in their info, so not taken out: {', '.join(map(repr, unmatched))}." if unmatched else "")
 
     def _main_set_settings(self, slot, generation, args, done, refused, opened, typed) -> str:

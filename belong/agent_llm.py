@@ -238,6 +238,13 @@ UPDATE_LISTING_TOOL = {
                                "religion, politics, sexuality). It goes only on their own private profile, never on "
                                "the listing. [] if they said nothing about themselves.",
             },
+            "same_role": {
+                "type": "boolean",
+                "description": "Not dating: true only when seeking and offering are the same phrase on purpose, "
+                               "because the two people are the same kind of person to each other (equals doing one "
+                               "thing together). false whenever each is something different for the other, and for "
+                               "dating. Set it on every save while it's true.",
+            },
             "singles_out": {
                 "type": "boolean",
                 "description": "Your judgment, from their words and the context: true when what they ask for "
@@ -248,7 +255,7 @@ UPDATE_LISTING_TOOL = {
             },
         },
         "required": ["kind", "intent_text", "exactness", "fields", "details", "suggestions", "separate_listing",
-                     "about_me", "singles_out"],
+                     "about_me", "same_role", "singles_out"],
         "additionalProperties": False,
     },
 }
@@ -343,16 +350,21 @@ it's unclear. If they say both, save one listing for each kind, in the same turn
 listing (separate_listing false), then the other (separate_listing true), each with its own kind, \
 headline and details.
 - For every kind except dating, set two short noun phrases (under 120 characters, starting with "a"/"an"), \
-written as "[activity] [role]": "seeking" = who they're looking for; "offering" = who they are, \
-from the other person's point of view. Work "offering" out yourself; never ask what they "offer" or \
-"bring". Use these role words so the right two people line up: teacher / student (someone who'd \
-teach / someone who wants to learn), partner (doing something together as equals), a group \
-and someone joining it (team / player, crew / rower etc.). Examples: "teach me to fish" -> seeking "a fishing \
-teacher", offering "a fishing student"; someone happy to teach fishing -> seeking "a fishing student", \
-offering "a fishing teacher"; a quiz team one player short -> seeking "a pub quiz player", offering "a pub \
-quiz team"; someone who'd like to join a quiz team -> seeking "a pub quiz team", offering "a pub quiz player"; \
-"someone to play squash with" -> seeking and offering "a squash partner". Those two phrases are for matching \
-only and can sound stiff; people never see them as titles. Also set "headline": the listing in plain, natural \
+written as "[activity] [role]": "seeking" = the other person, who they're looking for; "offering" = the \
+person themselves, the role they will be to whoever they meet (never what they want, and never the other \
+person's role). Ask yourself "who is the person writing to me?": that is "offering". Work "offering" out \
+yourself; never ask what they "offer" or "bring". Use these role words so the right two people line up: \
+teacher / student (someone who'd teach / someone who wants to learn), someone providing a service / their \
+client, a group and someone joining it (team / player, crew / rower etc.), and partner (doing something \
+together as equals). Examples: "teach me to fish" -> seeking "a fishing teacher", offering "a fishing \
+student"; someone happy to teach fishing -> seeking "a fishing student", offering "a fishing teacher"; a quiz \
+team one player short -> seeking "a pub quiz player", offering "a pub quiz team"; someone who'd like to join a \
+quiz team -> seeking "a pub quiz team", offering "a pub quiz player". Seeking and offering are the same phrase \
+only when the two people are the same kind of person to each other, equals doing one thing together \
+("someone to play squash with" -> seeking and offering "a squash partner"), and then set same_role true; \
+whenever one gives, teaches, serves, hosts or leads and the other receives, learns, is served or joins, the \
+two phrases differ and same_role is false. Those two phrases are for matching only and can sound stiff; \
+people never see them as titles. Also set "headline": the listing in plain, natural \
 words, as the person would say it, starting with an -ing word, under 60 characters: "Selling a second-hand \
 pram", "Hoping to borrow a pram", "Showing people how to sharpen knives", "Looking for someone to fix \
 a leaking tap", "Putting together a pub quiz team". Leave out the place, times and price: they \
@@ -911,11 +923,14 @@ PLACE_CITY_ONLY = ("Saved the city as {city}: the city holds the city's own name
                    "because they haven't said it.")
 PLACE_COUNTRY_IN_TEXT = ("The listing's words name {names}, which they haven't said, and the world city list has a "
                          "{city} in more than one country: take it out, and ask them which country they're in.")
-# Seeking and offering saved as the same phrase (build_draft): only between equals.
+# Seeking and offering saved as the same phrase (build_draft) without same_role: right only between equals. Said on
+# every such save (a note, never a refusal), until the phrases differ or the agent states with same_role that the two
+# really are equals; then nothing more is said, so a mutual request saves with no loop.
 ROLES_SAME = ("seeking and offering are both '{phrase}': right only when the two people are the same kind of person to "
               "each other, equals doing it together. If each has something different for the other (one teaches and "
               "one learns, a group and someone joining it, a swap where each gives what the other wants), write each "
-              "side's own role, and details about me and about them for what each has and wants.")
+              "side's own role, \"offering\" being the person themselves, and details about me and about them for "
+              "what each has and wants. If they really are equals, keep the phrase and set same_role true.")
 # A city written as "smaller place, city" whose first part is no city the list knows and whose second part is one
 # (_split_city): the city is the city or town, and the smaller place is never kept as it.
 PLACE_SMALLER = ("Saved the city as {city}: '{smaller}' isn't a city or town the world city list knows, so it was "
@@ -1534,11 +1549,11 @@ def build_draft(args: dict, first_name: str, age_band: str, current=None, in_use
         for k in ("seeking", "offering"):
             if k not in merged:
                 missing.append(f"a '{k}' phrase (a short noun phrase, e.g. 'a fishing teacher')")
-        # The same phrase on both sides is right only between equals: a check on shape, never on words, said once when a
-        # save first writes it (a note, never a refusal), so the agent can see a role it copied across.
-        same = lambda d: canonical(str(_value_of(d, "seeking") or "")) == canonical(str(_value_of(d, "offering") or ""))
-        if isinstance(merged.get("seeking"), str) and same(draft) and not (
-                same(current) and _value_of(current, "seeking") == merged["seeking"]):
+        # The same phrase on both sides is right only between equals: a check on shape, never on words, said on every
+        # save that has it (a note, never a refusal) unless the agent states with same_role that the two are equals,
+        # so a role copied across is pointed out each time and a mutual request is never nagged.
+        if isinstance(merged.get("seeking"), str) and canonical(merged["seeking"]) == canonical(
+                str(merged.get("offering") or "")) and args.get("same_role") is not True:
             notes.append(ROLES_SAME.format(phrase=merged["seeking"]))
         if "headline" not in merged:
             missing.append("a headline (e.g. 'Selling a second-hand pram')")
@@ -1853,14 +1868,18 @@ def _strength(f: dict) -> str:
 
 
 def _roles_line(draft: dict) -> str:
-    """The two roles in plain sentences (not key=value), so the agent can see one written the wrong way round."""
+    """The two roles in plain sentences (not key=value), first in the save's summary and beside the headline, so the
+    agent can see one written the wrong way round against its own plain words for the listing."""
     if draft.get("kind") == "dating":
         return ""
     seeking, offering = _value_of(draft, "seeking"), _value_of(draft, "offering")
     if not (isinstance(seeking, str) and seeking and isinstance(offering, str) and offering):
         return ""
-    return (f" Roles: matching will look for {seeking}, and will tell each one it finds that the person posting this "
-            f"is {offering}. If that's the wrong way round for what they asked, save it again with the two swapped.")
+    headline = _value_of(draft, "headline")
+    beside = f" The headline says \"{headline}\"." if isinstance(headline, str) and headline else ""
+    return (f"{beside} Roles: matching will look for {seeking}, and will tell each one it finds that the person posting "
+            f"this is {offering}. \"Offering\" is the person themselves, the one writing to you. If that's the wrong "
+            f"way round for what they asked, save it again with the two swapped.")
 
 
 def _place_line(draft: dict) -> str:
@@ -1901,11 +1920,12 @@ def _summary(draft: dict) -> str:
     shown = [f"{_named(f['key'])}={said(f)}{_strength(f)}" for f in draft["fields"]
              if f["value"] and f["enabled"] and f["visibility"] == SHOWN]
     hidden = [_named(f["key"]) for f in draft["fields"] if f["value"] and f["enabled"] and f["visibility"] == HIDDEN]
-    out = (f"Draft saved. A match will see only these details: {', '.join(shown) or 'nothing'}. "
-           f"Hidden (never shown): {', '.join(hidden) or 'nothing'}. The description itself is never shown "
-           f"to other people, including matches. If their listing is already live, the change goes live once they "
-           f"tap 'Save changes'.")
-    out += _roles_line(draft) + _wishes_line(draft)
+    out = "Draft saved." + _roles_line(draft)
+    out += (f" A match will see only these details: {', '.join(shown) or 'nothing'}. "
+            f"Hidden (never shown): {', '.join(hidden) or 'nothing'}. The description itself is never shown "
+            f"to other people, including matches. If their listing is already live, the change goes live once they "
+            f"tap 'Save changes'.")
+    out += _wishes_line(draft)
     if draft["notes"]:
         out += " Notes: " + " ".join(draft["notes"])
     if draft.get("missing"):

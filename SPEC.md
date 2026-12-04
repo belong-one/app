@@ -520,8 +520,11 @@ DetailsInUse  (the shared list every personal agent sees, built by the Warden; Â
   country another front end sends is that person's claim; confirming it with them is the front end's job;
   The Warden puts the shown city's center on every listing it admits (`Listing.center`, `places.placed`), the
   plain data matching reads, so nothing in matching opens a file;
-- what the listing is for: `seeking` / `offering` ("looking for" / "you are" phrases), `headline`,
-  `topics`, `pay`;
+- what the listing is for: `seeking` / `offering` ("looking for" / "you are" phrases: `offering` is the person
+  themselves, the role they will be to whoever they meet), `headline`, `topics`, `pay`. The two phrases are the same
+  only between equals, which a model agent states on its save (`same_role`); a save with the same phrase on both
+  sides and no such statement tells the agent so every time (`agent_llm.ROLES_SAME`, a note, never a refusal), and
+  every save's summary starts with the two roles beside the headline (`agent_llm._roles_line`);
 - what the agent understood: `kind` (`dating` or `other`), and for dating who they'd like to meet
   (`wants_gender`) and those people's ages (`wants_age`); a dating listing also carries the person's own `gender`,
   from the account;

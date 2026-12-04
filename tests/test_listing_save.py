@@ -143,14 +143,58 @@ class TheRoles(unittest.TestCase):
         self.assertIn("Roles: matching will look for a pottery teacher, and will tell each one it finds that the "
                       "person posting this is a pottery student.", _summary(draft))
 
-    def test_the_same_phrase_on_both_sides_is_pointed_out_once_and_never_refused(self):
-        args = save("Porto", "Portugal", seeking="a kite surfing coach", offering="a kite surfing coach")
+    def test_the_roles_come_first_beside_the_headline(self):
+        """The roles are the first thing a save says, next to the headline in the agent's own plain words, so a pair
+        written the wrong way round stands beside the words it contradicts."""
+        draft, _ = build(save("Porto", "Portugal", seeking="a bonsai pruning client",
+                              offering="a bonsai pruning gardener"))
+        summary = _summary(draft)
+        self.assertTrue(summary.startswith('Draft saved. The headline says "Learning to throw pots". Roles: matching '
+                                           'will look for a bonsai pruning client'), summary)
+        self.assertLess(summary.index("Roles:"), summary.index("A match will see only"))
+        self.assertIn('"Offering" is the person themselves', summary)
+
+    def test_offering_is_defined_as_the_person_themselves(self):
+        prompt = " ".join(agent_llm.SYSTEM_PROMPT.split())
+        self.assertIn('"offering" = the person themselves, the role they will be to whoever they meet', prompt)
+        # The equals example comes after the rule that a giver and a receiver differ, never before it as the default.
+        self.assertLess(prompt.index('"offering" = the person themselves'), prompt.index("seeking and offering \"a squash partner\""))
+        self.assertIn("then set same_role true", prompt)
+
+    def test_the_same_phrase_on_both_sides_is_said_on_every_save_and_never_refused(self):
+        args = save("Porto", "Portugal", seeking="a beekeeping mentor", offering="a beekeeping mentor")
         draft, notes = build(args)
-        self.assertIn(agent_llm.ROLES_SAME.format(phrase="a kite surfing coach"), notes)
-        again, notes = build(args, current=draft)  # kept as it was: not said again
+        self.assertIn(agent_llm.ROLES_SAME.format(phrase="a beekeeping mentor"), notes)
+        again, notes = build(args, current=draft)  # kept as it was: said again, still saved
+        self.assertIn(agent_llm.ROLES_SAME.format(phrase="a beekeeping mentor"), notes)
+        _, notes = build(save("Porto", "Portugal", seeking="a beekeeping mentor", offering="a beekeeping apprentice"))
         self.assertFalse(any(n.startswith("seeking and offering are both") for n in notes), notes)
-        _, notes = build(save("Porto", "Portugal", seeking="a kite surfing coach", offering="a kite surfing learner"))
+
+    def test_equals_stated_with_same_role_save_quietly_every_time(self):
+        """Two equals wanting the same thing: the agent states it with same_role and is never told again, on the first
+        save or any later one, so a mutual request has no loop."""
+        args = {**save("Porto", "Portugal", seeking="a tandem cycling partner", offering="a tandem cycling partner"),
+                "same_role": True}
+        draft, notes = build(args)
         self.assertFalse(any(n.startswith("seeking and offering are both") for n in notes), notes)
+        _, notes = build(args, current=draft)
+        self.assertFalse(any(n.startswith("seeking and offering are both") for n in notes), notes)
+        self.assertIn("same_role", agent_llm.UPDATE_LISTING_TOOL["input_schema"]["required"])
+        self.assertIn("same_role true", agent_llm.ROLES_SAME)
+
+    def test_the_note_reaches_a_model_on_every_save_until_it_states_equals(self):
+        """Through a stub OpenAI agent: a mirrored pair gets the note in each save's result; the same save with
+        same_role doesn't."""
+        mirrored = save("Porto", "Portugal", seeking="a sourdough baking tutor", offering="a sourdough baking tutor")
+        post = ScriptedPost(oa_tool(mirrored), oa_text("Saved."), oa_tool({**mirrored, "same_role": True}),
+                            oa_text("Saved."))
+        bot, history = OpenAIAgent(api_key="test", post=post), []
+        bot.respond(history, "I'd like to bake sourdough", "Ines", "30-34")
+        results = [m["content"] for m in history if m.get("role") == "tool"]
+        self.assertIn("seeking and offering are both", results[-1])
+        bot.respond(history, "we'd bake together as equals", "Ines", "30-34")
+        results = [m["content"] for m in history if m.get("role") == "tool"]
+        self.assertNotIn("seeking and offering are both", results[-1])
 
     def test_options_joined_by_or_stay_on_one_side(self):
         self.assertIn('Options joined by "or" are all for that one side', agent_llm.SYSTEM_PROMPT)

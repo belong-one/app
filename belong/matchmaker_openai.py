@@ -53,6 +53,7 @@ from __future__ import annotations
 import http.client
 import json
 import os
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -270,6 +271,7 @@ class _Client:
         self._resting_until = None
         self.log = deque(maxlen=LOG_KEPT)
         self.sent, self.sent_dropped, self.last_error = [], 0, ""
+        self._kept_lock = threading.Lock()  # sent and what goes with it change together (kept)
 
     def _headers(self) -> dict:
         headers = {"Content-Type": "application/json"}
@@ -329,10 +331,22 @@ class _Client:
 
     def _keep(self, request: dict, payload: dict = None) -> None:
         """Keep the request exactly as it goes out (read back from the text sent), for the audit."""
-        self.sent.append(json.loads(json.dumps(request, ensure_ascii=False, sort_keys=True)))
-        while len(self.sent) > SENT_KEPT:
-            del self.sent[0]
-            self.sent_dropped += 1
+        kept = json.loads(json.dumps(request, ensure_ascii=False, sort_keys=True))
+        with self._kept_lock:
+            self.sent.append(kept)
+            while len(self.sent) > SENT_KEPT:
+                del self.sent[0]
+                self.sent_dropped += 1
+            self._kept_too(payload)
+
+    def _kept_too(self, payload) -> None:
+        """What else is kept with each request as it goes out (the embedder's texts)."""
+
+    def kept(self) -> tuple:
+        """(every request kept as it went out, how many older ones were let go, the texts each went out as (the
+        embedder's; else empty)), read together, as copies, while the calls go on: what the audit reads."""
+        with self._kept_lock:
+            return list(self.sent), self.sent_dropped, list(getattr(self, "sent_inputs", ()))
 
     def _call(self, request, recheck, answer_of) -> dict:
         """One call: rest after a failure, the screen, then answer_of(request, entry); every failure recorded and raised
@@ -568,8 +582,7 @@ class OpenAIEmbedder(_Client):
     def describe(self) -> str:
         return f"OpenAI {self.model}" if self.openai else f"{self.model} at {self.host}"
 
-    def _keep(self, request: dict, payload: dict = None) -> None:
-        super()._keep(request, payload)
+    def _kept_too(self, payload) -> None:
         texts = (payload or {}).get("input")
         self.sent_inputs.append(list(texts) if isinstance(texts, list) else [])
         del self.sent_inputs[:max(0, len(self.sent_inputs) - len(self.sent))]

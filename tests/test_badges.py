@@ -296,30 +296,30 @@ class Matching(unittest.TestCase):
             self.assertIn(frozenset(("a", "b")), got)
             self.assertNotIn(frozenset(("a", "c")), got)  # c holds no badge
             self.assertIn(frozenset(("b", "c")), got)  # b's listing asks for nothing
-        self.assertIsNotNone(w.exit_introduction(P("a", "b"), board))
+        self.assertIsNotNone(w.exit_introduction(P("a", "b"), board, board.changes))
         for p in (P("a", "c"), P("c", "a"), P("a", "c", a_intent_met=False, close="a")):
-            self.assertIsNone(w.exit_introduction(p, board))
+            self.assertIsNone(w.exit_introduction(p, board, board.changes))
             self.assertEqual((w.receipts[-1].check, w.receipts[-1].result), ("holders_only_met", "fail"))
-        self.assertIsNone(w.exit_followup(FollowUp("c", "also_offer", about="a"), board))
+        self.assertIsNone(w.exit_followup(FollowUp("c", "also_offer", about="a"), board, board.changes))
         self.assertEqual(w.receipts[-1].check, "holders_only_met")
 
     def test_an_ex_holders_listing_matches_no_one(self):
         w, board = world()
         w.held_changed([holder("a")], board)  # a no longer holds T: their listing still asks for it
         self.assertNotIn(frozenset(("a", "b")), pairs(ai_matcher().match(board, focus={"a"})))
-        self.assertIsNone(w.exit_introduction(P("a", "b"), board))
+        self.assertIsNone(w.exit_introduction(P("a", "b"), board, board.changes))
 
     def test_holders_only_waits_for_a_crowd_that_could_meet(self):
         for crowd, since, city, ok in ((K_CROWD, SETTLED, "Ghent", True), (K_CROWD - 1, SETTLED, "Ghent", False),
                                        (K_CROWD, FRESH, "Ghent", False), (K_CROWD, SETTLED, "Namur", False)):
             w, board = world(crowd=crowd, crowd_since=since, crowd_city=city)
-            got = w.exit_introduction(P("a", "b"), board)
+            got = w.exit_introduction(P("a", "b"), board, board.changes)
             self.assertEqual(got is not None, ok, (crowd, since, city))
             if not ok:
                 self.assertEqual((w.receipts[-1].check, w.receipts[-1].result), ("holders_only_met", "fail"))
         # The crowd never counts the two being paired: b settled and in the crowd's place doesn't make 19 enough.
         w, board = world(crowd=K_CROWD - 1)
-        self.assertIsNone(w.exit_introduction(P("a", "b"), board))
+        self.assertIsNone(w.exit_introduction(P("a", "b"), board, board.changes))
 
     def test_the_crowd_counts_only_holders_matching_could_pair_with(self):
         # TRUST.md #90: the floor counts holders matching could pair with the listing on every fixed rule (place,
@@ -362,7 +362,7 @@ class Matching(unittest.TestCase):
         self.assertTrue(could_pair(wishing, person("a"), has_it, person("x")))
         # And the audit's own copy agrees: an introduction past a crowd that couldn't pair is reported (A15).
         w, board = world()
-        honest = w.exit_introduction(P("a", "b"), board)
+        honest = w.exit_introduction(P("a", "b"), board, board.changes)
         self.assertTrue(leak_report(board, [honest.to_dict()], [], [], [], set(), K_CROWD, 15,
                                     held_pairs={honest.intro_id: [T]})["ok"])
         def unpairable():
@@ -374,10 +374,10 @@ class Matching(unittest.TestCase):
                          history=True)
             return w2, board2
         w2, board2 = unpairable()
-        self.assertIsNone(w2.exit_introduction(P("a", "b"), board2))
+        self.assertIsNone(w2.exit_introduction(P("a", "b"), board2, board2.changes))
         w2, board2 = unpairable()
         with mock.patch("belong.warden.could_pair", lambda x, xp, y, yp: True):
-            forced = w2.exit_introduction(P("a", "b"), board2)
+            forced = w2.exit_introduction(P("a", "b"), board2, board2.changes)
         self.assertIsNotNone(forced)
         report = leak_report(board2, [forced.to_dict()], [], [], [], set(), K_CROWD, 15,
                              held_pairs={forced.intro_id: [T]})
@@ -404,7 +404,7 @@ class Matching(unittest.TestCase):
 
     def test_a_lost_badge_blocks_the_yes_and_changes_no_view(self):
         w, board = world()
-        intro = w.exit_introduction(P("a", "b"), board)
+        intro = w.exit_introduction(P("a", "b"), board, board.changes)
         self.assertEqual(intro.held_pair, (T,))
         self.assertNotIn("held_pair", intro.to_dict())
         self.assertNotIn(T, repr(intro.to_dict()))
@@ -417,7 +417,7 @@ class Matching(unittest.TestCase):
         self.assertFalse(w.is_connected(intro.intro_id))
         blocked = [(r.check, r.result) for r in w.receipts[start:]]
         w2, board2 = world()
-        intro2 = w2.exit_introduction(P("a", "b"), board2)
+        intro2 = w2.exit_introduction(P("a", "b"), board2, board2.changes)
         start = len(w2.receipts)
         w2.record_decision(intro2.intro_id, "a", True, board2)
         w2.record_decision(intro2.intro_id, "b", True, board2)
@@ -426,7 +426,7 @@ class Matching(unittest.TestCase):
 
     def test_narrowing_later_tells_nothing_about_a_match(self):
         w, board = world(a_only="")
-        intro = w.exit_introduction(P("a", "c"), board)  # c holds no badge; nothing asked for one
+        intro = w.exit_introduction(P("a", "c"), board, board.changes)  # c holds no badge; nothing asked for one
         self.assertEqual(intro.held_pair, ())
         assert w.admit(holder("a", (T, SETTLED)), replace(board.listing("a"), version=2, holders_only=T), board).accepted
         again = w.refresh_introduction(intro.intro_id, ["city", "seeking", "offering"], board)
@@ -437,7 +437,7 @@ class Matching(unittest.TestCase):
 
     def test_a_close_match_isnt_passed_on_after_a_badge_is_lost(self):
         w, board = world()
-        intro = w.exit_introduction(P("b", "a", a_intent_met=False, close="b"), board)
+        intro = w.exit_introduction(P("b", "a", a_intent_met=False, close="b"), board, board.changes)
         self.assertIsNotNone(intro)
         w.held_changed([holder("a")], board)
         self.assertFalse(w.record_decision(intro.intro_id, "b", True, board))
@@ -479,7 +479,7 @@ class Audit(unittest.TestCase):
 
     def test_the_audit_finds_a_non_holder_paired_and_passes_an_honest_match(self):
         w, board = world()
-        honest = w.exit_introduction(P("a", "b"), board)
+        honest = w.exit_introduction(P("a", "b"), board, board.changes)
         self.assertTrue(self.report(board, [honest.to_dict()], held_pairs={honest.intro_id: [T]})["ok"])
         forged = {**honest.to_dict(), "person_b": "c"}
         found = self.report(board, [forged])["findings"]
@@ -490,7 +490,7 @@ class Audit(unittest.TestCase):
     def test_the_audit_checks_holding_at_the_yes(self):
         # TRUST.md #92: a connection through holders only needs both people to hold its badges at the later yes (A15).
         w, board = world()
-        intro = w.exit_introduction(P("a", "b"), board)
+        intro = w.exit_introduction(P("a", "b"), board, board.changes)
         before = board.changes
         w.held_changed([holder("b")], board)
         pair = {frozenset(("a", "b"))}
@@ -590,7 +590,7 @@ class Phones(unittest.TestCase):
             s.badge_batches(force=True)
             s.set_prefs("A", la, {"holders_only": number})
             s.held_back.clear()
-            s._deliver(Proposal(la, lb, True, True, 1.0, 1.0, 0.1, ("city",), ()))
+            s._deliver(Proposal(la, lb, True, True, 1.0, 1.0, 0.1, ("city",), ()), s.board.changes)
             iid = next(i for i, x in s.intros.items() if {x.person_a, x.person_b} == {la, lb})
             self.assertTrue(s.intros[iid].held_pair)
             if lose:

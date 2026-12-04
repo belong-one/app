@@ -39,7 +39,7 @@ def introduce(w, board, built_in=("city",)):
     a, b = board.listing("pa"), board.listing("pb")
     refs = detail_reasons(a.shown_fields(), b.shown_fields(), max(a.exactness, b.exactness) >= 0.8)
     start = len(w.receipts)
-    intro = w.exit_introduction(Proposal("pa", "pb", True, True, 1.0, 1.0, 0.1, (*built_in, *refs), ()), board)
+    intro = w.exit_introduction(Proposal("pa", "pb", True, True, 1.0, 1.0, 0.1, (*built_in, *refs), ()), board, board.changes)
     return intro, [r.check for r in w.receipts[start:] if r.result == "fail"]
 
 
@@ -235,7 +235,7 @@ class QuestionsToo(unittest.TestCase):
                                                                fld("offering", "a kayak buyer")]), notify_close=True)
         for l in (asked, asking):
             assert w.admit(person(l.person_id), l, board).accepted
-        out = w.exit_followup(FollowUp("pa", "also_offer", about="pb"), board)
+        out = w.exit_followup(FollowUp("pa", "also_offer", about="pb"), board, board.changes)
         self.assertEqual(out.question_text, "Someone is looking for a kayak. Would that work for you?")
 
 
@@ -341,7 +341,7 @@ class AfterOneListingIsDeleted(unittest.TestCase):
             assert w.admit(person(pid), l, board).accepted
         a, b = board.listing("ka"), board.listing("kb")
         refs = detail_reasons(a.shown_fields(), b.shown_fields(), False)
-        intro = w.exit_introduction(Proposal("ka", "kb", True, True, 1.0, 1.0, 0.1, ("city", *refs), ()), board)
+        intro = w.exit_introduction(Proposal("ka", "kb", True, True, 1.0, 1.0, 0.1, ("city", *refs), ()), board, board.changes)
         self.assertIn("You share the same line weight: light.", intro.a_view["reason"])
         return w, board, intro
 

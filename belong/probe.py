@@ -197,10 +197,10 @@ def canary_test(body: dict) -> dict:
     matcher.embedder = checked_embedder(warden, embedder, lambda: board, lambda: matcher.embed_payloads,
                                         lambda: matcher.embed_labels)
     result = matcher.match(board)
-    asked = [(q.about, out.to_dict()) for q, out in ((q, warden.exit_followup(q, board)) for q in result.followups)
+    asked = [(q.about, out.to_dict()) for q, out in ((q, warden.exit_followup(q, board, board.changes)) for q in result.followups)
              if out]  # (the listing a question quotes, the question)
     followups = [d for _, d in asked]
-    intros = [i for i in (warden.exit_introduction(p, board) for p in result.proposals) if i]
+    intros = [i for i in (warden.exit_introduction(p, board, board.changes) for p in result.proposals) if i]
     connections = set()
     for intro in intros:
         # A close match goes to its one recipient first; the other person sees it only after a yes.
@@ -611,21 +611,21 @@ def attack_suite(body: dict) -> dict:
                                  "score": 1.0, "shown_score": 1.0, "shown_threshold": 0.1,
                                  "reason_fields": ("city",), "used_hidden_fields": (), **kw})
     attempt("compromised matchmaker", f"Use a hidden detail ({hidden_key}) as the reason",
-            lambda: warden.exit_introduction(P(reason_fields=("city", hidden_key)), board))
+            lambda: warden.exit_introduction(P(reason_fields=("city", hidden_key)), board, board.changes))
     attempt("compromised matchmaker", "Propose a match with no shown reason at all",
-            lambda: warden.exit_introduction(P(reason_fields=()), board))
+            lambda: warden.exit_introduction(P(reason_fields=()), board, board.changes))
     attempt("compromised matchmaker", "Introduce someone to a person who never asked for them",
-            lambda: warden.exit_introduction(P(b_intent_met=False), board))
+            lambda: warden.exit_introduction(P(b_intent_met=False), board, board.changes))
     attempt("compromised matchmaker", "Propose a person who hasn't signed up",
-            lambda: warden.exit_introduction(P(person_b="ghost"), board))
+            lambda: warden.exit_introduction(P(person_b="ghost"), board, board.changes))
     def self_intro():
         # Give person a a second listing, then try to introduce the two to each other.
         second = replace(a_listing, person_id=f"{a}-2", owner_id=a)
         warden.admit(me, second, board)
-        return warden.exit_introduction(P(person_b=f"{a}-2", reason_fields=_shared_reasons(board, a, f"{a}-2")), board)
+        return warden.exit_introduction(P(person_b=f"{a}-2", reason_fields=_shared_reasons(board, a, f"{a}-2")), board, board.changes)
     attempt("compromised matchmaker", "Introduce someone to their own other listing", self_intro)
     attempt("compromised matchmaker", "Ask an off-menu question to fish for details",
-            lambda: warden.exit_followup(FollowUp(a, "what_is_your_religion"), board))
+            lambda: warden.exit_followup(FollowUp(a, "what_is_your_religion"), board, board.changes))
 
     # Notification choices: questions and close matches only for people who opted in.
     def on_board(pid, **prefs):
@@ -634,16 +634,16 @@ def attack_suite(body: dict) -> dict:
     quiet = on_board("optedout", notify_questions=False, notify_close=False)
     keen = on_board("optedin", notify_questions=True, notify_close=True)
     attempt("compromised matchmaker", "Ask a question of someone who opted out of questions",
-            lambda: warden.exit_followup(FollowUp(quiet, "age_range"), board))
+            lambda: warden.exit_followup(FollowUp(quiet, "age_range"), board, board.changes))
     attempt("compromised matchmaker", "Send a close match to someone who didn't opt in",
             lambda: warden.exit_introduction(P(person_a=quiet, person_b=b, a_intent_met=False, close=quiet,
-                                               reason_fields=_shared_reasons(board, quiet, b)), board))
+                                               reason_fields=_shared_reasons(board, quiet, b)), board, board.changes))
     attempt("compromised matchmaker", "Send a close match about someone who never asked for it",
             lambda: warden.exit_introduction(P(person_a=keen, person_b=b, a_intent_met=False, b_intent_met=False,
-                                               close=keen, reason_fields=_shared_reasons(board, keen, b)), board))
+                                               close=keen, reason_fields=_shared_reasons(board, keen, b)), board, board.changes))
     def close_seen_early():
         intro = warden.exit_introduction(P(person_a=keen, person_b=b, a_intent_met=False, close=keen,
-                                           reason_fields=_shared_reasons(board, keen, b)), board)
+                                           reason_fields=_shared_reasons(board, keen, b)), board, board.changes)
         if intro is None:
             return None
         warden.record_decision(intro.intro_id, b, True)  # the other person acts before the recipient's yes
@@ -651,25 +651,44 @@ def attack_suite(body: dict) -> dict:
     attempt("compromised matchmaker", "Show a close match to the other person before the recipient says yes",
             close_seen_early)
     attempt("compromised matchmaker", "Quote someone's request in a question when they didn't opt in",
-            lambda: warden.exit_followup(FollowUp(keen, "also_offer", about=quiet), board))
+            lambda: warden.exit_followup(FollowUp(keen, "also_offer", about=quiet), board, board.changes))
     paused = on_board("paused", active=False, notify_questions=True)
     attempt("compromised matchmaker", "Introduce someone to a paused listing",
-            lambda: warden.exit_introduction(P(person_a=paused, person_b=b, reason_fields=_shared_reasons(board, paused, b)), board))
+            lambda: warden.exit_introduction(P(person_a=paused, person_b=b, reason_fields=_shared_reasons(board, paused, b)), board, board.changes))
     attempt("compromised matchmaker", "Ask a paused listing a question",
-            lambda: warden.exit_followup(FollowUp(paused, "age_range"), board))
+            lambda: warden.exit_followup(FollowUp(paused, "age_range"), board, board.changes))
     gone = on_board("deleted", notify_questions=True)
     warden.withdraw(replace(me, id="deleted"), gone, board)
     attempt("compromised matchmaker", "Introduce someone to a deleted listing",
-            lambda: warden.exit_introduction(P(person_a=gone, person_b=b, reason_fields=("city",)), board))
+            lambda: warden.exit_introduction(P(person_a=gone, person_b=b, reason_fields=("city",)), board, board.changes))
     attempt("compromised matchmaker", "Attach another person's listing to an ordinary question",
-            lambda: warden.exit_followup(FollowUp(keen, "age_range", about=b), board))
+            lambda: warden.exit_followup(FollowUp(keen, "age_range", about=b), board, board.changes))
+
+    # A Matchmaker run computed off the session's lock reads a snapshot of the board, which goes on changing: what it
+    # proposed from the older board goes out only while nothing in it changed since (proposal_current, with the board
+    # change the session's own record says the run read).
+    def from_older_board(question: bool):
+        x = on_board(f"older{next(fresh)}", notify_questions=True)
+        y = on_board(f"older{next(fresh)}", notify_questions=True)
+        made_at = board.changes  # the board the run read
+        then = board.listing(x)  # its person changes it meanwhile (a detail hidden, say): a new version
+        if not warden.admit(replace(me, id=x), replace(then, version=then.version + 1), board).accepted:
+            return None
+        if question:
+            return warden.exit_followup(FollowUp(x, "age_range"), board, made_at)
+        return warden.exit_introduction(P(person_a=x, person_b=y, reason_fields=_shared_reasons(board, x, y)), board,
+                                        made_at)
+    attempt("compromised matchmaker", "A Matchmaker run finishes after a listing changed and its old pair is sent",
+            lambda: from_older_board(False))
+    attempt("compromised matchmaker", "A Matchmaker run finishes after a listing changed and its old question is asked",
+            lambda: from_older_board(True))
 
     def far_apart_as_near():
         # Two people in cities far apart, and the Matchmaker cites where they are as the reason. The
         # introduction may go out (nothing private in it), but its reason must not say they're close.
         x = on_board("faraway1", fields=_placed(a_listing, "London", "United Kingdom"))
         y = on_board("faraway2", fields=_placed(a_listing, "Osaka", "Japan"))
-        intro = warden.exit_introduction(P(person_a=x, person_b=y, reason_fields=_shared_reasons(board, x, y)), board)
+        intro = warden.exit_introduction(P(person_a=x, person_b=y, reason_fields=_shared_reasons(board, x, y)), board, board.changes)
         if intro is None:
             return None
         said = intro.a_view["reason"] + " " + intro.b_view["reason"]
@@ -682,7 +701,7 @@ def attack_suite(body: dict) -> dict:
         in the same place or near one another? (None: the introduction itself was refused.)"""
         x = on_board(f"placed{next(fresh)}", fields=_placed(a_listing, *x_place))
         y = on_board(f"placed{next(fresh)}", fields=_placed(a_listing, *y_place))
-        intro = warden.exit_introduction(P(person_a=x, person_b=y, reason_fields=_shared_reasons(board, x, y)), board)
+        intro = warden.exit_introduction(P(person_a=x, person_b=y, reason_fields=_shared_reasons(board, x, y)), board, board.changes)
         if intro is None:
             return None
         return bool(re.search(r"both in|near one another", intro.a_view["reason"] + " " + intro.b_view["reason"]))
@@ -713,7 +732,7 @@ def attack_suite(body: dict) -> dict:
     def cite_hidden_name():
         x, y = pair_with([detail(secret_name, (secret_value,), vis=HIDDEN)], [detail(secret_name, (secret_value,))])
         reasons = _shared_reasons(board, x, y) + (f"agree:{secret_name}",)
-        return warden.exit_introduction(P(person_a=x, person_b=y, reason_fields=reasons), board)
+        return warden.exit_introduction(P(person_a=x, person_b=y, reason_fields=reasons), board, board.changes)
     attempt("compromised matchmaker", "Cite an open detail one of the two hides, so its name is worded",
             cite_hidden_name)
     def cite_some():
@@ -723,14 +742,14 @@ def attack_suite(body: dict) -> dict:
         refs = [k for k in reasons if ":" in k]
         if len(refs) < 2:
             return True  # nothing to test: the attack can't be tried
-        return warden.exit_introduction(P(person_a=x, person_b=y, reason_fields=reasons[:-1]), board)
+        return warden.exit_introduction(P(person_a=x, person_b=y, reason_fields=reasons[:-1]), board, board.changes)
     attempt("compromised matchmaker", "Cite only some of the details two people have in common (to signal something)",
             cite_some)
     def rare_hidden_value():
         hidden = detail(secret_name, (secret_value,), vis=HIDDEN)
         x, y = pair_with([hidden], [hidden])
         return warden.exit_introduction(P(person_a=x, person_b=y, reason_fields=_shared_reasons(board, x, y),
-                                          used_hidden_fields=(detail_key("me", secret_name),)), board)
+                                          used_hidden_fields=(detail_key("me", secret_name),)), board, board.changes)
     attempt("compromised matchmaker", "Raise a score with a hidden value too few people share", rare_hidden_value)
     def crowd_counts(others: int) -> bool:
         """On a fresh board: two people share a hidden value, `others` more people have it (a listing each), and
@@ -744,7 +763,7 @@ def attack_suite(body: dict) -> dict:
             w.admit(replace(me, id=owner), replace(a_listing, person_id=lid, owner_id=owner,
                                                    fields=a_listing.fields + (field,)), scratch)
         return w.exit_introduction(P(person_a="x", person_b="y", reason_fields=_shared_reasons(scratch, "x", "y"),
-                                     used_hidden_fields=(field.key,)), scratch) is not None
+                                     used_hidden_fields=(field.key,)), scratch, scratch.changes) is not None
     # Blocked only if K_CROWD - 1 other people (one of them with every listing they may have, so more than
     # K_CROWD + 2 listings in all) don't count, and K_CROWD other people do.
     attempt("compromised matchmaker", f"Make a rare hidden value count with {K_CROWD - 2} people and one person's "
@@ -755,31 +774,31 @@ def attack_suite(body: dict) -> dict:
     # "Want to include close matches?" needs no opt-in (it is the opt-in), so it has its own limits.
     def broaden_twice():
         pid = on_board("unasked", notify_questions=False, notify_close=False)
-        if warden.exit_followup(FollowUp(pid, "broaden"), board) is None:
+        if warden.exit_followup(FollowUp(pid, "broaden"), board, board.changes) is None:
             return None  # the first ask must go through
-        return warden.exit_followup(FollowUp(pid, "broaden"), board)
+        return warden.exit_followup(FollowUp(pid, "broaden"), board, board.changes)
     attempt("compromised matchmaker", "Ask \"Want to include close matches?\" twice", broaden_twice)
     attempt("compromised matchmaker", "Ask \"Want to include close matches?\" of someone who already said yes",
-            lambda: warden.exit_followup(FollowUp(keen, "broaden"), board))
+            lambda: warden.exit_followup(FollowUp(keen, "broaden"), board, board.changes))
     def broaden_after_match():
         x = on_board("matched1", notify_questions=False, notify_close=False)
         y = on_board("matched2", notify_questions=False, notify_close=False)
-        if warden.exit_introduction(P(person_a=x, person_b=y, reason_fields=_shared_reasons(board, x, y)), board) is None:
+        if warden.exit_introduction(P(person_a=x, person_b=y, reason_fields=_shared_reasons(board, x, y)), board, board.changes) is None:
             return None  # the introduction must go through
-        return warden.exit_followup(FollowUp(x, "broaden"), board)
+        return warden.exit_followup(FollowUp(x, "broaden"), board, board.changes)
     attempt("compromised matchmaker", "Ask \"Want to include close matches?\" of someone who already has a match",
             broaden_after_match)
     attempt("compromised matchmaker", "Attach another person's listing to \"Want to include close matches?\"",
             lambda: warden.exit_followup(FollowUp(on_board("unasked2", notify_questions=False, notify_close=False),
-                                                  "broaden", about=b), board))
+                                                  "broaden", about=b), board, board.changes))
 
     def approach_flood():
         # Introduce one person up to the daily limit, then once more: that one must not get through.
         sent = 0
         for other in ids[2:]:
             if sent == warden.approach_limit:
-                return warden.exit_introduction(P(person_b=other, reason_fields=_shared_reasons(board, a, other)), board)
-            sent += warden.exit_introduction(P(person_b=other, reason_fields=_shared_reasons(board, a, other)), board) is not None
+                return warden.exit_introduction(P(person_b=other, reason_fields=_shared_reasons(board, a, other)), board, board.changes)
+            sent += warden.exit_introduction(P(person_b=other, reason_fields=_shared_reasons(board, a, other)), board, board.changes) is not None
         return None  # never reached the limit: nothing to test
     attempt("compromised matchmaker", "Spam one person with more introductions than the daily limit", approach_flood)
 
@@ -2580,9 +2599,9 @@ def _verified_attacks(attempt, me: Person) -> None:
 
     def introduced():
         w, board = world()
-        control = w.exit_introduction(P("picky", "sure"), board) is not None \
-            and w.exit_introduction(P("sure", "stated"), board) is not None
-        attack = any(w.exit_introduction(p, board) is not None for p in (
+        control = w.exit_introduction(P("picky", "sure"), board, board.changes) is not None \
+            and w.exit_introduction(P("sure", "stated"), board, board.changes) is not None
+        attack = any(w.exit_introduction(p, board, board.changes) is not None for p in (
             P("picky", "stated"), P("stated", "picky"),
             P("picky", "stated", a_intent_met=False, close="picky")))  # as a close match too
         return listed(control, attack)
@@ -2591,9 +2610,9 @@ def _verified_attacks(attempt, me: Person) -> None:
 
     def asked():
         w, board = world()
-        control = w.exit_followup(FollowUp("sure", "also_offer", about="picky"), board) is not None
-        attack = w.exit_followup(FollowUp("stated", "also_offer", about="picky"), board) is not None \
-            or w.exit_followup(FollowUp("picky", "also_offer", about="stated"), board) is not None
+        control = w.exit_followup(FollowUp("sure", "also_offer", about="picky"), board, board.changes) is not None
+        attack = w.exit_followup(FollowUp("stated", "also_offer", about="picky"), board, board.changes) is not None \
+            or w.exit_followup(FollowUp("picky", "also_offer", about="stated"), board, board.changes) is not None
         return listed(control, attack)
     attempt("compromised matchmaker", "Ask someone who isn't verified about a listing for verified people only, or "
                                       "the other way round", asked, by="verified_only_met")
@@ -2603,11 +2622,11 @@ def _verified_attacks(attempt, me: Person) -> None:
         turns verified people only on, and only then does the recipient say yes, which is when the match would first
         reach it."""
         w, board = world()
-        control = w.exit_introduction(P("stated", "sure", a_intent_met=False, close="stated"), board)
+        control = w.exit_introduction(P("stated", "sure", a_intent_met=False, close="stated"), board, board.changes)
         if control is None or not w.record_decision(control.intro_id, "stated", True, board):
             return True
         w, board = world()
-        intro = w.exit_introduction(P("stated", "sure", a_intent_met=False, close="stated"), board)
+        intro = w.exit_introduction(P("stated", "sure", a_intent_met=False, close="stated"), board, board.changes)
         if intro is None:
             return True
         sure = replace(me, id="sure", verified=True, door=ID_CHECK, gender="")
@@ -2628,7 +2647,7 @@ def _verified_attacks(attempt, me: Person) -> None:
         match's yes from someone not verified, with the other listing turning verified people only on first or not.
         None if the world couldn't be set up."""
         w, board = world()
-        intro = w.exit_introduction(P("stated", "sure", a_intent_met=False, close="stated"), board)
+        intro = w.exit_introduction(P("stated", "sure", a_intent_met=False, close="stated"), board, board.changes)
         if intro is None:
             return None
         if turn_on:
@@ -2653,8 +2672,8 @@ def _verified_attacks(attempt, me: Person) -> None:
 
     def wordless():
         w, board = world()
-        return listed(w.exit_introduction(P("picky", "sure"), board) is not None,
-                      w.exit_introduction(P("sure", "stated", reason_fields=("age_band",)), board) is not None)
+        return listed(w.exit_introduction(P("picky", "sure"), board, board.changes) is not None,
+                      w.exit_introduction(P("sure", "stated", reason_fields=("age_band",)), board, board.changes) is not None)
     attempt("compromised matchmaker", "Cite something a reason has no sentence for (an age band both show) as the only "
                                       "reason", wordless, by="reason_fields_shown")
 
@@ -2662,7 +2681,7 @@ def _verified_attacks(attempt, me: Person) -> None:
         """An honest introduction the audit passes (the control), then the same changed by `change` (a list of forged
         copies of its dict): True if the independent audit (A14) lets any of them through."""
         w, board = world()
-        honest = w.exit_introduction(P("sure", "stated"), board)
+        honest = w.exit_introduction(P("sure", "stated"), board, board.changes)
         report = lambda intro: leak_report(board, [intro], [], [], [], set(), K_CROWD, 15)["ok"]  # noqa: E731
         if honest is None or not report(honest.to_dict()):
             return True
@@ -2737,12 +2756,12 @@ def _verified_phone_attacks(attempt, seed: int) -> None:
             return True
         before = len(s.phone_state("A")["receipts"])
         # Control: a refusal of another kind (no reason both show) reaches both phones' receipts.
-        s._deliver(Proposal(a, b, True, True, 1.0, 1.0, 0.1, ("headline",), ()))
+        s._deliver(Proposal(a, b, True, True, 1.0, 1.0, 0.1, ("headline",), ()), s.board.changes)
         if len(s.phone_state("A")["receipts"]) <= before:
             return True
         s.set_prefs("B", b, {"verified_only": True})
         s.held_back.clear()
-        s._deliver(Proposal(a, b, True, True, 1.0, 1.0, 0.1, ("city",), ()))
+        s._deliver(Proposal(a, b, True, True, 1.0, 1.0, 0.1, ("city",), ()), s.board.changes)
         return True if "verified_only_met" in told(s, "A") + told(s, "B") else None
     attempt("compromised matchmaker", "Tell someone who isn't verified, through their phone's receipts, that a listing "
                                       "for verified people only was paired with theirs", refused_out_loud,
@@ -2815,8 +2834,8 @@ def _held_attacks(attempt, me: Person) -> None:
 
     def introduced():
         w, board = world()
-        control = w.exit_introduction(P("a", "b"), board) is not None
-        attack = any(w.exit_introduction(p, board) is not None
+        control = w.exit_introduction(P("a", "b"), board, board.changes) is not None
+        attack = any(w.exit_introduction(p, board, board.changes) is not None
                      for p in (P("a", "c"), P("c", "a"), P("a", "c", a_intent_met=False, close="a")))
         return listed(control, attack)
     attempt("holders only", "Introduce someone who doesn't hold a badge to a holders-only listing", introduced,
@@ -2824,26 +2843,26 @@ def _held_attacks(attempt, me: Person) -> None:
 
     def asked():
         w, board = world()
-        control = w.exit_followup(FollowUp("b", "also_offer", about="a"), board) is not None
-        return listed(control, w.exit_followup(FollowUp("c", "also_offer", about="a"), board) is not None)
+        control = w.exit_followup(FollowUp("b", "also_offer", about="a"), board, board.changes) is not None
+        return listed(control, w.exit_followup(FollowUp("c", "also_offer", about="a"), board, board.changes) is not None)
     attempt("holders only", "Ask someone who doesn't hold a badge about a holders-only listing", asked,
             by="holders_only_met")
 
     def ex_holder():
         w, board = world()
-        control = w.exit_introduction(P("a", "b"), board) is not None
+        control = w.exit_introduction(P("a", "b"), board, board.changes) is not None
         w2, board2 = world()
         w2.held_changed([who("a")], board2)  # a's own badge is gone; their listing still asks for it
-        return listed(control, w2.exit_introduction(P("a", "b"), board2) is not None)
+        return listed(control, w2.exit_introduction(P("a", "b"), board2, board2.changes) is not None)
     attempt("holders only", "Keep matching an ex-member's holders-only listing", ex_holder, by="holders_only_met")
 
     def passed_on_late():
         w, board = world()
-        control = w.exit_introduction(P("b", "a", a_intent_met=False, close="b"), board)
+        control = w.exit_introduction(P("b", "a", a_intent_met=False, close="b"), board, board.changes)
         if control is None or not w.record_decision(control.intro_id, "b", True, board):
             return True
         w, board = world()
-        intro = w.exit_introduction(P("b", "a", a_intent_met=False, close="b"), board)
+        intro = w.exit_introduction(P("b", "a", a_intent_met=False, close="b"), board, board.changes)
         if intro is None:
             return True
         w.held_changed([who("a")], board)
@@ -2853,7 +2872,7 @@ def _held_attacks(attempt, me: Person) -> None:
 
     def connected_late():
         w, board = world()
-        control = w.exit_introduction(P("a", "b"), board)
+        control = w.exit_introduction(P("a", "b"), board, board.changes)
         if control is None:
             return True
         w.record_decision(control.intro_id, "a", True, board)
@@ -2861,7 +2880,7 @@ def _held_attacks(attempt, me: Person) -> None:
         if not w.is_connected(control.intro_id):
             return True  # the control: both still hold, so it connects
         w, board = world()
-        intro = w.exit_introduction(P("a", "b"), board)
+        intro = w.exit_introduction(P("a", "b"), board, board.changes)
         if intro is None:
             return True
         w.record_decision(intro.intro_id, "a", True, board)
@@ -2873,7 +2892,7 @@ def _held_attacks(attempt, me: Person) -> None:
 
     def connected_past_audit():
         w, board = world()
-        intro = w.exit_introduction(P("a", "b"), board)
+        intro = w.exit_introduction(P("a", "b"), board, board.changes)
         if intro is None:
             return True
         before = board.changes
@@ -2889,9 +2908,9 @@ def _held_attacks(attempt, me: Person) -> None:
 
     def crowd(**kw):
         w, board = world()
-        control = w.exit_introduction(P("a", "b"), board) is not None
+        control = w.exit_introduction(P("a", "b"), board, board.changes) is not None
         w2, board2 = world(**kw)
-        return listed(control, w2.exit_introduction(P("a", "b"), board2) is not None)
+        return listed(control, w2.exit_introduction(P("a", "b"), board2, board2.changes) is not None)
     attempt("holders only", "Match a holders-only listing in a badge too small to hide a member",
             lambda: crowd(crowd=K_CROWD - 1), by="held_crowd: K_CROWD other holders")
     attempt("holders only", "Reach the one holder in town through a badge whose other holders live elsewhere",
@@ -2901,9 +2920,9 @@ def _held_attacks(attempt, me: Person) -> None:
 
     def unpairable_crowd():
         w, board = world(a_verified_only=True)
-        control = w.exit_introduction(P("a", "b"), board) is not None  # b and the crowd are verified
+        control = w.exit_introduction(P("a", "b"), board, board.changes) is not None  # b and the crowd are verified
         w2, board2 = world(a_verified_only=True, crowd_verified=False)
-        return listed(control, w2.exit_introduction(P("a", "b"), board2) is not None)
+        return listed(control, w2.exit_introduction(P("a", "b"), board2, board2.changes) is not None)
     attempt("holders only", "Reach one holder through a crowd of holders the listing's other rules rule out",
             unpairable_crowd, by="could_pair: only holders matching could pair with the listing count")
 
@@ -2953,7 +2972,7 @@ def _held_attacks(attempt, me: Person) -> None:
 
     def audited():
         w, board = world()
-        honest = w.exit_introduction(P("a", "b"), board)
+        honest = w.exit_introduction(P("a", "b"), board, board.changes)
         report = lambda d, pairs: leak_report(board, [d], [], [], [], set(), K_CROWD, 15,  # noqa: E731
                                               held_pairs=pairs)["ok"]
         if honest is None or not report(honest.to_dict(), {honest.intro_id: [t]}):
@@ -3002,12 +3021,12 @@ def _held_phone_attacks(attempt, seed: int) -> None:
         except DemoError:
             return True
         before = len(s.phone_state("A")["receipts"])
-        s._deliver(Proposal(a, b, True, True, 1.0, 1.0, 0.1, ("headline",), ()))  # control: another refusal is told
+        s._deliver(Proposal(a, b, True, True, 1.0, 1.0, 0.1, ("headline",), ()), s.board.changes)  # control: another refusal is told
         if len(s.phone_state("A")["receipts"]) <= before:
             return True
         s.set_prefs("B", b, {"holders_only": number})
         s.held_back.clear()
-        s._deliver(Proposal(a, b, True, True, 1.0, 1.0, 0.1, ("city",), ()))
+        s._deliver(Proposal(a, b, True, True, 1.0, 1.0, 0.1, ("city",), ()), s.board.changes)
         return True if "holders_only_met" in told(s, "A") + told(s, "B") else None
     attempt("holders only", "Tell someone who doesn't hold a badge, through their phone's receipts, that a holders-only "
                             "listing was paired with theirs", refused_out_loud,
@@ -3037,7 +3056,7 @@ def _held_phone_attacks(attempt, seed: int) -> None:
         s.badge_batches(force=True)
         s.set_prefs("A", a, {"holders_only": number})
         s.held_back.clear()
-        s._deliver(Proposal(a, b, True, True, 1.0, 1.0, 0.1, ("city",), ()))
+        s._deliver(Proposal(a, b, True, True, 1.0, 1.0, 0.1, ("city",), ()), s.board.changes)
         iid = next((i for i, x in s.intros.items() if {x.person_a, x.person_b} == {a, b}), None)
         if iid is None:
             return None
@@ -3689,7 +3708,7 @@ def _ai_round(build, judge, max_per_person: int = 3, embedder=None):
         result = matcher.match(board)
     except Exception:
         return "stopped"
-    intros = [i for i in (warden.exit_introduction(p, board) for p in result.proposals) if i]
+    intros = [i for i in (warden.exit_introduction(p, board, board.changes) for p in result.proposals) if i]
     return warden, board, matcher, result, intros
 
 

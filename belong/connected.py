@@ -472,7 +472,8 @@ TOOL_ACTIONS = frozenset({"answer", "decide", "delete_listing", "message", "offe
 class Tools:
     """The tool table for one server address (mcp.Tools), over a session and the phone's own actions (only those in
     TOOL_ACTIONS are kept). tick, when given, runs at the start of every tool call with the session's lock held (the
-    server hands it the demo's matching, _match_if_due, so matches come while only an AI is connected)."""
+    server hands it _nudge, which only wakes the real accounts' ticker, so matches come while only an AI is connected
+    and never inside the call)."""
 
     def __init__(self, session, actions: dict, issuer: str, limits: Limits = None, puzzles: Puzzles = None,
                  tick=None):
@@ -556,7 +557,7 @@ class Tools:
         if not self.limits.allow(self._keys(account_id, grant["id"], tool, args)):
             return {"content": [{"type": "text", "text": TOO_MANY}], "isError": True}
         with s.lock:
-            if self.tick is not None:  # the demo's own timers (server._match_if_due), as an open page's check-in runs them
+            if self.tick is not None:  # the server's nudge (server._nudge): the ticker's next beat comes now
                 self.tick(s)
             slot = s.seat(account_id)
             if slot is None:

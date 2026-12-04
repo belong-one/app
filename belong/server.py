@@ -2673,8 +2673,7 @@ class _Handler(BaseHTTPRequestHandler):
             fetch_site = self.headers.get("Sec-Fetch-Site")
             if not self._from_site() and fetch_site is not None and fetch_site.strip().lower() != "same-origin":
                 return self._json(403, {"error": "Refused: this request didn't come from Belong's own pages."})
-            with APP.lock:
-                _match_if_due(APP)
+            with APP.lock:  # (it only reads: matching runs on the ticker, _beat)
                 who = self._browser(APP)
                 phone = who.resolve("me")
                 if phone.kind != "account":
@@ -2868,15 +2867,14 @@ class _Handler(BaseHTTPRequestHandler):
         return out, hashlib.sha256(json.dumps(out, sort_keys=True, default=str).encode()).hexdigest()[:32]
 
     def _app_phone(self):
-        """GET /me/phone[?light=1]: the signed-in account's own phone view for the web app ({"phone", "version"}),
-        after matching runs if due. Only from Belong's own pages, signed in."""
+        """GET /me/phone[?light=1]: the signed-in account's own phone view for the web app ({"phone", "version"}). It
+        only reads: matching and the audit run on the ticker (_beat), never inside a request. Only from Belong's own
+        pages, signed in."""
         fetch_site = self.headers.get("Sec-Fetch-Site")
         if fetch_site is not None and fetch_site.strip().lower() != "same-origin":
             return self._json(403, {"error": "Refused: this request didn't come from Belong's own pages."})
         light = self._query().get("light") == "1"
         with APP.lock:
-            if not light:
-                _match_if_due(APP)
             who = self._browser(APP)
             phone = who.resolve("me")
             if phone.kind != "account":
@@ -2916,6 +2914,7 @@ class _Handler(BaseHTTPRequestHandler):
             session.changes += 1
             session.persist_accounts()
             found = self._app_view(session, who, phone)
+        _nudge()  # the ticker's next beat comes now (still no sooner than MATCH_EVERY after a run)
         if found is None:
             return self._json(500, {"error": "Belong couldn't show that safely."})
         return self._json(200, {"phone": found[0], "version": found[1],
@@ -3552,7 +3551,7 @@ class _Handler(BaseHTTPRequestHandler):
                                          "error": {"code": -32600, "message": "Too large"}})
         raw = self.rfile.read(length) if length else b""
         allowed = tuple(o.strip() for o in os.environ.get("BELONG_MCP_ORIGINS", "").split(",") if o.strip())
-        tools = connected.Tools(APP, ACTIONS, issuer, tick=_match_if_due)  # a call runs matching, as a check-in does
+        tools = connected.Tools(APP, ACTIONS, issuer, tick=_nudge)  # a call wakes the ticker (_beat), never runs matching
         status, headers, reply = mcp.handle(
             self.headers, raw, issuer, lambda token: APP.oauth.check_access(token, issuer), tools, oauth.SCOPES,
             allowed, audit=APP.ai_audit_call if APP.ai_audit else None, version=_mcp_version())
@@ -4070,28 +4069,29 @@ def _activity(session: DemoSession) -> tuple:
     return session.board.changes, session.changes
 
 
-def _match_if_due(session: DemoSession) -> None:
-    """The demo's Matchmaker runs on its own, like the real service would, so nobody has to press a
-    button. It runs when an open page checks in (they poll every few seconds) or a person's own AI calls
-    a tool (connected.Tools' tick), so nothing runs while nobody is looking; and it only runs when something changed (a listing, an answer, a decision) or
-    its last run sent something, plus once a minute anyway. Call with the session's lock held."""
-    session.badge_batches()  # the badge batches, when due by real time (every 15 minutes; the daily update)
-    session._reviews_soon()  # Belong's review of public badges waiting for it, on a thread of its own
-    session._checks_soon()  # Belong's proof checks of applications waiting for it, likewise
-    now, last = time.monotonic(), _last_match.get(id(session))
-    if last is not None:
-        changed = last["more"] or _activity(session) != last["seen"]
-        if not (changed and now - last["at"] >= MATCH_EVERY) and now - last["at"] < IDLE_EVERY:
-            return
-    try:
-        more = session.run_matchmaker(quiet=True)
-    except DemoError:
-        more = False  # no demo listings yet
-    _last_match[id(session)] = {"at": now, "seen": _activity(session), "more": more}
-    if session.real:
-        _audit_if_due(session, now)
+def _due(session: DemoSession, now: float) -> bool:
+    """Is a Matchmaker run due: something changed (a listing, an answer, a decision) or its last run sent something,
+    and MATCH_EVERY seconds have passed, or IDLE_EVERY have anyway. Lock held."""
+    last = _last_match.get(id(session))
+    if last is None:
+        return True
+    changed = last["more"] or _activity(session) != last["seen"]
+    return (changed and now - last["at"] >= MATCH_EVERY) or now - last["at"] >= IDLE_EVERY
+
+
+def _timers(session: DemoSession) -> None:
+    """The timers every beat runs first, lock held: the badge batches when due by real time (every 15 minutes; the daily
+    update), and Belong's review of public badges and proof checks waiting for it, each on a thread of its own."""
+    session.badge_batches()
+    session._reviews_soon()
+    session._checks_soon()
+
+
+def _housekeeping(session: DemoSession, now: float) -> None:
+    """After a run, lock held: what an agent's turn changed off the lock (a setting, say) kept, and the daily purge and
+    the Stripe sweep when due."""
     if session.store is not None:
-        session.persist_accounts()  # what an agent's turn changed off the lock (a setting, say)
+        session.persist_accounts()
         if now - _last_purge.get(id(session), now - PURGE_EVERY) >= PURGE_EVERY:
             _last_purge[id(session)] = now
             session.purge_accounts()  # expired sessions, and accounts nobody can sign back into
@@ -4100,23 +4100,105 @@ def _match_if_due(session: DemoSession) -> None:
             sweep_soon(session)  # Stripe work owed (redactions, cancellations), off the lock
 
 
+def _match_if_due(session: DemoSession) -> None:
+    """The demo's Matchmaker runs on its own, like the real service would, so nobody has to press a button. It runs when
+    an open demo page checks in (they poll every few seconds), so nothing runs while nobody is looking, with the lock
+    held throughout (the demo's runs are small); and only when something changed or its last run sent something, plus
+    once a minute anyway. Call with the session's lock held. Real accounts run on the ticker instead (_beat), with
+    matching and the audit computed off the lock."""
+    _timers(session)
+    now = time.monotonic()
+    if not _due(session, now):
+        return
+    try:
+        more = session.run_matchmaker(quiet=True)
+    except DemoError:
+        more = False  # no demo listings yet
+    _last_match[id(session)] = {"at": now, "seen": _activity(session), "more": more}
+    if session.real:
+        _audit_if_due(session, now)
+    _housekeeping(session, now)
+
+
+def _beat(session: DemoSession) -> None:
+    """One beat for real accounts (TRUST.md #131), taking the session's lock itself, phase by phase, so no save, tap or
+    page waits behind matching or the audit: under the lock the timers, the due check (as _match_if_due's) and the
+    run's start (DemoSession.match_begin: what it reads, the board as a read-only snapshot); without it the
+    Matchmaker's own work (match_compute); under it again the run applied through the Warden's checks against the board
+    as it is then (match_apply) and the audit's inputs copied (audit_inputs); without it the audit (audit_report). A
+    run whose judge answers inline (a stand-in, or tests' run_inline) is computed under the lock as before. Only one run
+    and one audit at a time (each lock is only ever tried). A change made while the run computed counts as unseen, so
+    the next beat runs again (still no sooner than MATCH_EVERY)."""
+    with session.lock:
+        _timers(session)
+        now = time.monotonic()
+        if not _due(session, now):
+            return
+        if session.matching_busy():
+            return  # a run is going already (never two at once)
+        try:
+            run = session.match_begin(quiet=True)
+        except DemoError:  # no listings yet
+            run = None
+        begin = _activity(session)  # what this run reads
+        if run is None:  # nothing to match (or the board isn't only seated accounts'): the rest as after a run
+            _last_match[id(session)] = {"at": now, "seen": _activity(session), "more": False}
+            inputs = _audit_begin(session, now) if session.real else None
+            _housekeeping(session, now)
+        else:
+            if not run.off:
+                try:
+                    session.match_compute(run)
+                except BaseException:
+                    session.match_abandon(run)
+                    raise
+    if run is not None:
+        if run.off:
+            try:
+                session.match_compute(run)  # the session's lock released
+            except BaseException:
+                with session.lock:
+                    session.match_abandon(run)
+                raise
+        with session.lock:
+            unseen = _activity(session) != begin  # changed while it computed: its proposals for those were dropped
+            more = session.match_apply(run)  # (match_lock let go however it ends)
+            _last_match[id(session)] = {"at": now, "seen": begin if unseen else _activity(session), "more": more}
+            inputs = _audit_begin(session, now) if session.real else None
+            _housekeeping(session, now)
+    if inputs is not None:
+        try:
+            _audit_end(session, session.audit_report(inputs))  # the session's lock released
+        finally:
+            session.audit_lock.release()
+
+
+def _nudge(session: DemoSession = None) -> None:
+    """Something changed for real accounts (a phone's action, a connected AI's tool call): the ticker's next beat comes
+    now instead of at the end of its TICK_EVERY wait. Takes no lock and runs nothing; the beat's own due check
+    (MATCH_EVERY) still decides whether a run starts."""
+    _WAKE.set()
+
+
 TICK_EVERY = 6  # seconds: the real accounts' ticker (tick_app), so matches arrive while no page is open
+_WAKE = threading.Event()  # set by _nudge: the ticker's wait ends early
 
 
 def tick_app(app: DemoSession = None) -> None:
-    """One beat of the real accounts' ticker: _match_if_due on APP under its lock, which runs the Matchmaker only after a
-    change or once a minute anyway. serve() calls this every TICK_EVERY seconds on a thread of its own; tests call it
-    directly. Never the demo: the demo matches only while one of its pages checks in."""
+    """One beat of the real accounts' ticker (_beat on APP, which takes its lock itself, phase by phase), which runs the
+    Matchmaker only after a change or once a minute anyway. serve() calls this every TICK_EVERY seconds (sooner after a
+    nudge) on a thread of its own; tests call it directly. Never the demo: the demo matches only while one of its pages
+    checks in."""
     app = APP if app is None else app
     if not app.real:
         return
-    with app.lock:
-        _match_if_due(app)
+    _beat(app)
 
 
 def _ticker() -> None:
     while True:
-        time.sleep(TICK_EVERY)
+        _WAKE.wait(TICK_EVERY)
+        _WAKE.clear()
         try:
             tick_app()
         except Exception as e:  # one bad beat never stops the next; never a body or a key in the words
@@ -4133,12 +4215,45 @@ def _audit_if_due(session: DemoSession, now: float) -> dict | None:
     seconds, and only once something changed since it last ran. Any finding is said on the server's error output as
     counts by audit alone (never what was found: a finding can quote what leaked). Lock held. The report, or None when
     it didn't run."""
+    if not session.audit_lock.acquire(blocking=False):
+        return None
+    try:
+        if not _audit_is_due(session, now):
+            return None
+        report = session._leak_report()
+    finally:
+        session.audit_lock.release()
+    return _audit_end(session, report)
+
+
+def _audit_is_due(session: DemoSession, now: float) -> bool:
+    """Lock held: is the audit due (AUDIT_EVERY, and something changed since it last read)? If so, what it reads now is
+    recorded as seen: anything sent after this is in the next audit, which reads the whole record again."""
     seen = (_activity(session), len(session.account_pages), len(session.intros), len(session.warden.receipts))
     last = _last_audit.get(id(session))
     if last is not None and (last["seen"] == seen or now - last["at"] < AUDIT_EVERY):
-        return None
+        return False
     _last_audit[id(session)] = {"at": now, "seen": seen}
-    report = session._leak_report()
+    return True
+
+
+def _audit_begin(session: DemoSession, now: float):
+    """Lock held: the audit's inputs (DemoSession.audit_inputs, copies) when it is due and no audit is going, holding
+    session.audit_lock until _beat lets it go after the audit; else None."""
+    if not session.audit_lock.acquire(blocking=False):
+        return None
+    try:
+        if _audit_is_due(session, now):
+            return session.audit_inputs()
+    except BaseException:
+        session.audit_lock.release()
+        raise
+    session.audit_lock.release()
+    return None
+
+
+def _audit_end(session: DemoSession, report: dict) -> dict:
+    """Say any finding on the server's error output, as counts by audit alone. The report."""
     if not report["ok"]:
         counts = collections.Counter(str(f.get("audit", "?")) for f in report["findings"])
         print("The audit of real accounts found problems: "

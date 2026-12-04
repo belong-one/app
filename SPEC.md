@@ -1354,8 +1354,9 @@ name, kinds and a fixed severity; an answers request kept is always a finding; `
   copy in leaks A20), and the tools' descriptions and the server's instructions say the same, so the AI says one short
   line instead of writing the profile out as a table. The card follows the MCP Apps standard alone (`_meta.ui`,
   `text/html;profile=mcp-app`), which ChatGPT draws too, with no Apps SDK `openai/outputTemplate` alias beside it.
-- **Matching while only an AI is connected.** Every tool call runs the demo's matching as an open page's check-in does
-  (`server._match_if_due`, handed to `connected.Tools` as its `tick`, with the session's lock held).
+- **Matching while only an AI is connected.** Every tool call wakes the real accounts' ticker (`server._nudge`, handed
+  to `connected.Tools` as its `tick`), whose next beat (`server._beat`) runs matching with the session's lock let go
+  while it computes; the call itself never runs matching or waits for it (TRUST.md #131).
 - **Try it.** `python3 tools/mcp_try.py` against a local server, the MCP Inspector, or `/connector`: a chat window that
   plays an AI and does everything else for real (registration, Belong's sign-in page, tokens, `/mcp`, the match card in
   a sandboxed frame with the page as its host); only its replies are played, by Belong's own agent turning a message

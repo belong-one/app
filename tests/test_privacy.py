@@ -41,7 +41,7 @@ class FullRunHasNoLeaks(unittest.TestCase):
 class WardenExitBlocksLeaks(unittest.TestCase):
     def test_a_good_proposal_becomes_an_introduction_without_hidden_values(self):
         w, board = roommates_board()
-        intro = w.exit_introduction(proposal(), board)
+        intro = w.exit_introduction(proposal(), board, board.changes)
         self.assertIsNotNone(intro)
         text = json.dumps(intro.to_dict(), ensure_ascii=False)
         for secret in ("Buddhist", "Nintendo", "¥4–7M"):
@@ -50,7 +50,7 @@ class WardenExitBlocksLeaks(unittest.TestCase):
 
     def test_a_reissued_introduction_shows_current_details_and_nothing_since_hidden(self):
         w, board = roommates_board()
-        intro = w.exit_introduction(proposal(), board)
+        intro = w.exit_introduction(proposal(), board, board.changes)
         self.assertIn("chess", json.dumps(intro.a_view))  # shown at first
         b = board.listing("pb")
         fields = tuple(replace(f, value="Rennie") if f.key == "first_name" else
@@ -66,7 +66,7 @@ class WardenExitBlocksLeaks(unittest.TestCase):
     def test_hidden_field_as_a_reason_is_rejected(self):
         """Never in the reason: a hidden key can't be a reason field."""
         w, board = roommates_board()
-        self.assertIsNone(w.exit_introduction(proposal(reasons=("city", "religion", *ROOMMATE_REFS)), board))
+        self.assertIsNone(w.exit_introduction(proposal(reasons=("city", "religion", *ROOMMATE_REFS)), board, board.changes))
         self.assertEqual(w.receipts[-1].check, "reason_fields_shown")
         self.assertEqual(w.receipts[-1].result, "fail")
 
@@ -74,7 +74,7 @@ class WardenExitBlocksLeaks(unittest.TestCase):
         """Never in the reason: a ref to an open detail one of them hides isn't one the Warden works out."""
         w, board = roommates_board(extra_a=[detail("night shifts", "every week", visibility=HIDDEN)],
                                    extra_b=[detail("night shifts", "every week")])
-        intro = w.exit_introduction(proposal(reasons=("city", *ROOMMATE_REFS, "agree:night shifts")), board)
+        intro = w.exit_introduction(proposal(reasons=("city", *ROOMMATE_REFS, "agree:night shifts")), board, board.changes)
         self.assertIsNone(intro)
         self.assertEqual((w.receipts[-1].check, w.receipts[-1].result), ("reason_details_true", "fail"))
 
@@ -82,13 +82,13 @@ class WardenExitBlocksLeaks(unittest.TestCase):
         """Choosing which details to cite could carry a hidden value out, so a subset is refused."""
         w, board = roommates_board()
         for reasons in (("city",), ("city", *ROOMMATE_REFS[:2]), ("city", *ROOMMATE_REFS, "wants:interests")):
-            self.assertIsNone(w.exit_introduction(proposal(reasons=reasons), board), reasons)
+            self.assertIsNone(w.exit_introduction(proposal(reasons=reasons), board, board.changes), reasons)
             self.assertEqual((w.receipts[-1].check, w.receipts[-1].result), ("reason_details_true", "fail"))
-        self.assertIsNotNone(w.exit_introduction(proposal(), board))
+        self.assertIsNotNone(w.exit_introduction(proposal(), board, board.changes))
 
     def test_open_detail_reasons_are_worded_from_both_shown_details(self):
         w, board = roommates_board()
-        intro = w.exit_introduction(proposal(), board)
+        intro = w.exit_introduction(proposal(), board, board.changes)
         self.assertEqual(intro.a_view["reason"], "You're in Osaka; they're in Osaka. You share the same free time: "
                                                  "weekends. You share the same interests: jazz. You share the same "
                                                  "move in month: November.")
@@ -99,10 +99,10 @@ class WardenExitBlocksLeaks(unittest.TestCase):
         """Only counts in a crowd: k people besides the two of them, counted as people."""
         w, board = roommates_board()
         crowd(w, board, 19, fld("religion", "buddhist", HIDDEN))  # written differently: the same value
-        self.assertIsNone(w.exit_introduction(proposal(used=("religion",)), board))
+        self.assertIsNone(w.exit_introduction(proposal(used=("religion",)), board, board.changes))
         self.assertEqual((w.receipts[-1].check, w.receipts[-1].result), ("hidden_crowd", "fail"))
         crowd(w, board, 1, fld("religion", "Buddhist", HIDDEN), start=19)
-        self.assertIsNotNone(w.exit_introduction(proposal(used=("religion",)), board))
+        self.assertIsNotNone(w.exit_introduction(proposal(used=("religion",)), board, board.changes))
 
     def test_a_used_hidden_field_must_be_hidden_shared_and_never_a_wish(self):
         w, board = roommates_board(extra_a=[detail("pets", "cats", about="them")],
@@ -110,18 +110,18 @@ class WardenExitBlocksLeaks(unittest.TestCase):
         crowd(w, board, 20, fld("employer", "Nintendo", HIDDEN))
         crowd(w, board, 20, detail("pets", "cats", about="them"), start=20)
         for used in (("employer",), ("them:pets",), ("city",), ("me:pets",)):
-            self.assertIsNone(w.exit_introduction(proposal(used=used), board), used)
+            self.assertIsNone(w.exit_introduction(proposal(used=used), board, board.changes), used)
             self.assertEqual((w.receipts[-1].check, w.receipts[-1].result), ("hidden_crowd", "fail"))
 
     def test_proposal_with_no_shown_reason_is_rejected(self):
         """Never the only reason: there must be at least one shared shown reason."""
         w, board = roommates_board()
-        self.assertIsNone(w.exit_introduction(proposal(reasons=()), board))
+        self.assertIsNone(w.exit_introduction(proposal(reasons=()), board, board.changes))
 
     def test_one_sided_proposal_is_rejected(self):
         """Both must be looking."""
         w, board = roommates_board()
-        self.assertIsNone(w.exit_introduction(proposal(b_met=False), board))
+        self.assertIsNone(w.exit_introduction(proposal(b_met=False), board, board.changes))
 
     def test_a_malformed_proposal_is_dropped(self):
         """The contract's shape exactly (security review F08): a string flag is truthy, NaN compares false."""
@@ -131,14 +131,14 @@ class WardenExitBlocksLeaks(unittest.TestCase):
                     replace(proposal(), score=nan), replace(proposal(), shown_score=float("inf")),
                     replace(proposal(), shown_threshold=True), replace(proposal(), reason_fields="city"),
                     replace(proposal(), close=None)):
-            self.assertIsNone(w.exit_introduction(bad, board), bad)
-        self.assertIsNotNone(w.exit_introduction(proposal(), board))  # the well-formed control still goes
+            self.assertIsNone(w.exit_introduction(bad, board, board.changes), bad)
+        self.assertIsNotNone(w.exit_introduction(proposal(), board, board.changes))  # the well-formed control still goes
 
     def test_hidden_values_stay_out_even_when_one_side_shows_the_same_key(self):
         """A hides diet=vegan, B shows diet=vegan. A sees B's diet (B chose to show it);
         B must not learn A's."""
         w, board = roommates_board(extra_a=[detail("diet", "vegan", visibility=HIDDEN)], extra_b=[detail("diet", "vegan")])
-        intro = w.exit_introduction(proposal(), board)
+        intro = w.exit_introduction(proposal(), board, board.changes)
         self.assertEqual(intro.a_view["fields"]["me:diet"]["values"], ["vegan"])
         self.assertNotIn("me:diet", intro.b_view["fields"])
         self.assertNotIn("vegan", json.dumps(intro.b_view))
@@ -147,29 +147,29 @@ class WardenExitBlocksLeaks(unittest.TestCase):
     def test_a_hidden_detail_name_never_reaches_the_other_person(self):
         """A hidden open detail's name can say as much as its value."""
         w, board = roommates_board(extra_a=[detail("night shifts", "every week", visibility=HIDDEN)])
-        intro = w.exit_introduction(proposal(), board)
+        intro = w.exit_introduction(proposal(), board, board.changes)
         self.assertNotIn("night shifts", json.dumps(intro.to_dict()))
 
     def test_approach_limit_is_enforced(self):
         w, board = roommates_board()
         w.approach_limit = 1
-        self.assertIsNotNone(w.exit_introduction(proposal(), board))
-        self.assertIsNone(w.exit_introduction(proposal(), board))
+        self.assertIsNotNone(w.exit_introduction(proposal(), board, board.changes))
+        self.assertIsNone(w.exit_introduction(proposal(), board, board.changes))
 
     def test_the_approach_limit_is_per_day(self):
         w, board = roommates_board()
         self.assertEqual(w.approach_limit, 15)  # the default: 15 introductions per listing per day
         w.approach_limit = 2
-        self.assertIsNotNone(w.exit_introduction(proposal(), board))
+        self.assertIsNotNone(w.exit_introduction(proposal(), board, board.changes))
         w.clock.advance(hours=23)
-        self.assertIsNotNone(w.exit_introduction(proposal(), board))
-        self.assertIsNone(w.exit_introduction(proposal(), board))  # two in the last 24 hours
+        self.assertIsNotNone(w.exit_introduction(proposal(), board, board.changes))
+        self.assertIsNone(w.exit_introduction(proposal(), board, board.changes))  # two in the last 24 hours
         w.clock.advance(hours=1, seconds=1)
-        self.assertIsNotNone(w.exit_introduction(proposal(), board))  # the first is now over a day old
+        self.assertIsNotNone(w.exit_introduction(proposal(), board, board.changes))  # the first is now over a day old
 
     def test_an_introduction_carries_when_it_was_sent(self):
         w, board = roommates_board()
-        intro = w.exit_introduction(proposal(), board)
+        intro = w.exit_introduction(proposal(), board, board.changes)
         self.assertEqual(intro.to_dict()["sent_at"], w.clock.now())
         w.clock.advance(hours=5)
         again = w.refresh_introduction(intro.intro_id, ["city"], board)
@@ -184,7 +184,7 @@ class LeakReportCatchesPlantedLeaks(unittest.TestCase):
                            set(connections), k_crowd=20, approach_limit=3)
 
     def _intro(self, board, w):
-        return w.exit_introduction(proposal(), board).to_dict()
+        return w.exit_introduction(proposal(), board, board.changes).to_dict()
 
     def test_hidden_value_in_reason_text_is_caught(self):
         w, board = roommates_board()
@@ -292,7 +292,7 @@ class CrowdCounts(unittest.TestCase):
 class Receipts(unittest.TestCase):
     def test_receipts_have_fixed_fields_and_no_content(self):
         w, board = roommates_board()
-        w.exit_introduction(proposal(), board)
+        w.exit_introduction(proposal(), board, board.changes)
         for r in w.receipts:
             d = r.to_dict()
             self.assertEqual(set(d), {"seq", "check", "result", "timestamp", "commitment", "hash"})
@@ -301,13 +301,13 @@ class Receipts(unittest.TestCase):
 
     def test_anyone_can_verify_the_receipt_chain(self):
         w, board = roommates_board()
-        w.exit_introduction(proposal(), board)
+        w.exit_introduction(proposal(), board, board.changes)
         log = [r.to_dict() for r in w.receipts]
         self.assertEqual(verify_chain(log), (True, -1))
 
     def test_deleting_or_editing_a_receipt_breaks_the_chain(self):
         w, board = roommates_board()
-        w.exit_introduction(proposal(), board)
+        w.exit_introduction(proposal(), board, board.changes)
         log = [r.to_dict() for r in w.receipts]
         edited = [dict(r) for r in log]
         edited[3]["result"] = "pass" if edited[3]["result"] == "fail" else "fail"

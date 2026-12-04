@@ -452,9 +452,11 @@ class LiveAudit(Site):
     def test_the_audit_runs_on_real_accounts_and_says_only_counts(self):
         import contextlib
         import io
-        with mock.patch.object(server, "_last_audit", {}):
+        with mock.patch.object(server, "_last_audit", {}), mock.patch.object(server, "_last_match", {}):
             b, *_ = self.sign_up()
-            self.page(b.jar).get("/me/state")  # the page's check-in runs it (_match_if_due)
+            self.page(b.jar).get("/me/state")  # a page only reads: it never runs the audit (nor matching)
+            self.assertIsNone(server._last_audit.get(id(self.app)))
+            server.tick_app(self.app)  # the ticker's beat runs it, off the lock (_beat)
             last = server._last_audit.get(id(self.app))
             self.assertIsNotNone(last)
             with self.app.lock:

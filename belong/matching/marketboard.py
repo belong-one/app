@@ -43,9 +43,53 @@ class Marketboard:
         self._events: dict[str, list] = {}
         self.changes = 0  # goes up whenever a listing is added, updated or withdrawn
         self._counts = None  # (the change they were counted at, value_counts())
+        # Which board this is: a snapshot carries its board's (snapshot), so a cache kept per (origin, changes) reads a
+        # snapshot and its board at one change as the one board they are (a snapshot never changes: read-only).
+        self.origin = object()
+        self.read_only = False
+
+    def snapshot(self) -> "Marketboard":
+        """A read-only copy of the board as it is now, for reading while the board itself goes on changing (a Matchmaker
+        run off the session's lock, the audit's inputs): every listing, person and event as of this change. Listings
+        and people are frozen, so the copy shares them; each list of versions and events is copied. put, withdraw and
+        set_person on it raise."""
+        snap = Marketboard.__new__(Marketboard)
+        snap._persons, snap._owners = dict(self._persons), dict(self._owners)
+        snap._person_events = {k: list(v) for k, v in self._person_events.items()}
+        snap._listings, snap._withdrawn = dict(self._listings), dict(self._withdrawn)
+        snap._versions = {k: list(v) for k, v in self._versions.items()}
+        snap._events = {k: list(v) for k, v in self._events.items()}
+        snap.changes, snap._counts, snap.origin, snap.read_only = self.changes, self._counts, self.origin, True
+        return snap
+
+    def _writable(self) -> None:
+        if self.read_only:
+            raise TypeError("a snapshot of the board is read-only")
+
+    def changed_since(self, listing_id: str, change: int) -> bool:
+        """Did the listing under this id, or its owner's account facts, change after change number `change` (updated,
+        paused, withdrawn, or the person's facts set since)? True for an id the board never held."""
+        happened = self._events.get(listing_id)
+        if not happened:
+            return True
+        if happened[-1][0] > change:
+            return True
+        facts = self._person_events.get(self._owners.get(listing_id), ())
+        return bool(facts) and facts[-1][0] > change
+
+    def owner_id(self, listing_id: str) -> str:
+        """The id of the person who owns the listing under this id (live or withdrawn), for the audit."""
+        return self._owners[listing_id]
+
+    def person_events(self) -> list:
+        """Every change to a person's account facts in order, as (change, person id, their facts from then on), for the
+        audit."""
+        return sorted(((at, k, p) for k, happened in self._person_events.items() for at, p in happened),
+                      key=lambda e: (e[0], e[1]))
 
     def put(self, person: Person, listing: Listing) -> None:
         """Store a listing under its own id (a person may own several)."""
+        self._writable()
         self.changes += 1
         self._owners[listing.person_id] = person.id
         if self._persons.get(person.id) != person:
@@ -59,6 +103,7 @@ class Marketboard:
         """A person's account facts changed with no listing of theirs changing (only the Warden calls this, in its fixed
         batches of badge changes: Warden.held_changed). Kept like put() keeps them, a new change number, so the audit
         reads each person as they were at every change (person_as_of). Whether they are on the board at all."""
+        self._writable()
         if person.id not in self._persons:
             return False
         self.changes += 1
@@ -105,6 +150,7 @@ class Marketboard:
 
     def withdraw(self, listing_id: str) -> None:
         """Take a listing off the board (only the Warden calls this, when its owner deletes it)."""
+        self._writable()
         self.changes += 1
         self._withdrawn[listing_id] = self._listings.pop(listing_id)
         self._events.setdefault(listing_id, []).append((self.changes, None))

@@ -86,7 +86,7 @@ class Matching(unittest.TestCase):
             asked = [f for f in ai_matcher(judge=nearly_for("a repair customer")).match(board).followups
                      if f.question_id == "also_offer"]
             self.assertEqual(bool(asked), verified, verified)
-            out = w.exit_followup(FollowUp("pf", "also_offer", about="pc"), board)
+            out = w.exit_followup(FollowUp("pf", "also_offer", about="pc"), board, board.changes)
             self.assertEqual(out is not None, verified, verified)
             if not verified:
                 self.assertEqual(w.receipts[-1].check, "verified_only_met")
@@ -95,14 +95,14 @@ class Matching(unittest.TestCase):
 class WardenExit(unittest.TestCase):
     def test_the_warden_refuses_the_pair_whatever_the_matchmaker_says(self):
         w, board = board_of(("picky", True, True), ("sure", True, False), ("stated", False, False))
-        self.assertIsNotNone(w.exit_introduction(P("picky", "sure"), board))
+        self.assertIsNotNone(w.exit_introduction(P("picky", "sure"), board, board.changes))
         for p in (P("picky", "stated"), P("stated", "picky"), P("picky", "stated", a_intent_met=False, close="picky")):
-            self.assertIsNone(w.exit_introduction(p, board))
+            self.assertIsNone(w.exit_introduction(p, board, board.changes))
             self.assertEqual((w.receipts[-1].check, w.receipts[-1].result), ("verified_only_met", "fail"))
 
     def test_every_view_carries_the_badge_for_the_person_it_shows(self):
         w, board = board_of(("sure", True, False), ("stated", False, False))
-        intro = w.exit_introduction(P("sure", "stated"), board)
+        intro = w.exit_introduction(P("sure", "stated"), board, board.changes)
         self.assertEqual(intro.a_view["verified"], BADGE[False])  # sure sees stated: not verified
         self.assertEqual(intro.b_view["verified"], BADGE[True])
         self.assertEqual(set(intro.a_view), {"fields", "reason", "verified"})
@@ -111,7 +111,7 @@ class WardenExit(unittest.TestCase):
 
     def test_a_reissue_tells_the_newer_badge(self):
         w, board = board_of(("sure", True, False), ("stated", False, False))
-        intro = w.exit_introduction(P("sure", "stated"), board)
+        intro = w.exit_introduction(P("sure", "stated"), board, board.changes)
         live = board.listing("stated")
         now_verified = person("stated", verified=True, door="sms")
         self.assertTrue(w.recheck_account(now_verified, replace(live, version=2), board).accepted)
@@ -123,7 +123,7 @@ class WardenExit(unittest.TestCase):
 
     def test_a_reduced_view_keeps_the_badge_and_an_emptied_one_has_none(self):
         w, board = board_of(("sure", True, False), ("stated", False, False))
-        intro = w.exit_introduction(P("sure", "stated"), board)
+        intro = w.exit_introduction(P("sure", "stated"), board, board.changes)
         assert w.withdraw(person("stated"), "stated", board)
         again = w.refresh_introduction(intro.intro_id, list(REASONS), board)
         self.assertEqual(again.a_view["verified"], BADGE[False])
@@ -167,7 +167,7 @@ class WardenExit(unittest.TestCase):
         seen, commitments = {}, {}
         for turn_on in (False, True):
             w, board = board_of(("sure", True, False), ("stated", False, False))
-            intro = w.exit_introduction(P("stated", "sure", a_intent_met=False, close="stated"), board)
+            intro = w.exit_introduction(P("stated", "sure", a_intent_met=False, close="stated"), board, board.changes)
             self.assertIsNotNone(intro)
             if turn_on:
                 live = board.listing("sure")
@@ -192,9 +192,9 @@ class Reasons(unittest.TestCase):
     def test_a_reason_cites_only_built_ins_it_has_a_sentence_for(self):
         w, board = board_of(("a", True, False), ("b", True, False))
         for wordless in (("age_band",), ("first_name",), ("age_band",) + ROOMMATE_REFS):
-            self.assertIsNone(w.exit_introduction(P("a", "b", reason_fields=wordless), board), wordless)
+            self.assertIsNone(w.exit_introduction(P("a", "b", reason_fields=wordless), board, board.changes), wordless)
             self.assertEqual(w.receipts[-1].check, "reason_fields_shown")
-        intro = w.exit_introduction(P("a", "b"), board)
+        intro = w.exit_introduction(P("a", "b"), board, board.changes)
         self.assertTrue(intro.a_view["reason"])
 
     def test_the_audit_finds_a_wordless_reason_on_its_own(self):
@@ -250,7 +250,7 @@ class Audit(unittest.TestCase):
 
     def test_it_passes_the_warden_s_own_and_finds_a_forged_badge_or_pair(self):
         w, board = board_of(("picky", True, True), ("sure", True, False), ("stated", False, False))
-        honest = w.exit_introduction(P("sure", "stated"), board).to_dict()
+        honest = w.exit_introduction(P("sure", "stated"), board, board.changes).to_dict()
         self.assertTrue(self.report(board, [honest])["ok"])
         forged = [{**honest, "a_view": {**honest["a_view"], "verified": BADGE[True]}},
                   {**honest, "a_view": {k: v for k, v in honest["a_view"].items() if k != "verified"}},
@@ -262,7 +262,7 @@ class Audit(unittest.TestCase):
     def test_it_reads_the_board_as_it_was(self):
         """Turning verified people only on after an introduction went out leaves that introduction standing."""
         w, board = board_of(("sure", True, False), ("stated", False, False))
-        intro = w.exit_introduction(P("sure", "stated"), board)
+        intro = w.exit_introduction(P("sure", "stated"), board, board.changes)
         live = board.listing("sure")
         assert w.admit(person("sure"), replace(live, version=2, verified_only=True), board).accepted
         again = w.refresh_introduction(intro.intro_id, list(REASONS), board)
@@ -282,7 +282,7 @@ class Audit(unittest.TestCase):
             fld("seeking", "a repair customer"), fld("offering", "a repairman")]), notify_questions=True)
         assert w.admit(person("pc"), customer, board).accepted
         assert w.admit(person("pf", verified=False, door="sms"), fixer, board).accepted
-        out = w.exit_followup(FollowUp("pf", "also_offer", about="pc"), board).to_dict()
+        out = w.exit_followup(FollowUp("pf", "also_offer", about="pc"), board, board.changes).to_dict()
         self.assertTrue(self.report(board, followups=[out])["ok"])
         assert w.admit(person("pc"), replace(board.listing("pc"), version=2, verified_only=True), board).accepted
         self.assertTrue(self.report(board, followups=[out])["ok"])  # it went out before
@@ -366,7 +366,7 @@ class Demo(unittest.TestCase):
         a, b = self.go_live("A", "Noor", verified=False), self.go_live("B", "Ines")
         s.set_prefs("B", b, {"verified_only": True})
         before = {slot: len(s.phone_state(slot)["receipts"]) for slot in ("A", "B")}
-        self.assertIsNone(s._deliver(P(a, b, reason_fields=("city",))))
+        self.assertIsNone(s._deliver(P(a, b, reason_fields=("city",)), s.board.changes))
         for slot in ("A", "B"):
             got = s.phone_state(slot)["receipts"][before[slot]:]
             self.assertNotIn("verified_only_met", [r["check"] for r in got], slot)
@@ -376,7 +376,7 @@ class Demo(unittest.TestCase):
         s.set_prefs("A", a, {"notify_questions": True})
         s.set_prefs("B", b, {"notify_close": True})
         before = len(s.phone_state("A")["receipts"])
-        s._exit_followup(FollowUp(a, "also_offer", about=b), "A", s.slots["A"].listing(a))
+        s._exit_followup(FollowUp(a, "also_offer", about=b), "A", s.slots["A"].listing(a), s.board.changes)
         self.assertNotIn("verified_only_met", [r["check"] for r in s.phone_state("A")["receipts"][before:]])
 
     def test_the_public_log_after_a_close_matchs_yes_reads_the_same_either_way(self):
@@ -390,7 +390,7 @@ class Demo(unittest.TestCase):
             s = self.s
             a, b = self.go_live("A", "Noor", verified=False), self.go_live("B", "Ines")
             s.set_prefs("A", a, {"notify_close": True})
-            intro = s._deliver(P(a, b, a_intent_met=False, close=a, reason_fields=("city",)))
+            intro = s._deliver(P(a, b, a_intent_met=False, close=a, reason_fields=("city",)), s.board.changes)
             if turn_on:
                 s.set_prefs("B", b, {"verified_only": True})
             start = len(s.warden.receipts)
@@ -408,7 +408,7 @@ class Demo(unittest.TestCase):
         s = self.s
         a, b = self.go_live("A", "Noor", verified=False), self.go_live("B", "Ines")
         s.set_prefs("A", a, {"notify_close": True})
-        intro = s._deliver(P(a, b, a_intent_met=False, close=a, reason_fields=("city",)))
+        intro = s._deliver(P(a, b, a_intent_met=False, close=a, reason_fields=("city",)), s.board.changes)
         self.assertIsNotNone(intro)
         self.assertEqual(self.intros("B"), [])
         s.set_prefs("B", b, {"verified_only": True})
@@ -429,7 +429,7 @@ class Demo(unittest.TestCase):
         s = self.s
         a, b = self.go_live("A", "Noor", verified=False), self.go_live("B", "Ines")
         s.set_prefs("A", a, {"notify_close": True})
-        intro = s._deliver(P(a, b, a_intent_met=False, close=a, reason_fields=("city",)))
+        intro = s._deliver(P(a, b, a_intent_met=False, close=a, reason_fields=("city",)), s.board.changes)
         s.decide("A", intro.intro_id, True)
         self.assertEqual([i["intro_id"] for i in self.intros("B")], [intro.intro_id])
         self.assertIn(intro.intro_id, s.close_passed)

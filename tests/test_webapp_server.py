@@ -73,7 +73,8 @@ class WebApp(Site):
             seen.append(effects)
             return real(slot, effects)
         with mock.patch.object(self.app, "phone_state", spy), mock.patch.object(server, "_match_if_due",
-                                                                               lambda s: seen.append("match")):
+                                                                               lambda s: seen.append("match")), \
+                mock.patch.object(server, "_beat", lambda s: seen.append("match")):
             status, out = me.get("/me/phone?light=1")
         self.assertEqual(status, 200, out)
         self.assertEqual(seen, [False])

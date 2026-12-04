@@ -680,14 +680,21 @@ class LLMMatcher:
         self._secrets = None  # (board, its change, version, Redactor, ids, what the Redactor takes out)
         self._entries = {}  # listing id -> (listing, secrets version, entry, key)
         self._draft_redactors = {}  # what a listing off the board takes out of its own -> its Redactor (ask_pair)
+        # A run with publish=False (match): its requests, its run's counts and decisions wait here, kept for nobody,
+        # until publish() puts them in the record above (or discard_staged() drops them), so the record the Warden's
+        # check and the audit read changes only when the caller says (the demo: with its session lock held).
+        self._publish = True
+        self._staged = None
 
     # -- the parts of a run ----------------------------------------------------------------------------------------
 
     def _redactor(self, board: Marketboard) -> tuple:
         """(version, Redactor, every listing and person id) for the board as it is and has been (every version of
-        every listing): rebuilt when the board changes, and its version moves on only when what it takes out does."""
+        every listing): rebuilt when the board changes, and its version moves on only when what it takes out does. Kept
+        per (the board's origin, its change): a read-only snapshot of a board (Marketboard.snapshot) at one change is
+        that board at that change."""
         got = self._secrets
-        if got is not None and got[0] is board and got[1] == board.changes:
+        if got is not None and got[0] is board.origin and got[1] == board.changes:
             return got[2], got[3], got[4]
         always, hidden, ids = set(), set(), set()
         # Every version of every listing, deleted ones too: a first name someone has since changed, and a text they
@@ -706,7 +713,7 @@ class LLMMatcher:
         else:
             version, redactor = (got[2] + 1 if got else 1), Redactor(always, hidden)
             self._entries.clear()
-        self._secrets = (board, board.changes, version, redactor, frozenset(ids), what)
+        self._secrets = (board.origin, board.changes, version, redactor, frozenset(ids), what)
         return version, redactor, frozenset(ids)
 
     def _entry(self, pid: str, listing, view: ShownView, kind, version: int, redactor: Redactor) -> tuple:
@@ -771,13 +778,11 @@ class LLMMatcher:
         to_id = dict(zip(labels, order))
         request = {"focus": labels[0], "candidates": labels[1:],
                    "listings": {label: _copy(entries[pid]) for label, pid in to_id.items()}}
-        self.payloads.append(request)
-        self.labels.append(dict(to_id))
-        self.payload_changes.append(self._change)
+        if self._publish:
+            self._keep_request(request, dict(to_id), self._change)
+        else:
+            self._staged["requests"].append((request, dict(to_id), self._change))
         self.run_payloads.append(request)
-        while self.payloads_kept is not None and len(self.payloads) > self.payloads_kept:
-            del self.payloads[0], self.labels[0], self.payload_changes[0]
-            self.payloads_dropped += 1
         stats["requests" if cands else "hunt_requests"] += 1
         stats["sent"] += len(cands)
         try:
@@ -811,12 +816,10 @@ class LLMMatcher:
             labels = self._labels(ids, len(part))
             to_id = dict(zip(labels, part))
             request = {"listings": {label: _copy(entries[pid]) for label, pid in to_id.items()}}
-            self.embed_payloads.append(request)
-            self.embed_labels.append(dict(to_id))
-            self.embed_changes.append(self._change)
-            while self.payloads_kept is not None and len(self.embed_payloads) > self.payloads_kept:
-                del self.embed_payloads[0], self.embed_labels[0], self.embed_changes[0]
-                self.embed_dropped += 1
+            if self._publish:
+                self._keep_embedding(request, dict(to_id), self._change)
+            else:
+                self._staged["embeddings"].append((request, dict(to_id), self._change))
             stats["embed_requests"] += 1
             try:
                 answer = self.embedder(_copy(request))
@@ -846,6 +849,41 @@ class LLMMatcher:
                 self._vectors[keys[to_id[label]]] = vec
         stats["vectors_kept"] = len(self._vectors)
         return {pid: self._vectors[keys[pid]] for pid in pids if keys[pid] in self._vectors}, pending
+
+    def _keep_request(self, request: dict, labels: dict, change: int) -> None:
+        self.payloads.append(request)
+        self.labels.append(labels)
+        self.payload_changes.append(change)
+        while self.payloads_kept is not None and len(self.payloads) > self.payloads_kept:
+            del self.payloads[0], self.labels[0], self.payload_changes[0]
+            self.payloads_dropped += 1
+
+    def _keep_embedding(self, request: dict, labels: dict, change: int) -> None:
+        self.embed_payloads.append(request)
+        self.embed_labels.append(labels)
+        self.embed_changes.append(change)
+        while self.payloads_kept is not None and len(self.embed_payloads) > self.payloads_kept:
+            del self.embed_payloads[0], self.embed_labels[0], self.embed_changes[0]
+            self.embed_dropped += 1
+
+    def publish(self) -> None:
+        """A run made with publish=False: its requests (judge and embedder) go into the kept record, in the order they
+        were made, and its counts, decisions and requests become the last run's. Nothing staged: nothing changes."""
+        staged, self._staged = self._staged, None
+        if staged is None:
+            return
+        for request, labels, change in staged["requests"]:
+            self._keep_request(request, labels, change)
+        for request, labels, change in staged["embeddings"]:
+            self._keep_embedding(request, labels, change)
+        if staged["finished"]:
+            self.decisions, self.last_run, self.run_payloads = staged["decisions"], staged["last_run"], \
+                staged["run_payloads"]
+
+    def discard_staged(self) -> None:
+        """A run made with publish=False that is not to count (its board is gone, or it failed): its requests, counts
+        and decisions are dropped, never kept or sent."""
+        self._staged = None
 
     def _proposal(self, run: Reading, a: str, b: str, verdict: tuple, hard: tuple):
         """The judge's verdict on a pair (a's wants, b's wants, fit), within the structured bounds, as a Proposal, or
@@ -885,14 +923,29 @@ class LLMMatcher:
 
     # -- a run -------------------------------------------------------------------------------------------------------
 
-    def match(self, board: Marketboard, focus=None, load=None, known=()) -> MatchResult:
+    def match(self, board: Marketboard, focus=None, load=None, known=(), publish: bool = True) -> MatchResult:
         """focus: only find matches and questions for these listings (against everyone), e.g. the demo's phones.
         load: {listing id: introductions it got in the last 24 hours}, for fair ranking; it only changes the order of
         pairs that already qualify. known: pairs of listing ids already introduced to each other: never read as a pair
         again (not judged, counted, decided or proposed), and each of their listings has a match, so it is not asked
         "include close matches?" or an "also offer" question. Every pair the structured bounds allow is the judge's:
         proposed only on its verdict, and waiting (neither proposed nor refused) until it has one (see the module's
-        docstring)."""
+        docstring).
+        publish: False to keep this run's requests, counts and decisions staged (nothing goes into the kept record, the
+        last run or the decisions) until publish() (or discard_staged()): the demo's run off its session lock, whose
+        judge holds every new request until then (demo._OffLock.hold), so a request is in the record before it can
+        leave."""
+        self._publish, saved = bool(publish), self.run_payloads
+        if not publish:
+            self._staged = {"requests": [], "embeddings": [], "finished": False}
+        try:
+            return self._match(board, focus, load, known)
+        finally:
+            if not self._publish:
+                self._staged["run_payloads"], self.run_payloads = self.run_payloads, saved
+            self._publish = True
+
+    def _match(self, board: Marketboard, focus, load, known) -> MatchResult:
         bounds = self.bounds
         self._change = board.changes
         run = bounds.read(board, focus)
@@ -935,8 +988,11 @@ class LLMMatcher:
             decisions[pair] = {"how": how, "judge": verdicts[pair][:3] if pair in verdicts else None,
                                "proposed": proposal is not None, "close": proposal.close if proposal else ""}
         stats["hunting"] = len(hunting & set(run.listings))
-        self.decisions = decisions
-        self.last_run = {**{k: n for k, n in stats.items()}, "dropped": dict(dropped)}
+        last_run = {**{k: n for k, n in stats.items()}, "dropped": dict(dropped)}
+        if self._publish:
+            self.decisions, self.last_run = decisions, last_run
+        else:
+            self._staged.update(decisions=decisions, last_run=last_run, finished=True)
         result = bounds.finish(board, run, candidates, also_offer, focus, load, matched)
         if self.judge is None:  # matching can't run: "no match yet" is never known, so nobody is asked to widen
             result = MatchResult(proposals=result.proposals, followups=[

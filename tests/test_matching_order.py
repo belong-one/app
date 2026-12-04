@@ -69,7 +69,7 @@ class HowTheyMeet(unittest.TestCase):
         props = ai_matcher().match(board).proposals
         self.assertEqual({frozenset((p.person_a, p.person_b)) for p in props}, {frozenset(("lena", "kenji"))})
         self.assertIn("format", props[0].reason_fields)  # they aren't near each other: how they meet is the reason
-        intro = w.exit_introduction(props[0], board)
+        intro = w.exit_introduction(props[0], board, board.changes)
         self.assertIn("You can both meet online.", intro.a_view["reason"])
         self.assertNotIn("both in", intro.a_view["reason"])
 
@@ -295,7 +295,7 @@ class WhereInTheReason(unittest.TestCase):
         ]
         for a, b, a_reads, b_reads in cases:
             w, board = board_of(a, b)
-            intro = w.exit_introduction(Proposal("pa", "pb", True, True, 1.0, 1.0, 0.1, ("city",), ()), board)
+            intro = w.exit_introduction(Proposal("pa", "pb", True, True, 1.0, 1.0, 0.1, ("city",), ()), board, board.changes)
             self.assertIsNotNone(intro)
             self.assertEqual((intro.a_view["reason"], intro.b_view["reason"]), (a_reads, b_reads))
 
@@ -322,7 +322,7 @@ class WhereInTheReason(unittest.TestCase):
         self.assertEqual(len(props), 1)
         self.assertIn("city", props[0].reason_fields)
         start = len(w.receipts)
-        intro = w.exit_introduction(props[0], board)
+        intro = w.exit_introduction(props[0], board, board.changes)
         self.assertIsNotNone(intro)
         self.assertEqual([r.check for r in w.receipts[start:] if r.result == "fail"], [])
         views = {intro.person_a: intro.a_view["reason"], intro.person_b: intro.b_view["reason"]}
@@ -387,7 +387,7 @@ class FairRanking(unittest.TestCase):
         self.assertTrue(close(plain))
         self.assertEqual(sorted(p.close for p in close(plain)), sorted(p.close for p in close(busy)))
         for p in close(plain) + close(busy):
-            self.assertIsNotNone(warden().exit_introduction(p, board), p)
+            self.assertIsNotNone(warden().exit_introduction(p, board, board.changes), p)
         for p in ai_matcher().match(board, load=load).proposals:  # and with the usual limit, every pick qualifies
             self.assertGreaterEqual(p.shown_score, p.shown_threshold)
             self.assertTrue(p.reason_fields)

@@ -1178,6 +1178,22 @@ class CloseMatchesOfferedOnceTheLikeliestAreJudged(unittest.TestCase):
                 self.assertNotIn("h0", broadened(matcher.match(board, focus={"h0"})))  # one still waits
                 self.assertIn("h0", broadened(matcher.match(board, focus={"h0"})))  # all three judged
 
+    def test_verdicts_from_other_listings_requests_never_count(self):
+        """A listing whose pairs were all judged inside other listings' requests (each in that listing's own order) has
+        had none of its own likeliest judged, so it isn't asked while its pairs wait on the cap."""
+        w, board = warden(), Marketboard()
+        tuners = [other(f"t{i}", f"I tune harps around Porto, studio {i}.", "a harp to tune", "a harp tuner",
+                        name=("Rui", "Tiago", "Mateo")[i % 3]) for i in range(1, 31)]
+        admit(w, board, *tuners, other("z0", "My harp needs tuning in Porto.", "a harp tuner", "a harp to tune"))
+        matcher = LLMMatcher(judge=verdicts("no", "no"), embedder=stub_embedder, max_pairs_per_run=40,
+                             max_per_request=5)
+        result = matcher.match(board)
+        mine = [pair for pair in matcher.decisions if "z0" in pair]
+        judged = [pair for pair in mine if matcher.decisions[pair]["how"] not in ("cap", "bounds", "hunting")]
+        self.assertGreaterEqual(len(judged), 5)  # enough verdicts, all from the tuners' requests
+        self.assertGreater(capped_pairs(matcher, "z0"), 0)
+        self.assertNotIn("z0", broadened(result))
+
     def test_after_a_yes_close_matches_reach_it_through_the_same_cap(self):
         """With close matches on, the close verdicts already in become close matches, one a run (a spare slot), and
         the pairs still on the cap are judged run after run, likeliest first."""

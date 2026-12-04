@@ -673,6 +673,7 @@ class LLMMatcher:
         # ((id, entry), (id, entry)) -> (first one's wants, second one's wants, fit, the (id, entry) of every listing
         # in the request it came from): good only while every one of them is on the board unchanged
         self._cache = {}
+        self._judged_for = {}  # pair -> the focus listing whose request it was last judged in (_judged)
         self._vectors = {}  # (id, entry) -> {part: unit vector}, from the embedder (embed_parts)
         self._asked = {}  # listing id -> its (id, entry) when the judge was asked about it alone, and answered
         self._hunting = {}  # listing id -> its (id, entry) when the judge said it hunts one particular person
@@ -944,14 +945,18 @@ class LLMMatcher:
     def _likeliest_judged(self, waiting: set, verdicts: dict, decisions: dict) -> set:
         """Of the listings with a pair still waiting, those whose likeliest candidates have been judged all the same, so
         "no match yet" holds for them: every pair of theirs still waiting waits only for the run's cap (none is on its
-        way, failed or held), and at least one full request's worth of their pairs (max_per_request) has verdicts.
-        Pairs are judged likeliest first (the matching order, or board order without vectors), so what waits on the cap
-        is the less likely; a full match found later still reaches them, and takes the question away."""
+        way, failed or held), and at least one full request's worth of the pairs judged in their own requests
+        (max_per_request) has verdicts. Those are judged in their own order, likeliest first (the matching order, or
+        board order without vectors), so what waits on the cap is the less likely; a verdict from another listing's
+        request, judged in that listing's order, never counts here. A full match found later still reaches them, and
+        takes the question away."""
         judged, other = Counter(), set()
+        judged_for = self._judged_for
         for pair, how in decisions.items():
             for x in pair:
                 if pair in verdicts:
-                    judged[x] += 1
+                    if judged_for.get(pair) == x:
+                        judged[x] += 1
                 elif how["how"] not in ("cap", "bounds", "hunting"):
                     other.add(x)
         return {x for x in waiting if x not in other and judged[x] >= self.max_per_request}
@@ -991,6 +996,8 @@ class LLMMatcher:
                     mine.append(b)
             if mine:
                 groups.append((f, mine))
+        # Which focus listing's request each pair is judged in, and so in whose order (_likeliest_judged).
+        self._judged_for = {pair_of(f, b): f for f, mine in groups for b in mine}
 
         verdicts, source, hunting = {}, {}, set()
 

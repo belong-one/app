@@ -226,7 +226,7 @@ meaning is the Matchmaker AI's, and without it nothing is matched:
    listings; and a required step wish on one declared scale ("intermediate" isn't "beginner"). No word rule
    proposes or refuses a pair. Pairs it hasn't judged yet (no Matchmaker AI, a failure, or over a run's cap) wait,
    and nobody is asked "include close matches?" meanwhile, except that pairs waiting only on the cap don't hold the
-   question once at least one full request's worth of a listing's pairs have verdicts and none of its pairs is sent
+   question once at least one full request's worth of a listing's pairs, judged in its own requests, have verdicts and none of its pairs is sent
    and unanswered or failed (SPEC §3, TRUST.md #167). A wish stays required only when you said it: what you
    typed says one of its values; or a save kept it as "ideally", so your agent was told to ask whether it must be
    met, and it quotes your answer from the message you typed next; or it was already a must on your draft (TRUST.md

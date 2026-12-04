@@ -424,9 +424,9 @@ only where the Warden would let out "No matches yet. Want to include close match
 asked only after the run's introductions); the person is told in that listing's chat. Settings never change a
 listing's choices once it has its own. A yes to that question turns on both (TRUST.md #24, #25). "No match yet" is
 known, for every kind of listing, once enough of its candidates are judged with no full match among them: at least one
-full request's worth (`MAX_PER_REQUEST`) of its pairs have the Matchmaker AI's verdicts (any of its pairs with a verdict counts,
-including one judged in another focus listing's request, so these are its likeliest only when its own request
-judged them: likeliest first, or in board order without vectors) and every pair of its still waiting waits only on the run's cap, none sent and unanswered
+full request's worth (`MAX_PER_REQUEST`) of its pairs have the Matchmaker AI's verdicts (only pairs judged in its own requests count, so
+these are its own likeliest: likeliest first, or in board order without vectors; a verdict from another listing's
+request never counts toward it) and every pair of its still waiting waits only on the run's cap, none sent and unanswered
 or failed (`LLMMatcher._likeliest_judged`); a listing with fewer candidates is asked once all are judged. The rest are
 judged on later runs through the same cap, so a full match found later still reaches it (and takes the question
 away), and after a yes its close matches come from the same verdicts, one per run, through the same Warden checks

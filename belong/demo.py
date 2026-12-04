@@ -4675,7 +4675,8 @@ class DemoSession:
         pre-alpha testing, the packaged file on every server), in a session of real accounts only: each
         {"name", "gender", "birthday", "listing": the body submit takes}. Each is a simulated person with no account and
         no phone, like the demo's synthetic people: their listing goes through the Warden's entry check like any other
-        (a refused one is skipped), they answer a match by themselves and reply in chat through persona_chat, as the
+        (a refused one is skipped), with close matches on (and a close match sent to them answered by themselves,
+        _deliver), they answer a match by themselves and reply in chat through persona_chat, as the
         demo's do. Kept for the session, so every reset (a fresh board) adds them again. (added, [(name, why)
         refused])."""
         if not self.real:
@@ -4697,6 +4698,11 @@ class DemoSession:
                 person = Person(id=pid, verified=False, age_band=band, created_at=self.clock.now(), gender=gender,
                                 door=self.sign_up_doors[0])
                 mine = _Listing("test", n, listing_id=pid)
+                # Close matches on for every simulated test person (the owner's choice): a close match for them goes
+                # one way to them, they answer it by themselves (_deliver), and only their yes, through the Warden's
+                # check (_record), passes it on to the real person. Real accounts' listings keep every switch off
+                # until their person turns it on (_Listing.prefs, TRUST.md #24).
+                mine.prefs["notify_close"] = True
                 body = _without_invisible(entry["listing"])
                 if isinstance(body.get("fields"), list):  # the age band as of today, from the birthday, like an account's
                     body = {**body, "fields": [f for f in body["fields"] if not (isinstance(f, dict) and

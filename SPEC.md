@@ -430,7 +430,11 @@ request never counts toward it) and every pair of its still waiting waits only o
 or failed (`LLMMatcher._likeliest_judged`); a listing with fewer candidates is asked once all are judged. The rest are
 judged on later runs through the same cap, so a full match found later still reaches it (and takes the question
 away), and after a yes its close matches come from the same verdicts, one per run, through the same Warden checks
-(TRUST.md #167).
+(TRUST.md #167). The one exception is the clearly marked simulated test people of a session of real accounts
+(pre-alpha testing, `DemoSession.add_test_people`, ids `test<n>`, no account): their listings have close matches on, a
+close match sent to one is answered by that simulated person (`_deliver`, through `_record` and the Warden's check like
+any recipient's yes), and only that yes passes it on to the real person. Real accounts' listings are unchanged: off
+until their person turns them on (TRUST.md #24).
 
 **Verified people only** (`verified_only`) is a listing's own choice too, off until the person turns it on (never on
 by default, dating included); the account setting "always verified people only", off until they turn it on, is where

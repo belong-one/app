@@ -261,6 +261,29 @@ class CloseMatchesForTestPeople(unittest.TestCase):
         report = s._leak_report()
         self.assertTrue(report["ok"], report["findings"])
 
+    def test_a_passed_on_close_match_tells_the_real_person_and_drops_no_matches_yet(self):
+        s = self.s
+        tester = person(name="Noor", wants="a go teacher")
+        with s.lock:
+            slot = probe._real_account(s, "Odile")
+            lid = probe._real_listing(s, slot, "Odile", "a chess partner")
+            s.run_matchmaker()
+        mine = s.slots[slot].listings[0]
+        self.assertIn("broaden", [q["question_id"] for q in mine.followups])  # no match yet: asked once
+        self.assertIn("No matches yet", json.dumps(s.phone_state(slot)))
+        with s.lock:
+            s.add_test_people([tester])
+            s.rng = AlwaysYes(1)
+            s.run_matchmaker()
+        intro = next(iter(s.intros.values()))
+        self.assertEqual(intro.one_way_to, "test1")
+        self.assertIn(intro.intro_id, s.close_passed)
+        self.assertNotIn("broaden", [q["question_id"] for q in mine.followups])  # no longer true, so gone
+        self.assertIn("match", [m.get("notice") for m in mine.chat])  # told, as any match reaching them is
+        phone = json.dumps(s.phone_state(slot))
+        self.assertIn(intro.intro_id, phone)
+        self.assertNotIn("No matches yet", phone)
+
     def test_a_test_persons_no_means_the_real_person_never_learns(self):
         s = self.s
         slot, lid = self.close_match(AlwaysNo(1))
@@ -269,6 +292,7 @@ class CloseMatchesForTestPeople(unittest.TestCase):
         self.assertIs(s.decisions.get((intro.intro_id, "test1")), False)
         self.assertNotIn(intro.intro_id, s.close_passed)
         self.assertNotIn(intro.intro_id, json.dumps(s.phone_state(slot)))
+        self.assertNotIn("match", [m.get("notice") for m in s.slots[slot].listings[0].chat])  # never told
         with self.assertRaises(Exception):
             s.decide(slot, intro.intro_id, True)
         report = s._leak_report()

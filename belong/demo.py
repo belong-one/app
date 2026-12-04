@@ -5134,6 +5134,12 @@ class DemoSession:
         receipts = self._receipts_since(start, slots[0] if slots else None)
         if passed:
             self.close_passed[intro_id] = self.board.changes
+            # Now news to the other person too: the same as a match reaching them (_deliver), so their phone's
+            # "No matches yet" question goes and their listing's chat says a match is waiting.
+            _, theirs = self._owner_of(intro.person_b if intro.person_a == listing_id else intro.person_a)
+            if theirs is not None:
+                theirs.followups = [q for q in theirs.followups if q["question_id"] != "broaden"]
+                self._tell(theirs, "match", self._waiting_intros(theirs))
             return
         other = intro.person_b if intro.person_a == listing_id else intro.person_a
         self._event("blocked", f"Close match not passed on to {self._name(other)}",

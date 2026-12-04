@@ -719,7 +719,8 @@ function listingProfileHtml(l, top) {
     : `<div class="body-s hidden-row">${esc(f.label)}: <button class="fact${on(f.key)}" id="fact-${esc(l.id)}-${esc(f.key)}" data-act="edit" data-lid="${esc(l.id)}" data-key="${esc(f.key)}" aria-label="Change ${esc(low(f.label))}: ${esc(shownText(f.key, f.value))}">${esc(shownText(f.key, f.value))}</button></div>`;
   const entry = l.entry;
   const ready = canSave(c, l), busy = l.agent_busy || pending > 0;
-  const draft = statusOf(l) === "draft";
+  const draft = statusOf(l) === "draft", saving = isInflight("submit", l.id);
+  const savingLine = text => `<span class="caption text-ai grow" role="status">${text}</span>`;
   return `<div class="profile-top${fade}">${top || ""}
       ${entry && !entry.accepted ? `<div class="notice body-s" style="background: var(--accent-error-muted); padding: var(--space-3); border-radius: var(--radius-md)">${(entry.problems || []).map(esc).join("<br>")}</div>` : ""}
       <div class="hello">${helloHtml()}${something && sentences.length ? `<p class="in-words">${sentences.map(sentence).join(" ")}</p>` : ""}${wordEdit}</div>
@@ -730,8 +731,8 @@ function listingProfileHtml(l, top) {
         <div class="hidden-note" style="margin-top: var(--space-2)">Used for matching, never shown</div></div>` : ""}
     ${draft ? `<div class="profile-details"><div class="progress-row"><span class="caption secondary">${done === total ? "Ready to start matching" : `${done} of ${total} complete`}</span>
         <div class="progress" role="progressbar" aria-label="Profile complete" aria-valuemin="0" aria-valuemax="${total}" aria-valuenow="${done}"><span style="width:${total ? Math.round(100 * done / total) : 0}%"></span></div></div>
-      <div class="row" style="margin-top: var(--space-4)"><span class="grow"></span><button class="btn secondary sm" data-primary id="start-${esc(l.id)}" data-act="submit" data-lid="${esc(l.id)}" ${ready && !busy ? "" : "disabled"}>Start matching</button></div></div>`
-      : l.unsaved ? `<div class="profile-details"><div class="row"><span class="caption secondary grow">Matching sees your changes once you save them.</span><button class="btn secondary sm" data-primary id="save-${esc(l.id)}" data-act="submit" data-lid="${esc(l.id)}" ${ready && !busy ? "" : "disabled"}>Save changes</button></div></div>` : ""}`;
+      <div class="row" style="margin-top: var(--space-4)">${saving ? savingLine("Starting matching") : `<span class="grow"></span>`}<button class="btn secondary sm" data-primary id="start-${esc(l.id)}" data-act="submit" data-lid="${esc(l.id)}" ${saving ? `aria-busy="true" ` : ""}${ready && !busy && !saving ? "" : "disabled"}>Start matching</button></div></div>`
+      : l.unsaved || saving ? `<div class="profile-details"><div class="row">${saving ? savingLine("Saving your changes") : `<span class="caption secondary grow">Matching sees your changes once you save them.</span>`}<button class="btn secondary sm" data-primary id="save-${esc(l.id)}" data-act="submit" data-lid="${esc(l.id)}" ${saving ? `aria-busy="true" ` : ""}${ready && !busy && !saving ? "" : "disabled"}>Save changes</button></div></div>` : ""}`;
 }
 // The person's main profile (Your info): what's true about them everywhere; each new listing starts from it.
 function mainProfileHtml() {
@@ -1828,6 +1829,7 @@ function render() {
   }
   ui.caretEnd = false;
   applyPrimary();
+  markInflight();
   if (window.BelongTour && window.BelongTour.afterRender) window.BelongTour.afterRender();
 }
 const logObserver = typeof ResizeObserver === "function" ? new ResizeObserver(entries => entries.forEach(e => { const el = e.target; if (el.dataset.atBottom === "1") el.scrollTop = el.scrollHeight; })) : null;
@@ -2043,10 +2045,11 @@ async function submitListing(lid) {
   const d = l.draft, wasListed = l.listed;
   const listing = { intent_text: d.intent_text, exactness: d.exactness,
     fields: d.fields.filter(f => f.enabled && hasValue(f.value)).map(f => ({ key: f.key, value: f.value, visibility: f.visibility, confirmed: !!f.confirmed, ...definition(f) })) };
-  if (await act("submit", { listing_id: lid, listing })) {
+  const out = await act("submit", { listing_id: lid, listing });
+  if (out) {
     const now2 = L(lid);
     if (now2 && now2.entry && !now2.entry.accepted) { toast((now2.entry.problems || []).join(" ") || "That change wasn't accepted."); return; }
-    if (now2 && now2.listed) toast(wasListed ? "Your changes are live." : "Your listing is live.");
+    if (now2 && now2.listed && !(out && out.result === "unchanged")) toast(wasListed ? "Your changes are live." : "Your listing is live.");
   }
 }
 function toggleTheme() {
@@ -2328,6 +2331,24 @@ const DOWNS = {
   },
 };
 const within = el => !!(el && el.closest && el.closest("#app, #toast"));
+// A tap that sends something to Belong (an action that starts a request, act) leaves its button disabled and busy until
+// Belong answers, through every redraw meanwhile: more taps on it send nothing. Keyed by what the button does and to
+// what, so the same button drawn again is still the busy one.
+const inflight = new Set();
+const actKey = el => ["act", "lid", "id", "key", "n"].map(k => el.dataset[k] || "").join("|");
+const isInflight = (name, lid) => [...inflight].some(k => k.startsWith(`${name}|${lid || ""}|`));
+function markInflight() {
+  if (!inflight.size || !document.querySelectorAll) return;
+  document.querySelectorAll("[data-act]").forEach(el => { if (inflight.has(actKey(el))) { el.setAttribute("disabled", ""); el.setAttribute("aria-busy", "true"); } });
+}
+function runAct(el, e) {
+  const k = actKey(el);
+  if (inflight.has(k)) return;
+  const before = pending, out = ACTS[el.dataset.act](el, e);
+  if (pending <= before || !out || typeof out.then !== "function") return;
+  inflight.add(k); render();
+  out.then(() => {}, () => {}).then(() => { inflight.delete(k); render(); });
+}
 document.addEventListener("click", e => {
   lastInput = now();
   const t = e.target, el = t && t.closest ? t.closest("[data-act]") : null;
@@ -2336,7 +2357,7 @@ document.addEventListener("click", e => {
   if (ui.menu && !(t.closest && t.closest(".menu, .menu-btn, .rail-me, .user-chip"))) { ui.menu = false; again = true; }
   if (ui.csOpen && !(t.closest && t.closest(".rail-cs-wrap"))) { ui.csOpen = false; again = true; }
   if (ui.gear && !(t.closest && t.closest(".gear-pop, .gear"))) { ui.gear = false; ui.gearConfirm = false; again = true; }
-  if (el && within(el) && ACTS[el.dataset.act]) { ACTS[el.dataset.act](el, e); return; }
+  if (el && within(el) && ACTS[el.dataset.act]) { runAct(el, e); return; }
   if (again && document.body.contains(t)) render();
 });
 document.addEventListener("mouseover", e => { if (ui.csShut && !(e.target.closest && e.target.closest(".rail-cs-wrap"))) { ui.csShut = false; const w = document.querySelector(".rail-cs-wrap.shut"); if (w) w.classList.remove("shut"); } });

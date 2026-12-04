@@ -2565,6 +2565,8 @@ class _Handler(BaseHTTPRequestHandler):
                 out["door"] = result  # the sign-up code
             if action is ACTIONS["signup_puzzle"]:
                 out["puzzle"] = result  # the sign-up's compute puzzle
+            if action is ACTIONS["submit"] and isinstance(result, str):
+                out["result"] = result  # "unchanged": a save of what is already live
             return self._json(200, out)
 
     # -- the account site (app.belong.one): every route on APP ----------------------------------------------------

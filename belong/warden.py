@@ -1292,6 +1292,20 @@ SWITCHES = ("notify_questions", "notify_close", "active")
 NARROWING = ("verified_only",)
 
 
+def unchanged(listing: Listing, board: Marketboard, owner: str) -> bool:
+    """Is this listing its owner's live one exactly as it is on the board, in everything (description, exactness,
+    every field and its shown or hidden, confirmed sensitive details, its switches, owner) but its version and time
+    (and the city center the Warden itself puts on it)? Saving such a listing again changes nothing, so a person's
+    phone keeps the live one as it is instead of sending it to admit: it is never another update, never counted against
+    the daily update limit, and never starts matching or the shared list's week again. Anything else that differs,
+    however small, makes it an ordinary update, checked and limited as one."""
+    if listing.person_id not in board:
+        return False
+    live = board.listing(listing.person_id)
+    return live.owner == owner == listing.owner \
+        and replace(listing, version=live.version, updated_at=live.updated_at, center=live.center) == live
+
+
 def only_turns_off(listing: Listing, board: Marketboard, owner: str) -> bool:
     """Does this update to a live listing only turn something off? Its owner's own listing, already on the board,
     and the update the same in everything (description, exactness, every field and its shown or hidden, confirmed
@@ -4021,9 +4035,12 @@ class Warden:
               f"at most {MAX_LISTINGS_PER_OWNER} listings per person")
         # Turning something off is never held back by the limit (consent first: an opt-in can always be withdrawn),
         # and isn't counted against it; it is checked and receipted like any update. Anything else is limited.
-        check("update_rate_limit", only_turns_off(listing, board, person.id)
-              or (recheck and only_account_facts(person, listing, board, self._accepted_for.get(listing.person_id)))
-              or self._within_update_limit(listing.person_id, person.id), "too many listing updates today")
+        # Only an accepted update is counted (_count_update, below): a refused try changes nothing, so it never uses
+        # up the day's allowance or keeps the day's window open.
+        exempt = only_turns_off(listing, board, person.id) \
+            or (recheck and only_account_facts(person, listing, board, self._accepted_for.get(listing.person_id)))
+        check("update_rate_limit", exempt or self._within_update_limit(listing.person_id, person.id),
+              "too many listing updates today")
 
         if failed:
             return EntryResult(False, failed, problems)
@@ -4032,6 +4049,8 @@ class Warden:
         # Where its shown city is, read by the Warden from the world city list (places.placed), never what the listing
         # came with: matching reads this plain data and so never opens a file.
         board.put(person, placed(listing))
+        if not exempt:
+            self._count_update(listing.person_id, person.id)
         self._kept_places[listing.person_id] = places
         self._accepted_for[listing.person_id] = person
         return EntryResult(True)
@@ -4102,16 +4121,19 @@ class Warden:
         return out
 
     def _within_update_limit(self, listing_id: str, owner: str) -> bool:
-        """Updates in the last 24 hours, per listing and per person (as many as all their listings may have)."""
-        return all([self._count_update(self._updates, listing_id, self.updates_per_day),
-                    self._count_update(self._owner_updates, owner, MAX_LISTINGS_PER_OWNER * self.updates_per_day)])
+        """Can one more update go in, within the last 24 hours, per listing and per person (as many as all their
+        listings may have)? It only reads: an update is counted once it's accepted (_count_update)."""
+        return len(self._recent(self._updates, listing_id)) < self.updates_per_day \
+            and len(self._recent(self._owner_updates, owner)) < MAX_LISTINGS_PER_OWNER * self.updates_per_day
 
-    def _count_update(self, log: dict, key: str, limit: int) -> bool:
+    def _recent(self, log: dict, key: str) -> list:
         now = _parse(self.clock.now())
-        recent = [t for t in log.get(key, []) if now - _parse(t) < timedelta(days=1)]
-        recent.append(self.clock.now())
-        log[key] = recent
-        return len(recent) <= limit
+        return [t for t in log.get(key, []) if now - _parse(t) < timedelta(days=1)]
+
+    def _count_update(self, listing_id: str, owner: str) -> None:
+        """An accepted update, counted for its listing and its person."""
+        for log, key in ((self._updates, listing_id), (self._owner_updates, owner)):
+            log[key] = self._recent(log, key) + [self.clock.now()]
 
     # -- holders only ------------------------------------------------------------
 

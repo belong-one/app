@@ -200,7 +200,10 @@ class WhatAListingChatHeard(unittest.TestCase):
         x = s.phone_state("A")["info_suggested"][0]
         self.assertEqual((x["key"], x["listing"]), ("me:skills and interests", lid))
         said = s.slots["A"].listing(lid).chat[-1]["text"]
-        self.assertIn("I've suggested adding repairs clocks to your profile", said)
+        # Named as the page it is on, never "your profile", which in this chat is the listing's own.
+        self.assertIn("I've suggested adding repairs clocks to Your info. You can add or dismiss each suggestion there.",
+                      said)
+        self.assertNotIn("profile", said[said.index("I've suggested"):])
 
     def test_a_reply_says_it_suggested_only_when_it_did(self):
         s, _ = self.session([[], ["origami"], ["origami"]])

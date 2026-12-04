@@ -816,13 +816,15 @@ and places also drop every accent (`schema.plain_place`). Values are stored as w
 - **Suggested for Your info** (the owner's decision, 2026-12-05): what the person tells one listing's agent about
   themselves (its `about_me`, and `about_me_hidden` for what they asked to keep hidden) is never added to Your info by
   itself. It stays with that listing and shows on their own profile (the web app's and the phone's Your info) as a
-  suggestion, one per value, shown or hidden as the agent saved it (a hidden one in the hidden band's look), with
-  "Add" (secondary) and "Dismiss" (ghost), never coral (`your_info.pending`, `DemoSession._info_pending`, the phone's
+  suggestion, one per value, shown or hidden as the agent saved it (a hidden one in the hidden band's look, its note
+  "Not used until you add it, never shown", since a pending suggestion feeds nothing), with "Add" (secondary) and
+  "Dismiss" (ghost), each button carrying its suggestion's key and value, never coral (`your_info.pending`, `DemoSession._info_pending`, the phone's
   `info_suggested`). Add puts it in Your info as their own, through the same path as Your info's chat
   (`accept_info_suggestion`, `info_accept`); Dismiss means that value isn't suggested again from any listing, nor is
   one they removed from Your info (`dismiss_info_suggestion`, `info_dismiss`). A deleted listing's suggestions go with
-  it. A listing's agent says "I've suggested adding ... to your profile" in fixed words only when its save suggested
-  something new; the main agent is told the suggestions (its own view only) and adds or dismisses one only when asked.
+  it. A listing's agent, and a connected AI's save in the listing's chat, says "I've suggested adding ... to Your info"
+  in fixed words only when its save suggested something new (never "your profile", which in a listing's chat is that
+  listing's own); the main agent is told the suggestions (its own view only) and adds or dismisses one only when asked.
   Carry-over to a new listing, suggestions and opportunities read only Your info, never a pending suggestion; nothing
   of one reaches anyone else, the presenter's log or the Matchmaker AI. Your info lives in memory like listings, so
   there is nothing kept for an account across a restart.

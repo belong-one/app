@@ -1289,12 +1289,12 @@ const SCREENS = {
     // or let it go. A hidden one in the red band's look. Never coral: Add is secondary, Dismiss ghost.
     const sug = p.info_suggested || [];
     const sugRow = (x, n) => `<div class="info-row"><span class="grow"><span class="label tertiary">${esc(x.label)}</span><span>${esc(x.value)}</span></span>
-        <button class="btn secondary sm" onclick="infoSuggest('${slot}',${n},true)" aria-label="Add ${esc(x.value)} to your info">Add</button><button class="btn ghost sm" onclick="infoSuggest('${slot}',${n},false)" aria-label="Dismiss ${esc(x.value)}">Dismiss</button></div>`;
+        <button class="btn secondary sm" data-key="${esc(x.key)}" data-value="${esc(x.value)}" onclick="infoSuggest('${slot}',this.dataset,true)" aria-label="Add ${esc(x.value)} to your info">Add</button><button class="btn ghost sm" data-key="${esc(x.key)}" data-value="${esc(x.value)}" onclick="infoSuggest('${slot}',this.dataset,false)" aria-label="Dismiss ${esc(x.value)}">Dismiss</button></div>`;
     const sugShown = sug.map((x, n) => x.visibility === "hidden" ? "" : sugRow(x, n)).join("");
     const sugHidden = sug.map((x, n) => x.visibility === "hidden" ? sugRow(x, n) : "").join("");
     const suggestions = (sugShown ? `<div class="card md" style="margin-top: var(--space-3)"><p class="label secondary" style="margin:0 0 var(--space-2)">Suggested from your listings</p>${sugShown}</div>` : "")
       + (sugHidden ? `<div class="hidden-band info-hidden"><div class="row"><span class="label grow">Suggested from your listings</span>${badge("ai", "Hidden")}</div>
-          <div style="margin-top: var(--space-2)">${sugHidden}</div><div class="hidden-note" style="margin-top: var(--space-2)">Used for matching, never shown</div></div>` : "");
+          <div style="margin-top: var(--space-2)">${sugHidden}</div><div class="hidden-note" style="margin-top: var(--space-2)">Not used until you add it, never shown</div></div>` : "");
     // The page in a pane, and the agent's chat as a listing has it: the same sheet, minimized to its latest message.
     return `<div class="profile-pane info-pane"><h2 class="heading-s page-title">Your info</h2>
       <p class="body-s secondary" style="margin-top:0">What you tell your agent about yourself. Only you can see it. Opportunities are found from what you show here.</p>
@@ -1945,8 +1945,9 @@ async function infoDelete(slot) {
   if (await api("info_remove", { slot, key: e.key, visibility: e.from || e.vis })) { local[slot].infoEdit = null; renderPhone(slot); }
 }
 async function infoVis(slot, key, visibility) { await api("info_visibility", { slot, key, visibility }); renderPhone(slot); }
-async function infoSuggest(slot, n, add) {
-  const x = (S.phones[slot].info_suggested || [])[n];
+// Picks the suggestion by the key and value drawn on its row, never by its place in a list that may have changed since.
+async function infoSuggest(slot, d, add) {
+  const x = (S.phones[slot].info_suggested || []).find(y => y.key === d.key && y.value === d.value);
   if (x) { await api(add ? "info_accept" : "info_dismiss", { slot, key: x.key, value: x.value }); renderPhone(slot); }
 }
 async function infoRemove(slot, key, visibility) { await api("info_remove", { slot, key, visibility }); renderPhone(slot); }

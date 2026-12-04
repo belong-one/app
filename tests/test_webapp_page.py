@@ -361,6 +361,10 @@ class TheDashboard(_Page, unittest.TestCase):
         self.assertNotIn("Add", PRIMARY.findall(html))
         self.assertIn('class="btn secondary sm" id="sug-add-0"', html)
         self.assertIn('class="btn ghost sm" id="sug-no-1"', html)
+        # A pending hidden suggestion feeds nothing yet: its band says so, never "Used for matching".
+        note = html[out["band"]:html.index("never shown", out["band"]) + len("never shown")]
+        self.assertTrue(note.endswith("Not used until you add it, never shown"), note)
+        self.assertNotIn("Used for matching", note)
         self.assertEqual([(u, b["key"], b["value"]) for u, b in out["sent"]],
                          [("/me/do/info_accept", "me:skills and interests", "repairs clocks"),
                           ("/me/do/info_dismiss", "me:skills and interests", "sings in a choir")])

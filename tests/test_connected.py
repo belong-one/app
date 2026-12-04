@@ -145,6 +145,24 @@ class Drafts(unittest.TestCase):
                                     "via": "agent.example"})
         self.assertEqual(chat[-1]["text"], "agent.example updated your listing.")
 
+    def test_a_save_that_suggests_something_for_their_info_says_so_in_the_chat(self):
+        """The connected AI is told the app says what a save suggested for their info: on this path too, in the same
+        fixed words, and only when the save suggested something new (TRUST.md #46)."""
+        args = kiln()
+        args["listing"]["about_me"] = ["glazes pots"]
+        lid = self.a.data("save_listing", args)["listing"]["listing_id"]
+        args = kiln(listing_id=lid)
+        args["listing"]["about_me"] = ["glazes pots"]
+        self.a.data("save_listing", args)
+        with self.s.lock:
+            st = self.s.slots[self.a.slot]
+            said = [m["text"] for m in st.listing(lid).chat if m["from"] == "agent"]
+            pending = [x["value"] for x in self.s._info_pending(st)]
+        self.assertEqual(pending, ["glazes pots"])
+        self.assertEqual(said[-2], "agent.example updated your listing. I've suggested adding glazes pots to Your "
+                                   "info. You can add or dismiss each suggestion there.")
+        self.assertEqual(said[-1], "agent.example updated your listing.")  # nothing new suggested: nothing said
+
     def test_a_sensitive_detail_waits_for_the_persons_tap_and_others_say_so(self):
         args = kiln(more=[])
         args["listing"]["fields"][-1]["visibility"] = "shown"  # religion asked shown in the draft itself

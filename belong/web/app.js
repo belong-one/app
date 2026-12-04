@@ -741,6 +741,9 @@ function listingProfileHtml(l, top) {
       <div class="row" style="margin-top: var(--space-4)">${saving ? savingLine("Starting matching") : `<span class="grow"></span>`}<button class="btn secondary sm" data-primary id="start-${esc(l.id)}" data-act="submit" data-lid="${esc(l.id)}" ${saving ? `aria-busy="true" ` : ""}${ready && !busy && !saving ? "" : "disabled"}>Start matching</button></div></div>`
       : l.unsaved || saving ? `<div class="profile-details"><div class="row">${saving ? savingLine("Saving your changes") : `<span class="caption secondary grow">Matching sees your changes once you save them.</span>`}<button class="btn secondary sm" data-primary id="save-${esc(l.id)}" data-act="submit" data-lid="${esc(l.id)}" ${saving ? `aria-busy="true" ` : ""}${ready && !busy && !saving ? "" : "disabled"}>Save changes</button></div></div>` : ""}`;
 }
+// The suggestion a row's button was drawn for, by its key and value (never its place in the list).
+function sugOf(el) { return ((P && P.info_suggested) || []).find(y => y.key === el.dataset.key && y.value === el.dataset.value); }
+
 // The person's main profile (Your info): what's true about them everywhere; each new listing starts from it.
 function mainProfileHtml() {
   const items = (P && P.info) || [];
@@ -770,12 +773,12 @@ function mainProfileHtml() {
   const suggested = (P && P.info_suggested) || [];
   const from = x => { const l = ((P && P.listings) || []).find(y => y.id === x.listing); return l && l.title ? `From ${l.title}` : "From a listing's chat"; };
   const sugRow = (x, n) => `<div class="fact-row suggest-row"><span class="grow"><span class="label tertiary">${esc(x.label)}</span> <span class="body-s">${esc(x.value)}</span><br><span class="caption tertiary">${esc(from(x))}</span></span>
-      <span class="row"><button class="btn secondary sm" id="sug-add-${n}" data-act="info-accept" data-n="${n}" aria-label="Add ${esc(x.value)} to your profile">Add</button><button class="btn ghost sm" id="sug-no-${n}" data-act="info-dismiss" data-n="${n}" aria-label="Dismiss ${esc(x.value)}">Dismiss</button></span></div>`;
+      <span class="row"><button class="btn secondary sm" id="sug-add-${n}" data-act="info-accept" data-key="${esc(x.key)}" data-value="${esc(x.value)}" aria-label="Add ${esc(x.value)} to your profile">Add</button><button class="btn ghost sm" id="sug-no-${n}" data-act="info-dismiss" data-key="${esc(x.key)}" data-value="${esc(x.value)}" aria-label="Dismiss ${esc(x.value)}">Dismiss</button></span></div>`;
   const sugShown = suggested.map((x, n) => x.visibility === "hidden" ? "" : sugRow(x, n)).join("");
   const sugHidden = suggested.map((x, n) => x.visibility === "hidden" ? sugRow(x, n) : "").join("");
   const suggestions = (sugShown ? `<div class="profile-details suggested"><p class="label secondary" style="margin:0 0 var(--space-2)">Suggested for your profile</p>${sugShown}</div>` : "")
     + (sugHidden ? `<div class="hidden-band suggested"><div class="row"><span class="label grow">Suggested for your profile</span>${badge("ai", "Hidden")}</div>${sugHidden}
-      <div class="hidden-note" style="margin-top: var(--space-2)">Used for matching, never shown</div></div>` : "");
+      <div class="hidden-note" style="margin-top: var(--space-2)">Not used until you add it, never shown</div></div>` : "");
   // Their public badges they hold, drawn as badges; hovering or focusing one says what it means (one line Belong's AI
   // wrote once for the badge, the same for everyone, through the Warden's check) and how it was verified, in Belong's
   // fixed words (badges.proven_line). Never its severity, which is Belong's own.
@@ -2271,8 +2274,9 @@ const ACTS = {
       toast(made && made.listed && shownIntros(made).some(i => i.status === "waiting" || i.status === "connected")
         ? "Match sent with your yes. You're connected if they say yes too." : "Listing made from your info.");
     } },
-  "info-accept": el => { const x = ((P && P.info_suggested) || [])[+el.dataset.n]; if (x) act("info_accept", { key: x.key, value: x.value }); },
-  "info-dismiss": el => { const x = ((P && P.info_suggested) || [])[+el.dataset.n]; if (x) act("info_dismiss", { key: x.key, value: x.value }); },
+  // A suggestion's buttons carry its key and value, never its place in a list that may have changed since.
+  "info-accept": el => { const x = sugOf(el); if (x) act("info_accept", { key: x.key, value: x.value }); },
+  "info-dismiss": el => { const x = sugOf(el); if (x) act("info_dismiss", { key: x.key, value: x.value }); },
   "opp-dismiss": el => { delete ui.oppPicks[el.dataset.id]; act("dismiss_opportunity", { id: el.dataset.id }); },
   "suggest-dismiss": () => act("dismiss_suggestion", {}),
   "phone-go": el => phoneGo({ screen: el.dataset.screen, lid: el.dataset.lid }),

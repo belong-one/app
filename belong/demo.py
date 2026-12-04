@@ -2734,6 +2734,7 @@ class DemoSession:
             mine = st.listing(self.new_listing(slot))
             mine.origin = "ai"  # made by their own AI (TRUST.md #133)
         before = {f["key"]: f.get("visibility") for f in (mine.draft or {}).get("fields", [])}
+        suggested_before = {(x["key"], canonical(x["value"])) for x in self._info_pending(st)}
         mine.chat.append({"from": "me", "text": message, "via": label})
         kept_ideally = draft.get(KEPT_IDEALLY, [])
         draft = {k: v for k, v in draft.items() if k not in ("earlier", KEPT_IDEALLY)}
@@ -2753,8 +2754,11 @@ class DemoSession:
         made = sorted(k for k, f in fields.items() if f.get("visibility") == SHOWN and (
             before.get(k) == HIDDEN or (k not in before and FIELD_REGISTRY.get(k) is not None
                                         and FIELD_REGISTRY[k].default == HIDDEN)))
-        mine.chat.append({"from": "agent", "text": f"{label} updated your listing.", "draft_updated": True,
-                          "via": label})
+        # What this save suggested for their info, told in the same fixed words as a listing's agent (_suggested_line).
+        suggested = self._suggested_line([x for x in self._info_pending(st)
+                                          if (x["key"], canonical(x["value"])) not in suggested_before])
+        mine.chat.append({"from": "agent", "text": " ".join(w for w in (f"{label} updated your listing.", suggested) if w),
+                          "draft_updated": True, "via": label})
         if made:
             self._ai_made_shown(slot, st, mine, made, label)
         return {"listing_id": mine.id, "problems": []}
@@ -5492,7 +5496,8 @@ class DemoSession:
             return ""
         words = [x["value"] + (" (hidden)" if x["visibility"] == HIDDEN else "") for x in made]
         listed = words[0] if len(words) == 1 else ", ".join(words[:-1]) + " and " + words[-1]
-        return f"I've suggested adding {listed} to your profile. You can add it there or dismiss it."
+        # Named as the page it is on (Your info), never "your profile", which in a listing's chat is that listing's own.
+        return f"I've suggested adding {listed} to Your info. You can add or dismiss each suggestion there."
 
     def set_info_visibility(self, slot: str, key, visibility) -> None:
         """The person switches an item of their info shown or hidden (a sensitive one always stays hidden). Their own

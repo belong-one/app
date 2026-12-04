@@ -110,7 +110,7 @@ from .matching.intent import parse_intent
 from .matching.matcher import Bounds
 from .matchmaker_openai import JudgeUnavailable, OpenAIEmbedder, OpenAIJudge
 from .schema import (AGE_BANDS, AVATAR_STYLES, DOORS, SIGN_UP_DOORS, SIGN_UP_DOORS_WITHOUT_TEXTS, FIELD_REGISTRY, FOLLOWUP_MENU, GENDERS, HIDDEN, K_CROWD, MATCH_KINDS, MAX_LISTINGS_PER_OWNER,
-                     INFO_ITEMS_MAX, INFO_VALUES_MAX, OPPORTUNITIES_MAX, SHOWN, Field, Listing, Person, age_band_index, age_band_on, age_span_choice, birthday_problem, canonical,
+                     INFO_ITEMS_MAX, OPPORTUNITIES_MAX, SHOWN, Field, Listing, Person, age_band_index, age_band_on, age_span_choice, birthday_problem, canonical,
                      ID_CHECK, OLDEST, YOUNGEST, age_on, calendar_date, display_form, field_to_json, is_detail_key,
                      name_problems, split_key, value_to_json,
                      strip_invisible, text_problems, vouching_problems)
@@ -4498,7 +4498,7 @@ class DemoSession:
         and a step written in another case or spacing as that step. Whether they're allowed is the rule's to
         say (schema.detail_problems), never decided here."""
         given = value if isinstance(value, list) else [] if value in (None, "") else [value]
-        values = [display_form(x)[:200] for x in given[:20] if isinstance(x, str) and x.strip()]
+        values = [display_form(x)[:200] for x in given if isinstance(x, str) and x.strip()]  # every one: no limit
         steps = row.get("steps") or []
         return [next((s for s in steps if canonical(s) == canonical(v)), v) for v in values]
 
@@ -7127,9 +7127,10 @@ class DemoSession:
         """Your info's own rules: each item read strictly (your_info.items_from_model), each removal against their info
         as it is (your_info.removals_from_model), kept as their info chat keeps it (_apply_info). Each item and each
         removal asked for is then checked against their info as it now is: one that is already there, matches nothing
-        or wasn't kept is said as not done. Values new to an item are merged into it; each value not kept (past the
-        limits items_from_model and absorb keep) is named, with the limit, to the model and in the reply, and "already
-        has it" is said only when every value asked for was already there."""
+        or wasn't kept is said as not done. Values new to an item are merged into it, every one (no limit on how many
+        values an item holds); each value not kept (a new item past INFO_ITEMS_MAX, or one taken out in the same call)
+        is named, with why, to the model and in the reply, and "already has it" is said only when every value asked for
+        was already there."""
         asked = [r for r in (args.get("remove") if isinstance(args.get("remove"), list) else [])
                  if isinstance(r, dict) and isinstance(r.get("name"), str)]
         if not (args.get("items") if isinstance(args.get("items"), list) else []) and not asked:
@@ -7149,7 +7150,6 @@ class DemoSession:
                     unmatched.append(r["name"])
             added, gone = self._apply_info(st, rows, removals)
             has = {(i["key"], canonical(v)) for i in st.info for v in i["values"]}
-            keys = {i["key"] for i in st.info}
         if added:
             done.append("I added to your info: " + ", ".join(added) + ".")
         if gone:
@@ -7163,8 +7163,9 @@ class DemoSession:
                 refused.append((f"add {label!r} to your info", "Your info already has it."))
                 continue
             left = [v for v in values if (r["key"], canonical(v)) not in has]
-            if left:  # what absorb's own limits left out, each value by name, with the limit
-                why = (f"An item in your info holds at most {INFO_VALUES_MAX} values." if r["key"] in keys
+            if left:  # what wasn't kept, each value by name, with why: taken out in this same call, or a new item
+                # past the most items absorb keeps (an item holds every value given: no limit on values)
+                why = ("It was taken out in the same change." if r["key"] in {k for k, _ in removals}
                        else f"Your info holds at most {INFO_ITEMS_MAX} items.")
                 refused.append((f"add {', '.join(map(repr, left))} to {label!r} in your info", why))
                 lost.append(f"{label} ({', '.join(left)}): {why[:-1]}")

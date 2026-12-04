@@ -597,7 +597,7 @@ def _clean_value(key: str, values: list) -> tuple:
     elif any(len(v) > FREE_TEXT_MAX for v in values):
         return None, f"{key} must be under {FREE_TEXT_MAX} characters"
     if spec.multi:
-        return tuple(dict.fromkeys(values))[:10], None
+        return tuple(dict.fromkeys(values)), None  # every value given: no limit on how many
     if len(values) > 1:
         return None, f"{key} takes a single value"
     return values[0], None
@@ -1036,9 +1036,9 @@ def read_exactness(value) -> float:
 
 def _about_me(raw) -> list:
     """What the agent says the person told it about themselves (about_me): short plain items the schema's rules for a
-    detail about them pass (your_info.item_problems: no contact details, nothing sensitive), at most a few."""
+    detail about them pass (your_info.item_problems: no contact details, nothing sensitive), every one given."""
     from .your_info import ABOUT_ME, item_problems
-    items = [x.strip() for x in raw if isinstance(x, str) and x.strip()][:5] if isinstance(raw, list) else []
+    items = [x.strip() for x in raw if isinstance(x, str) and x.strip()] if isinstance(raw, list) else []
     return [x for x in items if not item_problems(ABOUT_ME, [x])]
 
 

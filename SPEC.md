@@ -462,7 +462,7 @@ Listing                      # several per person (at most 5 live), versioned
 Field
   key: str                   # a built-in key ("first_name", "religion", …) or an open
                              #   detail's "about:name" ("me:instrument", "them:skill")
-  value: str | [str]         # an open detail's value is always a list (1-3; a wish 1-5)
+  value: str | [str]         # an open detail's value is always a list (one or more, no limit)
   visibility: "shown" | "hidden"
   sensitive: bool            # sensitive built-ins start hidden + off; open details never
   compare: "same" | "steps"  # open details only

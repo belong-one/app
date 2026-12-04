@@ -36,7 +36,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Optional
 
-from .schema import (AGE_BAND_BOUNDS, AGE_BANDS, ANY, FIELD_REGISTRY, GENDERS, HIDDEN, ID_CHECK, MAX_VALUES, SHOWN,
+from .schema import (AGE_BAND_BOUNDS, AGE_BANDS, ANY, FIELD_REGISTRY, GENDERS, HIDDEN, ID_CHECK, SHOWN,
                      STRICT_EXACTNESS, TRAVEL, Field, Listing, Person, age_band_index, detail_key, is_detail_key,
                      mentions_sensitive, split_key)
 
@@ -641,7 +641,7 @@ def generate(n: int = 300, seed: int = 7, dialects: float = 0.0, invented: float
             "age_band": AGE_BANDS[age_idx],
             # Open details everyone's agent writes: a few interests, and when they're free ("any" for
             # someone free whenever).
-            "me:interests": Detail(tuple(rng.sample(INTERESTS, rng.randint(2, 4)))[:MAX_VALUES["me"]]),
+            "me:interests": Detail(tuple(rng.sample(INTERESTS, rng.randint(2, 4)))[:3]),  # 2 or 3: the demo's own spread
             "me:free time": Detail((ANY,) if t.schedule == "flexible" else (t.schedule,)),
             "neighborhood": rng.choice(hoods),
             "income_band": rng.choice(INCOME[country]),

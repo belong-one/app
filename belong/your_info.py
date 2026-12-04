@@ -39,7 +39,7 @@ from dataclasses import replace
 from . import agent
 from .places import km_between, placed
 from .schema import (ASK_ANY, FIELD_REGISTRY, FREE_TEXT_MAX, HIDDEN, INFO_BUILT_INS, INFO_ITEMS_MAX, INFO_NOT_FITTED,
-                     INFO_VALUES_MAX, MAX_TRAVEL_KM, MAX_VALUES, PRIVATE_VALUE_MAX, SHOWN, Field, Listing, canonical, detail_problems,
+                     MAX_TRAVEL_KM, PRIVATE_VALUE_MAX, SHOWN, Field, Listing, canonical, detail_problems,
                      display_form, field_to_json, is_detail_key, mentions_sensitive, says_nothing, split_key, text_problems,
                      value_to_json)
 
@@ -128,7 +128,8 @@ def snapshot(info: list) -> list:
 
 def absorb(info: list, rows, removed=frozenset(), by_person: bool = False) -> bool:
     """Add what these rows say about the person to their info (in place); True if anything changed. Each value once
-    (as schema.canonical compares it), at most INFO_VALUES_MAX per item and INFO_ITEMS_MAX items; a value the person
+    (as schema.canonical compares it), every value given (no limit on how many an item holds) and at most INFO_ITEMS_MAX
+    items (a new item past that is left out, and the caller names it); a value the person
     removed (removed: (key, canonical value)) comes back only if they add it themselves (by_person). Shown or hidden,
     per value: a sensitive item is always hidden; a value hidden on a listing is hidden, unless the person chose its
     shown or hidden themselves."""
@@ -154,8 +155,6 @@ def absorb(info: list, rows, removed=frozenset(), by_person: bool = False) -> bo
         for v in new:
             c = canonical(v)
             if c not in item["vis"]:
-                if len(item["values"]) >= INFO_VALUES_MAX:
-                    continue
                 item["values"].append(v)
                 item["vis"][c] = HIDDEN if hidden else SHOWN
                 changed = True
@@ -231,8 +230,8 @@ def items_from_rules(text: str, first_name: str, age_band: str, words=None) -> l
 INFO_SYSTEM = ("You are the person's own agent in Belong. They are telling you about themselves for their info: a "
                "private profile only they can see, gathered from their listings, used to suggest new listings. Reply "
                "briefly and warmly in plain words. Save what they say about themselves with the save_info tool: each "
-               "item has a name (one to three plain lower-case words naming what it is about them), one to three "
-               "short values, and hidden (true if they asked to keep it hidden). Use these names for where they are "
+               "item has a name (one to three plain lower-case words naming what it is about them), every short value "
+               "they gave, and hidden (true if they asked to keep it hidden). Use these names for where they are "
                "and who they are: city, country, neighborhood, employer, children, travel. Their first name, age band "
                "and gender are account facts (from their account): never ask for them or "
                "save them. Religion, "
@@ -277,11 +276,10 @@ def items_from_model(raw, info=()) -> tuple:
     anything else (a wish, another person, an odd shape) is refused, never guessed.
 
     Merged with their info as it is (info: its items, each with a key and values): a value the item already holds is
-    not counted again, so values new to an item are what this call adds. The limits stay as they are (at most
-    MAX_VALUES["me"] values go into one item at a time, and an item holds at most INFO_VALUES_MAX); a new value past
-    them is never cut silently: each one left out is refused by name, with the limit that left it out, so what the
-    model is told and what the person is told name every value that wasn't kept. An item whose values are all held
-    already comes back as it is, and the caller says it is already there."""
+    not counted again, so values new to an item are what this call adds, every one of them (no limit on how many values
+    an item takes or holds, the owner's choice); each is held to item_problems, and a refused one refuses the item by
+    name with its reason, never cut silently. An item whose values are all held already comes back as it is, and the
+    caller says it is already there."""
     rows, refused = [], []
     items = raw.get("items") if isinstance(raw, dict) else None
     for it in items if isinstance(items, list) else []:
@@ -300,17 +298,8 @@ def items_from_model(raw, info=()) -> tuple:
         held = {canonical(v) for i in info if isinstance(i, dict) and i.get("key") == key
                 for v in i.get("values") or [] if isinstance(v, str)}
         new = [v for v in values if canonical(v) not in held]
-        left, why = [], ""
-        if not new:  # all held already: the caller says so, never as something added
-            values = values[:MAX_VALUES["me"]]
-        else:
-            fit = max(0, min(MAX_VALUES["me"], INFO_VALUES_MAX - len(held)))
-            values, left = new[:fit], new[fit:]
-            # Whichever limit bound: once this save fills the item, it is the item's own, so no later save is implied.
-            why = (f"at most {MAX_VALUES['me']} values go into one item at a time"
-                   if len(held) + fit < INFO_VALUES_MAX
-                   else f"an item in your info holds at most {INFO_VALUES_MAX} values")
-        problems = item_problems(key, values) if values or not left else []
+        values = new or values  # all held already: the caller says so, never as something added
+        problems = item_problems(key, values)
         if problems:
             refused.append((it["name"], problems))
             continue
@@ -318,8 +307,6 @@ def items_from_model(raw, info=()) -> tuple:
             hidden = it.get("hidden") is True or _sensitive(key)
             rows.append({"key": key, "value": values, "visibility": HIDDEN if hidden else SHOWN, "compare": "same",
                          "steps": []})
-        if left:  # every new value past the limits, by name, never dropped silently
-            refused.append((f"{it['name']}: {', '.join(left)}", [why]))
     return rows, refused
 
 
@@ -520,7 +507,7 @@ def candidate(other: Listing, info: list, owner: str, first_name: str, age_band:
         if item is not None and not item["sensitive"]:  # its shown values, or else its hidden ones, never mixed
             vis = SHOWN if values_at(item, SHOWN) else HIDDEN
             values = values_at(item, vis)
-            values = values[:1] if f.compare == "steps" else values[:MAX_VALUES["me"]]
+            values = values[:1] if f.compare == "steps" else values  # their own value on a scale is one step
             rows.append(agent.detail_row("me", name, f.compare, f.steps, values, vis))
     for f in other.fields:  # what the request shares, when their info says it: always shown, as a shared detail is
         about, name = split_key(f.key)
@@ -536,7 +523,7 @@ def candidate(other: Listing, info: list, owner: str, first_name: str, age_band:
     for item in info:
         about, name = split_key(item["key"])
         if about == "me" and not item["sensitive"] and item["key"] not in have and values_at(item, SHOWN):
-            rows.append(agent.detail_row("me", name, "same", (), values_at(item, SHOWN)[:MAX_VALUES["me"]], SHOWN))
+            rows.append(agent.detail_row("me", name, "same", (), values_at(item, SHOWN), SHOWN))
     fields = []
     for r in rows:
         if is_detail_key(r["key"]):

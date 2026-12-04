@@ -34,6 +34,34 @@ class FilledFromTheMainProfile(unittest.TestCase):
         self.assertEqual(rows["me:kiteboard"]["values"], ["twin tip"])
         self.assertEqual(rows["neighborhood"]["visibility"], HIDDEN)
 
+    def test_an_item_holds_every_value_given_with_no_limit(self):
+        """No limit on how many values an item of their info holds (the owner's choice, 2026-12-04): every value they
+        give is kept and on their phone, shown and hidden alike, and a model agent starting a listing is given them
+        all; a bad value among them still refuses the edit and changes nothing."""
+        s = DemoSession(seed=7, agent=None, people=30)
+        person(s)
+        tricks = ["twin tip", "jumping", "kiteloop", "handle pass", "board off", "megaloop", "unhooked", "foiling"]
+        s.edit_info("A", "me:kiteboard", SHOWN, tricks)
+        s.edit_info("A", "neighborhood", HIDDEN, ["Kalamaja", "Kadriorg", "Pirita", "Nomme", "Kristiine", "Lasnamae"])
+        rows = {(r["key"], r["visibility"]): r["values"] for r in s.phone_state("A")["info"]}
+        self.assertEqual(rows[("me:kiteboard", SHOWN)], tricks)
+        self.assertEqual(len(rows[("neighborhood", HIDDEN)]), 6)
+        before = s.phone_state("A")["info"]
+        from belong.demo import DemoError
+        with self.assertRaises(DemoError):
+            s.edit_info("A", "me:kiteboard", SHOWN, tricks + ["insta @kite_aino"])
+        self.assertEqual(s.phone_state("A")["info"], before)
+        seen = []
+
+        class Agent:
+            def respond(self, conversation, text, name, band, current, **kw):
+                seen.append(profile_so_far(current))
+                return "Tell me more.", None
+        s.llm = Agent()
+        s.agent_message("A", "A kiting buddy, please", s.new_listing("A"))
+        self.assertTrue(seen)
+        self.assertEqual([t for t in tricks if t not in seen[0]], [])
+
     def test_a_model_agent_is_told_to_start_from_it(self):
         s = DemoSession(seed=7, agent=None, people=30)
         person(s)

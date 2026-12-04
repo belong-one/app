@@ -224,7 +224,7 @@ class EachToolDoesWhatItSays(unittest.TestCase):
 class DetailsGoWhereTheChatIs(unittest.TestCase):
     """Facts told with nothing open go to the listing the chat is about (the one its last reply started or passed a
     message to), through that listing's own agent; only what they say is general goes to Your info. And every value an
-    update_info call asked for is either kept or named as not kept, with the limit, never cut silently (TRUST.md #50)."""
+    update_info call asked for is either kept or named as not kept, with why, never cut silently (TRUST.md #50)."""
 
     def info(self, s):
         return {r["key"]: r["values"] for r in s.phone_state("A")["info"]}
@@ -283,20 +283,32 @@ class DetailsGoWhereTheChatIs(unittest.TestCase):
         self.assertNotIn("This chat is about", stub.contexts[-1])
         self.assertEqual(self.info(s).get("me:sport"), ["rowing"])
 
-    def test_more_values_than_an_item_takes_names_the_ones_not_kept(self):
-        stub = MainStub([("update_info", {"items": [{"name": "instruments", "values": [
-            "cello", "oboe", "harp", "banjo", "sitar"], "hidden": False}], "remove": [], "general": True})],
-            words="I've added all your instruments.")
+    def test_every_value_asked_for_is_kept_with_no_limit(self):
+        """No limit on how many values an item holds (the owner's choice, 2026-12-04, replacing "at most 3 at a time,
+        5 in all"): every value asked for is kept, on their info and on their phone."""
+        many = ["cello", "oboe", "harp", "banjo", "sitar", "lute", "zither", "koto"]
+        stub = MainStub([("update_info", {"items": [{"name": "instruments", "values": many, "hidden": False}],
+                                          "remove": [], "general": True})], words="I've added all your instruments.")
         s = two_people(stub)
-        s.main_message("A", "I play cello, oboe, harp, banjo and sitar")
-        self.assertEqual(self.info(s)["me:instruments"], ["cello", "oboe", "harp"])
+        s.main_message("A", "I play eight instruments")
+        self.assertEqual(self.info(s)["me:instruments"], many)
         ok, out = stub.results[0]
-        self.assertFalse(ok)
-        self.assertIn("Kept: Instruments (cello, oboe, harp).", out)
-        self.assertIn("banjo, sitar", out)
-        self.assertNotIn("added all", last(s)["text"])
-        self.assertIn("banjo, sitar", last(s)["text"])
-        self.assertIn("most 3 values", last(s)["text"])
+        self.assertTrue(ok, out)
+        self.assertIn(f"Kept: Instruments ({', '.join(many)}).", out)
+        self.assertNotIn("Not kept", out)
+        self.assertNotIn("at most", last(s)["text"])
+
+    def test_a_bad_value_among_many_is_still_refused_by_its_own_rule(self):
+        """The per-value rules still hold however many values there are: contact details in one refuses the item, by
+        name, and nothing of it is kept."""
+        stub = MainStub([("update_info", {"items": [{"name": "instruments", "values": [
+            "cello", "oboe", "harp", "banjo", "call me on +44 7700 900123"], "hidden": False}], "remove": [],
+            "general": True})], words="Saved.")
+        s = two_people(stub)
+        s.main_message("A", "I play these")
+        self.assertNotIn("me:instruments", self.info(s))
+        self.assertFalse(stub.results[0][0])
+        self.assertIn("contact details", stub.results[0][1])
 
     def test_adding_to_an_item_merges_the_new_values_and_never_says_it_is_already_there(self):
         item = lambda *v: ("update_info", {"items": [{"name": "instruments", "values": list(v), "hidden": False}],
@@ -309,13 +321,12 @@ class DetailsGoWhereTheChatIs(unittest.TestCase):
         self.assertEqual(self.info(s)["me:instruments"], ["cello", "oboe", "harp", "banjo"])
         self.assertNotIn("already has it", last(s)["text"])
         self.assertIn("Kept: Instruments (banjo).", stub.results[0][1])
-        stub.calls = [item("sitar", "lute", "zither")]  # an item holds at most five
+        stub.calls = [item("sitar", "lute", "zither")]  # no limit on how many an item holds
         s.main_message("A", "And sitar, lute and zither")
-        self.assertEqual(self.info(s)["me:instruments"], ["cello", "oboe", "harp", "banjo", "sitar"])
-        self.assertIn("lute, zither", last(s)["text"])
-        self.assertIn("most 5 values", last(s)["text"])
-        stub.calls = [item("cello", "oboe", "harp", "banjo", "sitar")]
-        s.main_message("A", "All five, remember")
+        self.assertEqual(self.info(s)["me:instruments"], ["cello", "oboe", "harp", "banjo", "sitar", "lute", "zither"])
+        self.assertIn("Kept: Instruments (sitar, lute, zither).", stub.results[0][1])
+        stub.calls = [item("cello", "oboe", "harp", "banjo", "sitar", "lute", "zither")]
+        s.main_message("A", "All seven, remember")
         self.assertIn("Your info already has it.", last(s)["text"])  # said only when every value is held
 
 

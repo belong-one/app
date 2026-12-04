@@ -124,7 +124,7 @@ MAIN_SYSTEM = (
     "Their info, with update_info, is only for what they say about themselves in general, for all their listings, or "
     "ask you to keep in their info (general true then), and with their info open; to their info as well as a listing "
     "only when they ask for that. In update_info each item has a name (one to three plain "
-    "lower-case words), one to three short values, and hidden (true if they asked to keep it hidden). Never save what "
+    "lower-case words), every short value they gave, and hidden (true if they asked to keep it hidden). Never save what "
     "they want in someone else, anything about another person, or contact details. To take something out, put it in "
     "remove (its name as their info shows it, and a value, or an empty value for the whole item). set_info_visibility "
     "and edit_info change one item of their info by its key (in the data below), as their profile's own editor does.\n"

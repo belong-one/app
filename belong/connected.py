@@ -18,11 +18,16 @@ card (ui://belong/match-card-<hash>, its address naming its text; from web/match
 written in, so it loads nothing), which hosts that support the extension draw with the tool's result. matches, match
 and answer draw the person's matches: the matches reply carries their live listings (shown details only) for the card
 to head each one's matches. listings, save_listing, set_visibility and offers draw the listing's profile as the phone
-shows it, from the listing reply the AI already gets. Each of those replies carries a fixed note (AI_CARDS_SHOWN,
-AI_PROFILE_SHOWN) that it is on screen, so the AI says one short line instead of writing it out again. The card may call
-answer, match, listings and start_matching (Start matching, on the person's own click), and match_card_refresh (marked
-for it alone, visibility ["app"], so hosts keep it from the model) for all the person's own matches and live listings
-again. Every card read passes Warden.exit_ai_card first.
+shows it, from the listing reply the AI already gets (once the listing has a profile at all, has_profile). Each of
+those replies carries a fixed note (AI_CARDS_SHOWN, AI_PROFILE_SHOWN) that it is on screen, so the AI says one short line
+instead of writing it out again. The card may call answer, match, listings, start_matching (Start matching, on the
+person's own click), answer_question, and match_card_refresh (marked for it alone, visibility ["app"], so hosts keep it
+from the model) for all the person's own matches and live listings again. Every card read passes Warden.exit_ai_card
+first.
+
+Next steps (TRUST.md #171): replies say in fixed words what the AI does next: offer a chat link once a match is
+connected (AI_CONNECTED_NOTE, asking first), call matches later once a listing is matching (AI_MATCHING_NOTE), and make a
+live listing's changes live with start_matching (AI_CHANGES_NOTE, changes_not_live).
 
 Not published (it reaches the demo session, like demo.py); everything that decides access is (mcp.py, oauth.py, the
 Warden's exits), and the tool list is public anyway (tools/list).
@@ -503,7 +508,8 @@ def _short(label: str) -> str:
 
 
 RESOURCES = [{"uri": AI_CARD_URI, "name": "match-card", "title": "Belong", "mimeType": AI_CARD_MIME,
-              "description": "Your listing's profile with Start matching, or your matches with Yes and No.",
+              "description": "Your listing's profile with Start matching, or your matches with Yes and No and a way to "
+                             "ask for a chat link once you're connected.",
               "_meta": {"ui": {"prefersBorder": True}}}]
 
 

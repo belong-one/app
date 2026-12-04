@@ -1291,9 +1291,23 @@ name, kinds and a fixed severity; an answers request kept is always a finding; `
   write them); nobody else's ever. Refusals go through `exit_ai_error`: the tools' own words, never a text of the
   shared list of details in use (a name in use another way gets the phone's wording, "Use another name"). leaks.py
   audits every reply again (A20).
-- **Shown and hidden.** Hiding, and showing a detail that isn't sensitive, apply at once; each detail the AI makes shown
-  leaves a receipt and a line in the listing's chat. A sensitive detail is never shown by the AI: it waits on the
-  person's phone (a cream panel, "Show it" or "Not now", 30 minutes) and only their tap shows it (`confirm_shown`).
+- **Shown and hidden.** On a draft, hiding, and showing a detail that isn't sensitive, apply at once; each detail the AI
+  makes shown leaves a receipt and a line in the listing's chat. On a live listing, as on the phone, a change (a save or
+  a shown or hidden choice) changes only the draft until `start_matching` makes it live: every listing reply carries
+  `changes_not_live` and, while it is true, a fixed note (`Warden.AI_CHANGES_NOTE`) saying matching still uses the
+  listing as last started. A sensitive detail is never shown by the AI: it waits on the person's phone (a cream panel,
+  "Show it" or "Not now", 30 minutes) and only their tap shows it (`confirm_shown`); a `set_visibility` or `save_listing`
+  that leaves one newly waiting adds the fixed line that the person confirms it in the Belong app within 30 minutes, and
+  a `set_visibility` that couldn't set some of what it asked (not on the listing, or a wish, always shown) says so.
+- **Next steps in the replies (TRUST.md #171).** Fixed words the Warden holds (`AI_REPLY_SHAPES`; leaks A20 keeps its
+  own copies) tell the AI what comes next: `answer`, `match`, `matches` and `connections` carry `connected_note`
+  (`AI_CONNECTED_NOTE`: offer a chat link, get one only once the person says yes) only while one of the person's own
+  matches is connected; a `start_matching` reply whose listing is live carries `AI_MATCHING_NOTE` (matches come over time,
+  and Belong can't message the AI first: call `matches` when the person asks what's new); `matches` and
+  `match_card_refresh` carry Belong's questions about the listings (the `questions` tool's shape); and listing replies
+  carry `has_profile` (the phone's own rule, `DemoSession._has_profile`). The server's instructions say the same, and
+  keep "ask before every answer, message, comparison, start of matching or change to what is shown". `chat_link` is
+  annotated not destructive (it changes nothing of anyone's) but open-world.
 - **Messages.** Allowed once connected. `Warden.exit_ai_text` refuses a message holding, word for word, one of the
   person's own hidden values (4 characters or more, with a letter) or a value the AI made shown in the last day.
   Characters a phone never shows (tag, zero-width, bidirectional) are taken out of messages and shown text, from the
@@ -1301,10 +1315,13 @@ name, kinds and a fixed severity; an answers request kept is always a finding; `
 - **The compute puzzle, per new listing.** A connection that isn't known (§2, "Your own AI") solves a puzzle for each
   listing it starts (`doors.pow`, its exit `Warden.exit_ai_puzzle`): the AI sends `challenge:counter`, or the person
   opens `solve_url` (`/puzzle`, their own browser solves it) and the AI sends the challenge. Changing a listing needs
-  none; known AIs skip it.
+  none; known AIs skip it. The puzzle's fixed text says nothing is saved yet, that the same `save_listing` goes again
+  with the answer, and what the AI tells a person who solves it in their browser.
 - **Limits.** Plans' allowances never apply to the person's own AI (it isn't Belong's model). Per account: 120 calls a
   minute, 30 writes a minute, 60 saves and 60 answers an hour, 30 messages a minute, 6 withdrawals an hour; per listing:
-  6 starts and 6 pauses an hour, 12 saves of a live listing; per connection: 10 new listings a day.
+  6 starts and 6 pauses an hour, 12 starts an hour that make a live listing's changes live (a draft save counts only as
+  a save); per connection: 10 new listings a day. A full window's refusal says when to try again: in a minute, or in an
+  hour.
 - **Resets.** Listings, matches and messages still reset when the server restarts; accounts and connections stay. The
   connector's own instructions and `account`'s note say so.
 - **Match cards (MCP Apps).** `matches`, `match` and `answer` carry `_meta.ui.resourceUri`, the address of one fixed
@@ -1314,18 +1331,31 @@ name, kinds and a fixed severity; an answers request kept is always a finding; `
   valid token. A `matches` reply carries the person's live listings (`listings`: id, live, active, and their shown
   details only, never a title, which could be a hidden headline) and a fixed `note` saying the matches are already on screen where the app shows Belong's cards, so the AI
   says one short line instead of repeating them. A host that supports the extension draws the card with the tool's
-  result: one block per live listing (named by its shown headline, else seeking; "Matching" or "Paused"), each with its matches as rows (first name,
-  "Verified", up to three shown details and the reason on one line, "Close match", a small Yes and No), or "No matches
-  yet."; a result with nothing in it draws that line alone, a refused call never. If the host hands it no result within
-  2 seconds of loading, the card asks for its matches itself. Yes and No call `answer` through the host, waiting up to 8
+  result: one block per live listing (named in sentence case by its shown headline, else seeking, else, for dating,
+  whom it would like to meet; "Matching" or "Paused"), each with its matches as rows, those waiting for an answer first,
+  then connections, then the rest (first name, "Verified", "Close match" in a neutral caption, up to three shown details
+  the reason doesn't already say, age bands with an en dash, and the reason on one line, a small Yes and No), or "No
+  matches yet."; Belong's yes-or-no questions about a listing sit under it with a quiet Yes and No (`answer_question`
+  through the host, else the person's own message "Yes to Belong's question <id> on listing <id>."), other questions
+  say "Ask your AI". A connected row has a small secondary "Get chat link", which sends the person's own message "Get me
+  a chat link for match <id>." (`ui/message`): their AI gets the link with `chat_link` in the open, so the link never
+  passes through the card. A result with no live listing draws "Nothing is matching yet." alone; an answer the AI gave
+  that names no match (a no) draws "You said no." and asks for nothing more; a refused call draws nothing and asks the
+  host for no height (`size-changed` with height 0). The grid's tracks are `minmax(0, 1fr)`, so long lines never push Yes,
+  No or a state off a phone-width card. If the host hands it no result within 2 seconds of loading, the card asks for
+  its matches itself. What the person does in the card (an answer, a start), a refusal of its start, and a connection it
+  sees are told to their AI with `ui/update-model-context` in fixed words and Belong's ids alone (with "The Belong card is
+  on screen."), never anything another person wrote; nothing is sent in the person's name for it. Yes and No call `answer` through the host, waiting up to 8
   seconds; if the host refuses to run it (an error), the card sends the person's own message instead (`ui/message`,
   "Yes to match <id>.", fixed words and Belong's id alone, never anything the other person wrote) for their AI to act
   on, and the row says "Sent to your AI"; a host that is only slow gets no message, its late result still lands, and
   the row's buttons stay off while the answer is out; a refusal from Belong sends nothing.
   While on screen it calls `match_card_refresh` (marked `visibility: ["app"]`, so hosts keep it from the model; no
   arguments; all the person's own matches and live listings; 20 calls a minute), at once when it becomes visible, then
-  after 30 seconds, doubling while nothing changes up to 5 minutes, and stops 15 minutes after it was shown, when it is
-  closed or hidden, or on teardown; one call at a time, 15 seconds each before it counts as refused. A card opened
+  after 30 seconds, doubling while nothing changes up to 5 minutes, and stops 15 minutes after it was shown (then it says
+  "Ask your AI for your matches to see the latest." and starts again, with one refresh, when it becomes visible), when
+  it is hidden, or on teardown; a refresh that returns no matches and no listings while the card showed some draws "This
+  isn't on Belong anymore. Ask your AI for your listings." instead of closing each match, and stops; one call at a time, 15 seconds each before it counts as refused. A card opened
   from one match keeps to it (its own first look stands in only until the tool's result comes), and one opened by a
   `matches` call for one listing or state keeps to those (`ui/notifications/tool-input`). The address names the
   text, so after a change a host still holding the old address gets nothing until it lists the tools again. It sets its own policy that loads and
@@ -1338,16 +1368,24 @@ name, kinds and a fixed severity; an answers request kept is always a finding; `
   changed or read, from that tool's own reply (`start_matching` and `pause_listing` don't: their replies hold no
   profile). The card tells the two screens apart only by the result it is handed (a `listing` or `listings` alone is a
   profile; `matches` or a `match` is the matches screen), else by the tool that opened it (`hostContext.toolInfo`),
-  else by that call's input, and keeps to the screen it began with. The profile is the phone's: "Hi, I'm" and the first
+  else by that call's input, and keeps to the screen it began with. A listing with no profile yet (`has_profile` false,
+  the phone's own rule) draws only "Your profile appears once your AI knows what you're looking for and where.", and a
+  result with no listing "No listings yet.". The profile is the phone's: "Hi, I'm" and the first
   name, the age band, the shown details as first-person sentences (dating: whom they'd like to meet; else a shown
   headline, else what they're looking for and, when it differs, what they are to that person; how they'd meet; each
   open detail by its name and whose it is), every other shown detail as a labeled fact, hidden details only in their
-  own red band ("Other people never see this", the Hidden badge, "Used for matching, never shown"), and where it
-  stands ("Ready to start matching", "Still needed: ...", "Matching", "Paused"). Its one primary button, Start matching,
-  shows while `can_start_matching` and not live, and on the person's click first calls `listings` for that listing: if
-  what comes back differs from what is drawn (or nothing comes), it starts nothing, draws the listing as it now is
-  ("Your profile changed. Check it, then start matching.") and waits for another click; otherwise it calls
-  `start_matching` through the host (off while the calls are out) and then draws the whole profile again from `listings`; Belong refusing it shows "Matching didn't start. Ask your AI why." and the button stays; a host
+  own red band ("Other people never see this", the Hidden badge, "Used for matching, never shown"), a detail waiting
+  for the person's tap named under it ("Waiting for you to confirm in the Belong app: ...", with no way to show it from
+  the card), and where it stands ("Ready to start matching", "Still needed: ...", "Matching", "Paused", "Your changes
+  aren't live yet"). Its one primary button (the first listing that can start; any other gets a secondary), Start
+  matching, shows while `can_start_matching` and not live, or Save changes while a live listing's changes aren't live,
+  and on the person's click first calls `listings` for that listing: if what comes back differs from what is drawn (or
+  nothing comes), it starts nothing, draws the listing as it now is ("Your profile changed. Check it, then start
+  matching.") and waits for another click, and a listing Belong no longer has reads "This listing isn't on Belong
+  anymore." with no button; otherwise it calls `start_matching` through the host (off while the calls are out); a card
+  of that one listing then becomes its matches card (the listing's block, "No matches yet.", refreshing as a matches
+  card does), any other draws the whole profile again from `listings`; Belong refusing it shows "Matching didn't start.
+  Ask your AI why." and the button stays, and the AI is told it was refused and to call `listings` to see why; a host
   that refuses the call gets "Start matching listing <id>." as the person's own message (`ui/message`). A profile card
   never refreshes; with no result within 2 seconds it calls `listings` once (the listing its call named, else all).
   Each of these replies carries a fixed `note` (`Warden.AI_PROFILE_SHOWN`, held exactly by `AI_REPLY_SHAPES`, its own

@@ -919,8 +919,7 @@ function personalPrompts() {
   const mine = [];
   for (const l of order) {
     const t = low(titleOf(l)), key = "l-" + idPart(l.id), st = statusOf(l);
-    if (st === "live") {
-      mine.push([key + "-matches", `Any new matches for ${t}?`]);
+    if (st === "live") {  // new matches: the one fixed "Any new matches?" (the owner's choice), not one per listing
       if (questionsOf(l).length) mine.push([key + "-questions", `Any new questions for ${t}?`]);
     } else if (st === "paused") mine.push([key + "-resume", `Resume ${t}`]);
     else if (canSave({ draft: l.draft }, l)) mine.push([key + "-start", `Start matching for ${t}`]);

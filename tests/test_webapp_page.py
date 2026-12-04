@@ -1840,7 +1840,7 @@ class TheSuggestions(_Page, unittest.TestCase):
         # cover (new matches and editing their listings, when the one listing has its own), none cut.
         self.assertTrue(self.ada["listings"][0]["own_title"])  # the server says its title is its own
         for listed, ids in ((None, ["pr-new", "pr-show-profile", "pr-profile", "pr-settings", "pr-badge-new", "pr-receipts"]),
-                            (True, [f"pr-l-{lid}-matches", "pr-new", "pr-questions", "pr-listings", "pr-pause-listing", "pr-remove-listing", "pr-all-matches", "pr-close-matches", "pr-show-profile", "pr-profile", "pr-settings", "pr-badge-new", "pr-receipts"]),
+                            (True, ["pr-new", "pr-matches", "pr-questions", "pr-listings", "pr-edit-listings", "pr-pause-listing", "pr-remove-listing", "pr-all-matches", "pr-close-matches", "pr-show-profile", "pr-profile", "pr-settings", "pr-badge-new", "pr-receipts"]),
                             (False, [f"pr-l-{lid}-start", "pr-new", "pr-listings", "pr-remove-listing", "pr-all-matches", "pr-show-profile", "pr-profile", "pr-settings", "pr-badge-new", "pr-receipts"])):
             with self.subTest(listed=listed):
                 out = self.run_page(f"""{self.LOOK} out.a = look();
@@ -1886,11 +1886,12 @@ class TheSuggestions(_Page, unittest.TestCase):
         # The open listing first, then the rest in order (at most two listings; one with no title of its own, none with a
         # letter or digit, or too long a title left out, never cut), then shown info by label (at most two; never
         # sensitive, never hidden), then every fixed one (none cut; here no listing covers them all).
-        self.assertEqual(out["ids"][:10], ["pr-l-a2-resume", "pr-l-a1-matches", "pr-i-me-home_town", "pr-i-me-favourite_tea",
-                                           "pr-new", "pr-matches", "pr-questions", "pr-listings", "pr-edit-listings", "pr-pause-listing"])
+        self.assertEqual(out["ids"][:9], ["pr-l-a2-resume", "pr-i-me-home_town", "pr-i-me-favourite_tea",
+                                          "pr-new", "pr-matches", "pr-questions", "pr-listings", "pr-edit-listings", "pr-pause-listing"])
         self.assertEqual(out["ids"][-5:], ["pr-show-profile", "pr-profile", "pr-settings", "pr-badge-new", "pr-receipts"])
-        self.assertEqual(out["words"][:4], ["Resume pottery wheel time", "Any new matches for kayak trips?",
-                                            "Update home town on my profile", "Update favourite tea on my profile"])
+        self.assertEqual(out["words"][:4], ["Resume pottery wheel time", "Update home town on my profile",
+                                            "Update favourite tea on my profile", "Make a new listing"])
+        self.assertNotIn("Any new matches for", out["html"])  # one fixed "Any new matches?", never one per listing
         self.assertEqual(len(set(out["ids"])), len(out["ids"]))
         self.assertFalse([i for i in out["ids"] if i.startswith(("pr-l-a3", "pr-l-a4", "pr-l-a6"))])
         for word in ("QZXCANARY", "Quaker", "eligion", "night shift", "Ghent", "Oolong", "board game", "long drive", "third thing",
@@ -1900,12 +1901,13 @@ class TheSuggestions(_Page, unittest.TestCase):
         out = self.run_page(self.PILLS, self.mine([("d1", "Choir practice", "draft")]))
         self.assertEqual(out["ids"][0], "pr-l-d1-start")
         self.assertEqual(out["words"][0], "Start matching for choir practice")
-        # A title that starts with an initialism keeps its capitals; one live listing with its own matches pill takes
-        # the place of the fixed "Any new matches?" and "Edit my listings".
+        # A title that starts with an initialism keeps its capitals; a live listing has no matches pill of its own
+        # (the owner's choice): the fixed "Any new matches?" stands for all of them.
+        out = self.run_page(self.PILLS, self.mine([("u1", "DIY bike repair", "paused")]))
+        self.assertEqual(out["words"][0], "Resume DIY bike repair")
         out = self.run_page(self.PILLS, self.mine([("u1", "DIY bike repair", "live")]))
-        self.assertEqual(out["words"][0], "Any new matches for DIY bike repair?")
-        self.assertNotIn("pr-matches", out["ids"])
-        self.assertNotIn("pr-edit-listings", out["ids"])
+        self.assertIn("pr-matches", out["ids"])
+        self.assertNotIn("pr-l-u1-matches", out["ids"])
         self.assertIn("pr-receipts", out["ids"])
         # Nothing of theirs to name: only the fixed ones.
         out = self.run_page(self.PILLS, self.mine([("a4", None, "live")], info[1:3]))
@@ -1914,14 +1916,14 @@ class TheSuggestions(_Page, unittest.TestCase):
     def test_a_title_is_text_and_a_click_sends_it_as_typed(self):
         title = '<b>Bold</b> "q" & \'a\''
         out = self.run_page(self.PILLS + """
-  env.click("pr-l-x-y-matches"); await env.advance(50);
+  env.click("pr-l-x-y-resume"); await env.advance(50);
   out.bold = !!env.ctx.document.querySelector("#chat-prompts b");
   out.msgs = env.calls.filter(c => c.url === "/me/do/main_message").map(c => c.body.text);""",
-                            self.mine([("x.y", title, "live")]))
-        self.assertEqual(out["ids"][0], "pr-l-x-y-matches")
-        self.assertEqual(out["words"][0], f"Any new matches for {title}?")
+                            self.mine([("x.y", title, "paused")]))
+        self.assertEqual(out["ids"][0], "pr-l-x-y-resume")
+        self.assertEqual(out["words"][0], f"Resume {title}")
         self.assertFalse(out["bold"])  # drawn as text
-        self.assertEqual(out["msgs"], [f"Any new matches for {title}?"])
+        self.assertEqual(out["msgs"], [f"Resume {title}"])
 
     def test_while_a_reply_is_coming_a_suggestion_waits_in_the_box(self):
         # Nothing is sent over a reply still being written: the suggestion waits in the box, as if typed.
@@ -2118,8 +2120,9 @@ class TheNotifications(_Page, unittest.TestCase):
         self.assertEqual(a["words"], [f"You have new matches on {title[0].upper() + title[1:]}"])  # never a number of them
         self.assertNotIn("QZXNAME", a["html"])
         self.assertNotIn(want, a["prompts"])  # its words once, as a notification
-        self.assertIsNone(out["b"]["notes"])  # answered: gone, and the suggestion back
-        self.assertIn(want, out["b"]["prompts"])
+        self.assertIsNone(out["b"]["notes"])  # answered: gone, and the one fixed suggestion stays
+        self.assertIn("Any new matches?", out["b"]["prompts"])
+        self.assertNotIn(want, out["b"]["prompts"])
 
     def test_a_question_says_what_waits_and_a_click_sends_the_question_ask(self):
         lid, title = self.ada["listings"][0]["id"], self.ada["listings"][0]["title"]

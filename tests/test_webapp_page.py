@@ -1638,10 +1638,26 @@ class TheSidePanel(_Page, unittest.TestCase):
   out.a = look(); out.newRef = out.a.refs.find(r => r[1] === "Open receipts");
   env.el("comp-main").focus(); env.ctx.window.BelongApp.setView(JSON.parse(JSON.stringify(v))); await env.advance(10);
   out.b = look();""", view)
-        self.assertEqual(out["a"]["side"], ["profile"])  # what they work on stays open
-        self.assertEqual(out["a"]["focus"], out["inside"])  # and keeps focus
-        self.assertTrue(out["newRef"] and not out["newRef"][2])  # the newer reply waits behind its control
-        self.assertEqual((out["b"]["side"], out["b"]["focus"]), (["receipts"], "comp-main"))  # and opens once they leave
+        # The owner's choice: a newer reply with one thing to open opens it at once, even with focus on something in
+        # the panel; only typing or changing something there holds it (the next test).
+        self.assertEqual(out["a"]["side"], ["receipts"])
+        self.assertTrue(out["newRef"] and out["newRef"][2])
+        self.assertEqual(out["b"]["side"], ["receipts"])
+
+    def test_a_newer_single_reply_waits_while_they_are_changing_something_in_the_panel(self):
+        view = self.with_reply(("Here's your profile.", [{"kind": "profile", "id": None}]))
+        view["info"] = [{"key": "city", "label": "City", "values": ["Bergen"], "visibility": "shown", "sensitive": False}]
+        out = self.run_page(f"""{self.WHERE}
+  env.click(look().refs.find(r => r[1] === "Open profile")[0]); await env.advance(10);
+  const A = env.ctx.window.BelongApp; A.ui.editing = {{ lid: "me", key: "city" }};
+  const v = JSON.parse(JSON.stringify(env.view().phone)); v.main_chat.push({{ from: "agent", text: "Here are your receipts.", cards: [{{ kind: "receipts", id: null }}] }});
+  v.chat_seq.main.push(Math.max(...v.chat_seq.main) + 1); A.setView(v); await env.advance(10);
+  out.a = look(); out.newRef = out.a.refs.find(r => r[1] === "Open receipts");
+  A.ui.editing = null; env.el("comp-main").focus(); A.setView(JSON.parse(JSON.stringify(v))); await env.advance(10);
+  out.b = look();""", view)
+        self.assertEqual(out["a"]["side"], ["profile"])  # what they're changing stays open
+        self.assertTrue(out["newRef"] and not out["newRef"][2])  # the newer reply waits behind its button
+        self.assertEqual(out["b"]["side"], ["receipts"])  # and opens once they're done
         for k in ("a", "b"):
             self.assertTrue(out[k]["once"] and out[k]["ids"])
 

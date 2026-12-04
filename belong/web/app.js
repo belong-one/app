@@ -853,6 +853,11 @@ const refButton = (g, on, panel) => `<button class="ref-btn${on ? " on" : ""}" i
 // one it falls back to changes nothing. While they work in the panel (focus there, or an editor open) a newer one waits
 // behind its line's control and opens once they have left the panel.
 let sideNow = { group: null, atEnd: [] }, sideShown = null;
+function typingInSide() {
+  if (ui.editing) return true;
+  const ae = document.activeElement, side = $("chat-side");
+  return !!(ae && side && side.contains && side.contains(ae) && (ae.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName)));
+}
 function inSide() {
   if (ui.editing) return true;
   const ae = document.activeElement, side = $("chat-side");
@@ -861,8 +866,11 @@ function inSide() {
 function sideFor(groups, atEnd) {
   const S = ui.side, latest = groups.length ? groups[groups.length - 1].key : null;
   const newer = !!latest && !S.known[latest];
+  // A reply with one thing to open opens it at once, over what they're looking at (the owner's choice), unless they're
+  // typing or changing something in the panel (typingInSide): that waits, as any newer reply does while they work there.
+  const single = newer && groups[groups.length - 1].labels.length === 1;
   for (const g of groups) S.known[g.key] = true;
-  if (newer && sideShown && !S.closed && inSide()) { S.pick = S.pick || sideShown; S.held = true; }
+  if (newer && sideShown && !S.closed && (single ? typingInSide() : inSide())) { S.pick = S.pick || sideShown; S.held = true; }
   else if (newer) { S.pick = null; S.closed = false; S.from = null; S.held = false; }
   else if (S.held && !inSide()) { S.pick = null; S.from = null; S.held = false; }
   const byKey = k => groups.find(g => g.key === k) || null;

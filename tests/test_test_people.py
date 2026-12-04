@@ -359,6 +359,51 @@ class CandidatesOnly(unittest.TestCase):
             self.s.run_matchmaker()
         self.assertEqual(self.seen, [])
 
+class LoadingFast(unittest.TestCase):
+    """Adding tens of thousands of test people stays fast (server.load_test_people at start and on every reset): the
+    entry check reads one person's own listings through the board's index (Marketboard.listings_of), never the whole
+    board per listing, and every person still goes through every one of its checks."""
+
+    def test_listings_of_is_the_board_filtered_by_owner_through_puts_updates_and_withdrawals(self):
+        from dataclasses import replace
+        from belong.matching.marketboard import Marketboard
+        s = probe._real_world(4)
+        with s.lock:
+            s.add_test_people([person(name=n) for n in ("Noor", "Ada", "Bea")])
+            slot = probe._real_account(s, "Odile")
+            probe._real_listing(s, slot, "Odile", "a chess partner")
+            probe._real_listing(s, slot, "Odile", "a go partner")
+        board = s.board
+        copy = Marketboard()
+        for l in board.listings():
+            copy.put(board.person(l.person_id), l)
+        moved = board.listings()[0]
+        copy.put(board.person(moved.person_id), replace(moved, owner_id="someone else"))  # an owner that changed
+        copy.withdraw(board.listings()[1].person_id)
+        for b in (board, copy):
+            owners = {l.owner for l in b.listings(include_withdrawn=True)} | {"nobody"}
+            for o in owners:
+                self.assertEqual(b.listings_of(o), [l for l in b.listings() if l.owner == o], o)
+        s.store.close()
+
+    def test_every_person_goes_through_every_entry_check_without_reading_the_whole_board(self):
+        from unittest import mock
+        from belong.matching.marketboard import Marketboard
+        s = probe._real_world(5)
+        people = [person(name=n) for n in ("Noor", "Ada", "Bea", "Cyd", "Dee", "Eve", "Fay", "Gus")]
+        before = len(s.warden.receipts)
+        calls = []
+        real = Marketboard.listings
+        with s.lock, mock.patch.object(Marketboard, "listings", lambda self, *a, **k: calls.append(1) or real(
+                self, *a, **k)):
+            added, refused = s.add_test_people(people)
+        self.assertEqual((added, refused), (len(people), []))
+        self.assertEqual(calls, [])  # no whole-board read per listing
+        checks = [r.check for r in s.warden.receipts[before:]]
+        for check in ("account", "listing_schema", "listing_id_owner", "sensitive_defaults", "specific_person",
+                      "listing_cap", "update_rate_limit"):
+            self.assertEqual(checks.count(check), len(people), check)
+        s.store.close()
 
 if __name__ == "__main__":
     unittest.main()

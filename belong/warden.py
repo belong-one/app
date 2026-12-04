@@ -2630,7 +2630,7 @@ def first_name_problem(person: Person, listing: Listing, board: Marketboard, kep
     if listing.person_id in board and board.listing(listing.person_id).owner == person.id:
         before = {s for f in board.listing(listing.person_id).fields if f.key == "first_name" for s in f.strings()}
     else:
-        before = {s for l in board.listings() if l.owner == person.id for f in l.fields if f.key == "first_name"
+        before = {s for l in board.listings_of(person.id) for f in l.fields if f.key == "first_name"
                   for s in f.strings()}
     if any(banned_problems(n, "first_name") for n in names if n not in before and not (kept and kept(n))):
         return FIRST_NAME_NOT_ALLOWED
@@ -4160,7 +4160,7 @@ class Warden:
         check("specific_person", not said, "; ".join(said))
         # The crowd rules count people, so one person can't fill the board: a few live listings each
         # (an update to one of them isn't another).
-        others = [l for l in board.listings() if l.owner == person.id and l.person_id != listing.person_id]
+        others = [l for l in board.listings_of(person.id) if l.person_id != listing.person_id]
         check("listing_cap", len(others) < MAX_LISTINGS_PER_OWNER,
               f"at most {MAX_LISTINGS_PER_OWNER} listings per person")
         # Turning something off is never held back by the limit (consent first: an opt-in can always be withdrawn),

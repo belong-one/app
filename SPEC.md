@@ -565,7 +565,10 @@ the rule-based agent's, and the phone's Save draft) runs these rules first throu
 (`agent_llm.detail_save_problems`), so none can drift from the Warden's; the rule-based agent takes
 off a detail it kept from before that the check refuses under the new description, and says so. The
 model agent's save and the phone's Save draft also run the description's own rules, the full-name floor
-included, with the same fields the Warden reads (`agent_llm.description_save_problems`, §5).
+included, with the same fields the Warden reads (`agent_llm.description_save_problems`, §5). A smaller place
+the person names goes only in the hidden `neighborhood`, which never unlocks a pair; a pair found in it is told to
+the model agent as that hidden detail, to leave out of the text, and a turn whose every save the floor refused tells the
+person which words stopped it, keeping what they wrote (`agent_llm.quiet_reply`).
 
 **One normalizer** (`schema.canonical`): every comparison, count, crowd and the shared list
 compare text ignoring case, width, accents on Latin letters, spacing and "-", "_" or "/" between

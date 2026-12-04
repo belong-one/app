@@ -1144,6 +1144,100 @@ class NeverOneParticularPerson(unittest.TestCase):
         self.assertTrue(any("('Gibson Les', 'Les Paul')" in p for p in build_draft(headline, "Yuki", "25-29")[1]))
 
 
+UKULELE = {
+    "kind": "other", "exactness": 0.6,
+    "intent_text": "Looking for a ukulele teacher near Juniper Flats, Saturday mornings.",
+    "fields": [
+        {"key": "city", "values": ["Lisbon"], "visibility": SHOWN},
+        {"key": "country", "values": ["Portugal"], "visibility": SHOWN},
+        {"key": "neighborhood", "values": ["Juniper Flats"], "visibility": HIDDEN},
+        {"key": "seeking", "values": ["a ukulele teacher"], "visibility": SHOWN},
+        {"key": "offering", "values": ["a ukulele student"], "visibility": SHOWN},
+        {"key": "headline", "values": ["Learning the ukulele"], "visibility": SHOWN},
+    ],
+    "details": [],
+}
+UKULELE_FIXED = {**UKULELE, "intent_text": "Looking for a ukulele teacher in Lisbon, Saturday mornings."}
+
+
+class ASmallerPlaceIsNotAName(unittest.TestCase):
+    """A smaller place the person names (a district, a park) written as two capitalized words is still refused by the
+    full-name floor in the description and the listing's other own words: nothing hidden ever unlocks it. The agent is
+    told the place belongs only in the hidden neighborhood detail, and a turn whose every save was refused says what
+    stopped it instead of asking the person to say it all another way. Places here are made up."""
+
+    def test_the_floor_still_refuses_and_names_the_hidden_neighborhood(self):
+        draft, problems, _ = build_draft(UKULELE, "Ines", "30-34")
+        self.assertIsNone(draft)
+        said = next(p for p in problems if "('Juniper Flats')" in p)
+        self.assertIn("'Juniper Flats' is the neighborhood this listing keeps hidden", said)
+        self.assertIn("keep it only in the hidden neighborhood detail", said)
+        draft, problems, _ = build_draft(UKULELE_FIXED, "Ines", "30-34")
+        self.assertEqual(problems, [])
+
+    def test_without_a_neighborhood_the_agent_is_still_told_where_a_smaller_place_goes(self):
+        args = {**UKULELE, "fields": [f for f in UKULELE["fields"] if f["key"] != "neighborhood"]}
+        _, problems, _ = build_draft(args, "Ines", "30-34")
+        said = next(p for p in problems if "('Juniper Flats')" in p)
+        self.assertIn("keep it only in the hidden neighborhood detail", said)
+        self.assertNotIn("is the neighborhood this listing keeps hidden", said)
+
+    def test_a_hidden_value_never_unlocks_a_name(self):
+        """Control: a full name saved as the hidden neighborhood is still refused in the description, shown or sent."""
+        for where in ("intent_text", "headline"):
+            args = copy.deepcopy(UKULELE)
+            args["fields"][2]["values"] = ["Tomasz Okafor"]
+            if where == "intent_text":
+                args["intent_text"] = "Looking for Tomasz Okafor to teach me the ukulele."
+            else:
+                args["intent_text"] = UKULELE_FIXED["intent_text"]
+                args["fields"][5]["values"] = ["Learning with Tomasz Okafor"]
+            draft, problems, _ = build_draft(args, "Ines", "30-34")
+            self.assertIsNone(draft, where)
+            self.assertTrue(any("('Tomasz Okafor')" in p for p in problems), problems)
+
+    def test_the_prompt_puts_a_smaller_place_only_in_the_hidden_neighborhood(self):
+        from belong import agent_llm
+        prompt = " ".join(agent_llm.SYSTEM_PROMPT.split())
+        self.assertIn("A smaller place where they are or want to meet (a district, a park, a landmark) goes only in "
+                      "the hidden neighborhood detail, never in the description, headline, phrases or topics", prompt)
+
+    def test_a_turn_refused_every_time_says_what_stopped_it_and_keeps_their_words(self):
+        from belong.agent_llm import MAX_TOOL_ROUNDS, NOT_SAVED_NAME, UNSAVED_NOTE
+        from belong.agent_openai import OpenAIAgent
+        expected = NOT_SAVED_NAME.format(pairs="Juniper Flats")
+        client = ScriptedClient(*[reply(tool(UKULELE, f"t{i}")) for i in range(MAX_TOOL_ROUNDS)])
+        history = []
+        message, draft = ClaudeAgent(client=client).respond(history, "ukulele lessons near Juniper Flats", "Ines",
+                                                            "30-34")
+        self.assertIsNone(draft)
+        self.assertEqual(message, expected)
+        self.assertNotIn(UNSAVED_NOTE, message)
+        self.assertEqual(history[0]["content"], "ukulele lessons near Juniper Flats")  # their words stay
+        post = ScriptedPost(*[oa_tool(UKULELE, f"c{i}") for i in range(MAX_TOOL_ROUNDS)])
+        message, draft = OpenAIAgent(api_key="test", post=post).respond([], "ukulele near Juniper Flats", "Ines",
+                                                                       "30-34")
+        self.assertIsNone(draft)
+        self.assertEqual(message, expected)
+
+    def test_another_refusal_and_a_quiet_turn_are_unchanged(self):
+        from belong.agent_llm import NOTHING_SAID, quiet_reply, refused_pairs
+        self.assertEqual(quiet_reply(None, problems=["kind must be one of its choices"]), NOTHING_SAID)
+        self.assertEqual(quiet_reply(None), NOTHING_SAID)
+        from belong.agent_llm import description_save_problems
+        problems = description_save_problems("Walks past Elm Court to Birch Gate.", place_fields=[("city", "Lisbon",
+                                                                                                    SHOWN)])
+        self.assertEqual(refused_pairs(problems), ["Elm Court", "Birch Gate"])
+
+    def test_a_refused_save_then_the_place_moved_to_the_neighborhood_saves(self):
+        client = ScriptedClient(reply(tool(UKULELE, "t1")), reply(tool(UKULELE_FIXED, "t2")),
+                                reply(text("Saved: Juniper Flats stays hidden as your neighborhood.")))
+        message, draft = ClaudeAgent(client=client).respond([], "ukulele lessons near Juniper Flats", "Ines", "30-34")
+        self.assertEqual(draft["intent_text"], UKULELE_FIXED["intent_text"])
+        self.assertIn("is the neighborhood this listing keeps hidden",
+                      client.requests[1]["messages"][-1]["content"][0]["content"])
+
+
 class WhatThePhoneShows(unittest.TestCase):
     """A new listing's profile is on the person's phone only once its draft has what matching needs (agent.ready, the
     rule the phone shows it by, demo.html profileShown). Each save tells the model whether it is, a turn that writes

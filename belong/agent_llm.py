@@ -492,8 +492,10 @@ unless one of them is part of the city or country the person shows (as saved, or
 it) or of a place on the shared list written out whole, a word written all in capitals, a month or a weekday. The \
 rule quotes every such pair it finds: reword them all in your next save. When such a pair is really a place, a title or a thing, \
 not a person, write it so that no two capitalized words stand together (e.g. "the lake at Geneva" rather than \
-"Lake Geneva"), and tell the person what you changed. If it could be a person's name, don't reword it: refuse as \
-above.
+"Lake Geneva"), and tell the person what you changed. A smaller place where they are or want to meet (a district, \
+a park, a landmark) goes only in the hidden neighborhood detail, never in the description, headline, phrases or \
+topics: write those without it (the city is enough there). If it could be a person's name, don't reword it: \
+refuse as above.
 - Where a field lists allowed values below, use one of them; fields marked "free text" take any \
 short wording. Their first name, age band and gender are account facts; don't set or change them.
 - Only say you've added or changed something after update_listing replied "Draft saved". If it \
@@ -666,7 +668,8 @@ def detail_save_problems(rows: list, kind, intent_text: str = "", in_use=None, o
     return problems + (listed_name_problems(rows, in_use) if in_use is not None else [])
 
 
-def description_save_problems(intent_text: str, own_words=(), place_fields=(), places=(), for_person=False) -> list:
+def description_save_problems(intent_text: str, own_words=(), place_fields=(), places=(), for_person=False,
+                              smaller=()) -> list:
     """Why a draft's description and other free text can't be saved: the Warden's specific-person rules for them
     (warden.listing_person_problems, which Warden.admit runs at entry), read with the same listing fields the Warden
     reads, so a save and the entry check agree: the draft's own city and country (place_fields: (key, value,
@@ -677,7 +680,11 @@ def description_save_problems(intent_text: str, own_words=(), place_fields=(), p
     for_person, for the person on their phone: which text, and for what looks like a full name, the two words and
     how to write them another way when they are a place, a title or a thing. The identifiers rule reads what the
     listing says about the person sought all together (warden.sought_words), with what the poster offers read as
-    theirs (warden.poster_words), and its problems say how to fix them (IDENTIFIERS_HELP, IDENTIFIERS_HINT)."""
+    theirs (warden.poster_words), and its problems say how to fix them (IDENTIFIERS_HELP, IDENTIFIERS_HINT).
+    smaller: the listing's own hidden smaller place (its neighborhood), for wording alone: a pair the full-name rule
+    finds in it is told to the model agent as that hidden detail, to leave out of the text. It never lets a pair
+    through: a hidden value could carry a name, so only the shown city and country, the list's names for them and the
+    shared list unlock anything (warden.never_names)."""
     words = [Field(k, tuple(map(str, v)) if isinstance(v, (list, tuple)) else str(v), SHOWN, False)
              for k, v in own_words if k in OWN_WORDS and v not in (None, "", [], ())]
     where = [Field(k, v, vis, False) for k, v, vis in place_fields if k in PLACE_KEYS and isinstance(v, str)]
@@ -713,7 +720,12 @@ def description_save_problems(intent_text: str, own_words=(), place_fields=(), p
                     f"is written out. If it names or points "
                     f"at a person, don't save it: set singles_out and tell the person why. If it's really a place, a "
                     f"title or a thing, write it so that no two capitalized words stand together (a lower-case word "
-                    f"between them, or other words), save again, and tell the person what you changed."
+                    f"between them, or other words), save again, and tell the person what you changed. If it's a "
+                    f"smaller place where they are or want to meet (a district, a park, a landmark), keep it only in "
+                    f"the hidden neighborhood detail and leave it out of this text and every other text it is in."
+                    + "".join(f" '{p}' is the neighborhood this listing keeps hidden: a hidden detail is never written "
+                              f"in the description, headline, phrases or topics, so take it out of them (it stays in "
+                              f"the neighborhood detail)." for p in found if _within(p, smaller))
                     + (" They stand on two lines: a line break doesn't end a sentence, so end the first line with a "
                        "comma or a full stop." if lines else ""))
             else:
@@ -732,6 +744,13 @@ def description_save_problems(intent_text: str, own_words=(), place_fields=(), p
                             f"Belong can't search for a specific person; the description and phrases together "
                             f"contain {problem}. {IDENTIFIERS_HELP}")
     return problems
+
+
+def _within(pair: str, values) -> bool:
+    """Whether the words of a pair the full-name rule found stand together, in order, in one of the values (case
+    aside)."""
+    words = r"\s+".join(map(re.escape, pair.split()))
+    return any(isinstance(v, str) and re.search(rf"(?<!\w){words}(?!\w)", v, re.I) for v in values)
 
 
 def _on_two_lines(pair: str, raw: str) -> bool:
@@ -1496,7 +1515,9 @@ def build_draft(args: dict, first_name: str, age_band: str, current=None, in_use
     # fields the Warden reads at entry: the city and country as the listing will show them, and the shared list's
     # places, whose words are never part of a name (the full-name rule's floor, warden.never_names).
     where = [(k, merged[k], by[k]["visibility"]) for k in PLACE_KEYS if k in merged]
-    problems += description_save_problems(intent, own_words, where, _entries(in_use, "places"))
+    problems += description_save_problems(intent, own_words, where, _entries(in_use, "places"),
+                                          smaller=[merged["neighborhood"]] if isinstance(merged.get("neighborhood"),
+                                                                                         str) else [])
 
     # A shown detail in free text never carries a sensitive word (a religion, an orientation, a health
     # condition): matches would see it. It belongs in the matching sensitive detail, hidden, or nowhere.
@@ -1702,14 +1723,34 @@ SAVED_READY = "I've drafted your listing."
 SAVED_NOT_READY = ("I've saved that. Tell me a bit more about what you're looking for and where, and I'll put your "
                    "profile together.")
 NOTHING_SAID = "Sorry, could you say that another way?"
+# A turn in which every save was refused by the full-name floor and the model wrote nothing: the person is told which
+# words stopped it (the pairs it found in what the agent wrote, refused_pairs) and that what they wrote stays (it is in
+# the conversation, which their agent reads again next turn), so they answer only that.
+NOT_SAVED_START = "I couldn't save that yet"
+NOT_SAVED_NAME = (NOT_SAVED_START + ": “{pairs}” reads like someone's full name to Belong's check. If it's a "
+                  "place, tell me what kind (a neighborhood, a park, somewhere you'd go) and I'll save your listing "
+                  "without writing it that way. What you wrote is kept, so there's no need to type it again.")
+_PAIRS = re.compile(re.escape(FULL_NAME) + r" \('(.+)'\): two capitalized words in a row")
 
 
-def quiet_reply(draft, edit=False) -> str:
+def refused_pairs(problems) -> list:
+    """The pairs the full-name rule quoted in a refused save's problems (description_save_problems' own wording for
+    the model agent), in order, each once."""
+    found = [m.group(1).split("', '") for p in problems or () for m in [_PAIRS.search(str(p))] if m]
+    return list(dict.fromkeys(pair for pairs in found for pair in pairs))
+
+
+def quiet_reply(draft, edit=False, problems=()) -> str:
     """The reply for a turn in which the model wrote nothing to the person, true to what it saved (turn_drafts, or
-    None) and to what their phone shows (after a kept change, edit: whether it updated the rest)."""
+    None) and to what their phone shows (after a kept change, edit: whether it updated the rest). problems: the last
+    refused save's, when the turn tried to save and nothing went through: a pair the full-name floor found is said
+    (NOT_SAVED_NAME) instead of asking them to say it all another way."""
     if edit:
         return EDIT_SAVED if draft is not None else EDIT_NOTHING
     if draft is None:
+        pairs = refused_pairs(problems)
+        if pairs:
+            return NOT_SAVED_NAME.format(pairs="”, “".join(pairs))
         return NOTHING_SAID
     return SAVED_READY if ready(draft) else SAVED_NOT_READY
 
@@ -1758,7 +1799,7 @@ def honest(reply: str, attempted: bool, saved: bool, singled_out: bool = False, 
     kept change (edit), a save that never went through says the rest of the profile wasn't updated."""
     if singled_out:
         return f"{reply}\n\n{SINGLED_OUT_NOTE}".strip()
-    if attempted and not saved:
+    if attempted and not saved and not reply.startswith(NOT_SAVED_START):  # it says itself
         return f"{reply}\n\n{EDIT_UNSAVED_NOTE if edit else UNSAVED_NOTE}".strip()
     return reply
 
@@ -2019,6 +2060,7 @@ class ClaudeAgent:
         system = SYSTEM_PROMPT + who_line(first_name, age_band, gender) + profile_so_far(current)
         replies, draft, attempted, saved, checked, singled, refused = [], None, False, [], None, False, set()
         rounds, fresh, errored = 0, 0, False
+        last_problems = []  # the last refused save's (quiet_reply)
         while rounds < MAX_TOOL_ROUNDS + (checked is not None):  # the save check is one round more
             rounds += 1
             response = self._call(system, with_list(conversation, in_use))
@@ -2051,6 +2093,7 @@ class ClaudeAgent:
                     refused.add(request_key(args))
                 outcomes.append(not problems)
                 if problems:
+                    last_problems = problems
                     results.append({"type": "tool_result", "tool_use_id": block.id, "is_error": True,
                                     "content": not_saved(problems)})
                 else:
@@ -2061,7 +2104,7 @@ class ClaudeAgent:
             draft = turn_drafts(saved)
         if checked is not None and not attempted:
             del conversation[checked:]  # nothing to save: the check leaves no trace
-        reply = said_once(replies[fresh:]) or quiet_reply(draft, bool(edit))
+        reply = said_once(replies[fresh:]) or quiet_reply(draft, bool(edit), last_problems)
         return honest(reply, attempted, draft is not None, singled, bool(edit)), draft
 
     def info_respond(self, conversation: list, user_text: str, first_name: str, so_far: str, save) -> str:

@@ -4,7 +4,9 @@ in tools/test_people_seeds.json, about the same number from each. They need not 
 real test user might be looking for. Deterministic: the same templates and seed give the same file. Every person is
 put through the Warden's entry check here first, and a template any of whose people would be refused is left out
 (said). Each person carries at most one of their template's optional details, so it fits a typical request more often
-than it conflicts with one.
+than it conflicts with one; free time is two or three common slots and follows what the person's own words say about
+when, a hidden neighborhood the request names is theirs, and a headline is in the same voice as the request (a parent's
+or the learner's own). Daters come in every age, and a template written for one stage of life ("ages") draws inside it.
 
     python3 tools/make_test_people.py [--count 30000] [--seed 2026] [--together]
 
@@ -18,6 +20,7 @@ import io
 import json
 import os
 import random
+import re
 import sys
 import time
 from concurrent.futures import ProcessPoolExecutor
@@ -79,6 +82,76 @@ Glen Park|Excelsior|Bayview|Hayes Valley|Lower Haight|Western Addition|Japantown
 Cole Valley|Twin Peaks|West Portal|Visitacion Valley|Presidio Heights|Lake Street|Duboce Triangle""".replace("\n", "").split("|")
 
 
+# Free time in one set of slots, so "weekends" and "weekend mornings" read alike; a person's free time follows what their
+# own words say about when ("for weekend games", "after work"), and is never one narrow slot (two or three of them).
+DAYS, TIMES = ("weekday", "weekend"), ("mornings", "afternoons", "evenings")
+SLOTS = [f"{d} {t}" for d in DAYS for t in TIMES]
+_SLOT_WORDS = {"weekdays": [f"weekday {t}" for t in TIMES], "weekends": [f"weekend {t}" for t in TIMES],
+               "lunch hours": ["weekday afternoons"], "weekday lunch": ["weekday afternoons"],
+               "weekday middays": ["weekday mornings", "weekday afternoons"]}
+_DAY_CUES = {"weekday": r"\bweekdays?\b|\bweeknights?\b|\bmidweek\b|\bafter work\b|\bbefore work\b|\b(mon|tues|wednes|thurs|fri)days?\b",
+             "weekend": r"\bweekends?\b|\bsaturdays?\b|\bsundays?\b"}
+_TIME_CUES = {"mornings": r"\bmornings?\b|\bsunrise\b|\bbefore work\b|\bearly (runs?|rides?|swims?|hours)\b",
+              "afternoons": r"\bafternoons?\b|\blunch\w*\b|\bmidday\b|\bdaytime\b",
+              "evenings": r"\bevenings?\b|\bweeknights?\b|\bafter work\b|\b(late )?nights?\b(?! shift)|\btonight\b"}
+_COMMON = ["weekday evenings", "weekend afternoons", "weekend mornings", "weekday afternoons", "weekday mornings",
+           "weekend evenings"]
+_NEXT = {"weekday mornings": "weekday afternoons", "weekday afternoons": "weekday mornings",
+         "weekday evenings": "weekend afternoons", "weekend mornings": "weekend afternoons",
+         "weekend afternoons": "weekend mornings", "weekend evenings": "weekend afternoons"}
+
+
+def _slots(value: list) -> set:
+    out = set()
+    for v in value:
+        v = v.lower()
+        if v in _SLOT_WORDS:
+            out.update(_SLOT_WORDS[v])
+        elif v in SLOTS:
+            out.add(v)
+        else:  # "saturday mornings", "sunday evenings"
+            day = "weekend" if v.startswith(("saturday", "sunday")) else "weekday"
+            out.update(f"{day} {t}" for t in TIMES if t in v)
+    return out
+
+
+def _free_time(value: list, text: str) -> list:
+    text = text.lower()
+    days = [d for d, cue in _DAY_CUES.items() if re.search(cue, text)]
+    times = [t for t, cue in _TIME_CUES.items() if re.search(cue, text)]
+    said = {f"{d} {t}" for d in days or DAYS for t in times or TIMES} if days or times else set()
+    slots = said or _slots(value) or {"weekday evenings", "weekend afternoons"}
+    if len(slots) == 1:
+        slots.add(_NEXT[next(iter(slots))])
+    slots = set(sorted(slots, key=_COMMON.index)[:3])  # a detail holds at most three values: the most common times
+    return [s for s in SLOTS if s in slots]
+
+
+# Where a person's own words put them ("I live in the Marina", "we're in the Richmond"), for their hidden neighborhood.
+_PLACE_WORDS = {**{n: n for n in NEIGHBORHOODS}, "Mission": "Mission District", "Sunset": "Outer Sunset",
+                "Richmond": "Inner Richmond", "Haight": "Haight-Ashbury", "Bernal": "Bernal Heights",
+                "Fillmore": "Western Addition", "Union Square": "Financial District", "downtown": "Financial District"}
+_PLACE_RE = "|".join(re.escape(w) for w in sorted(_PLACE_WORDS, key=len, reverse=True))
+
+
+def _home(intent: str):
+    said = re.search(rf"\b(?:live|living|based|I'm|I am|we're|we are|we live)\s+(?:in|near|around)\s+(?:the\s+)?({_PLACE_RE})\b", intent)
+    if said:
+        return _PLACE_WORDS[said.group(1)]
+    named = {_PLACE_WORDS[m] for m in re.findall(rf"\b({_PLACE_RE})\b", intent)}
+    return named.pop() if len(named) == 1 else None
+
+
+# Whose voice a line is in: a parent's ("for my kid") or the learner's own ("I'm a student"), so a headline never
+# contradicts the request it goes with.
+def _voice(text: str):
+    if re.search(r"\b(my|our) (kid|kids|son|daughter|child|children|teen|toddler|high schooler)\b", text, re.I):
+        return "parent"
+    if re.search(r"\bI'm (a|an) [\w -]*student\b|\bI'm in (high school|college|grad school)\b", text, re.I):
+        return "self"
+    return None
+
+
 def person_for(seed: dict, n: int, rng: random.Random, names: set, today: str) -> dict:
     gender = rng.choices(("woman", "man", "nonbinary"), (47, 47, 6))[0]
     pool = {"woman": WOMEN + EITHER[:10], "man": MEN + EITHER[:10], "nonbinary": EITHER}[gender]
@@ -89,15 +162,23 @@ def person_for(seed: dict, n: int, rng: random.Random, names: set, today: str) -
             break
     else:
         raise SystemExit(f"Out of {gender} names: add first names or colors.")
-    age = min(70, max(21, int(rng.gauss(34, 9))))
+    if seed.get("ages"):  # a template written for one stage of life ("I just retired", "I'm in grad school")
+        age = rng.randint(*seed["ages"])
+    elif seed["kind"] == "dating" and rng.random() < 0.4:  # daters of every age, so an older tester finds some too
+        age = rng.randint(38, 78)
+    else:
+        age = min(70, max(21, int(rng.gauss(34, 9))))
     year = int(today[:4]) - age
     birthday = f"{year:04d}-{rng.randint(1, 12):02d}-{rng.randint(1, 28):02d}"
     if age_band_on(birthday, today) is None:
         birthday = f"{year:04d}-01-01"
+    intent = rng.choice(seed["intent_options"])
+    headline = rng.choice([h for h in seed["headline_options"] if _voice(h) in (None, _voice(intent))]
+                          or seed["headline_options"])
     fields = [("kind", seed["kind"]), ("first_name", name), *((f.key, f.value) for f in PLACE),
               ("travel", rng.choices(("Same city", "Up to 30 km"), (80, 20))[0]),
               ("seeking", seed["seeking"]), ("offering", seed["offering"]),
-              ("headline", rng.choice(seed["headline_options"])), ("topics", list(seed["topics"])),
+              ("headline", headline), ("topics", list(seed["topics"])),
               ("format", seed["format"])]
     if seed.get("pay_options"):
         fields.append(("pay", rng.choice(seed["pay_options"])))
@@ -108,18 +189,20 @@ def person_for(seed: dict, n: int, rng: random.Random, names: set, today: str) -
         lo, hi = max(18, age - rng.randint(3, 7)), min(99, age + rng.randint(3, 9))
         fields += [("gender", gender), ("wants_gender", rng.choices(wants, weights)[0]), ("wants_age", f"{lo}-{hi}")]
     rows = [{"key": k, "value": v, "visibility": SHOWN} for k, v in fields]
-    rows.append({"key": "neighborhood", "value": rng.choice(NEIGHBORHOODS), "visibility": HIDDEN})
+    rows.append({"key": "neighborhood", "value": _home(intent) or rng.choice(NEIGHBORHOODS), "visibility": HIDDEN})
     # At most one optional detail (half of them none), and of a wish both sides share, its wider choices more often:
     # a differing optional detail makes a pair only close, so fewer and broader details fit more requests.
     details = [rng.choice(seed["details"])] if seed["details"] and rng.random() < 0.5 else []
     for d in details:
         options = d["value_options"]
         weights = [len(v) for v in options] if d["about"] != "me" and d["compare"] == "same" else None
+        value = list(rng.choices(options, weights)[0])
+        if d["name"] == "free time":
+            value = _free_time(value, f"{headline} {intent}")
         rows.append({"key": f"{d['about']}:{d['name']}", "about": d["about"], "name": d["name"], "compare": d["compare"],
-                     "steps": list(d["steps"]), "required": False, "value": list(rng.choices(options, weights)[0]),
-                     "visibility": SHOWN})
+                     "steps": list(d["steps"]), "required": False, "value": value, "visibility": SHOWN})
     return {"name": name, "gender": gender, "birthday": birthday,
-            "listing": {"intent_text": rng.choice(seed["intent_options"]), "exactness": round(rng.uniform(0.5, 0.9), 2),
+            "listing": {"intent_text": intent, "exactness": round(rng.uniform(0.5, 0.9), 2),
                         "fields": rows}}
 
 

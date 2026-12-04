@@ -12,9 +12,9 @@
      "Steady tennis partner for regular matches"
     ],
     "intent_options": [
-     "I want someone to play singles tennis with at Golden Gate Park courts in San Francisco, ideally once or twice a week.",
-     "Find me a singles tennis partner near Dolores Park in San Francisco who likes to rally and play sets.",
-     "I'm looking for a regular tennis opponent in San Francisco, around the Presidio or Alice Marble courts."
+     "I want someone to play singles tennis with at the park courts in San Francisco, ideally once or twice a week.",
+     "Find me a singles tennis partner in the Mission who likes to rally and play sets.",
+     "I'm looking for a regular tennis opponent in San Francisco, around the Presidio."
     ],
     "topics": [
      "tennis",
@@ -944,7 +944,7 @@
     "intent_options": [
      "I coach runners in San Francisco and have space for a few more athletes training for races.",
      "Find me runners in San Francisco who want a structured plan and weekly check-ins.",
-     "I'm a running coach in San Francisco, happy to meet at Kezar track or coach online."
+     "I'm a running coach in San Francisco, happy to meet at a track in the park or coach online."
     ],
     "topics": [
      "running",
@@ -3958,14 +3958,14 @@
     "seeking": "a surf student",
     "offering": "surf lessons",
     "headline_options": [
-     "Surf lessons at Pacifica and Ocean Beach",
+     "Surf lessons on the west side beaches",
      "Learn to surf with a patient instructor",
      "Private surf coaching for all levels"
     ],
     "intent_options": [
-     "I teach surfing in Pacifica and Ocean Beach and want to pick up a few more students from San Francisco.",
-     "I've surfed Ocean Beach for fifteen years and give private lessons. Looking for new students.",
-     "Surf instructor in the Outer Sunset, I bring boards and wetsuits for beginners."
+     "I teach surfing at the city's west side beaches and want to pick up a few more students from San Francisco.",
+     "I've surfed the beaches here for fifteen years and give private lessons. Looking for new students.",
+     "Surf instructor in the Sunset, I bring boards and wetsuits for beginners."
     ],
     "topics": [
      "surfing",
@@ -4442,9 +4442,9 @@
      "Looking for someone to kayak with"
     ],
     "intent_options": [
-     "I have two kayaks in the Dogpatch and want someone to paddle McCovey Cove and Aquatic Park with.",
-     "San Francisco kayaker looking for a partner for trips to Tomales Bay and Richardson Bay.",
-     "I live in Mission Bay and want a regular kayaking partner on weekends."
+     "I have two kayaks in Dogpatch and want someone to paddle the bay with.",
+     "San Francisco kayaker looking for a partner for day trips up the coast.",
+     "I live in Dogpatch and want a regular kayaking partner on weekends."
     ],
     "topics": [
      "kayaking",
@@ -5302,9 +5302,9 @@
      "Bird walks around the Presidio and beyond"
     ],
     "intent_options": [
-     "I go birding at Lake Merced and the Presidio and would enjoy a regular partner.",
-     "San Francisco birder looking for someone to share trips to Point Reyes and the bay shoreline.",
-     "I live near Golden Gate Park and want a birding partner for weekend mornings."
+     "I go birding at the lake and in the Presidio and would enjoy a regular partner.",
+     "San Francisco birder looking for someone to share trips along the bay shoreline.",
+     "I live in the Richmond and want a birding partner for weekend mornings."
     ],
     "topics": [
      "birding",
@@ -5368,9 +5368,9 @@
      "Small group birding in the city"
     ],
     "intent_options": [
-     "I lead bird walks in San Francisco and love showing newcomers what lives in Golden Gate Park.",
-     "Experienced birder in the Richmond, I guide small walks at Lands End and Lake Merced.",
-     "I guide beginner birding walks around the Presidio and Heron's Head Park."
+     "I lead bird walks in San Francisco and love showing newcomers what lives in the big park.",
+     "Experienced birder in the Richmond, I guide small walks along the coast and around the lake.",
+     "I guide beginner birding walks around the Presidio and the bay shoreline."
     ],
     "topics": [
      "birding",
@@ -6605,9 +6605,9 @@
      "Slow walks in parks and along the coast"
     ],
     "intent_options": [
-     "I like slow nature walks in Golden Gate Park and the Presidio and want a regular companion.",
-     "San Francisco resident looking for someone for easy walks at Glen Canyon and Lands End.",
-     "I'm in the Inner Richmond and want a nature walk companion on weekday mornings."
+     "I like slow nature walks in the park and the Presidio and want a regular companion.",
+     "San Francisco resident looking for someone for easy walks on the coastal trails.",
+     "I'm in the Richmond and want a nature walk companion on weekday mornings."
     ],
     "topics": [
      "walking",
@@ -15268,7 +15268,7 @@
     "seeking": "an sat tutor",
     "offering": "a test prep student",
     "headline_options": [
-     "Looking for an SAT tutor for my teen",
+     "Looking for an SAT tutor",
      "SAT prep help before the spring test",
      "Seeking an SAT math and reading tutor"
     ],
@@ -15741,7 +15741,7 @@
     "intent_options": [
      "My son is in eighth grade in San Francisco and needs a weekly math tutor, ideally someone who can come to us in Bernal Heights.",
      "Looking for a patient math tutor in San Francisco for my high schooler, algebra and geometry.",
-     "I'm a community college student in San Francisco and need a math tutor for precalculus, online is fine."
+     "My daughter is in seventh grade in San Francisco and needs a math tutor for pre-algebra, online is fine."
     ],
     "topics": [
      "math",
@@ -16006,7 +16006,7 @@
      "Grad student tutoring science"
     ],
     "intent_options": [
-     "I'm a PhD student at UCSF and tutor chemistry and biology to high school and college students in San Francisco.",
+     "I'm a science PhD student and tutor chemistry and biology to high school and college students in San Francisco.",
      "Looking for students in San Francisco who need help with physics or chemistry, in person or online.",
      "I tutor science around Mission Bay in San Francisco and have a few weekly slots open."
     ],
@@ -32336,7 +32336,7 @@
     ],
     "intent_options": [
      "I'm a social media manager working remotely and I'm looking for clients who need a monthly content calendar, planned and posted.",
-     "Find me startups or small businesses that want growing an account with short video; I work online from San Francisco.",
+     "Find me startups or small businesses that want help growing an account with short video; I work online from San Francisco.",
      "I offer social media management online and want a few steady clients, hourly or by project."
     ],
     "topics": [
@@ -32463,7 +32463,7 @@
      "Hire me for a launch announcement and press list",
      "PR consultant with open hours this month",
      "Booking PR outreach projects now",
-     "Need pitching reporters and podcasts? I can help",
+     "Need help pitching reporters and podcasts? I can help",
      "PR outreach, hourly or by project"
     ],
     "intent_options": [
@@ -32497,7 +32497,7 @@
     "intent_options": [
      "Connect me with teams that need a podcast editor for episodes mixed, leveled and ready to publish, fully remote.",
      "I have room for two more remote clients this quarter, mostly cleaning up interviews and cutting filler.",
-     "I'm a podcast editor working remotely and I'm looking for clients who need cleaning up interviews and cutting filler."
+     "I'm a podcast editor working remotely and I'm looking for clients who need help cleaning up interviews and cutting filler."
     ],
     "topics": [
      "podcasts",
@@ -32524,8 +32524,8 @@
     ],
     "intent_options": [
      "I have room for two more remote clients this quarter, mostly mixing songs for independent artists.",
-     "I'm a mixing engineer working remotely and I'm looking for clients who need mixing songs for independent artists.",
-     "Find me startups or small businesses that want mastering an EP; I work online from San Francisco."
+     "I'm a mixing engineer working remotely and I'm looking for clients who need help mixing songs for independent artists.",
+     "Find me startups or small businesses that want help mastering an EP; I work online from San Francisco."
     ],
     "topics": [
      "audio mixing",
@@ -32774,7 +32774,7 @@
      "WordPress developer with open hours this month"
     ],
     "intent_options": [
-     "I'm a WordPress developer working remotely and I'm looking for clients who need fixing slow or broken sites.",
+     "I'm a WordPress developer working remotely and I'm looking for clients who need help fixing slow or broken sites.",
      "Find me startups or small businesses that want a new theme and plugin setup; I work online from San Francisco.",
      "I offer WordPress site builds online and want a few steady clients, hourly or by project."
     ],
@@ -32803,7 +32803,7 @@
     ],
     "intent_options": [
      "Find me startups or small businesses that want product pages, payments and shipping rules; I work online from San Francisco.",
-     "I offer online store setup online and want a few steady clients, hourly or by project.",
+     "I offer online store setup remotely and want a few steady clients, hourly or by project.",
      "I'm taking on remote ecommerce work, anything from a storefront ready to take orders to product pages, payments and shipping rules."
     ],
     "topics": [
@@ -32990,8 +32990,8 @@
     ],
     "intent_options": [
      "I have room for two more remote clients this quarter, mostly training and deploying models.",
-     "I'm an ML engineer working remotely and I'm looking for clients who need training and deploying models.",
-     "Find me startups or small businesses that want evaluating and fine-tuning a model; I work online from San Francisco."
+     "I'm an ML engineer working remotely and I'm looking for clients who need help training and deploying models.",
+     "Find me startups or small businesses that want help evaluating and fine-tuning a model; I work online from San Francisco."
     ],
     "topics": [
      "machine learning",
@@ -33045,7 +33045,7 @@
     ],
     "intent_options": [
      "I'm a security auditor working remotely and I'm looking for clients who need a security review of a web app.",
-     "Find me startups or small businesses that want locking down cloud accounts and laptops; I work online from San Francisco.",
+     "Find me startups or small businesses that want help locking down cloud accounts and laptops; I work online from San Francisco.",
      "I offer cybersecurity audits online and want a few steady clients, hourly or by project."
     ],
     "topics": [
@@ -33068,12 +33068,12 @@
      "Hire me for backups and accounts for new hires",
      "IT support tech with open hours this month",
      "Booking small office IT projects now",
-     "Need setting up laptops, printers and wifi? I can help",
+     "Need help setting up laptops, printers and wifi? I can help",
      "IT support for small offices, hourly or by project"
     ],
     "intent_options": [
      "I'm taking on small office IT work in SF, from setting up laptops, printers and wifi to backups and accounts for new hires.",
-     "I'm an IT support tech in San Francisco looking for local clients who need setting up laptops, printers and wifi.",
+     "I'm an IT support tech in San Francisco looking for local clients who need help setting up laptops, printers and wifi.",
      "Find me offices and small businesses in SF that want backups and accounts for new hires; I can come to you around the Mission."
     ],
     "topics": [
@@ -33208,13 +33208,13 @@
      "Hire me for filling a few engineering roles fast",
      "Contract recruiter with open hours this month",
      "Booking recruiting projects now",
-     "Need sourcing and screening candidates? I can help",
+     "Need help sourcing and screening candidates? I can help",
      "Contract recruiting, hourly or by project"
     ],
     "intent_options": [
      "I have room for two more remote clients this quarter, mostly sourcing and screening candidates.",
-     "I'm a contract recruiter working remotely and I'm looking for clients who need sourcing and screening candidates.",
-     "Find me startups or small businesses that want filling a few engineering roles fast; I work online from San Francisco."
+     "I'm a contract recruiter working remotely and I'm looking for clients who need help sourcing and screening candidates.",
+     "Find me startups or small businesses that want help filling a few engineering roles fast; I work online from San Francisco."
     ],
     "topics": [
      "recruiting",
@@ -33268,7 +33268,7 @@
     ],
     "intent_options": [
      "I'm an HR consultant working remotely and I'm looking for clients who need handbooks and onboarding plans.",
-     "Find me startups or small businesses that want setting up reviews and leveling; I work online from San Francisco.",
+     "Find me startups or small businesses that want help setting up reviews and leveling; I work online from San Francisco.",
      "I offer HR consulting online and want a few steady clients, hourly or by project."
     ],
     "topics": [
@@ -33322,12 +33322,6 @@
        "10+ years"
       ],
       "value_options": [
-       [
-        "1-3 years"
-       ],
-       [
-        "3-5 years"
-       ],
        [
         "5-10 years"
        ],
@@ -33484,7 +33478,7 @@
     ],
     "intent_options": [
      "I'm an AI automation builder working remotely and I'm looking for clients who need chatbots and email triage with AI.",
-     "Find me startups or small businesses that want linking apps so busy work runs on its own; I work online from San Francisco.",
+     "Find me startups or small businesses that want help linking apps so busy work runs on its own; I work online from San Francisco.",
      "I offer AI automation online and want a few steady clients, hourly or by project."
     ],
     "topics": [
@@ -33848,8 +33842,8 @@
     ],
     "intent_options": [
      "I have room for two more remote clients this quarter, mostly grading short films and ads.",
-     "I'm a colorist working remotely and I'm looking for clients who need grading short films and ads.",
-     "Find me startups or small businesses that want matching footage from different cameras; I work online from San Francisco."
+     "I'm a colorist working remotely and I'm looking for clients who need help grading short films and ads.",
+     "Find me startups or small businesses that want help matching footage from different cameras; I work online from San Francisco."
     ],
     "topics": [
      "color grading",
@@ -34065,12 +34059,12 @@
      "Hire me for pipelines and reports for a sales team",
      "CRM administrator with open hours this month",
      "Booking CRM projects now",
-     "Need cleaning up a messy CRM? I can help"
+     "Need help cleaning up a messy CRM? I can help"
     ],
     "intent_options": [
      "Connect me with teams that need a CRM administrator for pipelines and reports for a sales team, fully remote.",
      "I have room for two more remote clients this quarter, mostly cleaning up a messy CRM.",
-     "I'm a CRM administrator working remotely and I'm looking for clients who need cleaning up a messy CRM."
+     "I'm a CRM administrator working remotely and I'm looking for clients who need help cleaning up a messy CRM."
     ],
     "topics": [
      "crm",
@@ -34092,13 +34086,13 @@
      "Hire me for rightsizing servers and storage",
      "Cloud cost consultant with open hours this month",
      "Booking cloud cost projects now",
-     "Need finding waste in a cloud bill? I can help",
+     "Need help finding waste in a cloud bill? I can help",
      "Cloud cost reviews, hourly or by project"
     ],
     "intent_options": [
      "I have room for two more remote clients this quarter, mostly finding waste in a cloud bill.",
-     "I'm a cloud cost consultant working remotely and I'm looking for clients who need finding waste in a cloud bill.",
-     "Find me startups or small businesses that want rightsizing servers and storage; I work online from San Francisco."
+     "I'm a cloud cost consultant working remotely and I'm looking for clients who need help finding waste in a cloud bill.",
+     "Find me startups or small businesses that want help rightsizing servers and storage; I work online from San Francisco."
     ],
     "topics": [
      "cloud",
@@ -34125,7 +34119,7 @@
     ],
     "intent_options": [
      "I'm a game developer working remotely and I'm looking for clients who need playable prototypes of a game idea.",
-     "Find me startups or small businesses that want porting a small game to new platforms; I work online from San Francisco.",
+     "Find me startups or small businesses that want help porting a small game to new platforms; I work online from San Francisco.",
      "I offer game prototyping online and want a few steady clients, hourly or by project."
     ],
     "topics": [
@@ -34349,7 +34343,7 @@
     "intent_options": [
      "I have room for two more remote clients this quarter, mostly unbiased survey questions.",
      "I'm a survey designer working remotely and I'm looking for clients who need unbiased survey questions.",
-     "Find me startups or small businesses that want running and summarizing a customer survey; I work online from San Francisco."
+     "Find me startups or small businesses that want help running and summarizing a customer survey; I work online from San Francisco."
     ],
     "topics": [
      "surveys",
@@ -34376,7 +34370,7 @@
     ],
     "intent_options": [
      "I'm an analytics setup specialist working remotely and I'm looking for clients who need event tracking on a website or app.",
-     "Find me startups or small businesses that want fixing broken conversion tracking; I work online from San Francisco.",
+     "Find me startups or small businesses that want help fixing broken conversion tracking; I work online from San Francisco.",
      "I offer analytics tracking setup online and want a few steady clients, hourly or by project."
     ],
     "topics": [
@@ -34403,7 +34397,7 @@
      "Conversion rate optimization, hourly or by project"
     ],
     "intent_options": [
-     "Find me startups or small businesses that want finding where signups drop off; I work online from San Francisco.",
+     "Find me startups or small businesses that want help finding where signups drop off; I work online from San Francisco.",
      "I offer conversion rate optimization online and want a few steady clients, hourly or by project.",
      "I'm taking on remote conversion work, anything from landing page tests to finding where signups drop off."
     ],
@@ -34431,7 +34425,7 @@
      "Community manager with open hours this month"
     ],
     "intent_options": [
-     "I offer online community management online and want a few steady clients, hourly or by project.",
+     "I offer online community management remotely and want a few steady clients, hourly or by project.",
      "I'm taking on remote community work, anything from running an online member community to moderating forums and hosting events online.",
      "Connect me with teams that need a community manager for moderating forums and hosting events online, fully remote."
     ],
@@ -34565,7 +34559,7 @@
     "intent_options": [
      "I have room for two more remote clients this quarter, mostly titles, thumbnails and posting plans.",
      "I'm a video channel strategist working remotely and I'm looking for clients who need titles, thumbnails and posting plans.",
-     "Find me startups or small businesses that want growing a channel from zero; I work online from San Francisco."
+     "Find me startups or small businesses that want help growing a channel from zero; I work online from San Francisco."
     ],
     "topics": [
      "video",
@@ -34692,7 +34686,7 @@
      "Hire me for board prep and investor update drafts",
      "Remote executive assistant with open hours this month",
      "Booking executive support projects now",
-     "Need running a busy founder's schedule? I can help",
+     "Need help running a busy founder's schedule? I can help",
      "Remote executive assistance, hourly or by project"
     ],
     "intent_options": [
@@ -34781,7 +34775,7 @@
     "intent_options": [
      "I have room for two more remote clients this quarter, mostly first drafts of standard contracts for an attorney to review.",
      "I'm a freelance paralegal working remotely and I'm looking for clients who need first drafts of standard contracts for an attorney to review.",
-     "Find me startups or small businesses that want organizing case documents for a law office; I work online from San Francisco."
+     "Find me startups or small businesses that want help organizing case documents for a law office; I work online from San Francisco."
     ],
     "topics": [
      "legal",
@@ -34835,7 +34829,7 @@
     ],
     "intent_options": [
      "I'm an operations consultant working remotely and I'm looking for clients who need processes and checklists for a growing team.",
-     "Find me startups or small businesses that want picking and setting up internal tools; I work online from San Francisco.",
+     "Find me startups or small businesses that want help picking and setting up internal tools; I work online from San Francisco.",
      "I offer operations consulting online and want a few steady clients, hourly or by project."
     ],
     "topics": [
@@ -34858,11 +34852,11 @@
      "Hire me for running sprints for a small dev team",
      "Freelance project manager with open hours this month",
      "Booking project management projects now",
-     "Need keeping a product launch on schedule? I can help",
+     "Need help keeping a product launch on schedule? I can help",
      "Freelance project management, hourly or by project"
     ],
     "intent_options": [
-     "Find me startups or small businesses that want running sprints for a small dev team; I work online from San Francisco.",
+     "Find me startups or small businesses that want help running sprints for a small dev team; I work online from San Francisco.",
      "I offer freelance project management online and want a few steady clients, hourly or by project.",
      "I'm taking on remote project management work, anything from keeping a product launch on schedule to running sprints for a small dev team."
     ],
@@ -35032,7 +35026,7 @@
     "intent_options": [
      "I have room for two more remote clients this quarter, mostly technical strategy and architecture reviews.",
      "I'm a fractional CTO working remotely and I'm looking for clients who need technical strategy and architecture reviews.",
-     "Find me startups or small businesses that want hiring a first engineering team; I work online from San Francisco."
+     "Find me startups or small businesses that want help hiring a first engineering team; I work online from San Francisco."
     ],
     "topics": [
      "engineering leadership",
@@ -35058,12 +35052,6 @@
       ],
       "value_options": [
        [
-        "1-3 years"
-       ],
-       [
-        "3-5 years"
-       ],
-       [
         "5-10 years"
        ],
        [
@@ -35085,7 +35073,7 @@
      "Fact-checker with open hours this month"
     ],
     "intent_options": [
-     "I'm a fact-checker working remotely and I'm looking for clients who need checking claims in articles and books.",
+     "I'm a fact-checker working remotely and I'm looking for clients who need help checking claims in articles and books.",
      "Find me startups or small businesses that want source lists for long reports; I work online from San Francisco.",
      "I offer fact-checking online and want a few steady clients, hourly or by project."
     ],
@@ -35113,7 +35101,7 @@
      "Booking pricing projects now"
     ],
     "intent_options": [
-     "Find me startups or small businesses that want testing plans and tiers for a subscription; I work online from San Francisco.",
+     "Find me startups or small businesses that want help testing plans and tiers for a subscription; I work online from San Francisco.",
      "I offer pricing strategy online and want a few steady clients, hourly or by project.",
      "I'm taking on remote pricing work, anything from setting prices for a new product to testing plans and tiers for a subscription."
     ],
@@ -35138,7 +35126,7 @@
      "Hire me for inventory planning for a growing brand",
      "Supply chain consultant with open hours this month",
      "Booking supply chain projects now",
-     "Need finding and vetting manufacturers? I can help"
+     "Need help finding and vetting manufacturers? I can help"
     ],
     "intent_options": [
      "I offer supply chain consulting online and want a few steady clients, hourly or by project.",
@@ -40138,11 +40126,11 @@
      "AI engineer cofounder looking for a team",
      "Ready to join a founding team",
      "Want to cofound as an AI engineer",
-     "Looking for an idea and founder to back",
+     "Looking for a founder with an idea to join",
      "Will own models, data and the product's AI features"
     ],
     "intent_options": [
-     "I want to join startup that needs an AI engineer cofounder in San Francisco and own models, data and the product's AI features.",
+     "I want to join a startup that needs an AI engineer cofounder in San Francisco and own models, data and the product's AI features.",
      "Find me a founder in SF or online with an idea that needs someone for models, data and the product's AI features.",
      "I'm an AI engineer cofounder looking for a team in San Francisco; hybrid is fine."
     ],
@@ -40187,11 +40175,11 @@
      "Growth marketer cofounder looking for a team",
      "Ready to join a founding team",
      "Want to cofound as a growth marketer",
-     "Looking for an idea and founder to back",
+     "Looking for a founder with an idea to join",
      "Will own early users, pricing and launch"
     ],
     "intent_options": [
-     "I want to join founder who needs a growth cofounder in San Francisco and own early users, pricing and launch.",
+     "I want to join a founder who needs a growth cofounder in San Francisco and own early users, pricing and launch.",
      "Find me a founder in SF or online with an idea that needs someone for early users, pricing and launch.",
      "I'm a growth marketer cofounder looking for a team in San Francisco; hybrid is fine."
     ],
@@ -40236,11 +40224,11 @@
      "Product designer cofounder looking for a team",
      "Ready to join a founding team",
      "Want to cofound as a product designer",
-     "Looking for an idea and founder to back",
+     "Looking for a founder with an idea to join",
      "Will own the product's look, research and first screens"
     ],
     "intent_options": [
-     "I want to join founding team that needs a design cofounder in San Francisco and own the product's look, research and first screens.",
+     "I want to join a founding team that needs a design cofounder in San Francisco and own the product's look, research and first screens.",
      "Find me a founder in SF or online with an idea that needs someone for the product's look, research and first screens.",
      "I'm a product designer cofounder looking for a team in San Francisco; hybrid is fine."
     ],
@@ -40283,12 +40271,12 @@
     "headline_options": [
      "Operations cofounder looking for a team",
      "Ready to join a founding team",
-     "Want to cofound as an operations",
-     "Looking for an idea and founder to back",
+     "Want to cofound as an operations lead",
+     "Looking for a founder with an idea to join",
      "Will own hiring, finance and getting things running"
     ],
     "intent_options": [
-     "I want to join startup that needs an operations cofounder in San Francisco and own hiring, finance and getting things running.",
+     "I want to join a startup that needs an operations cofounder in San Francisco and own hiring, finance and getting things running.",
      "Find me a founder in SF or online with an idea that needs someone for hiring, finance and getting things running.",
      "I'm an operations cofounder looking for a team in San Francisco; hybrid is fine."
     ],
@@ -40332,11 +40320,11 @@
      "Hardware engineer cofounder looking for a team",
      "Ready to join a founding team",
      "Want to cofound as a hardware engineer",
-     "Looking for an idea and founder to back",
+     "Looking for a founder with an idea to join",
      "Will own prototypes, suppliers and manufacturing"
     ],
     "intent_options": [
-     "I want to join hardware startup that needs a cofounder in San Francisco and own prototypes, suppliers and manufacturing.",
+     "I want to join a hardware startup that needs a cofounder in San Francisco and own prototypes, suppliers and manufacturing.",
      "Find me a founder in SF or online with an idea that needs someone for prototypes, suppliers and manufacturing.",
      "I'm a hardware engineer cofounder looking for a team in San Francisco; hybrid is fine."
     ],
@@ -43144,148 +43132,6 @@
    },
    {
     "kind": "other",
-    "seeking": "help moving apartments",
-    "offering": "paid moving help",
-    "headline_options": [
-     "Need an extra pair of hands to move",
-     "Looking for help on moving day",
-     "Paid help for a small apartment move"
-    ],
-    "intent_options": [
-     "I'm moving from the Mission to the Sunset in San Francisco and need a couple of strong hands for a day.",
-     "I need help carrying boxes and furniture down three flights in Nob Hill next weekend.",
-     "I'm moving within San Francisco and want to pay someone to help load and unload a van."
-    ],
-    "topics": [
-     "moving",
-     "home"
-    ],
-    "format": "In person",
-    "pay_options": [
-     "$30 per hour",
-     "$40 per hour",
-     "$200 for the day"
-    ],
-    "details": [
-     {
-      "about": "both",
-      "name": "free time",
-      "compare": "same",
-      "steps": [],
-      "value_options": [
-       [
-        "weekday mornings"
-       ],
-       [
-        "weekends"
-       ],
-       [
-        "weekday evenings"
-       ],
-       [
-        "weekends",
-        "weekday mornings"
-       ]
-      ]
-     },
-     {
-      "about": "both",
-      "name": "neighborhood",
-      "compare": "same",
-      "steps": [],
-      "value_options": [
-       [
-        "mission"
-       ],
-       [
-        "sunset"
-       ],
-       [
-        "nob hill"
-       ],
-       [
-        "soma"
-       ],
-       [
-        "richmond"
-       ]
-      ]
-     }
-    ]
-   },
-   {
-    "kind": "other",
-    "seeking": "paid moving help",
-    "offering": "help moving apartments",
-    "headline_options": [
-     "Offering help on moving day",
-     "Strong hands for your apartment move",
-     "Available to help you move"
-    ],
-    "intent_options": [
-     "I'm strong and reliable and want paid work helping people move in San Francisco.",
-     "I can help carry boxes and furniture for moves around the Mission and SoMa.",
-     "I have free weekends and want to earn extra helping people move apartments in San Francisco."
-    ],
-    "topics": [
-     "moving",
-     "home"
-    ],
-    "format": "In person",
-    "pay_options": [
-     "$30 per hour",
-     "$40 per hour",
-     "$200 for the day"
-    ],
-    "details": [
-     {
-      "about": "both",
-      "name": "free time",
-      "compare": "same",
-      "steps": [],
-      "value_options": [
-       [
-        "weekday mornings"
-       ],
-       [
-        "weekends"
-       ],
-       [
-        "weekday evenings"
-       ],
-       [
-        "weekends",
-        "weekday evenings"
-       ]
-      ]
-     },
-     {
-      "about": "both",
-      "name": "neighborhood",
-      "compare": "same",
-      "steps": [],
-      "value_options": [
-       [
-        "mission"
-       ],
-       [
-        "sunset"
-       ],
-       [
-        "nob hill"
-       ],
-       [
-        "soma"
-       ],
-       [
-        "richmond"
-       ]
-      ]
-     }
-    ]
-   },
-   {
-    "kind": "other",
     "seeking": "a house sitter",
     "offering": "a place to stay while house sitting",
     "headline_options": [
@@ -43428,9 +43274,9 @@
      "Regular dog park meetups"
     ],
     "intent_options": [
-     "My dog has too much energy and I'd love a regular playdate buddy at Duboce Park in San Francisco.",
-     "I want to find another dog for my pup to play with near Fort Funston.",
-     "I'm looking for dog playdates around Bernal Hill in San Francisco a few times a week."
+     "My dog has too much energy and I'd love a regular playdate buddy at the park in San Francisco.",
+     "I want to find another dog for my pup to play with near the beach.",
+     "I'm looking for dog playdates around the Castro in San Francisco a few times a week."
     ],
     "topics": [
      "dogs",
@@ -43503,384 +43349,6 @@
        [
         "weekday mornings",
         "weekends"
-       ]
-      ]
-     }
-    ]
-   },
-   {
-    "kind": "other",
-    "seeking": "a pet sitter",
-    "offering": "pet sitting work",
-    "headline_options": [
-     "Need a pet sitter while I travel",
-     "Looking for someone to watch my pet",
-     "Trusted pet sitter wanted"
-    ],
-    "intent_options": [
-     "I travel for work a few times a month and need a reliable pet sitter in the Marina, San Francisco.",
-     "I'm going away for a week and need someone to look after my cat in the Lower Haight.",
-     "I want a regular pet sitter near Dolores Park in San Francisco for when I'm out of town."
-    ],
-    "topics": [
-     "pets",
-     "pet care"
-    ],
-    "format": "In person",
-    "pay_options": [
-     "$30 per visit",
-     "$60 per night",
-     "$80 per night"
-    ],
-    "details": [
-     {
-      "about": "both",
-      "name": "pet type",
-      "compare": "same",
-      "steps": [],
-      "value_options": [
-       [
-        "dog"
-       ],
-       [
-        "cat"
-       ],
-       [
-        "rabbit"
-       ],
-       [
-        "bird"
-       ],
-       [
-        "dog",
-        "cat"
-       ]
-      ]
-     },
-     {
-      "about": "them",
-      "name": "experience",
-      "compare": "steps",
-      "steps": [
-       "some experience",
-       "experienced",
-       "professional"
-      ],
-      "value_options": [
-       [
-        "some experience"
-       ],
-       [
-        "experienced"
-       ],
-       [
-        "professional"
-       ],
-       [
-        "experienced",
-        "professional"
-       ]
-      ]
-     },
-     {
-      "about": "both",
-      "name": "neighborhood",
-      "compare": "same",
-      "steps": [],
-      "value_options": [
-       [
-        "marina"
-       ],
-       [
-        "lower haight"
-       ],
-       [
-        "mission"
-       ],
-       [
-        "inner richmond"
-       ],
-       [
-        "potrero hill"
-       ]
-      ]
-     }
-    ]
-   },
-   {
-    "kind": "other",
-    "seeking": "pet sitting work",
-    "offering": "a pet sitter",
-    "headline_options": [
-     "Pet sitter available nearby",
-     "Caring pet sitter for your animals",
-     "Offering pet sitting and drop-in visits"
-    ],
-    "intent_options": [
-     "I love animals and want pet sitting work in San Francisco, drop-ins or overnight stays.",
-     "I've cared for cats and dogs for years and want pet sitting clients in the Mission and nearby.",
-     "I work from home in the Inner Richmond and can pet sit for neighbors in San Francisco."
-    ],
-    "topics": [
-     "pets",
-     "pet care"
-    ],
-    "format": "In person",
-    "pay_options": [
-     "$30 per visit",
-     "$60 per night",
-     "$80 per night"
-    ],
-    "details": [
-     {
-      "about": "both",
-      "name": "pet type",
-      "compare": "same",
-      "steps": [],
-      "value_options": [
-       [
-        "dog"
-       ],
-       [
-        "cat"
-       ],
-       [
-        "rabbit"
-       ],
-       [
-        "bird"
-       ],
-       [
-        "dog",
-        "cat"
-       ]
-      ]
-     },
-     {
-      "about": "me",
-      "name": "experience",
-      "compare": "steps",
-      "steps": [
-       "some experience",
-       "experienced",
-       "professional"
-      ],
-      "value_options": [
-       [
-        "some experience"
-       ],
-       [
-        "experienced"
-       ],
-       [
-        "professional"
-       ]
-      ]
-     },
-     {
-      "about": "both",
-      "name": "neighborhood",
-      "compare": "same",
-      "steps": [],
-      "value_options": [
-       [
-        "marina"
-       ],
-       [
-        "lower haight"
-       ],
-       [
-        "mission"
-       ],
-       [
-        "inner richmond"
-       ],
-       [
-        "potrero hill"
-       ]
-      ]
-     }
-    ]
-   },
-   {
-    "kind": "other",
-    "seeking": "a dog walker",
-    "offering": "dog walking work",
-    "headline_options": [
-     "Need a midday dog walker",
-     "Looking for a regular dog walker",
-     "Dog walker wanted on weekdays"
-    ],
-    "intent_options": [
-     "I'm at the office all day and need a midday dog walker near my place in SoMa, San Francisco.",
-     "My dog needs a walk while I work, I'm in Noe Valley, San Francisco.",
-     "I'm looking for a reliable dog walker in the Sunset for weekday afternoons."
-    ],
-    "topics": [
-     "dogs",
-     "pet care"
-    ],
-    "format": "In person",
-    "pay_options": [
-     "$20 per walk",
-     "$25 per walk",
-     "$30 per walk"
-    ],
-    "details": [
-     {
-      "about": "both",
-      "name": "dog size",
-      "compare": "same",
-      "steps": [],
-      "value_options": [
-       [
-        "small"
-       ],
-       [
-        "medium"
-       ],
-       [
-        "large"
-       ],
-       [
-        "small",
-        "medium"
-       ]
-      ]
-     },
-     {
-      "about": "both",
-      "name": "free time",
-      "compare": "same",
-      "steps": [],
-      "value_options": [
-       [
-        "weekday mornings"
-       ],
-       [
-        "weekday middays"
-       ],
-       [
-        "weekday afternoons"
-       ],
-       [
-        "weekday middays",
-        "weekday afternoons"
-       ]
-      ]
-     },
-     {
-      "about": "both",
-      "name": "neighborhood",
-      "compare": "same",
-      "steps": [],
-      "value_options": [
-       [
-        "soma"
-       ],
-       [
-        "noe valley"
-       ],
-       [
-        "sunset"
-       ],
-       [
-        "hayes valley"
-       ],
-       [
-        "mission"
-       ]
-      ]
-     }
-    ]
-   },
-   {
-    "kind": "other",
-    "seeking": "dog walking work",
-    "offering": "a dog walker",
-    "headline_options": [
-     "Dog walker with open weekday slots",
-     "Offering dog walks in the neighborhood",
-     "Reliable walks for your dog"
-    ],
-    "intent_options": [
-     "I have open weekday slots and want more dog walking clients in San Francisco.",
-     "I'm a student with free middays and would love to walk dogs around Hayes Valley.",
-     "I walk dogs in the Sunset, San Francisco, and want a few more regular clients."
-    ],
-    "topics": [
-     "dogs",
-     "pet care"
-    ],
-    "format": "In person",
-    "pay_options": [
-     "$20 per walk",
-     "$25 per walk",
-     "$30 per walk"
-    ],
-    "details": [
-     {
-      "about": "both",
-      "name": "dog size",
-      "compare": "same",
-      "steps": [],
-      "value_options": [
-       [
-        "small"
-       ],
-       [
-        "medium"
-       ],
-       [
-        "large"
-       ],
-       [
-        "medium",
-        "large"
-       ]
-      ]
-     },
-     {
-      "about": "both",
-      "name": "free time",
-      "compare": "same",
-      "steps": [],
-      "value_options": [
-       [
-        "weekday mornings"
-       ],
-       [
-        "weekday middays"
-       ],
-       [
-        "weekday afternoons"
-       ],
-       [
-        "weekday mornings",
-        "weekday middays"
-       ]
-      ]
-     },
-     {
-      "about": "both",
-      "name": "neighborhood",
-      "compare": "same",
-      "steps": [],
-      "value_options": [
-       [
-        "soma"
-       ],
-       [
-        "noe valley"
-       ],
-       [
-        "sunset"
-       ],
-       [
-        "hayes valley"
-       ],
-       [
-        "mission"
        ]
       ]
      }
@@ -44156,9 +43624,9 @@
      "Regular playdates with a neighbor family"
     ],
     "intent_options": [
-     "My kid would love a regular playmate, we're in the Outer Richmond, San Francisco.",
-     "I'm looking for another family in Glen Park for weekend playdates.",
-     "We want to set up playdates with a family near Dolores Park in San Francisco."
+     "My kid would love a regular playmate, we're in the Richmond, San Francisco.",
+     "I'm looking for another family in the Excelsior for weekend playdates.",
+     "We want to set up playdates with a family near the Mission in San Francisco."
     ],
     "topics": [
      "parenting",
@@ -44339,194 +43807,6 @@
        [
         "full time",
         "three days a week"
-       ]
-      ]
-     }
-    ]
-   },
-   {
-    "kind": "other",
-    "seeking": "a babysitter",
-    "offering": "babysitting work",
-    "headline_options": [
-     "Looking for an evening babysitter",
-     "Need a reliable babysitter nearby",
-     "Babysitter wanted for date nights"
-    ],
-    "intent_options": [
-     "We need a babysitter for a couple of evenings a month at our place in Cole Valley, San Francisco.",
-     "I'm looking for a reliable babysitter near the Sunset, San Francisco, for weekend nights.",
-     "We want a regular babysitter in Potrero Hill so we can have date nights."
-    ],
-    "topics": [
-     "childcare",
-     "parenting"
-    ],
-    "format": "In person",
-    "pay_options": [
-     "$25 per hour",
-     "$30 per hour",
-     "$35 per hour"
-    ],
-    "details": [
-     {
-      "about": "both",
-      "name": "free time",
-      "compare": "same",
-      "steps": [],
-      "value_options": [
-       [
-        "weekday evenings"
-       ],
-       [
-        "weekends"
-       ],
-       [
-        "weekday afternoons"
-       ],
-       [
-        "weekday evenings",
-        "weekends"
-       ]
-      ]
-     },
-     {
-      "about": "them",
-      "name": "experience",
-      "compare": "steps",
-      "steps": [
-       "some experience",
-       "experienced",
-       "professional"
-      ],
-      "value_options": [
-       [
-        "some experience"
-       ],
-       [
-        "experienced"
-       ],
-       [
-        "professional"
-       ],
-       [
-        "experienced",
-        "professional"
-       ]
-      ]
-     },
-     {
-      "about": "both",
-      "name": "neighborhood",
-      "compare": "same",
-      "steps": [],
-      "value_options": [
-       [
-        "cole valley"
-       ],
-       [
-        "sunset"
-       ],
-       [
-        "potrero hill"
-       ],
-       [
-        "noe valley"
-       ],
-       [
-        "richmond"
-       ]
-      ]
-     }
-    ]
-   },
-   {
-    "kind": "other",
-    "seeking": "babysitting work",
-    "offering": "a babysitter",
-    "headline_options": [
-     "Babysitter available evenings",
-     "Experienced babysitter for local families",
-     "Offering babysitting nearby"
-    ],
-    "intent_options": [
-     "I've babysat for years and want regular evening babysitting work in San Francisco.",
-     "I'm a grad student in the Sunset with free evenings and want babysitting jobs nearby.",
-     "I'm looking for families in Noe Valley or Cole Valley who need a babysitter on weekends."
-    ],
-    "topics": [
-     "childcare",
-     "parenting"
-    ],
-    "format": "In person",
-    "pay_options": [
-     "$25 per hour",
-     "$30 per hour",
-     "$35 per hour"
-    ],
-    "details": [
-     {
-      "about": "both",
-      "name": "free time",
-      "compare": "same",
-      "steps": [],
-      "value_options": [
-       [
-        "weekday evenings"
-       ],
-       [
-        "weekends"
-       ],
-       [
-        "weekday afternoons"
-       ],
-       [
-        "weekends",
-        "weekday afternoons"
-       ]
-      ]
-     },
-     {
-      "about": "me",
-      "name": "experience",
-      "compare": "steps",
-      "steps": [
-       "some experience",
-       "experienced",
-       "professional"
-      ],
-      "value_options": [
-       [
-        "some experience"
-       ],
-       [
-        "experienced"
-       ],
-       [
-        "professional"
-       ]
-      ]
-     },
-     {
-      "about": "both",
-      "name": "neighborhood",
-      "compare": "same",
-      "steps": [],
-      "value_options": [
-       [
-        "cole valley"
-       ],
-       [
-        "sunset"
-       ],
-       [
-        "potrero hill"
-       ],
-       [
-        "noe valley"
-       ],
-       [
-        "richmond"
        ]
       ]
      }
@@ -45212,9 +44492,9 @@
      "Morning walks around the neighborhood"
     ],
     "intent_options": [
-     "I'd like a neighbor to walk with a few mornings a week around Lands End in San Francisco.",
-     "I want a walking buddy for evening loops around Lake Merced.",
-     "Looking for someone in Bernal Heights, San Francisco, to walk the hill with on weekends."
+     "I'd like a neighbor to walk with a few mornings a week along the coast in San Francisco.",
+     "I want a walking buddy for evening loops around the lake.",
+     "Looking for someone in the Sunset, San Francisco, to walk with on weekends."
     ],
     "topics": [
      "walking",
@@ -45784,7 +45064,7 @@
      "Concerts, small venues and late nights"
     ],
     "intent_options": [
-     "I go to shows at the Fillmore and the Chapel and want to date someone in San Francisco who loves live music.",
+     "I go to shows at small clubs and big halls and want to date someone in San Francisco who loves live music.",
      "Looking for a partner in SF to see small shows with on weeknights.",
      "I'm in the Lower Haight and want to meet someone who'd rather see a band than go to a bar."
     ],
@@ -45837,7 +45117,7 @@
      "Looking for a fellow reader"
     ],
     "intent_options": [
-     "I spend weekends at Green Apple Books and want to date someone in San Francisco who reads a lot.",
+     "I spend weekends in used bookstores and want to date someone in San Francisco who reads a lot.",
      "Find me someone in SF who'd enjoy a bookstore date and a long talk after.",
      "I'm in the Outer Richmond and looking for a relationship with someone who loves books."
     ],
@@ -45927,9 +45207,9 @@
      "Looking for someone who loves dogs"
     ],
     "intent_options": [
-     "I'm at Dolores Park with my dog most mornings and want to date someone in San Francisco who loves dogs.",
-     "Find me someone in SF who'd enjoy a walk at Fort Funston with my dog as a first date.",
-     "I live in Glen Park with my dog and want a relationship with someone who's a dog person."
+     "I'm at the park with my dog most mornings and want to date someone in San Francisco who loves dogs.",
+     "Find me someone in SF who'd enjoy a beach walk with my dog as a first date.",
+     "I live in the Excelsior with my dog and want a relationship with someone who's a dog person."
     ],
     "topics": [
      "dogs",
@@ -46230,9 +45510,9 @@
      "Looking for a theater companion and more"
     ],
     "intent_options": [
-     "I see plays at ACT and the Curran and want to date someone in San Francisco who loves the theater.",
+     "I see plays most months and want to date someone in San Francisco who loves the theater.",
      "Find me someone in SF who'd enjoy a play and dinner as a first date.",
-     "I'm in Union Square often for shows and want a relationship with someone who loves live performance."
+     "I'm downtown often for shows and want a relationship with someone who loves live performance."
     ],
     "topics": [
      "theater",
@@ -46267,12 +45547,12 @@
     "seeking": "a film-loving partner",
     "offering": "a film-loving partner",
     "headline_options": [
-     "Movie nights at the Castro Theatre",
+     "Movie nights at the old theaters",
      "Dating someone who loves film",
      "Looking for a movie partner and more"
     ],
     "intent_options": [
-     "I go to the Roxie and the Castro Theatre a lot and want to date someone in San Francisco who loves film.",
+     "I go to old movie houses and indie screenings a lot and want to date someone in San Francisco who loves film.",
      "Looking for someone in SF to see indie movies with and talk about them after.",
      "I'm in the Mission and want a relationship with someone who gets excited about film."
     ],
@@ -47271,11 +46551,11 @@
     "headline_options": [
      "Jazz clubs and late dinners",
      "Dating someone who loves jazz",
-     "Looking for a partner for SFJAZZ nights"
+     "Looking for a partner for jazz nights"
     ],
     "intent_options": [
-     "I go to SFJAZZ often and want to date someone in San Francisco who loves jazz.",
-     "Find me someone in SF who'd enjoy a jazz club in the Fillmore as a date.",
+     "I go to jazz shows often and want to date someone in San Francisco who loves jazz.",
+     "Find me someone in SF who'd enjoy a jazz club as a date.",
      "I'm in Japantown and want a relationship with someone who loves live jazz."
     ],
     "topics": [
@@ -47925,8 +47205,8 @@
    },
    {
     "kind": "dating",
-    "seeking": "dating again after a breakup",
-    "offering": "dating again after a breakup",
+    "seeking": "a kind, patient partner",
+    "offering": "someone dating again after a breakup",
     "headline_options": [
      "Dipping back into dating",
      "Back out there after a breakup",
@@ -47948,8 +47228,8 @@
    },
    {
     "kind": "dating",
-    "seeking": "dating again after a long relationship",
-    "offering": "dating again after a long relationship",
+    "seeking": "a patient partner",
+    "offering": "someone dating again after a long relationship",
     "headline_options": [
      "Back to dating after a long relationship",
      "New to dating again after years",
@@ -48072,8 +47352,8 @@
    },
    {
     "kind": "dating",
-    "seeking": "dating as a parent",
-    "offering": "dating as a parent",
+    "seeking": "a partner who understands a parent's schedule",
+    "offering": "a parent dating in SF",
     "headline_options": [
      "Dating as a parent",
      "Parent looking for a kind match",
@@ -48199,8 +47479,8 @@
    },
    {
     "kind": "dating",
-    "seeking": "weekend-only dating",
-    "offering": "weekend-only dating",
+    "seeking": "a partner free for weekend dates",
+    "offering": "a partner free for weekend dates",
     "headline_options": [
      "Weekday busy, weekends free",
      "Dating on weekends only",
@@ -48234,8 +47514,8 @@
    },
    {
     "kind": "dating",
-    "seeking": "offline-first dating",
-    "offering": "offline-first dating",
+    "seeking": "someone who'd rather meet in person soon",
+    "offering": "someone who'd rather meet in person soon",
     "headline_options": [
      "Meet in person, skip the texting",
      "Offline-first dating",
@@ -48525,8 +47805,8 @@
    },
    {
     "kind": "dating",
-    "seeking": "dating with clear intentions",
-    "offering": "dating with clear intentions",
+    "seeking": "a partner with clear intentions",
+    "offering": "a partner with clear intentions",
     "headline_options": [
      "Clear intentions from date one",
      "Upfront about what I want",
@@ -48612,8 +47892,8 @@
    },
    {
     "kind": "dating",
-    "seeking": "dating while co-parenting",
-    "offering": "dating while co-parenting",
+    "seeking": "a partner who understands co-parenting",
+    "offering": "a co-parent dating on free weeks",
     "headline_options": [
      "Co-parent, dating on my free weeks",
      "Dating with a shared custody schedule",
@@ -48820,8 +48100,8 @@
    },
    {
     "kind": "dating",
-    "seeking": "dating again after a divorce",
-    "offering": "dating again after a divorce",
+    "seeking": "a gentle, honest partner",
+    "offering": "someone divorced and dating again",
     "headline_options": [
      "Dating again after divorce",
      "Starting fresh after a divorce",
@@ -48882,8 +48162,8 @@
    },
    {
     "kind": "dating",
-    "seeking": "dating that starts with a phone call",
-    "offering": "dating that starts with a phone call",
+    "seeking": "someone happy to start with a phone call",
+    "offering": "someone happy to start with a phone call",
     "headline_options": [
      "Let's talk on the phone first",
      "Hear my voice before we meet",
@@ -49000,8 +48280,8 @@
    },
    {
     "kind": "dating",
-    "seeking": "first dates that feel like hanging out",
-    "offering": "first dates that feel like hanging out",
+    "seeking": "someone for easygoing first dates",
+    "offering": "someone for easygoing first dates",
     "headline_options": [
      "First dates that feel easy",
      "Dates like hanging with a friend",
@@ -49228,8 +48508,8 @@
    },
    {
     "kind": "dating",
-    "seeking": "a grad student to date",
-    "offering": "a grad student to date",
+    "seeking": "a partner who gets deadlines and late nights",
+    "offering": "a grad student",
     "headline_options": [
      "Grad student seeking a study break",
      "Dating between papers",
@@ -49263,6 +48543,10 @@
        ]
       ]
      }
+    ],
+    "ages": [
+     21,
+     36
     ]
    },
    {
@@ -49290,8 +48574,8 @@
    },
    {
     "kind": "dating",
-    "seeking": "dating around shift work",
-    "offering": "dating around shift work",
+    "seeking": "a partner flexible around shift work",
+    "offering": "a shift worker",
     "headline_options": [
      "Shift worker seeking flexible dates",
      "Dating on a shift schedule",
@@ -49331,8 +48615,8 @@
    },
    {
     "kind": "dating",
-    "seeking": "dating on a founder's schedule",
-    "offering": "dating on a founder's schedule",
+    "seeking": "a partner who gets a founder's busy weeks",
+    "offering": "a startup founder",
     "headline_options": [
      "Startup founder, little time, big heart",
      "Building a company, open to love",
@@ -49370,8 +48654,8 @@
    },
    {
     "kind": "dating",
-    "seeking": "an artist to date",
-    "offering": "an artist to date",
+    "seeking": "a partner who enjoys studios and art openings",
+    "offering": "an artist",
     "headline_options": [
      "Artist looking for a muse and a friend",
      "Creative life, open to love",
@@ -49393,8 +48677,8 @@
    },
    {
     "kind": "dating",
-    "seeking": "a remote worker's daytime dates",
-    "offering": "a remote worker's daytime dates",
+    "seeking": "a partner free for weekday daytime dates",
+    "offering": "a remote worker free in the daytime",
     "headline_options": [
      "Remote worker, free for lunch dates",
      "Laptop by day, dates by afternoon",
@@ -49432,7 +48716,7 @@
    },
    {
     "kind": "dating",
-    "seeking": "someone who just relocated for work",
+    "seeking": "someone kind to date",
     "offering": "someone who just relocated for work",
     "headline_options": [
      "Just relocated, open to dating",
@@ -49455,8 +48739,8 @@
    },
    {
     "kind": "dating",
-    "seeking": "a fresh chapter now the kids are grown",
-    "offering": "a fresh chapter now the kids are grown",
+    "seeking": "a partner for a new chapter",
+    "offering": "an empty nester whose kids are grown",
     "headline_options": [
      "Kids are grown, my turn now",
      "New chapter, open to love",
@@ -49493,12 +48777,16 @@
        ]
       ]
      }
+    ],
+    "ages": [
+     45,
+     72
     ]
    },
    {
     "kind": "dating",
-    "seeking": "a partner through a career change",
-    "offering": "a partner through a career change",
+    "seeking": "a supportive partner",
+    "offering": "someone in the middle of a career change",
     "headline_options": [
      "Changing careers, open to love",
      "New career, new chapter",
@@ -49521,7 +48809,7 @@
    {
     "kind": "dating",
     "seeking": "someone who doesn't mind my travel",
-    "offering": "someone who doesn't mind my travel",
+    "offering": "a frequent traveler",
     "headline_options": [
      "Frequent flyer seeking home base",
      "I travel a lot, still dating",
@@ -49543,8 +48831,8 @@
    },
    {
     "kind": "dating",
-    "seeking": "a teacher's schedule date",
-    "offering": "a teacher's schedule date",
+    "seeking": "a partner happy with early nights and free summers",
+    "offering": "a teacher",
     "headline_options": [
      "Teacher hours, summer freedom",
      "Dating on a school calendar",
@@ -49578,8 +48866,8 @@
    },
    {
     "kind": "dating",
-    "seeking": "dating with restaurant hours",
-    "offering": "dating with restaurant hours",
+    "seeking": "a partner free late nights and early weekdays",
+    "offering": "a restaurant worker",
     "headline_options": [
      "Restaurant hours, late-night dates",
      "Service industry and single",
@@ -49613,8 +48901,8 @@
    },
    {
     "kind": "dating",
-    "seeking": "a musician to date",
-    "offering": "a musician to date",
+    "seeking": "a partner who enjoys shows and late nights",
+    "offering": "a musician",
     "headline_options": [
      "Musician looking for harmony",
      "Gigging and dating",
@@ -49648,8 +48936,8 @@
    },
    {
     "kind": "dating",
-    "seeking": "a writer to date",
-    "offering": "a writer to date",
+    "seeking": "a partner who loves deep talks and bookstores",
+    "offering": "a writer",
     "headline_options": [
      "Writer looking for a plot twist",
      "Words by day, dates by night",
@@ -49671,8 +48959,8 @@
    },
    {
     "kind": "dating",
-    "seeking": "a PhD student to date",
-    "offering": "a PhD student to date",
+    "seeking": "a partner who understands long research hours",
+    "offering": "a PhD student",
     "headline_options": [
      "PhD student seeking life outside the lab",
      "Thesis in progress, heart open",
@@ -49706,12 +48994,16 @@
        ]
       ]
      }
+    ],
+    "ages": [
+     21,
+     36
     ]
    },
    {
     "kind": "dating",
-    "seeking": "a recent grad to date",
-    "offering": "a recent grad to date",
+    "seeking": "a friendly partner to date",
+    "offering": "a recent grad",
     "headline_options": [
      "Recent grad, new in the working world",
      "Just graduated, ready to date",
@@ -49729,11 +49021,15 @@
     ],
     "format": "In person",
     "pay_options": [],
-    "details": []
+    "details": [],
+    "ages": [
+     21,
+     36
+    ]
    },
    {
     "kind": "dating",
-    "seeking": "a tech worker who wants to unplug",
+    "seeking": "a partner for screen-free dates",
     "offering": "a tech worker who wants to unplug",
     "headline_options": [
      "Tech job, analog dates",
@@ -49772,8 +49068,8 @@
    },
    {
     "kind": "dating",
-    "seeking": "a small business owner to date",
-    "offering": "a small business owner to date",
+    "seeking": "a partner who gets long workdays",
+    "offering": "a small business owner",
     "headline_options": [
      "Small business owner seeking love",
      "Running a shop, open to dating",
@@ -49795,7 +49091,7 @@
    },
    {
     "kind": "dating",
-    "seeking": "a freelancer with flexible days",
+    "seeking": "a partner free for weekday dates",
     "offering": "a freelancer with flexible days",
     "headline_options": [
      "Freelancer free on weekdays",
@@ -49834,7 +49130,7 @@
    },
    {
     "kind": "dating",
-    "seeking": "someone back in SF after years away",
+    "seeking": "someone new to date",
     "offering": "someone back in SF after years away",
     "headline_options": [
      "Back in SF after years away",
@@ -49857,8 +49153,8 @@
    },
    {
     "kind": "dating",
-    "seeking": "a lifelong SF local to date",
-    "offering": "a lifelong SF local to date",
+    "seeking": "a partner who loves this city",
+    "offering": "a lifelong SF local",
     "headline_options": [
      "Born and raised in SF",
      "Lifelong local seeking love",
@@ -49922,7 +49218,7 @@
    },
    {
     "kind": "dating",
-    "seeking": "someone splitting time between cities",
+    "seeking": "a flexible partner",
     "offering": "someone splitting time between cities",
     "headline_options": [
      "Splitting time between cities",
@@ -49945,8 +49241,8 @@
    },
    {
     "kind": "dating",
-    "seeking": "dating after moving from abroad",
-    "offering": "dating after moving from abroad",
+    "seeking": "a patient and curious partner",
+    "offering": "someone newly moved from abroad",
     "headline_options": [
      "New to the country, open to love",
      "Moved from abroad, ready to date",
@@ -49968,8 +49264,8 @@
    },
    {
     "kind": "dating",
-    "seeking": "an international student to date",
-    "offering": "an international student to date",
+    "seeking": "a kind partner to date",
+    "offering": "an international student",
     "headline_options": [
      "International student, open to dating",
      "Studying in SF, looking for connection",
@@ -50003,12 +49299,16 @@
        ]
       ]
      }
+    ],
+    "ages": [
+     21,
+     36
     ]
    },
    {
     "kind": "dating",
-    "seeking": "a scientist with lab hours",
-    "offering": "a scientist with lab hours",
+    "seeking": "an understanding partner",
+    "offering": "a scientist with long lab hours",
     "headline_options": [
      "Scientist seeking chemistry",
      "Lab hours, real chemistry",
@@ -50030,8 +49330,8 @@
    },
    {
     "kind": "dating",
-    "seeking": "dating with weekends taken by work",
-    "offering": "dating with weekends taken by work",
+    "seeking": "a partner free for midweek dates",
+    "offering": "someone who works most weekends",
     "headline_options": [
      "Work weekends, free weekdays",
      "Weekdays are my weekend",
@@ -50070,8 +49370,8 @@
    },
    {
     "kind": "dating",
-    "seeking": "an early-career professional to date",
-    "offering": "an early-career professional to date",
+    "seeking": "a partner who's building a career too",
+    "offering": "an early-career professional",
     "headline_options": [
      "Early career, big plans",
      "Building a career and a life",
@@ -50105,12 +49405,16 @@
        ]
       ]
      }
+    ],
+    "ages": [
+     21,
+     36
     ]
    },
    {
     "kind": "dating",
-    "seeking": "a date during my sabbatical",
-    "offering": "a date during my sabbatical",
+    "seeking": "a partner free for walks and day trips",
+    "offering": "someone on sabbatical",
     "headline_options": [
      "On sabbatical, free for adventures",
      "Time off, time for love",
@@ -50132,8 +49436,8 @@
    },
    {
     "kind": "dating",
-    "seeking": "a partner who works with their hands",
-    "offering": "a partner who works with their hands",
+    "seeking": "a down-to-earth partner",
+    "offering": "a tradesperson",
     "headline_options": [
      "Tradesperson seeking a good match",
      "I build things, let's build something",
@@ -50167,8 +49471,8 @@
    },
    {
     "kind": "dating",
-    "seeking": "a nonprofit worker to date",
-    "offering": "a nonprofit worker to date",
+    "seeking": "a partner who cares about community",
+    "offering": "a nonprofit worker",
     "headline_options": [
      "Nonprofit heart seeking a match",
      "Mission-driven and single",
@@ -50190,8 +49494,8 @@
    },
    {
     "kind": "dating",
-    "seeking": "a designer to date",
-    "offering": "a designer to date",
+    "seeking": "a partner who loves galleries and design",
+    "offering": "a designer",
     "headline_options": [
      "Designer seeking a beautiful match",
      "Visual thinker, open heart",
@@ -50213,8 +49517,8 @@
    },
    {
     "kind": "dating",
-    "seeking": "a chef to date",
-    "offering": "a chef to date",
+    "seeking": "a partner who loves food and late nights",
+    "offering": "a professional cook",
     "headline_options": [
      "Cook by trade, romantic by nature",
      "Chef hours, late dinners",
@@ -50248,8 +49552,8 @@
    },
    {
     "kind": "dating",
-    "seeking": "a law student to date",
-    "offering": "a law student to date",
+    "seeking": "a partner patient with exam season",
+    "offering": "a law student",
     "headline_options": [
      "Law student seeking a recess",
      "Studying law, open to love",
@@ -50283,6 +49587,10 @@
        ]
       ]
      }
+    ],
+    "ages": [
+     21,
+     36
     ]
    },
    {
@@ -50328,8 +49636,8 @@
    },
    {
     "kind": "dating",
-    "seeking": "dating as a night shift worker",
-    "offering": "dating as a night shift worker",
+    "seeking": "a partner free for afternoon dates",
+    "offering": "a night shift worker",
     "headline_options": [
      "Night shift, daytime dates",
      "Night worker seeking a day date",
@@ -55483,8 +54791,8 @@
    },
    {
     "kind": "dating",
-    "seeking": "video calls before meeting",
-    "offering": "video calls before meeting",
+    "seeking": "someone open to a video call before meeting",
+    "offering": "someone open to a video call before meeting",
     "headline_options": [
      "Video call first, then coffee",
      "Let's say hi on video first",
@@ -55545,8 +54853,8 @@
    },
    {
     "kind": "dating",
-    "seeking": "writing letters first",
-    "offering": "writing letters first",
+    "seeking": "someone who likes writing letters first",
+    "offering": "someone who likes writing letters first",
     "headline_options": [
      "Letters before dates",
      "Pen pal romance",
@@ -55568,8 +54876,8 @@
    },
    {
     "kind": "dating",
-    "seeking": "gaming together online",
-    "offering": "gaming together online",
+    "seeking": "a gamer to date, starting online",
+    "offering": "a gamer to date, starting online",
     "headline_options": [
      "Online gaming date",
      "Let's play online together",
@@ -55603,8 +54911,8 @@
    },
    {
     "kind": "dating",
-    "seeking": "watching movies online together",
-    "offering": "watching movies online together",
+    "seeking": "a partner for online movie nights",
+    "offering": "a partner for online movie nights",
     "headline_options": [
      "Online movie night date",
      "Press play at the same time",
@@ -55642,8 +54950,8 @@
    },
    {
     "kind": "dating",
-    "seeking": "an online book club for two",
-    "offering": "an online book club for two",
+    "seeking": "a reader for a book club for two",
+    "offering": "a reader for a book club for two",
     "headline_options": [
      "Book club for two",
      "Let's read the same book",
@@ -55665,8 +54973,8 @@
    },
    {
     "kind": "dating",
-    "seeking": "online trivia dates",
-    "offering": "online trivia dates",
+    "seeking": "a trivia partner to date, starting online",
+    "offering": "a trivia partner to date, starting online",
     "headline_options": [
      "Online trivia date",
      "Let's play trivia online",
@@ -55688,8 +54996,8 @@
    },
    {
     "kind": "dating",
-    "seeking": "cooking together over video",
-    "offering": "cooking together over video",
+    "seeking": "a partner to cook with over video",
+    "offering": "a partner to cook with over video",
     "headline_options": [
      "Cook together over video",
      "Same recipe, two kitchens",
@@ -55712,8 +55020,8 @@
    },
    {
     "kind": "dating",
-    "seeking": "voice notes before meeting",
-    "offering": "voice notes before meeting",
+    "seeking": "someone who likes voice notes before meeting",
+    "offering": "someone who likes voice notes before meeting",
     "headline_options": [
      "Voice notes before a date",
      "Let's swap voice messages",
@@ -55781,8 +55089,8 @@
    },
    {
     "kind": "dating",
-    "seeking": "virtual museum tour dates",
-    "offering": "virtual museum tour dates",
+    "seeking": "a partner for virtual museum tours",
+    "offering": "a partner for virtual museum tours",
     "headline_options": [
      "Virtual museum date",
      "Tour museums online together",
@@ -55839,8 +55147,8 @@
    },
    {
     "kind": "dating",
-    "seeking": "online sports watch parties",
-    "offering": "online sports watch parties",
+    "seeking": "a sports fan to watch games with online",
+    "offering": "a sports fan to watch games with online",
     "headline_options": [
      "Watch the game together online",
      "Virtual game day",
@@ -55885,8 +55193,8 @@
    },
    {
     "kind": "dating",
-    "seeking": "online puzzle dates",
-    "offering": "online puzzle dates",
+    "seeking": "a puzzle partner to date, starting online",
+    "offering": "a puzzle partner to date, starting online",
     "headline_options": [
      "Online puzzle date",
      "Solve it together online",
@@ -55931,8 +55239,8 @@
    },
    {
     "kind": "dating",
-    "seeking": "online language practice dates",
-    "offering": "online language practice dates",
+    "seeking": "a language practice partner to date",
+    "offering": "a language practice partner to date",
     "headline_options": [
      "Language practice date online",
      "Teach me yours, I'll teach mine",
@@ -56009,6 +55317,318 @@
     "format": "In person or online",
     "pay_options": [],
     "details": []
+   },
+   {
+    "kind": "dating",
+    "seeking": "a gentle companion",
+    "offering": "someone widowed and ready to date again",
+    "headline_options": [
+     "Widowed and open to love again",
+     "Ready to share life again",
+     "Starting over, gently"
+    ],
+    "intent_options": [
+     "I lost my spouse a few years ago and I'm ready to meet someone kind in SF for dinners and walks.",
+     "Widowed and finally ready to date again; I'd like a companion in San Francisco who enjoys good conversation.",
+     "After a long marriage and a hard loss, I want to meet someone warm and patient in SF."
+    ],
+    "topics": [
+     "companionship",
+     "relationships",
+     "later life"
+    ],
+    "format": "In person",
+    "pay_options": [],
+    "details": [
+     {
+      "about": "both",
+      "name": "free time",
+      "compare": "same",
+      "steps": [],
+      "value_options": [
+       [
+        "weekday mornings",
+        "weekday afternoons"
+       ],
+       [
+        "weekday afternoons",
+        "weekend afternoons"
+       ],
+       [
+        "weekend mornings",
+        "weekend afternoons"
+       ],
+       [
+        "weekday evenings",
+        "weekend afternoons"
+       ]
+      ]
+     }
+    ],
+    "ages": [
+     55,
+     78
+    ]
+   },
+   {
+    "kind": "dating",
+    "seeking": "a partner to enjoy retirement with",
+    "offering": "a recent retiree",
+    "headline_options": [
+     "Newly retired, free for adventures",
+     "Retired and ready to date",
+     "Time for museums and day trips"
+    ],
+    "intent_options": [
+     "I just retired and finally have time for museums, day trips and long lunches; I'd love someone in SF to share them with.",
+     "Retired in San Francisco and looking for a partner who likes travel, books and a slower morning.",
+     "Now that I'm retired I want someone in SF to explore the city with on a weekday."
+    ],
+    "topics": [
+     "retirement",
+     "relationships",
+     "travel"
+    ],
+    "format": "In person",
+    "pay_options": [],
+    "details": [
+     {
+      "about": "both",
+      "name": "free time",
+      "compare": "same",
+      "steps": [],
+      "value_options": [
+       [
+        "weekday mornings",
+        "weekday afternoons"
+       ],
+       [
+        "weekday afternoons",
+        "weekend afternoons"
+       ],
+       [
+        "weekend mornings",
+        "weekend afternoons"
+       ],
+       [
+        "weekday evenings",
+        "weekend afternoons"
+       ]
+      ]
+     }
+    ],
+    "ages": [
+     62,
+     78
+    ]
+   },
+   {
+    "kind": "dating",
+    "seeking": "an active partner for walks and travel",
+    "offering": "an active grandparent",
+    "headline_options": [
+     "Grandparent who still loves adventure",
+     "Active, curious and single",
+     "Hikes, travel and good company"
+    ],
+    "intent_options": [
+     "I'm a grandparent who still hikes and travels, looking for a partner in San Francisco with the same energy.",
+     "Find me someone in SF who likes long walks, day hikes and trips, and doesn't mind that I dote on my grandkids.",
+     "I stay active, love the outdoors and want to date someone in San Francisco who does too."
+    ],
+    "topics": [
+     "active living",
+     "relationships",
+     "travel"
+    ],
+    "format": "In person",
+    "pay_options": [],
+    "details": [
+     {
+      "about": "both",
+      "name": "free time",
+      "compare": "same",
+      "steps": [],
+      "value_options": [
+       [
+        "weekday mornings",
+        "weekday afternoons"
+       ],
+       [
+        "weekday afternoons",
+        "weekend afternoons"
+       ],
+       [
+        "weekend mornings",
+        "weekend afternoons"
+       ],
+       [
+        "weekday evenings",
+        "weekend afternoons"
+       ]
+      ]
+     }
+    ],
+    "ages": [
+     55,
+     78
+    ]
+   },
+   {
+    "kind": "dating",
+    "seeking": "a companion for concerts and dinners",
+    "offering": "someone dating again later in life",
+    "headline_options": [
+     "Dinner and a concert, then more",
+     "Dating again later in life",
+     "Looking for a steady companion"
+    ],
+    "intent_options": [
+     "I'm dating again later in life and want someone in SF for concerts, dinners and quiet weekends.",
+     "Find me a thoughtful companion in San Francisco who enjoys the symphony and a good meal.",
+     "I'd like a steady partner in SF to go out with and come home to."
+    ],
+    "topics": [
+     "companionship",
+     "music",
+     "relationships"
+    ],
+    "format": "In person",
+    "pay_options": [],
+    "details": [
+     {
+      "about": "both",
+      "name": "free time",
+      "compare": "same",
+      "steps": [],
+      "value_options": [
+       [
+        "weekday mornings",
+        "weekday afternoons"
+       ],
+       [
+        "weekday afternoons",
+        "weekend afternoons"
+       ],
+       [
+        "weekend mornings",
+        "weekend afternoons"
+       ],
+       [
+        "weekday evenings",
+        "weekend afternoons"
+       ]
+      ]
+     }
+    ],
+    "ages": [
+     50,
+     76
+    ]
+   },
+   {
+    "kind": "dating",
+    "seeking": "a partner for a slower pace",
+    "offering": "someone semi-retired",
+    "headline_options": [
+     "Semi-retired and open to love",
+     "Gardening, cooking and quiet weekends",
+     "Slower days, warm company"
+    ],
+    "intent_options": [
+     "I'm semi-retired in SF, garden a lot and cook, and want someone to share quiet weekends with.",
+     "Looking for a kind partner in San Francisco who likes slow mornings, markets and cooking together.",
+     "Semi-retired and enjoying a slower pace; I'd like to meet someone in SF who wants the same."
+    ],
+    "topics": [
+     "companionship",
+     "gardening",
+     "relationships"
+    ],
+    "format": "In person",
+    "pay_options": [],
+    "details": [
+     {
+      "about": "both",
+      "name": "free time",
+      "compare": "same",
+      "steps": [],
+      "value_options": [
+       [
+        "weekday mornings",
+        "weekday afternoons"
+       ],
+       [
+        "weekday afternoons",
+        "weekend afternoons"
+       ],
+       [
+        "weekend mornings",
+        "weekend afternoons"
+       ],
+       [
+        "weekday evenings",
+        "weekend afternoons"
+       ]
+      ]
+     }
+    ],
+    "ages": [
+     58,
+     76
+    ]
+   },
+   {
+    "kind": "dating",
+    "seeking": "a long-term partner",
+    "offering": "a divorced parent of grown kids",
+    "headline_options": [
+     "Grown kids, open heart",
+     "Divorced, settled and ready",
+     "Looking for my person, second time around"
+    ],
+    "intent_options": [
+     "My kids are grown and out of the house, and I'm ready to find a long-term partner in SF.",
+     "Divorced for a while now and settled; I want a serious relationship with someone in San Francisco.",
+     "I'd love a partner in SF for travel, dinners and building a life together, with grown kids on both sides welcome."
+    ],
+    "topics": [
+     "relationships",
+     "long term",
+     "new chapter"
+    ],
+    "format": "In person",
+    "pay_options": [],
+    "details": [
+     {
+      "about": "both",
+      "name": "free time",
+      "compare": "same",
+      "steps": [],
+      "value_options": [
+       [
+        "weekday mornings",
+        "weekday afternoons"
+       ],
+       [
+        "weekday afternoons",
+        "weekend afternoons"
+       ],
+       [
+        "weekend mornings",
+        "weekend afternoons"
+       ],
+       [
+        "weekday evenings",
+        "weekend afternoons"
+       ]
+      ]
+     }
+    ],
+    "ages": [
+     48,
+     72
+    ]
    }
   ]
  },
@@ -57022,8 +56642,8 @@
    },
    {
     "kind": "other",
-    "seeking": "a new player for a rec ice hockey team",
-    "offering": "a new player for your rec hockey team",
+    "seeking": "a rec ice hockey team to join",
+    "offering": "a skater for your rec hockey team",
     "headline_options": [
      "Skater looking for a rec hockey team",
      "Need a hockey team to join",
@@ -66404,14 +66024,14 @@
     "seeking": "a buyer for my unlocked flagship phone",
     "offering": "a used unlocked flagship phone",
     "headline_options": [
-     "Upgraded, so my unlocked flagship phone has to go",
+     "Selling my unlocked flagship phone",
      "Unlocked flagship phone, pickup in SF",
      "Unlocked flagship phone looking for a new home",
      "Used unlocked flagship phone, local pickup"
     ],
     "intent_options": [
      "I'd like to find someone in SF who wants my unlocked flagship phone. It has a fresh battery and no cracks.",
-     "I upgraded and want to sell my unlocked flagship phone to someone in SF. It works on every major carrier.",
+     "I want to sell my unlocked flagship phone to someone in SF. It works on every major carrier.",
      "I'm clearing out gear before a move and selling my unlocked flagship phone, pickup in SF."
     ],
     "topics": [
@@ -66472,7 +66092,7 @@
     "intent_options": [
      "I'm clearing out gear before a move and selling my budget smartphone, pickup in SF. Good starter phone for a teen or a backup.",
      "I'd like to find someone in SF who wants my budget smartphone. Screen protector has been on since day one.",
-     "I upgraded and want to sell my budget smartphone to someone in SF.",
+     "I want to sell my budget smartphone to someone in SF.",
      "I'm selling my budget smartphone in SF. Good starter phone for a teen or a backup."
     ],
     "topics": [
@@ -66522,7 +66142,7 @@
     "seeking": "a buyer for my compact small-screen phone",
     "offering": "a compact small-screen phone",
     "headline_options": [
-     "Upgraded, so my compact small-screen phone has to go",
+     "Selling my compact small-screen phone",
      "Used compact small-screen phone, local pickup",
      "Compact small-screen phone for sale",
      "Compact small-screen phone, ready for a new owner"
@@ -66601,7 +66221,7 @@
     "headline_options": [
      "Rugged waterproof phone in good shape",
      "Used rugged waterproof phone, local pickup",
-     "Upgraded, so my rugged waterproof phone has to go",
+     "Selling my rugged waterproof phone",
      "Rugged waterproof phone for sale",
      "Letting go of my rugged waterproof phone"
     ],
@@ -66697,7 +66317,7 @@
      "My large-screen phone with a stylus barely gets used anymore, so I'm selling it in SF. Great for notes and sketches.",
      "Find me someone nearby in SF to buy my large-screen phone with a stylus. The stylus is included and works perfectly.",
      "I'm clearing out gear before a move and selling my large-screen phone with a stylus, pickup in SF.",
-     "I upgraded and want to sell my large-screen phone with a stylus to someone in SF. Great for notes and sketches."
+     "I want to sell my large-screen phone with a stylus to someone in SF. Great for notes and sketches."
     ],
     "topics": [
      "phones",
@@ -66753,7 +66373,7 @@
      "Letting go of my small tablet for reading"
     ],
     "intent_options": [
-     "I upgraded and want to sell my small tablet for reading to someone in SF. Light enough to hold in one hand.",
+     "I want to sell my small tablet for reading to someone in SF. Light enough to hold in one hand.",
      "I'm clearing out gear before a move and selling my small tablet for reading, pickup in SF. Mostly used for books and recipes.",
      "I'd like to find someone in SF who wants my small tablet for reading.",
      "Looking for a buyer in SF for my small tablet for reading. Light enough to hold in one hand."
@@ -66780,13 +66400,13 @@
      "Letting go of my pro tablet with a keyboard case",
      "Used pro tablet with a keyboard case, local pickup",
      "Pro tablet with a keyboard case in good shape",
-     "Upgraded, so my pro tablet with a keyboard case has to go",
+     "Selling my pro tablet with a keyboard case",
      "Pro tablet with a keyboard case, ready for a new owner"
     ],
     "intent_options": [
      "Find me someone nearby in SF to buy my pro tablet with a keyboard case. Works as a light laptop replacement.",
      "I'd like to find someone in SF who wants my pro tablet with a keyboard case. The keyboard case is in great shape.",
-     "I upgraded and want to sell my pro tablet with a keyboard case to someone in SF."
+     "I want to sell my pro tablet with a keyboard case to someone in SF."
     ],
     "topics": [
      "phones",
@@ -66872,7 +66492,7 @@
      "Kids tablet with a bumper case looking for a new home"
     ],
     "intent_options": [
-     "I upgraded and want to sell my kids tablet with a bumper case to someone in SF. The foam case has handled a lot.",
+     "I want to sell my kids tablet with a bumper case to someone in SF. The foam case has handled a lot.",
      "Find me someone nearby in SF to buy my kids tablet with a bumper case. Parental controls are already reset.",
      "My kids tablet with a bumper case barely gets used anymore, so I'm selling it in SF."
     ],
@@ -66896,14 +66516,14 @@
     "offering": "a tablet keyboard case",
     "headline_options": [
      "Tablet keyboard case, ready for a new owner",
-     "Upgraded, so my tablet keyboard case has to go",
+     "Selling my tablet keyboard case",
      "Used tablet keyboard case, local pickup",
      "Selling a tablet keyboard case"
     ],
     "intent_options": [
      "My tablet keyboard case barely gets used anymore, so I'm selling it in SF. Fits the standard full-size tablet.",
      "Find me someone nearby in SF to buy my tablet keyboard case. Keys are clean and backlit.",
-     "I upgraded and want to sell my tablet keyboard case to someone in SF.",
+     "I want to sell my tablet keyboard case to someone in SF.",
      "I'd like to find someone in SF who wants my tablet keyboard case. Fits the standard full-size tablet."
     ],
     "topics": [
@@ -66931,7 +66551,7 @@
      "Letting go of my stylus pen for tablets"
     ],
     "intent_options": [
-     "I upgraded and want to sell my stylus pen for tablets to someone in SF. Barely used, charges magnetically.",
+     "I want to sell my stylus pen for tablets to someone in SF. Barely used, charges magnetically.",
      "Looking for a buyer in SF for my stylus pen for tablets. I switched back to a keyboard.",
      "I'd like to find someone in SF who wants my stylus pen for tablets."
     ],
@@ -66961,7 +66581,7 @@
     ],
     "intent_options": [
      "My pair of wireless earbuds with a charging case barely gets used anymore, so I'm selling them in SF. Fresh ear tips included.",
-     "I upgraded and want to sell my pair of wireless earbuds with a charging case to someone in SF. Case still holds several charges.",
+     "I want to sell my pair of wireless earbuds with a charging case to someone in SF. Case still holds several charges.",
      "I'm selling my pair of wireless earbuds with a charging case in SF.",
      "Find me someone nearby in SF to buy my pair of wireless earbuds with a charging case. Fresh ear tips included."
     ],
@@ -67014,7 +66634,7 @@
     "offering": "a used fast phone charger set",
     "headline_options": [
      "Fast phone charger set, pickup in SF",
-     "Upgraded, so my fast phone charger set has to go",
+     "Selling my fast phone charger set",
      "Fast phone charger set in good shape",
      "Used fast phone charger set, local pickup"
     ],
@@ -67048,7 +66668,7 @@
      "Portable power bank, ready for a new owner"
     ],
     "intent_options": [
-     "I upgraded and want to sell my portable power bank to someone in SF. Charges a phone four or five times.",
+     "I want to sell my portable power bank to someone in SF. Charges a phone four or five times.",
      "I'd like to find someone in SF who wants my portable power bank. Great for travel and festivals.",
      "My portable power bank barely gets used anymore, so I'm selling it in SF.",
      "I'm clearing out gear before a move and selling my portable power bank, pickup in SF. Charges a phone four or five times."
@@ -67152,7 +66772,7 @@
      "Clip-on phone lens kit in good shape",
      "Clip-on phone lens kit looking for a new home",
      "Clip-on phone lens kit, pickup in SF",
-     "Upgraded, so my clip-on phone lens kit has to go"
+     "Selling my clip-on phone lens kit"
     ],
     "intent_options": [
      "I'm selling my clip-on phone lens kit in SF. Wide, macro and fisheye lenses.",
@@ -67247,7 +66867,7 @@
     "intent_options": [
      "Looking for a buyer in SF for my car phone mount with wireless charging. Clips onto a dashboard vent.",
      "I'd like to find someone in SF who wants my car phone mount with wireless charging. Took it out when I sold my car.",
-     "I upgraded and want to sell my car phone mount with wireless charging to someone in SF."
+     "I want to sell my car phone mount with wireless charging to someone in SF."
     ],
     "topics": [
      "phones",
@@ -67277,7 +66897,7 @@
      "I'd like to find someone in SF who wants my e-ink tablet for handwritten notes. Feels like writing on paper.",
      "I'm clearing out gear before a move and selling my e-ink tablet for handwritten notes, pickup in SF. Includes the marker and a folio.",
      "I'm selling my e-ink tablet for handwritten notes in SF.",
-     "I upgraded and want to sell my e-ink tablet for handwritten notes to someone in SF. Feels like writing on paper."
+     "I want to sell my e-ink tablet for handwritten notes to someone in SF. Feels like writing on paper."
     ],
     "topics": [
      "phones",
@@ -67303,7 +66923,7 @@
      "Selling an unlocked phone with extra storage"
     ],
     "intent_options": [
-     "I upgraded and want to sell my unlocked phone with extra storage to someone in SF. Plenty of room for photos and video.",
+     "I want to sell my unlocked phone with extra storage to someone in SF. Plenty of room for photos and video.",
      "Looking for a buyer in SF for my unlocked phone with extra storage. No scratches on the screen.",
      "Find me someone nearby in SF to buy my unlocked phone with extra storage."
     ],
@@ -67465,7 +67085,7 @@
     ],
     "intent_options": [
      "I'd like to find someone in SF who wants my pair of noise-isolating earbuds for phones. Wired with a mic and remote.",
-     "I upgraded and want to sell my pair of noise-isolating earbuds for phones to someone in SF. Spare tips in three sizes.",
+     "I want to sell my pair of noise-isolating earbuds for phones to someone in SF. Spare tips in three sizes.",
      "Find me someone nearby in SF to buy my pair of noise-isolating earbuds for phones.",
      "Looking for a buyer in SF for my pair of noise-isolating earbuds for phones. Wired with a mic and remote."
     ],
@@ -67547,13 +67167,13 @@
     "headline_options": [
      "14-inch work laptop, ready for a new owner",
      "Fair price on a 14-inch work laptop",
-     "Upgraded, so my 14-inch work laptop has to go",
+     "Selling my 14-inch work laptop",
      "14-inch work laptop for sale"
     ],
     "intent_options": [
      "I'd like to find someone in SF who wants my 14-inch work laptop. Freshly wiped and updated.",
      "I'm clearing out gear before a move and selling my 14-inch work laptop, pickup in SF. Comes with its charger.",
-     "I upgraded and want to sell my 14-inch work laptop to someone in SF.",
+     "I want to sell my 14-inch work laptop to someone in SF.",
      "I'm selling my 14-inch work laptop in SF. Freshly wiped and updated."
     ],
     "topics": [
@@ -67623,7 +67243,7 @@
     "seeking": "a buyer for my gaming laptop",
     "offering": "a gaming laptop",
     "headline_options": [
-     "Upgraded, so my gaming laptop has to go",
+     "Selling my gaming laptop",
      "Letting go of my gaming laptop",
      "Gaming laptop looking for a new home",
      "Gaming laptop, pickup in SF"
@@ -67652,13 +67272,13 @@
     "seeking": "a buyer for my student laptop",
     "offering": "a used student laptop",
     "headline_options": [
-     "Upgraded, so my student laptop has to go",
+     "Selling my student laptop",
      "Letting go of my student laptop",
      "Used student laptop, local pickup",
      "Fair price on a student laptop"
     ],
     "intent_options": [
-     "I upgraded and want to sell my student laptop to someone in SF. Fine for papers, browsing and video.",
+     "I want to sell my student laptop to someone in SF. Fine for papers, browsing and video.",
      "Find me someone nearby in SF to buy my student laptop. Light and easy to carry.",
      "Looking for a buyer in SF for my student laptop."
     ],
@@ -67688,7 +67308,7 @@
     "intent_options": [
      "I'm selling my convertible two-in-one laptop in SF. The screen folds back into a tablet.",
      "My convertible two-in-one laptop barely gets used anymore, so I'm selling it in SF. Touchscreen works with a pen.",
-     "I upgraded and want to sell my convertible two-in-one laptop to someone in SF.",
+     "I want to sell my convertible two-in-one laptop to someone in SF.",
      "Find me someone nearby in SF to buy my convertible two-in-one laptop. The screen folds back into a tablet."
     ],
     "topics": [
@@ -67740,7 +67360,7 @@
     "offering": "a used simple cloud laptop for browsing",
     "headline_options": [
      "Selling a simple cloud laptop for browsing",
-     "Upgraded, so my simple cloud laptop for browsing has to go",
+     "Selling my simple cloud laptop for browsing",
      "Simple cloud laptop for browsing, ready for a new owner",
      "Clearing out a simple cloud laptop for browsing",
      "Simple cloud laptop for browsing in good shape"
@@ -67776,7 +67396,7 @@
     "intent_options": [
      "I'm selling my older laptop that runs Linux nicely in SF. Good for tinkering or coding.",
      "Find me someone nearby in SF to buy my older laptop that runs Linux nicely. Fresh install, ready to go.",
-     "I upgraded and want to sell my older laptop that runs Linux nicely to someone in SF.",
+     "I want to sell my older laptop that runs Linux nicely to someone in SF.",
      "I'm clearing out gear before a move and selling my older laptop that runs Linux nicely, pickup in SF. Good for tinkering or coding."
     ],
     "topics": [
@@ -67800,7 +67420,7 @@
      "Compact desktop computer, ready for a new owner",
      "Selling a compact desktop computer",
      "Compact desktop computer for sale",
-     "Upgraded, so my compact desktop computer has to go",
+     "Selling my compact desktop computer",
      "Used compact desktop computer, local pickup"
     ],
     "intent_options": [
@@ -67854,7 +67474,7 @@
     ],
     "intent_options": [
      "Looking for a buyer in SF for my all-in-one desktop computer. Screen and computer in one.",
-     "I upgraded and want to sell my all-in-one desktop computer to someone in SF. Keyboard and mouse included.",
+     "I want to sell my all-in-one desktop computer to someone in SF. Keyboard and mouse included.",
      "Find me someone nearby in SF to buy my all-in-one desktop computer.",
      "I'm selling my all-in-one desktop computer in SF. Screen and computer in one."
     ],
@@ -67882,7 +67502,7 @@
      "Selling a workstation tower for editing"
     ],
     "intent_options": [
-     "I upgraded and want to sell my workstation tower for editing to someone in SF. Lots of memory and fast storage.",
+     "I want to sell my workstation tower for editing to someone in SF. Lots of memory and fast storage.",
      "I'd like to find someone in SF who wants my workstation tower for editing. Built for video and 3D work.",
      "Find me someone nearby in SF to buy my workstation tower for editing."
     ],
@@ -67997,7 +67617,7 @@
      "24-inch office monitor looking for a new home",
      "24-inch office monitor in good shape",
      "Letting go of my 24-inch office monitor",
-     "Upgraded, so my 24-inch office monitor has to go"
+     "Selling my 24-inch office monitor"
     ],
     "intent_options": [
      "I'd like to find someone in SF who wants my 24-inch office monitor. Good for a second screen.",
@@ -68115,7 +67735,7 @@
      "Portable USB-C monitor, ready for a new owner",
      "Portable USB-C monitor for sale",
      "Fair price on a portable USB-C monitor",
-     "Upgraded, so my portable USB-C monitor has to go"
+     "Selling my portable USB-C monitor"
     ],
     "intent_options": [
      "I'm clearing out gear before a move and selling my portable USB-C monitor, pickup in SF. Runs off a single cable.",
@@ -68172,7 +67792,7 @@
      "5K display for a home office looking for a new home",
      "Used 5K display for a home office, local pickup",
      "5K display for a home office in good shape",
-     "Upgraded, so my 5K display for a home office has to go"
+     "Selling my 5K display for a home office"
     ],
     "intent_options": [
      "My 5K display for a home office barely gets used anymore, so I'm selling it in SF. Crisp text all day long.",
@@ -68199,14 +67819,14 @@
     "offering": "a dual monitor arm",
     "headline_options": [
      "Dual monitor arm for sale",
-     "Upgraded, so my dual monitor arm has to go",
+     "Selling my dual monitor arm",
      "Dual monitor arm, pickup in SF",
      "Selling a dual monitor arm"
     ],
     "intent_options": [
      "My dual monitor arm barely gets used anymore, so I'm selling it in SF. Clamps onto a desk edge.",
      "I'd like to find someone in SF who wants my dual monitor arm. Frees up a lot of desk space.",
-     "I upgraded and want to sell my dual monitor arm to someone in SF.",
+     "I want to sell my dual monitor arm to someone in SF.",
      "I'm clearing out gear before a move and selling my dual monitor arm, pickup in SF. Clamps onto a desk edge."
     ],
     "topics": [
@@ -68256,7 +67876,7 @@
     "seeking": "a buyer for my custom mechanical keyboard",
     "offering": "a custom mechanical keyboard",
     "headline_options": [
-     "Upgraded, so my custom mechanical keyboard has to go",
+     "Selling my custom mechanical keyboard",
      "Custom mechanical keyboard for sale",
      "Letting go of my custom mechanical keyboard",
      "Custom mechanical keyboard in good shape",
@@ -68366,12 +67986,12 @@
     "headline_options": [
      "Ergonomic vertical mouse looking for a new home",
      "Letting go of my ergonomic vertical mouse",
-     "Upgraded, so my ergonomic vertical mouse has to go",
+     "Selling my ergonomic vertical mouse",
      "Selling an ergonomic vertical mouse"
     ],
     "intent_options": [
      "I'm clearing out gear before a move and selling my ergonomic vertical mouse, pickup in SF. Helped my wrist a lot.",
-     "I upgraded and want to sell my ergonomic vertical mouse to someone in SF. Works wireless or wired.",
+     "I want to sell my ergonomic vertical mouse to someone in SF. Works wireless or wired.",
      "I'm selling my ergonomic vertical mouse in SF."
     ],
     "topics": [
@@ -68396,12 +68016,12 @@
      "Wireless productivity mouse looking for a new home",
      "Used wireless productivity mouse, local pickup",
      "Wireless productivity mouse in good shape",
-     "Upgraded, so my wireless productivity mouse has to go",
+     "Selling my wireless productivity mouse",
      "Wireless productivity mouse, pickup in SF"
     ],
     "intent_options": [
      "Find me someone nearby in SF to buy my wireless productivity mouse. Fast scroll wheel and side buttons.",
-     "I upgraded and want to sell my wireless productivity mouse to someone in SF. Rechargeable.",
+     "I want to sell my wireless productivity mouse to someone in SF. Rechargeable.",
      "I'm selling my wireless productivity mouse in SF.",
      "Looking for a buyer in SF for my wireless productivity mouse. Fast scroll wheel and side buttons."
     ],
@@ -68453,7 +68073,7 @@
     "seeking": "a buyer for my lightweight gaming mouse",
     "offering": "a used lightweight gaming mouse",
     "headline_options": [
-     "Upgraded, so my lightweight gaming mouse has to go",
+     "Selling my lightweight gaming mouse",
      "Lightweight gaming mouse, ready for a new owner",
      "Lightweight gaming mouse looking for a new home",
      "Fair price on a lightweight gaming mouse",
@@ -68462,7 +68082,7 @@
     "intent_options": [
      "I'm clearing out gear before a move and selling my lightweight gaming mouse, pickup in SF. Very light and accurate.",
      "Looking for a buyer in SF for my lightweight gaming mouse. Fresh mouse feet included.",
-     "I upgraded and want to sell my lightweight gaming mouse to someone in SF."
+     "I want to sell my lightweight gaming mouse to someone in SF."
     ],
     "topics": [
      "computers",
@@ -68485,7 +68105,7 @@
      "Used trackball mouse, local pickup",
      "Clearing out a trackball mouse",
      "Fair price on a trackball mouse",
-     "Upgraded, so my trackball mouse has to go",
+     "Selling my trackball mouse",
      "Letting go of my trackball mouse"
     ],
     "intent_options": [
@@ -68519,7 +68139,7 @@
      "Letting go of my laptop docking station"
     ],
     "intent_options": [
-     "I upgraded and want to sell my laptop docking station to someone in SF. One cable for monitors, power and network.",
+     "I want to sell my laptop docking station to someone in SF. One cable for monitors, power and network.",
      "Find me someone nearby in SF to buy my laptop docking station. Works with most newer laptops.",
      "My laptop docking station barely gets used anymore, so I'm selling it in SF."
     ],
@@ -68542,14 +68162,14 @@
     "offering": "an USB-C hub",
     "headline_options": [
      "USB-C hub for sale",
-     "Upgraded, so my USB-C hub has to go",
+     "Selling my USB-C hub",
      "USB-C hub looking for a new home",
      "Selling an USB-C hub",
      "Fair price on an USB-C hub"
     ],
     "intent_options": [
      "I'm selling my USB-C hub in SF. Adds card readers and full-size ports.",
-     "I upgraded and want to sell my USB-C hub to someone in SF. Spare from an old setup.",
+     "I want to sell my USB-C hub to someone in SF. Spare from an old setup.",
      "I'm clearing out gear before a move and selling my USB-C hub, pickup in SF.",
      "Find me someone nearby in SF to buy my USB-C hub. Adds card readers and full-size ports."
     ],
@@ -68651,7 +68271,7 @@
     "headline_options": [
      "Fair price on an inkjet photo printer",
      "Letting go of my inkjet photo printer",
-     "Upgraded, so my inkjet photo printer has to go",
+     "Selling my inkjet photo printer",
      "Inkjet photo printer, pickup in SF",
      "Used inkjet photo printer, local pickup"
     ],
@@ -68679,13 +68299,13 @@
     "seeking": "a buyer for my black-and-white laser printer",
     "offering": "a used black-and-white laser printer",
     "headline_options": [
-     "Upgraded, so my black-and-white laser printer has to go",
+     "Selling my black-and-white laser printer",
      "Selling a black-and-white laser printer",
      "Fair price on a black-and-white laser printer",
      "Black-and-white laser printer for sale"
     ],
     "intent_options": [
-     "I upgraded and want to sell my black-and-white laser printer to someone in SF. Fast and cheap to run.",
+     "I want to sell my black-and-white laser printer to someone in SF. Fast and cheap to run.",
      "Find me someone nearby in SF to buy my black-and-white laser printer. New toner just installed.",
      "I'm selling my black-and-white laser printer in SF."
     ],
@@ -68716,7 +68336,7 @@
      "Find me someone nearby in SF to buy my document scanner. Feeds a stack of pages at once.",
      "My document scanner barely gets used anymore, so I'm selling it in SF. Great for going paperless.",
      "I'm selling my document scanner in SF.",
-     "I upgraded and want to sell my document scanner to someone in SF. Feeds a stack of pages at once."
+     "I want to sell my document scanner to someone in SF. Feeds a stack of pages at once."
     ],
     "topics": [
      "computers",
@@ -68774,7 +68394,7 @@
      "I'm selling my 4K streaming webcam in SF. Sharp image even in low light.",
      "I'm clearing out gear before a move and selling my 4K streaming webcam, pickup in SF. Comes with a small tripod.",
      "My 4K streaming webcam barely gets used anymore, so I'm selling it in SF.",
-     "I upgraded and want to sell my 4K streaming webcam to someone in SF. Sharp image even in low light."
+     "I want to sell my 4K streaming webcam to someone in SF. Sharp image even in low light."
     ],
     "topics": [
      "computers",
@@ -68881,7 +68501,7 @@
     "intent_options": [
      "I'm selling my network storage box with drives in SF. Backs up the whole house.",
      "Looking for a buyer in SF for my network storage box with drives. Drives are wiped and tested.",
-     "I upgraded and want to sell my network storage box with drives to someone in SF.",
+     "I want to sell my network storage box with drives to someone in SF.",
      "I'm clearing out gear before a move and selling my network storage box with drives, pickup in SF. Backs up the whole house."
     ],
     "topics": [
@@ -68905,12 +68525,12 @@
      "Laptop stand and riser looking for a new home",
      "Clearing out a laptop stand and riser",
      "Laptop stand and riser for sale",
-     "Upgraded, so my laptop stand and riser has to go"
+     "Selling my laptop stand and riser"
     ],
     "intent_options": [
      "I'm selling my laptop stand and riser in SF. Brings the screen up to eye level.",
      "I'm clearing out gear before a move and selling my laptop stand and riser, pickup in SF. Folds flat.",
-     "I upgraded and want to sell my laptop stand and riser to someone in SF."
+     "I want to sell my laptop stand and riser to someone in SF."
     ],
     "topics": [
      "computers",
@@ -68939,7 +68559,7 @@
     "intent_options": [
      "I'd like to find someone in SF who wants my standing desk converter. Sits on top of a regular desk.",
      "I'm selling my standing desk converter in SF. Smooth up and down.",
-     "I upgraded and want to sell my standing desk converter to someone in SF.",
+     "I want to sell my standing desk converter to someone in SF.",
      "My standing desk converter barely gets used anymore, so I'm selling it in SF. Sits on top of a regular desk."
     ],
     "topics": [
@@ -69188,7 +68808,7 @@
     ],
     "intent_options": [
      "I'd like to find someone in SF who wants my pair of open-back studio headphones. Very natural sound for mixing.",
-     "I upgraded and want to sell my pair of open-back studio headphones to someone in SF. Ear pads recently replaced.",
+     "I want to sell my pair of open-back studio headphones to someone in SF. Ear pads recently replaced.",
      "Find me someone nearby in SF to buy my pair of open-back studio headphones."
     ],
     "topics": [
@@ -69275,7 +68895,7 @@
      "Looking for a buyer in SF for my pair of wireless sport earbuds. Stay put during runs.",
      "My pair of wireless sport earbuds barely gets used anymore, so I'm selling them in SF. Sweat-resistant.",
      "I'm selling my pair of wireless sport earbuds in SF.",
-     "I upgraded and want to sell my pair of wireless sport earbuds to someone in SF. Stay put during runs."
+     "I want to sell my pair of wireless sport earbuds to someone in SF. Stay put during runs."
     ],
     "topics": [
      "audio",
@@ -69303,7 +68923,7 @@
     ],
     "intent_options": [
      "Looking for a buyer in SF for my pair of in-ear monitors. Great isolation for stage or commute.",
-     "I upgraded and want to sell my pair of in-ear monitors to someone in SF. Several tip sizes included.",
+     "I want to sell my pair of in-ear monitors to someone in SF. Several tip sizes included.",
      "Find me someone nearby in SF to buy my pair of in-ear monitors."
     ],
     "topics": [
@@ -69422,7 +69042,7 @@
      "Looking for a buyer in SF for my pair of bookshelf speakers. Warm, clear sound.",
      "I'd like to find someone in SF who wants my pair of bookshelf speakers. Speaker wire included.",
      "I'm clearing out gear before a move and selling my pair of bookshelf speakers, pickup in SF.",
-     "I upgraded and want to sell my pair of bookshelf speakers to someone in SF. Warm, clear sound."
+     "I want to sell my pair of bookshelf speakers to someone in SF. Warm, clear sound."
     ],
     "topics": [
      "audio",
@@ -69450,7 +69070,7 @@
     "intent_options": [
      "Looking for a buyer in SF for my pair of floor-standing speakers. Big sound for a living room.",
      "I'd like to find someone in SF who wants my pair of floor-standing speakers. Bring a car, they're tall.",
-     "I upgraded and want to sell my pair of floor-standing speakers to someone in SF."
+     "I want to sell my pair of floor-standing speakers to someone in SF."
     ],
     "topics": [
      "audio",
@@ -69479,7 +69099,7 @@
     "intent_options": [
      "I'd like to find someone in SF who wants my pair of powered desktop speakers. Plug straight into a computer.",
      "Find me someone nearby in SF to buy my pair of powered desktop speakers. Built-in amp.",
-     "I upgraded and want to sell my pair of powered desktop speakers to someone in SF.",
+     "I want to sell my pair of powered desktop speakers to someone in SF.",
      "My pair of powered desktop speakers barely gets used anymore, so I'm selling them in SF. Plug straight into a computer."
     ],
     "topics": [
@@ -69538,7 +69158,7 @@
     "intent_options": [
      "Find me someone nearby in SF to buy my smart speaker with good sound. Fills a room nicely.",
      "I'd like to find someone in SF who wants my smart speaker with good sound. Freshly reset.",
-     "I upgraded and want to sell my smart speaker with good sound to someone in SF."
+     "I want to sell my smart speaker with good sound to someone in SF."
     ],
     "topics": [
      "audio",
@@ -69562,7 +69182,7 @@
      "Subwoofer looking for a new home",
      "Subwoofer, pickup in SF",
      "Fair price on a subwoofer",
-     "Upgraded, so my subwoofer has to go"
+     "Selling my subwoofer"
     ],
     "intent_options": [
      "I'm selling my subwoofer in SF. Adds real low end to any setup.",
@@ -69614,7 +69234,7 @@
      "Clearing out a belt-drive turntable"
     ],
     "intent_options": [
-     "I upgraded and want to sell my belt-drive turntable to someone in SF. New belt and stylus.",
+     "I want to sell my belt-drive turntable to someone in SF. New belt and stylus.",
      "Find me someone nearby in SF to buy my belt-drive turntable. Plays smoothly and quietly.",
      "I'm clearing out gear before a move and selling my belt-drive turntable, pickup in SF."
     ],
@@ -69644,7 +69264,7 @@
     ],
     "intent_options": [
      "I'd like to find someone in SF who wants my direct-drive DJ turntable. Solid and reliable for scratching.",
-     "I upgraded and want to sell my direct-drive DJ turntable to someone in SF. Dust cover included.",
+     "I want to sell my direct-drive DJ turntable to someone in SF. Dust cover included.",
      "My direct-drive DJ turntable barely gets used anymore, so I'm selling it in SF.",
      "I'm selling my direct-drive DJ turntable in SF. Solid and reliable for scratching."
     ],
@@ -69669,7 +69289,7 @@
      "Letting go of my turntable with built-in preamp",
      "Turntable with built-in preamp, pickup in SF",
      "Turntable with built-in preamp for sale",
-     "Upgraded, so my turntable with built-in preamp has to go",
+     "Selling my turntable with built-in preamp",
      "Turntable with built-in preamp looking for a new home"
     ],
     "intent_options": [
@@ -69761,7 +69381,7 @@
      "Letting go of my home theater AV receiver"
     ],
     "intent_options": [
-     "I upgraded and want to sell my home theater AV receiver to someone in SF. Handles surround sound and streaming.",
+     "I want to sell my home theater AV receiver to someone in SF. Handles surround sound and streaming.",
      "My home theater AV receiver barely gets used anymore, so I'm selling it in SF. Remote included.",
      "Looking for a buyer in SF for my home theater AV receiver."
     ],
@@ -69812,7 +69432,7 @@
     "seeking": "a buyer for my phono preamp",
     "offering": "a used phono preamp",
     "headline_options": [
-     "Upgraded, so my phono preamp has to go",
+     "Selling my phono preamp",
      "Phono preamp looking for a new home",
      "Phono preamp, ready for a new owner",
      "Selling a phono preamp",
@@ -69862,12 +69482,12 @@
     "offering": "a pair of studio monitors",
     "headline_options": [
      "Clearing out a pair of studio monitors",
-     "Upgraded, so my pair of studio monitors has to go",
+     "Selling my pair of studio monitors",
      "Used pair of studio monitors, local pickup",
      "Fair price on a pair of studio monitors"
     ],
     "intent_options": [
-     "I upgraded and want to sell my pair of studio monitors to someone in SF. Flat, honest sound for mixing.",
+     "I want to sell my pair of studio monitors to someone in SF. Flat, honest sound for mixing.",
      "Looking for a buyer in SF for my pair of studio monitors. Isolation pads included.",
      "I'm clearing out gear before a move and selling my pair of studio monitors, pickup in SF.",
      "I'm selling my pair of studio monitors in SF. Flat, honest sound for mixing."
@@ -69956,7 +69576,7 @@
      "Clearing out a dynamic podcast microphone"
     ],
     "intent_options": [
-     "I upgraded and want to sell my dynamic podcast microphone to someone in SF. Rejects room noise well.",
+     "I want to sell my dynamic podcast microphone to someone in SF. Rejects room noise well.",
      "I'd like to find someone in SF who wants my dynamic podcast microphone. Comes with a boom arm.",
      "My dynamic podcast microphone barely gets used anymore, so I'm selling it in SF.",
      "I'm selling my dynamic podcast microphone in SF. Rejects room noise well."
@@ -69986,7 +69606,7 @@
     ],
     "intent_options": [
      "I'm clearing out gear before a move and selling my USB microphone, pickup in SF. Plug and play for calls and streams.",
-     "I upgraded and want to sell my USB microphone to someone in SF. Desk stand included.",
+     "I want to sell my USB microphone to someone in SF. Desk stand included.",
      "Find me someone nearby in SF to buy my USB microphone."
     ],
     "topics": [
@@ -70009,7 +69629,7 @@
     "headline_options": [
      "Wireless lavalier mic kit in good shape",
      "Clearing out a wireless lavalier mic kit",
-     "Upgraded, so my wireless lavalier mic kit has to go",
+     "Selling my wireless lavalier mic kit",
      "Selling a wireless lavalier mic kit",
      "Used wireless lavalier mic kit, local pickup"
     ],
@@ -70105,7 +69725,7 @@
      "I'm clearing out gear before a move and selling my eight-input audio interface, pickup in SF. Enough inputs for a full drum kit.",
      "Find me someone nearby in SF to buy my eight-input audio interface. Rack ears included.",
      "Looking for a buyer in SF for my eight-input audio interface.",
-     "I upgraded and want to sell my eight-input audio interface to someone in SF. Enough inputs for a full drum kit."
+     "I want to sell my eight-input audio interface to someone in SF. Enough inputs for a full drum kit."
     ],
     "topics": [
      "audio",
@@ -70152,7 +69772,7 @@
     ],
     "intent_options": [
      "I'd like to find someone in SF who wants my small mixing console. Good for small gigs and podcasts.",
-     "I upgraded and want to sell my small mixing console to someone in SF. All faders work.",
+     "I want to sell my small mixing console to someone in SF. All faders work.",
      "Find me someone nearby in SF to buy my small mixing console."
     ],
     "topics": [
@@ -70179,7 +69799,7 @@
      "Two-deck DJ controller in good shape"
     ],
     "intent_options": [
-     "I upgraded and want to sell my two-deck DJ controller to someone in SF. Great for learning to mix.",
+     "I want to sell my two-deck DJ controller to someone in SF. Great for learning to mix.",
      "I'm clearing out gear before a move and selling my two-deck DJ controller, pickup in SF. Comes with a carry bag.",
      "Find me someone nearby in SF to buy my two-deck DJ controller.",
      "I'd like to find someone in SF who wants my two-deck DJ controller. Great for learning to mix."
@@ -70204,13 +69824,13 @@
     "headline_options": [
      "Four-channel DJ controller, ready for a new owner",
      "Four-channel DJ controller, pickup in SF",
-     "Upgraded, so my four-channel DJ controller has to go",
+     "Selling my four-channel DJ controller",
      "Fair price on a four-channel DJ controller"
     ],
     "intent_options": [
      "I'm selling my four-channel DJ controller in SF. Club layout with performance pads.",
      "Looking for a buyer in SF for my four-channel DJ controller. Used at home only.",
-     "I upgraded and want to sell my four-channel DJ controller to someone in SF."
+     "I want to sell my four-channel DJ controller to someone in SF."
     ],
     "topics": [
      "audio",
@@ -70231,12 +69851,12 @@
     "offering": "a vinyl record lot",
     "headline_options": [
      "Used vinyl record lot, local pickup",
-     "Upgraded, so my vinyl record lot has to go",
+     "Selling my vinyl record lot",
      "Vinyl record lot for sale",
      "Fair price on a vinyl record lot"
     ],
     "intent_options": [
-     "I upgraded and want to sell my vinyl record lot to someone in SF. About fifty records, mostly rock and soul.",
+     "I want to sell my vinyl record lot to someone in SF. About fifty records, mostly rock and soul.",
      "I'm selling my vinyl record lot in SF. Sleeves are in decent shape.",
      "Find me someone nearby in SF to buy my vinyl record lot.",
      "My vinyl record lot barely gets used anymore, so I'm selling them in SF. About fifty records, mostly rock and soul."
@@ -70318,7 +69938,7 @@
     "offering": "a CD collection",
     "headline_options": [
      "Letting go of my CD collection",
-     "Upgraded, so my CD collection has to go",
+     "Selling my CD collection",
      "Used CD collection, local pickup",
      "CD collection for sale",
      "CD collection, ready for a new owner"
@@ -70347,14 +69967,14 @@
     "seeking": "a buyer for my portable audio recorder",
     "offering": "a used portable audio recorder",
     "headline_options": [
-     "Upgraded, so my portable audio recorder has to go",
+     "Selling my portable audio recorder",
      "Portable audio recorder looking for a new home",
      "Portable audio recorder for sale",
      "Selling a portable audio recorder",
      "Portable audio recorder, pickup in SF"
     ],
     "intent_options": [
-     "I upgraded and want to sell my portable audio recorder to someone in SF. Records crisp sound on the go.",
+     "I want to sell my portable audio recorder to someone in SF. Records crisp sound on the go.",
      "I'd like to find someone in SF who wants my portable audio recorder. Wind screen included.",
      "Looking for a buyer in SF for my portable audio recorder."
     ],
@@ -70399,13 +70019,13 @@
      "Clearing out a soundbar with wireless subwoofer",
      "Soundbar with wireless subwoofer, ready for a new owner",
      "Soundbar with wireless subwoofer in good shape",
-     "Upgraded, so my soundbar with wireless subwoofer has to go"
+     "Selling my soundbar with wireless subwoofer"
     ],
     "intent_options": [
      "I'd like to find someone in SF who wants my soundbar with wireless subwoofer. Big upgrade over TV speakers.",
      "Find me someone nearby in SF to buy my soundbar with wireless subwoofer. Remote included.",
      "Looking for a buyer in SF for my soundbar with wireless subwoofer.",
-     "I upgraded and want to sell my soundbar with wireless subwoofer to someone in SF. Big upgrade over TV speakers."
+     "I want to sell my soundbar with wireless subwoofer to someone in SF. Big upgrade over TV speakers."
     ],
     "topics": [
      "audio",
@@ -70690,7 +70310,7 @@
     "headline_options": [
      "Entry-level DSLR with kit lens for sale",
      "Selling an entry-level DSLR with kit lens",
-     "Upgraded, so my entry-level DSLR with kit lens has to go",
+     "Selling my entry-level DSLR with kit lens",
      "Clearing out an entry-level DSLR with kit lens"
     ],
     "intent_options": [
@@ -70718,7 +70338,7 @@
     "offering": "a used pro DSLR body",
     "headline_options": [
      "Pro DSLR body, pickup in SF",
-     "Upgraded, so my pro DSLR body has to go",
+     "Selling my pro DSLR body",
      "Fair price on a pro DSLR body",
      "Selling a pro DSLR body",
      "Letting go of my pro DSLR body"
@@ -70914,7 +70534,7 @@
     "headline_options": [
      "Used wide-angle zoom lens, local pickup",
      "Wide-angle zoom lens in good shape",
-     "Upgraded, so my wide-angle zoom lens has to go",
+     "Selling my wide-angle zoom lens",
      "Selling a wide-angle zoom lens"
     ],
     "intent_options": [
@@ -70948,7 +70568,7 @@
      "Telephoto zoom lens, pickup in SF"
     ],
     "intent_options": [
-     "I upgraded and want to sell my telephoto zoom lens to someone in SF. Reaches far for wildlife and sports.",
+     "I want to sell my telephoto zoom lens to someone in SF. Reaches far for wildlife and sports.",
      "I'm clearing out gear before a move and selling my telephoto zoom lens, pickup in SF. Tripod collar included.",
      "Looking for a buyer in SF for my telephoto zoom lens."
     ],
@@ -70972,13 +70592,13 @@
     "headline_options": [
      "Macro lens for sale",
      "Macro lens looking for a new home",
-     "Upgraded, so my macro lens has to go",
+     "Selling my macro lens",
      "Selling a macro lens",
      "Used macro lens, local pickup"
     ],
     "intent_options": [
      "Looking for a buyer in SF for my macro lens. Sharp close-ups of tiny things.",
-     "I upgraded and want to sell my macro lens to someone in SF. Never dropped.",
+     "I want to sell my macro lens to someone in SF. Never dropped.",
      "My macro lens barely gets used anymore, so I'm selling it in SF.",
      "Find me someone nearby in SF to buy my macro lens. Sharp close-ups of tiny things."
     ],
@@ -71033,10 +70653,10 @@
      "Standard zoom lens, pickup in SF",
      "Fair price on a standard zoom lens",
      "Standard zoom lens for sale",
-     "Upgraded, so my standard zoom lens has to go"
+     "Selling my standard zoom lens"
     ],
     "intent_options": [
-     "I upgraded and want to sell my standard zoom lens to someone in SF. Covers most everyday shooting.",
+     "I want to sell my standard zoom lens to someone in SF. Covers most everyday shooting.",
      "My standard zoom lens barely gets used anymore, so I'm selling it in SF. Smooth zoom ring.",
      "Looking for a buyer in SF for my standard zoom lens."
     ],
@@ -71059,7 +70679,7 @@
     "offering": "a vintage manual-focus lens",
     "headline_options": [
      "Vintage manual-focus lens, pickup in SF",
-     "Upgraded, so my vintage manual-focus lens has to go",
+     "Selling my vintage manual-focus lens",
      "Fair price on a vintage manual-focus lens",
      "Vintage manual-focus lens looking for a new home"
     ],
@@ -71094,7 +70714,7 @@
      "Used pro fast zoom lens, local pickup"
     ],
     "intent_options": [
-     "I upgraded and want to sell my pro fast zoom lens to someone in SF. Fast aperture through the whole range.",
+     "I want to sell my pro fast zoom lens to someone in SF. Fast aperture through the whole range.",
      "My pro fast zoom lens barely gets used anymore, so I'm selling it in SF. Crisp corner to corner.",
      "I'm selling my pro fast zoom lens in SF."
     ],
@@ -71124,7 +70744,7 @@
     ],
     "intent_options": [
      "I'm selling my 35mm film camera in SF. Shutter and light meter tested.",
-     "I upgraded and want to sell my 35mm film camera to someone in SF. Comes with a roll of film.",
+     "I want to sell my 35mm film camera to someone in SF. Comes with a roll of film.",
      "My 35mm film camera barely gets used anymore, so I'm selling it in SF.",
      "I'd like to find someone in SF who wants my 35mm film camera. Shutter and light meter tested."
     ],
@@ -71169,12 +70789,12 @@
      "Used medium-format film camera, local pickup",
      "Selling a medium-format film camera",
      "Medium-format film camera, pickup in SF",
-     "Upgraded, so my medium-format film camera has to go",
+     "Selling my medium-format film camera",
      "Letting go of my medium-format film camera"
     ],
     "intent_options": [
      "Looking for a buyer in SF for my medium-format film camera. Gorgeous negatives.",
-     "I upgraded and want to sell my medium-format film camera to someone in SF. Light seals recently replaced.",
+     "I want to sell my medium-format film camera to someone in SF. Light seals recently replaced.",
      "I'd like to find someone in SF who wants my medium-format film camera."
     ],
     "topics": [
@@ -71229,13 +70849,13 @@
      "Instant film camera for sale",
      "Instant film camera in good shape",
      "Instant film camera looking for a new home",
-     "Upgraded, so my instant film camera has to go"
+     "Selling my instant film camera"
     ],
     "intent_options": [
      "Find me someone nearby in SF to buy my instant film camera. Fun at parties.",
      "Looking for a buyer in SF for my instant film camera. A pack of film included.",
      "My instant film camera barely gets used anymore, so I'm selling it in SF.",
-     "I upgraded and want to sell my instant film camera to someone in SF. Fun at parties."
+     "I want to sell my instant film camera to someone in SF. Fun at parties."
     ],
     "topics": [
      "cameras",
@@ -71259,10 +70879,10 @@
      "Rangefinder film camera in good shape",
      "Rangefinder film camera looking for a new home",
      "Rangefinder film camera, pickup in SF",
-     "Upgraded, so my rangefinder film camera has to go"
+     "Selling my rangefinder film camera"
     ],
     "intent_options": [
-     "I upgraded and want to sell my rangefinder film camera to someone in SF. Bright viewfinder and quiet shutter.",
+     "I want to sell my rangefinder film camera to someone in SF. Bright viewfinder and quiet shutter.",
      "Find me someone nearby in SF to buy my rangefinder film camera. Recently serviced.",
      "I'm clearing out gear before a move and selling my rangefinder film camera, pickup in SF."
     ],
@@ -71346,11 +70966,11 @@
      "Fair price on a folding camera drone",
      "Letting go of my folding camera drone",
      "Folding camera drone looking for a new home",
-     "Upgraded, so my folding camera drone has to go",
+     "Selling my folding camera drone",
      "Folding camera drone for sale"
     ],
     "intent_options": [
-     "I upgraded and want to sell my folding camera drone to someone in SF. Folds to the size of a water bottle.",
+     "I want to sell my folding camera drone to someone in SF. Folds to the size of a water bottle.",
      "I'd like to find someone in SF who wants my folding camera drone. Two batteries included.",
      "I'm selling my folding camera drone in SF.",
      "Looking for a buyer in SF for my folding camera drone. Folds to the size of a water bottle."
@@ -71410,7 +71030,7 @@
     ],
     "intent_options": [
      "I'd like to find someone in SF who wants my pro camera drone with extra batteries. Shoots smooth 4K footage.",
-     "I upgraded and want to sell my pro camera drone with extra batteries to someone in SF. Three batteries and a hard case.",
+     "I want to sell my pro camera drone with extra batteries to someone in SF. Three batteries and a hard case.",
      "I'm clearing out gear before a move and selling my pro camera drone with extra batteries, pickup in SF."
     ],
     "topics": [
@@ -71454,7 +71074,7 @@
      "Clearing out a FPV racing drone kit",
      "Letting go of my FPV racing drone kit",
      "FPV racing drone kit in good shape",
-     "Upgraded, so my FPV racing drone kit has to go",
+     "Selling my FPV racing drone kit",
      "FPV racing drone kit, pickup in SF"
     ],
     "intent_options": [
@@ -71481,7 +71101,7 @@
     "seeking": "a buyer for my LED video light panel kit",
     "offering": "a used LED video light panel kit",
     "headline_options": [
-     "Upgraded, so my LED video light panel kit has to go",
+     "Selling my LED video light panel kit",
      "LED video light panel kit looking for a new home",
      "Fair price on a LED video light panel kit",
      "LED video light panel kit for sale"
@@ -71542,7 +71162,7 @@
      "Ring light with stand, ready for a new owner",
      "Selling a ring light with stand",
      "Letting go of my ring light with stand",
-     "Upgraded, so my ring light with stand has to go"
+     "Selling my ring light with stand"
     ],
     "intent_options": [
      "I'm clearing out gear before a move and selling my ring light with stand, pickup in SF. Great for calls and makeup tutorials.",
@@ -71633,7 +71253,7 @@
      "Video tripod with fluid head looking for a new home"
     ],
     "intent_options": [
-     "I upgraded and want to sell my video tripod with fluid head to someone in SF. Smooth pans and tilts.",
+     "I want to sell my video tripod with fluid head to someone in SF. Smooth pans and tilts.",
      "I'm selling my video tripod with fluid head in SF. Carry bag included.",
      "I'd like to find someone in SF who wants my video tripod with fluid head."
     ],
@@ -71704,14 +71324,14 @@
     "seeking": "a buyer for my camera backpack",
     "offering": "a used camera backpack",
     "headline_options": [
-     "Upgraded, so my camera backpack has to go",
+     "Selling my camera backpack",
      "Camera backpack in good shape",
      "Camera backpack for sale",
      "Fair price on a camera backpack"
     ],
     "intent_options": [
      "Looking for a buyer in SF for my camera backpack. Padded dividers and a laptop sleeve.",
-     "I upgraded and want to sell my camera backpack to someone in SF. Rain cover tucked in.",
+     "I want to sell my camera backpack to someone in SF. Rain cover tucked in.",
      "My camera backpack barely gets used anymore, so I'm selling it in SF."
     ],
     "topics": [
@@ -71794,7 +71414,7 @@
      "Letting go of my camera slider",
      "Camera slider for sale",
      "Fair price on a camera slider",
-     "Upgraded, so my camera slider has to go"
+     "Selling my camera slider"
     ],
     "intent_options": [
      "Looking for a buyer in SF for my camera slider. Smooth motion for video.",
@@ -71827,7 +71447,7 @@
     "intent_options": [
      "I'm clearing out gear before a move and selling my dash camera, pickup in SF. Front and rear cameras.",
      "Looking for a buyer in SF for my dash camera. Memory card included.",
-     "I upgraded and want to sell my dash camera to someone in SF.",
+     "I want to sell my dash camera to someone in SF.",
      "I'd like to find someone in SF who wants my dash camera. Front and rear cameras."
     ],
     "topics": [
@@ -72051,11 +71671,11 @@
      "Current-generation game console for sale",
      "Current-generation game console in good shape",
      "Current-generation game console looking for a new home",
-     "Upgraded, so my current-generation game console has to go"
+     "Selling my current-generation game console"
     ],
     "intent_options": [
      "I'm clearing out gear before a move and selling my current-generation game console, pickup in SF. One controller included.",
-     "I upgraded and want to sell my current-generation game console to someone in SF. Runs quietly.",
+     "I want to sell my current-generation game console to someone in SF. Runs quietly.",
      "Find me someone nearby in SF to buy my current-generation game console.",
      "My current-generation game console barely gets used anymore, so I'm selling it in SF. One controller included."
     ],
@@ -72108,13 +71728,13 @@
     "offering": "a used previous-generation game console",
     "headline_options": [
      "Previous-generation game console in good shape",
-     "Upgraded, so my previous-generation game console has to go",
+     "Selling my previous-generation game console",
      "Previous-generation game console looking for a new home",
      "Clearing out a previous-generation game console",
      "Letting go of my previous-generation game console"
     ],
     "intent_options": [
-     "I upgraded and want to sell my previous-generation game console to someone in SF. Comes with a few games.",
+     "I want to sell my previous-generation game console to someone in SF. Comes with a few games.",
      "I'm selling my previous-generation game console in SF. Still plays great.",
      "I'm clearing out gear before a move and selling my previous-generation game console, pickup in SF."
     ],
@@ -72188,7 +71808,7 @@
     "headline_options": [
      "Handheld gaming PC, ready for a new owner",
      "Handheld gaming PC in good shape",
-     "Upgraded, so my handheld gaming PC has to go",
+     "Selling my handheld gaming PC",
      "Handheld gaming PC for sale"
     ],
     "intent_options": [
@@ -72246,12 +71866,12 @@
      "Retro console with games in good shape",
      "Clearing out a retro console with games",
      "Retro console with games, pickup in SF",
-     "Upgraded, so my retro console with games has to go"
+     "Selling my retro console with games"
     ],
     "intent_options": [
      "My retro console with games barely gets used anymore, so I'm selling it in SF. Classic cartridges included.",
      "I'd like to find someone in SF who wants my retro console with games. Tested on a modern TV.",
-     "I upgraded and want to sell my retro console with games to someone in SF."
+     "I want to sell my retro console with games to someone in SF."
     ],
     "topics": [
      "gaming",
@@ -72302,12 +71922,12 @@
     "offering": "a classic handheld from the nineties",
     "headline_options": [
      "Used classic handheld from the nineties, local pickup",
-     "Upgraded, so my classic handheld from the nineties has to go",
+     "Selling my classic handheld from the nineties",
      "Classic handheld from the nineties, ready for a new owner",
      "Clearing out a classic handheld from the nineties"
     ],
     "intent_options": [
-     "I upgraded and want to sell my classic handheld from the nineties to someone in SF. Screen is clean and bright.",
+     "I want to sell my classic handheld from the nineties to someone in SF. Screen is clean and bright.",
      "I'm selling my classic handheld from the nineties in SF. Comes with two cartridges.",
      "My classic handheld from the nineties barely gets used anymore, so I'm selling it in SF.",
      "I'd like to find someone in SF who wants my classic handheld from the nineties. Screen is clean and bright."
@@ -72367,7 +71987,7 @@
     "intent_options": [
      "I'd like to find someone in SF who wants my wireless game controller. No stick drift.",
      "Find me someone nearby in SF to buy my wireless game controller. Charging cable included.",
-     "I upgraded and want to sell my wireless game controller to someone in SF.",
+     "I want to sell my wireless game controller to someone in SF.",
      "I'm selling my wireless game controller in SF. No stick drift."
     ],
     "topics": [
@@ -72443,7 +72063,7 @@
      "Arcade fight stick, ready for a new owner"
     ],
     "intent_options": [
-     "I upgraded and want to sell my arcade fight stick to someone in SF. Responsive buttons.",
+     "I want to sell my arcade fight stick to someone in SF. Responsive buttons.",
      "I'd like to find someone in SF who wants my arcade fight stick. Works on console and PC.",
      "Find me someone nearby in SF to buy my arcade fight stick.",
      "I'm clearing out gear before a move and selling my arcade fight stick, pickup in SF. Responsive buttons."
@@ -72528,7 +72148,7 @@
      "Flight stick and throttle set, ready for a new owner",
      "Clearing out a flight stick and throttle set",
      "Fair price on a flight stick and throttle set",
-     "Upgraded, so my flight stick and throttle set has to go"
+     "Selling my flight stick and throttle set"
     ],
     "intent_options": [
      "Find me someone nearby in SF to buy my flight stick and throttle set. Great for flight sims.",
@@ -72585,13 +72205,13 @@
      "PC VR headset with base stations, ready for a new owner",
      "PC VR headset with base stations looking for a new home",
      "PC VR headset with base stations, pickup in SF",
-     "Upgraded, so my PC VR headset with base stations has to go"
+     "Selling my PC VR headset with base stations"
     ],
     "intent_options": [
      "I'm clearing out gear before a move and selling my PC VR headset with base stations, pickup in SF. Very accurate tracking.",
      "My PC VR headset with base stations barely gets used anymore, so I'm selling it in SF. Controllers and stations included.",
      "Looking for a buyer in SF for my PC VR headset with base stations.",
-     "I upgraded and want to sell my PC VR headset with base stations to someone in SF. Very accurate tracking."
+     "I want to sell my PC VR headset with base stations to someone in SF. Very accurate tracking."
     ],
     "topics": [
      "gaming",
@@ -72618,7 +72238,7 @@
     ],
     "intent_options": [
      "My console game lot barely gets used anymore, so I'm selling them in SF. About a dozen games in their cases.",
-     "I upgraded and want to sell my console game lot to someone in SF. All discs tested.",
+     "I want to sell my console game lot to someone in SF. All discs tested.",
      "Looking for a buyer in SF for my console game lot."
     ],
     "topics": [
@@ -72746,7 +72366,7 @@
     "seeking": "a buyer for my single sealed new game",
     "offering": "a single sealed new game",
     "headline_options": [
-     "Upgraded, so my single sealed new game has to go",
+     "Selling my single sealed new game",
      "Selling a single sealed new game",
      "Fair price on a single sealed new game",
      "Single sealed new game in good shape",
@@ -72780,7 +72400,7 @@
      "Selling a prebuilt gaming PC",
      "Prebuilt gaming PC looking for a new home",
      "Prebuilt gaming PC, pickup in SF",
-     "Upgraded, so my prebuilt gaming PC has to go"
+     "Selling my prebuilt gaming PC"
     ],
     "intent_options": [
      "I'm selling my prebuilt gaming PC in SF. Plays everything at high settings.",
@@ -72807,7 +72427,7 @@
     "headline_options": [
      "Budget gaming PC looking for a new home",
      "Budget gaming PC in good shape",
-     "Upgraded, so my budget gaming PC has to go",
+     "Selling my budget gaming PC",
      "Budget gaming PC, ready for a new owner"
     ],
     "intent_options": [
@@ -72867,7 +72487,7 @@
      "Small-form-factor gaming PC in good shape",
      "Fair price on a small-form-factor gaming PC",
      "Letting go of my small-form-factor gaming PC",
-     "Upgraded, so my small-form-factor gaming PC has to go"
+     "Selling my small-form-factor gaming PC"
     ],
     "intent_options": [
      "I'm clearing out gear before a move and selling my small-form-factor gaming PC, pickup in SF. Fits under a TV.",
@@ -72898,7 +72518,7 @@
      "High-end graphics card in good shape"
     ],
     "intent_options": [
-     "I upgraded and want to sell my high-end graphics card to someone in SF. Never used for mining.",
+     "I want to sell my high-end graphics card to someone in SF. Never used for mining.",
      "I'd like to find someone in SF who wants my high-end graphics card. Original box.",
      "I'm selling my high-end graphics card in SF.",
      "My high-end graphics card barely gets used anymore, so I'm selling it in SF. Never used for mining."
@@ -72922,14 +72542,14 @@
     "offering": "a used midrange graphics card",
     "headline_options": [
      "Midrange graphics card looking for a new home",
-     "Upgraded, so my midrange graphics card has to go",
+     "Selling my midrange graphics card",
      "Used midrange graphics card, local pickup",
      "Selling a midrange graphics card",
      "Midrange graphics card for sale"
     ],
     "intent_options": [
      "Looking for a buyer in SF for my midrange graphics card. Great for 1080p gaming.",
-     "I upgraded and want to sell my midrange graphics card to someone in SF. Runs cool.",
+     "I want to sell my midrange graphics card to someone in SF. Runs cool.",
      "My midrange graphics card barely gets used anymore, so I'm selling it in SF."
     ],
     "topics": [
@@ -72977,7 +72597,7 @@
     ],
     "intent_options": [
      "I'd like to find someone in SF who wants my desktop processor. Pulled from a working build.",
-     "I upgraded and want to sell my desktop processor to someone in SF. Stock cooler included.",
+     "I want to sell my desktop processor to someone in SF. Stock cooler included.",
      "Looking for a buyer in SF for my desktop processor.",
      "Find me someone nearby in SF to buy my desktop processor. Pulled from a working build."
     ],
@@ -73067,7 +72687,7 @@
      "I'm clearing out gear before a move and selling my desktop memory kit, pickup in SF. Matched pair, tested.",
      "I'd like to find someone in SF who wants my desktop memory kit. Removed in an upgrade.",
      "Looking for a buyer in SF for my desktop memory kit.",
-     "I upgraded and want to sell my desktop memory kit to someone in SF. Matched pair, tested."
+     "I want to sell my desktop memory kit to someone in SF. Matched pair, tested."
     ],
     "topics": [
      "gaming",
@@ -73094,7 +72714,7 @@
      "PC power supply, ready for a new owner"
     ],
     "intent_options": [
-     "I upgraded and want to sell my PC power supply to someone in SF. Modular cables, all included.",
+     "I want to sell my PC power supply to someone in SF. Modular cables, all included.",
      "I'm selling my PC power supply in SF. Quiet fan.",
      "My PC power supply barely gets used anymore, so I'm selling it in SF."
     ],
@@ -73122,7 +72742,7 @@
      "Mid-tower PC case in good shape"
     ],
     "intent_options": [
-     "I upgraded and want to sell my mid-tower PC case to someone in SF. Tempered glass side panel.",
+     "I want to sell my mid-tower PC case to someone in SF. Tempered glass side panel.",
      "Find me someone nearby in SF to buy my mid-tower PC case. Fans included.",
      "I'd like to find someone in SF who wants my mid-tower PC case.",
      "My mid-tower PC case barely gets used anymore, so I'm selling it in SF. Tempered glass side panel."
@@ -73180,7 +72800,7 @@
      "Gaming chair, ready for a new owner"
     ],
     "intent_options": [
-     "I upgraded and want to sell my gaming chair to someone in SF. Comfortable for long sessions.",
+     "I want to sell my gaming chair to someone in SF. Comfortable for long sessions.",
      "I'm selling my gaming chair in SF. Lumbar pillow included.",
      "I'd like to find someone in SF who wants my gaming chair.",
      "Find me someone nearby in SF to buy my gaming chair. Comfortable for long sessions."
@@ -73269,7 +72889,7 @@
     "intent_options": [
      "Looking for a buyer in SF for my capture card for streaming. Records console gameplay in HD.",
      "I'm clearing out gear before a move and selling my capture card for streaming, pickup in SF. Cables included.",
-     "I upgraded and want to sell my capture card for streaming to someone in SF.",
+     "I want to sell my capture card for streaming to someone in SF.",
      "I'm selling my capture card for streaming in SF. Records console gameplay in HD."
     ],
     "topics": [
@@ -73328,7 +72948,7 @@
      "My handheld console carrying case barely gets used anymore, so I'm selling it in SF. Holds the console and games.",
      "Looking for a buyer in SF for my handheld console carrying case. Hard shell.",
      "I'd like to find someone in SF who wants my handheld console carrying case.",
-     "I upgraded and want to sell my handheld console carrying case to someone in SF. Holds the console and games."
+     "I want to sell my handheld console carrying case to someone in SF. Holds the console and games."
     ],
     "topics": [
      "gaming",
@@ -73501,7 +73121,7 @@
     "intent_options": [
      "I'm selling my 55-inch 4K smart TV in SF. Picture is bright and sharp.",
      "My 55-inch 4K smart TV barely gets used anymore, so I'm selling it in SF. Stand and remote included.",
-     "I upgraded and want to sell my 55-inch 4K smart TV to someone in SF.",
+     "I want to sell my 55-inch 4K smart TV to someone in SF.",
      "I'd like to find someone in SF who wants my 55-inch 4K smart TV. Picture is bright and sharp."
     ],
     "topics": [
@@ -73561,7 +73181,7 @@
     "intent_options": [
      "Looking for a buyer in SF for my 65-inch OLED TV. Deep blacks, no burn-in.",
      "I'm selling my 65-inch OLED TV in SF. Bring a helper, it's big.",
-     "I upgraded and want to sell my 65-inch OLED TV to someone in SF."
+     "I want to sell my 65-inch OLED TV to someone in SF."
     ],
     "topics": [
      "home theater",
@@ -73590,7 +73210,7 @@
     "intent_options": [
      "My small TV for a bedroom barely gets used anymore, so I'm selling it in SF. Streaming apps built in.",
      "I'm clearing out gear before a move and selling my small TV for a bedroom, pickup in SF. Wall mount included.",
-     "I upgraded and want to sell my small TV for a bedroom to someone in SF.",
+     "I want to sell my small TV for a bedroom to someone in SF.",
      "I'd like to find someone in SF who wants my small TV for a bedroom. Streaming apps built in."
     ],
     "topics": [
@@ -73612,7 +73232,7 @@
     "offering": "a used 43-inch smart TV",
     "headline_options": [
      "Letting go of my 43-inch smart TV",
-     "Upgraded, so my 43-inch smart TV has to go",
+     "Selling my 43-inch smart TV",
      "Clearing out a 43-inch smart TV",
      "43-inch smart TV looking for a new home",
      "43-inch smart TV in good shape"
@@ -73640,7 +73260,7 @@
     "seeking": "a buyer for my 75-inch big-screen TV",
     "offering": "a 75-inch big-screen TV",
     "headline_options": [
-     "Upgraded, so my 75-inch big-screen TV has to go",
+     "Selling my 75-inch big-screen TV",
      "Selling a 75-inch big-screen TV",
      "75-inch big-screen TV for sale",
      "75-inch big-screen TV, ready for a new owner",
@@ -73650,7 +73270,7 @@
      "I'm selling my 75-inch big-screen TV in SF. Great for sports nights.",
      "I'm clearing out gear before a move and selling my 75-inch big-screen TV, pickup in SF. Needs two people to carry.",
      "I'd like to find someone in SF who wants my 75-inch big-screen TV.",
-     "I upgraded and want to sell my 75-inch big-screen TV to someone in SF. Great for sports nights."
+     "I want to sell my 75-inch big-screen TV to someone in SF. Great for sports nights."
     ],
     "topics": [
      "home theater",
@@ -73725,7 +73345,7 @@
      "Short-throw projector looking for a new home"
     ],
     "intent_options": [
-     "I upgraded and want to sell my short-throw projector to someone in SF. Big picture from close to the wall.",
+     "I want to sell my short-throw projector to someone in SF. Big picture from close to the wall.",
      "Find me someone nearby in SF to buy my short-throw projector. Built-in speaker.",
      "Looking for a buyer in SF for my short-throw projector.",
      "I'd like to find someone in SF who wants my short-throw projector. Big picture from close to the wall."
@@ -73805,7 +73425,7 @@
     "seeking": "a buyer for my 5.1 surround sound speaker set",
     "offering": "a used 5.1 surround sound speaker set",
     "headline_options": [
-     "Upgraded, so my 5.1 surround sound speaker set has to go",
+     "Selling my 5.1 surround sound speaker set",
      "5.1 surround sound speaker set, ready for a new owner",
      "Selling a 5.1 surround sound speaker set",
      "Letting go of my 5.1 surround sound speaker set",
@@ -73838,10 +73458,10 @@
      "Fair price on a streaming media stick",
      "Letting go of my streaming media stick",
      "Selling a streaming media stick",
-     "Upgraded, so my streaming media stick has to go"
+     "Selling my streaming media stick"
     ],
     "intent_options": [
-     "I upgraded and want to sell my streaming media stick to someone in SF. Fast and freshly reset.",
+     "I want to sell my streaming media stick to someone in SF. Fast and freshly reset.",
      "I'm clearing out gear before a move and selling my streaming media stick, pickup in SF. Remote included.",
      "I'd like to find someone in SF who wants my streaming media stick.",
      "Find me someone nearby in SF to buy my streaming media stick. Fast and freshly reset."
@@ -73901,7 +73521,7 @@
      "Letting go of my 4K streaming box"
     ],
     "intent_options": [
-     "I upgraded and want to sell my 4K streaming box to someone in SF. Smooth 4K with surround sound.",
+     "I want to sell my 4K streaming box to someone in SF. Smooth 4K with surround sound.",
      "I'm selling my 4K streaming box in SF. Remote and cables included.",
      "I'd like to find someone in SF who wants my 4K streaming box."
     ],
@@ -73950,7 +73570,7 @@
      "Clearing out a Blu-ray player"
     ],
     "intent_options": [
-     "I upgraded and want to sell my Blu-ray player to someone in SF. Plays discs and DVDs.",
+     "I want to sell my Blu-ray player to someone in SF. Plays discs and DVDs.",
      "I'm selling my Blu-ray player in SF. Remote included.",
      "Looking for a buyer in SF for my Blu-ray player.",
      "I'm clearing out gear before a move and selling my Blu-ray player, pickup in SF. Plays discs and DVDs."
@@ -73977,7 +73597,7 @@
      "TV wall mount, ready for a new owner",
      "Clearing out a TV wall mount",
      "TV wall mount, pickup in SF",
-     "Upgraded, so my TV wall mount has to go"
+     "Selling my TV wall mount"
     ],
     "intent_options": [
      "I'm selling my TV wall mount in SF. Tilts and swivels.",
@@ -74009,7 +73629,7 @@
      "TV media console with cable management in good shape"
     ],
     "intent_options": [
-     "I upgraded and want to sell my TV media console with cable management to someone in SF. Fits up to a big TV.",
+     "I want to sell my TV media console with cable management to someone in SF. Fits up to a big TV.",
      "I'm selling my TV media console with cable management in SF. Hidden cable channels.",
      "I'm clearing out gear before a move and selling my TV media console with cable management, pickup in SF.",
      "My TV media console with cable management barely gets used anymore, so I'm selling it in SF. Fits up to a big TV."
@@ -74098,7 +73718,7 @@
     "intent_options": [
      "My DVD and movie collection barely gets used anymore, so I'm selling them in SF. Around eighty movies.",
      "I'm clearing out gear before a move and selling my DVD and movie collection, pickup in SF. Discs are clean.",
-     "I upgraded and want to sell my DVD and movie collection to someone in SF.",
+     "I want to sell my DVD and movie collection to someone in SF.",
      "I'd like to find someone in SF who wants my DVD and movie collection. Around eighty movies."
     ],
     "topics": [
@@ -74230,7 +73850,7 @@
     "intent_options": [
      "Looking for a buyer in SF for my smartwatch. Battery lasts two days.",
      "I'm selling my smartwatch in SF. Extra band included.",
-     "I upgraded and want to sell my smartwatch to someone in SF.",
+     "I want to sell my smartwatch to someone in SF.",
      "I'd like to find someone in SF who wants my smartwatch. Battery lasts two days."
     ],
     "topics": [
@@ -74317,7 +73937,7 @@
     ],
     "intent_options": [
      "I'm selling my fitness tracker band in SF. Tracks sleep and steps.",
-     "I upgraded and want to sell my fitness tracker band to someone in SF. Two bands included.",
+     "I want to sell my fitness tracker band to someone in SF. Two bands included.",
      "I'd like to find someone in SF who wants my fitness tracker band.",
      "My fitness tracker band barely gets used anymore, so I'm selling it in SF. Tracks sleep and steps."
     ],
@@ -74342,7 +73962,7 @@
      "Selling a smart ring",
      "Used smart ring, local pickup",
      "Letting go of my smart ring",
-     "Upgraded, so my smart ring has to go"
+     "Selling my smart ring"
     ],
     "intent_options": [
      "My smart ring barely gets used anymore, so I'm selling it in SF. Tracks sleep without a watch.",
@@ -74399,7 +74019,7 @@
      "Waterproof e-reader in good shape",
      "Used waterproof e-reader, local pickup",
      "Waterproof e-reader for sale",
-     "Upgraded, so my waterproof e-reader has to go",
+     "Selling my waterproof e-reader",
      "Clearing out a waterproof e-reader"
     ],
     "intent_options": [
@@ -74455,7 +74075,7 @@
     "seeking": "a buyer for my color e-reader",
     "offering": "a color e-reader",
     "headline_options": [
-     "Upgraded, so my color e-reader has to go",
+     "Selling my color e-reader",
      "Color e-reader, ready for a new owner",
      "Letting go of my color e-reader",
      "Color e-reader looking for a new home"
@@ -74464,7 +74084,7 @@
      "I'd like to find someone in SF who wants my color e-reader. Nice for comics and magazines.",
      "I'm selling my color e-reader in SF. Pen included.",
      "I'm clearing out gear before a move and selling my color e-reader, pickup in SF.",
-     "I upgraded and want to sell my color e-reader to someone in SF. Nice for comics and magazines."
+     "I want to sell my color e-reader to someone in SF. Nice for comics and magazines."
     ],
     "topics": [
      "smart home",
@@ -74491,7 +74111,7 @@
     ],
     "intent_options": [
      "My mesh wifi system barely gets used anymore, so I'm selling it in SF. Three units cover a whole flat.",
-     "I upgraded and want to sell my mesh wifi system to someone in SF. Reset and ready.",
+     "I want to sell my mesh wifi system to someone in SF. Reset and ready.",
      "I'm clearing out gear before a move and selling my mesh wifi system, pickup in SF."
     ],
     "topics": [
@@ -74513,14 +74133,14 @@
     "offering": "a wifi router",
     "headline_options": [
      "Wifi router looking for a new home",
-     "Upgraded, so my wifi router has to go",
+     "Selling my wifi router",
      "Wifi router, pickup in SF",
      "Wifi router for sale"
     ],
     "intent_options": [
      "I'm clearing out gear before a move and selling my wifi router, pickup in SF. Fast and reliable.",
      "Looking for a buyer in SF for my wifi router. Power adapter included.",
-     "I upgraded and want to sell my wifi router to someone in SF.",
+     "I want to sell my wifi router to someone in SF.",
      "I'd like to find someone in SF who wants my wifi router. Fast and reliable."
     ],
     "topics": [
@@ -74544,7 +74164,7 @@
      "Cable modem in good shape",
      "Used cable modem, local pickup",
      "Fair price on a cable modem",
-     "Upgraded, so my cable modem has to go",
+     "Selling my cable modem",
      "Letting go of my cable modem"
     ],
     "intent_options": [
@@ -74577,7 +74197,7 @@
     ],
     "intent_options": [
      "I'd like to find someone in SF who wants my network switch. Eight ports, fanless.",
-     "I upgraded and want to sell my network switch to someone in SF. Quiet and simple.",
+     "I want to sell my network switch to someone in SF. Quiet and simple.",
      "Find me someone nearby in SF to buy my network switch.",
      "I'm selling my network switch in SF. Eight ports, fanless."
     ],
@@ -74633,7 +74253,7 @@
      "Video doorbell in good shape",
      "Letting go of my video doorbell",
      "Video doorbell, ready for a new owner",
-     "Upgraded, so my video doorbell has to go"
+     "Selling my video doorbell"
     ],
     "intent_options": [
      "I'd like to find someone in SF who wants my video doorbell. Clear night video.",
@@ -74743,7 +74363,7 @@
     "intent_options": [
      "Find me someone nearby in SF to buy my robot vacuum. Maps the whole floor.",
      "Looking for a buyer in SF for my robot vacuum. Spare brushes included.",
-     "I upgraded and want to sell my robot vacuum to someone in SF.",
+     "I want to sell my robot vacuum to someone in SF.",
      "I'm selling my robot vacuum in SF. Maps the whole floor."
     ],
     "topics": [
@@ -74823,7 +74443,7 @@
     "offering": "a smart bulb starter kit",
     "headline_options": [
      "Smart bulb starter kit for sale",
-     "Upgraded, so my smart bulb starter kit has to go",
+     "Selling my smart bulb starter kit",
      "Smart bulb starter kit looking for a new home",
      "Smart bulb starter kit, pickup in SF",
      "Clearing out a smart bulb starter kit"
@@ -74831,7 +74451,7 @@
     "intent_options": [
      "I'm clearing out gear before a move and selling my smart bulb starter kit, pickup in SF. Hub and four color bulbs.",
      "Find me someone nearby in SF to buy my smart bulb starter kit. Works with most voice assistants.",
-     "I upgraded and want to sell my smart bulb starter kit to someone in SF.",
+     "I want to sell my smart bulb starter kit to someone in SF.",
      "Looking for a buyer in SF for my smart bulb starter kit. Hub and four color bulbs."
     ],
     "topics": [
@@ -74858,7 +74478,7 @@
      "Smart lock, ready for a new owner"
     ],
     "intent_options": [
-     "I upgraded and want to sell my smart lock to someone in SF. Keypad and app unlock.",
+     "I want to sell my smart lock to someone in SF. Keypad and app unlock.",
      "I'd like to find someone in SF who wants my smart lock. Fully reset with new codes.",
      "My smart lock barely gets used anymore, so I'm selling it in SF."
     ],
@@ -74887,7 +74507,7 @@
     ],
     "intent_options": [
      "My resin 3D printer barely gets used anymore, so I'm selling it in SF. Very fine detail for miniatures.",
-     "I upgraded and want to sell my resin 3D printer to someone in SF. Wash station included.",
+     "I want to sell my resin 3D printer to someone in SF. Wash station included.",
      "I'm selling my resin 3D printer in SF.",
      "I'm clearing out gear before a move and selling my resin 3D printer, pickup in SF. Very fine detail for miniatures."
     ],
@@ -74912,7 +74532,7 @@
      "Filament 3D printer, pickup in SF",
      "Filament 3D printer looking for a new home",
      "Selling a filament 3D printer",
-     "Upgraded, so my filament 3D printer has to go",
+     "Selling my filament 3D printer",
      "Fair price on a filament 3D printer"
     ],
     "intent_options": [
@@ -74962,7 +74582,7 @@
      "3D printer filament lot for sale",
      "Selling a 3D printer filament lot",
      "3D printer filament lot in good shape",
-     "Upgraded, so my 3D printer filament lot has to go"
+     "Selling my 3D printer filament lot"
     ],
     "intent_options": [
      "I'd like to find someone in SF who wants my 3D printer filament lot. Assorted colors, sealed bags.",
@@ -75105,7 +74725,7 @@
     "offering": "a laser engraver",
     "headline_options": [
      "Fair price on a laser engraver",
-     "Upgraded, so my laser engraver has to go",
+     "Selling my laser engraver",
      "Selling a laser engraver",
      "Used laser engraver, local pickup",
      "Laser engraver, ready for a new owner"
@@ -75114,7 +74734,7 @@
      "Find me someone nearby in SF to buy my laser engraver. Engraves wood and leather.",
      "Looking for a buyer in SF for my laser engraver. Safety glasses included.",
      "I'd like to find someone in SF who wants my laser engraver.",
-     "I upgraded and want to sell my laser engraver to someone in SF. Engraves wood and leather."
+     "I want to sell my laser engraver to someone in SF. Engraves wood and leather."
     ],
     "topics": [
      "smart home",
@@ -75306,7 +74926,7 @@
     ],
     "intent_options": [
      "I'd like to find someone in SF who wants my broken laptop for parts. Doesn't boot but the screen and keyboard are fine.",
-     "I upgraded and want to sell my broken laptop for parts to someone in SF. Good for repair practice.",
+     "I want to sell my broken laptop for parts to someone in SF. Good for repair practice.",
      "I'm selling my broken laptop for parts in SF."
     ],
     "topics": [
@@ -75355,13 +74975,13 @@
      "Phone with a cracked screen, ready for a new owner",
      "Used phone with a cracked screen, local pickup",
      "Fair price on a phone with a cracked screen",
-     "Upgraded, so my phone with a cracked screen has to go",
+     "Selling my phone with a cracked screen",
      "Phone with a cracked screen in good shape"
     ],
     "intent_options": [
      "Find me someone nearby in SF to buy my phone with a cracked screen. Works fine under the cracks.",
      "I'd like to find someone in SF who wants my phone with a cracked screen. Good for a fix or parts.",
-     "I upgraded and want to sell my phone with a cracked screen to someone in SF.",
+     "I want to sell my phone with a cracked screen to someone in SF.",
      "I'm selling my phone with a cracked screen in SF. Works fine under the cracks."
     ],
     "topics": [
@@ -75409,10 +75029,10 @@
      "Box of HDMI and display cables in good shape",
      "Box of HDMI and display cables looking for a new home",
      "Box of HDMI and display cables, pickup in SF",
-     "Upgraded, so my box of HDMI and display cables has to go"
+     "Selling my box of HDMI and display cables"
     ],
     "intent_options": [
-     "I upgraded and want to sell my box of HDMI and display cables to someone in SF. Many lengths.",
+     "I want to sell my box of HDMI and display cables to someone in SF. Many lengths.",
      "Looking for a buyer in SF for my box of HDMI and display cables. All tested.",
      "I'm clearing out gear before a move and selling my box of HDMI and display cables, pickup in SF."
     ],
@@ -75539,11 +75159,11 @@
      "Game console that needs repair for sale",
      "Game console that needs repair in good shape",
      "Selling a game console that needs repair",
-     "Upgraded, so my game console that needs repair has to go"
+     "Selling my game console that needs repair"
     ],
     "intent_options": [
      "My game console that needs repair barely gets used anymore, so I'm selling it in SF. Powers on but won't read discs.",
-     "I upgraded and want to sell my game console that needs repair to someone in SF. Good for a repair or parts.",
+     "I want to sell my game console that needs repair to someone in SF. Good for a repair or parts.",
      "Find me someone nearby in SF to buy my game console that needs repair."
     ],
     "topics": [
@@ -75588,7 +75208,7 @@
     "seeking": "a buyer for my camera body with a sticky shutter",
     "offering": "a camera body with a sticky shutter",
     "headline_options": [
-     "Upgraded, so my camera body with a sticky shutter has to go",
+     "Selling my camera body with a sticky shutter",
      "Fair price on a camera body with a sticky shutter",
      "Camera body with a sticky shutter, ready for a new owner",
      "Clearing out a camera body with a sticky shutter"
@@ -75678,7 +75298,7 @@
      "Looking for a buyer in SF for my set of surge protector power strips. Several of them.",
      "My set of surge protector power strips barely gets used anymore, so I'm selling them in SF. All work.",
      "I'd like to find someone in SF who wants my set of surge protector power strips.",
-     "I upgraded and want to sell my set of surge protector power strips to someone in SF. Several of them."
+     "I want to sell my set of surge protector power strips to someone in SF. Several of them."
     ],
     "topics": [
      "electronics",
@@ -75776,7 +75396,7 @@
     "headline_options": [
      "Old tablet for parts in good shape",
      "Letting go of my old tablet for parts",
-     "Upgraded, so my old tablet for parts has to go",
+     "Selling my old tablet for parts",
      "Old tablet for parts, ready for a new owner",
      "Old tablet for parts, pickup in SF"
     ],
@@ -78923,34 +78543,6 @@
      "$40",
      "$60",
      "$80"
-    ],
-    "details": []
-   },
-   {
-    "kind": "other",
-    "seeking": "a buyer for my gaming chair",
-    "offering": "a reclining gaming chair",
-    "headline_options": [
-     "Reclining gaming chair for sale",
-     "Selling a padded gaming chair",
-     "Gaming chair with footrest in SF",
-     "High-back gaming chair"
-    ],
-    "intent_options": [
-     "I'm selling a reclining gaming chair in SF with a footrest and neck pillow.",
-     "Gaming chair for sale in SF. Comfortable for long sessions.",
-     "I have a high-back gaming chair in SF I no longer use."
-    ],
-    "topics": [
-     "gaming chairs",
-     "office chairs",
-     "chairs"
-    ],
-    "format": "In person",
-    "pay_options": [
-     "$80",
-     "$120",
-     "$170"
     ],
     "details": []
    },
@@ -91084,60 +90676,6 @@
    },
    {
     "kind": "other",
-    "seeking": "a buyer for my changing table",
-    "offering": "a changing table with drawers",
-    "headline_options": [
-     "Changing table with drawers",
-     "Selling a nursery changing table",
-     "Changing dresser, pad included",
-     "Changing table for a small nursery"
-    ],
-    "intent_options": [
-     "I'm selling a changing table with drawers and a pad in SF.",
-     "Selling a nursery changing table in SF that fits a small room.",
-     "Looking for an expecting parent in SF furnishing a nursery."
-    ],
-    "topics": [
-     "nursery",
-     "changing tables",
-     "baby gear"
-    ],
-    "format": "In person",
-    "pay_options": [
-     "$50",
-     "$90",
-     "$140"
-    ],
-    "details": [
-     {
-      "about": "me",
-      "name": "condition",
-      "compare": "steps",
-      "steps": [
-       "fair",
-       "good",
-       "like new",
-       "new"
-      ],
-      "value_options": [
-       [
-        "fair"
-       ],
-       [
-        "good"
-       ],
-       [
-        "good"
-       ],
-       [
-        "like new"
-       ]
-      ]
-     }
-    ]
-   },
-   {
-    "kind": "other",
     "seeking": "a buyer for my play yard",
     "offering": "a portable play yard",
     "headline_options": [
@@ -94589,57 +94127,6 @@
    },
    {
     "kind": "other",
-    "seeking": "a buyer for my dash camera",
-    "offering": "a front and rear dash camera",
-    "headline_options": [
-     "Front and rear dash camera for sale",
-     "Selling a dash cam kit",
-     "Dash camera with parking mode",
-     "Dash cam, works perfectly"
-    ],
-    "intent_options": [
-     "I'm selling a front and rear dash camera kit in SF.",
-     "Selling a dash cam in SF with parking mode and a memory card.",
-     "Looking for a driver in SF who wants a dash cam."
-    ],
-    "topics": [
-     "dash cams",
-     "car accessories",
-     "driving"
-    ],
-    "format": "In person",
-    "pay_options": [
-     "$50",
-     "$90",
-     "$130"
-    ],
-    "details": [
-     {
-      "about": "me",
-      "name": "condition",
-      "compare": "steps",
-      "steps": [
-       "fair",
-       "good",
-       "like new",
-       "new"
-      ],
-      "value_options": [
-       [
-        "good"
-       ],
-       [
-        "like new"
-       ],
-       [
-        "good"
-       ]
-      ]
-     }
-    ]
-   },
-   {
-    "kind": "other",
     "seeking": "a used car for city driving",
     "offering": "a buyer for a used car",
     "headline_options": [
@@ -95581,30 +95068,6 @@
      "$75 per day",
      "$120 per day"
     ],
-    "details": []
-   },
-   {
-    "kind": "other",
-    "seeking": "someone to take my moving boxes",
-    "offering": "free moving boxes",
-    "headline_options": [
-     "Free moving boxes",
-     "Moving boxes free for pickup",
-     "Giving away boxes and packing paper",
-     "Free boxes, just moved in"
-    ],
-    "intent_options": [
-     "I just moved and want to give away moving boxes and packing paper in SF.",
-     "Free moving boxes in SF, all sizes, flattened and ready.",
-     "Looking for someone in SF who's about to move and needs boxes."
-    ],
-    "topics": [
-     "moving",
-     "free stuff",
-     "boxes"
-    ],
-    "format": "In person",
-    "pay_options": [],
     "details": []
    },
    {
@@ -101763,8 +101226,8 @@
    },
    {
     "kind": "other",
-    "seeking": "someone with a ladder to lend",
-    "offering": "a neighbor who'll lend a ladder",
+    "seeking": "a neighbor who needs to borrow a ladder",
+    "offering": "a ladder to borrow for free",
     "headline_options": [
      "Neighbor with a ladder to lend",
      "Borrow my tall ladder",
@@ -104962,30 +104425,6 @@
      "plant care",
      "neighbors",
      "sharing"
-    ],
-    "format": "In person",
-    "pay_options": [],
-    "details": []
-   },
-   {
-    "kind": "other",
-    "seeking": "someone who needs moving boxes",
-    "offering": "free moving boxes and packing paper",
-    "headline_options": [
-     "Free moving boxes",
-     "Packing boxes to pass on",
-     "Boxes and paper for your move",
-     "Moving supplies, free"
-    ],
-    "intent_options": [
-     "I just moved in SF and have a stack of boxes and packing paper to give away.",
-     "Looking for someone in SF who's about to move and needs boxes.",
-     "Free moving boxes in SF; I'll keep them circulating."
-    ],
-    "topics": [
-     "moving boxes",
-     "free",
-     "reuse"
     ],
     "format": "In person",
     "pay_options": [],
@@ -124420,61 +123859,6 @@
    },
    {
     "kind": "other",
-    "seeking": "people who need help with immigration paperwork",
-    "offering": "immigration paperwork help",
-    "headline_options": [
-     "Help with immigration forms",
-     "Immigration paperwork, organized",
-     "Form preparation help",
-     "Get your documents in order"
-    ],
-    "intent_options": [
-     "I help people in SF and online fill out and organize immigration forms.",
-     "Find me people who need help preparing and checking immigration paperwork.",
-     "I prepare forms and document checklists, in SF or by video; I refer legal questions to attorneys."
-    ],
-    "topics": [
-     "immigration paperwork",
-     "forms",
-     "documents"
-    ],
-    "format": "In person or online",
-    "pay_options": [
-     "$150 per form",
-     "$300 per application",
-     "$75 per hour"
-    ],
-    "details": [
-     {
-      "about": "me",
-      "name": "years of experience",
-      "compare": "steps",
-      "steps": [
-       "under 1 year",
-       "1-3 years",
-       "3-5 years",
-       "5-10 years",
-       "10+ years"
-      ],
-      "value_options": [
-       [
-        "1-3 years"
-       ],
-       [
-        "3-5 years"
-       ],
-       [
-        "5-10 years"
-       ],
-       [
-        "10+ years"
-       ]
-      ]
-     }
-    ]
-   },
-   {
-    "kind": "other",
     "seeking": "people starting a small business",
     "offering": "small business formation help",
     "headline_options": [
@@ -125544,34 +124928,6 @@
      "$30 per hour",
      "$45 per hour",
      "$60 per hour"
-    ],
-    "details": []
-   },
-   {
-    "kind": "other",
-    "seeking": "help with immigration paperwork",
-    "offering": "a paid immigration paperwork job",
-    "headline_options": [
-     "Need help with immigration forms",
-     "Looking for paperwork help",
-     "Immigration forms help wanted",
-     "Help organizing my application"
-    ],
-    "intent_options": [
-     "I need help organizing and filling out immigration forms, in SF or online.",
-     "Find me someone who can check my immigration paperwork carefully.",
-     "I'm looking for form preparation help with an application, in SF or by video."
-    ],
-    "topics": [
-     "immigration paperwork",
-     "forms",
-     "documents"
-    ],
-    "format": "In person or online",
-    "pay_options": [
-     "$150 per form",
-     "$300 per application",
-     "$75 per hour"
     ],
     "details": []
    },
@@ -127937,33 +127293,6 @@
    },
    {
     "kind": "other",
-    "seeking": "a chemistry tutor",
-    "offering": "a student who needs chemistry help",
-    "headline_options": [
-     "Need help with chemistry",
-     "Chemistry student looking for a tutor",
-     "Want chemistry explained simply"
-    ],
-    "intent_options": [
-     "I'm a high school student in SF struggling with chemistry and need a tutor online.",
-     "Looking for a chemistry tutor who can explain things simply, online twice a week.",
-     "My teen needs a chemistry tutor; we're in San Francisco and online works."
-    ],
-    "topics": [
-     "chemistry",
-     "tutoring",
-     "high school"
-    ],
-    "format": "Online",
-    "pay_options": [
-     "$35 per hour",
-     "$45 per hour",
-     "$55 per hour"
-    ],
-    "details": []
-   },
-   {
-    "kind": "other",
     "seeking": "clients who need a book edited",
     "offering": "developmental editing for books and proposals",
     "headline_options": [
@@ -128678,7 +128007,7 @@
     ],
     "format": "In person",
     "pay_options": [
-     "$19 per hour",
+     "$25 per hour",
      "$21 per hour",
      "$23 per hour"
     ],
@@ -128779,7 +128108,7 @@
     ],
     "format": "In person",
     "pay_options": [
-     "$19 per hour",
+     "$25 per hour",
      "$21 per hour",
      "$23 per hour"
     ],

@@ -570,3 +570,23 @@ class TheCompareTool(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class APairAlreadyIntroduced(unittest.TestCase):
+    """A pair already introduced is never read as a pair again (TRUST.md #169): not sent to the judge, counted, decided
+    or proposed, and its listings still count as having a match."""
+
+    def test_a_known_pair_is_not_judged_counted_or_proposed(self):
+        w, board = mirror_makers()
+        first = LLMMatcher(judge=yes).match(board, focus={"tm1"})
+        pairs = {frozenset((p.person_a, p.person_b)) for p in first.proposals}
+        self.assertIn(frozenset(("tm1", "tm2")), pairs)  # the control: without it, the pair is proposed
+        asked = []
+        matcher = LLMMatcher(judge=lambda request: asked.append(request) or yes(request))
+        result = matcher.match(board, focus={"tm1"}, known={frozenset(("tm1", "tm2"))})
+        self.assertNotIn(frozenset(("tm1", "tm2")), {frozenset((p.person_a, p.person_b)) for p in result.proposals})
+        self.assertNotIn(("tm1", "tm2"), matcher.decisions)
+        self.assertEqual(matcher.last_run["pairs"], len(matcher.decisions))
+        labels = [r["labels"] for r in matcher.sent_requests() if r["request"]["candidates"]]
+        self.assertFalse(any({"tm1", "tm2"} <= set(l.values()) for l in labels))
+        self.assertFalse(any(f.question_id == "broaden" and f.person_id in ("tm1", "tm2") for f in result.followups))

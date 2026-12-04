@@ -4750,8 +4750,10 @@ class DemoSession:
         events_before, sent_before = len(self.events), (len(self.intros), len(self.outputs["followups"]))
         self._advance_demo_clock(quiet)
         self.last_run = self.clock.now()
-        # Only the phones' matches, not everyone's; listings introduced a lot today rank a little lower.
-        result = self.matcher.match(self.board, focus=demo_ids, load=self._introductions_today())
+        # Only the phones' matches, not everyone's; listings introduced a lot today rank a little lower. A pair already
+        # introduced is never read as a pair again (known): not judged, counted or proposed (TRUST.md #169).
+        result = self.matcher.match(self.board, focus=demo_ids, load=self._introductions_today(),
+                                    known=self.introduced_pairs)
         mine = [p for p in result.proposals if {p.person_a, p.person_b} & demo_ids]
         self.last_proposals, self.last_proposals_at = mine, self.board.changes
         # New pairs only, a few per listing at a time, in the Matchmaker's own order.
@@ -4800,7 +4802,8 @@ class DemoSession:
                         "Matchmaker runs again when its answer comes, and nobody is asked about close matches meanwhile.",
                         slots=listed)
         elif not mine and not any(l.followups for st in self.slots.values() for l in st.listings):
-            # With kept accounts one line each, so a browser sees only its own phones' (presenter_view).
+            # With kept accounts one line per phone, for the presenter's unfiltered log only: a browser's view never shows a
+            # line of the Matchmaker's own work (_events_for, TRUST.md #170).
             for group in ([listed] if self.store is None else [[s] for s in listed]):
                 self._event("inside", "No match yet for the demo phones" if self.store is None else
                             f"No match yet for {self.slots[group[0]].name}",
@@ -8218,7 +8221,7 @@ class DemoSession:
                 for f in l.fields:
                     row = {"key": f.key, "label": agent.label_for(f.key), "value": ", ".join(f.strings()),
                            "visibility": f.visibility}
-                    if f.visibility == HIDDEN:
+                    if f.visibility == HIDDEN and labels is None:  # a crowd count: the presenter's alone
                         best = max(counts[(f.key, canonical(s))] for s in f.strings())
                         row["crowd"] = best
                         row["usable"] = best >= K_CROWD + 2
@@ -8252,6 +8255,24 @@ class DemoSession:
         leak = {"ok": report["ok"], "findings": findings, "checked": report["checked"]}
         if unseen:
             leak["others"] = f"{unseen} finding{'' if unseen == 1 else 's'} about other people's listings"
+        if labels is not None:
+            return self._one_browser(self._presenter_dict(labels, inside, leak, see, name))
+        return self._presenter_dict(labels, inside, leak, see, name)
+
+    @staticmethod
+    def _one_browser(view: dict) -> dict:
+        """One browser's view with kept accounts (presenter_view with labels) carries no matching internals and no
+        count of anyone else (TRUST.md #170): not the Matchmaker's state or when it last ran, not how many listings are
+        on the board, not how many introductions, questions, receipts or requests the audit read, no hidden detail's
+        crowd (left out above) and no line of the log about the Matchmaker's own work (the "inside" kind: its runs, what
+        it is waiting for, and what it found: _events_for leaves those out before it takes the last 150). Only the
+        presenter's view of the demo without kept accounts has them; leaks.py's A33 checks this view on its own copy of
+        the rule."""
+        out = {k: v for k, v in view.items() if k not in ("listings", "matchmaker", "matchmaker_last_run")}
+        out["leak_report"] = {k: v for k, v in view["leak_report"].items() if k != "checked"}
+        return out
+
+    def _presenter_dict(self, labels, inside: list, leak: dict, see, name) -> dict:
         return {"listings": len(self.board.listings()), "k": K_CROWD, "inside": inside,
                 "events": self._events_for(labels), "leak_report": leak,
                 # The shared list as the Warden last built it (entries only: there are no counts on it).
@@ -8272,13 +8293,14 @@ class DemoSession:
 
     def _events_for(self, labels: dict = None) -> list:
         """The presenter's log for one view (presenter_view): without labels, the last 150 lines as they are; with
-        them, only lines whose phones it may all see, a Matchmaker run's pairs only where it may see both phones (the
-        rest as a count), phones named by label, then the last 150, numbered in that view."""
+        them, only lines whose phones it may all see and never a line about the Matchmaker's own work (the "inside"
+        kind: matching internals and counts, TRUST.md #170), a Matchmaker run's pairs only where it may see both phones
+        (the rest as a count), phones named by label, then the last 150, numbered in that view."""
         if labels is None:
             return [{k: v for k, v in e.items() if k != "pairs"} for e in self.events[-150:]]
         kept = []
         for e in self.events:
-            if any(s not in labels for s in e["slots"]):
+            if e["kind"] == "inside" or any(s not in labels for s in e["slots"]):
                 continue
             e = {**e, "slots": [labels[s] for s in e["slots"]]}
             pairs = e.pop("pairs", None)

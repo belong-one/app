@@ -277,6 +277,12 @@ Audits:
                               is off) and is in nothing else that went out, phones included; a badge's by_place only a
                               yes or no, yes only on a made badge not proven by answers, and no place asked or shown
                               for a badge whose proof doesn't depend on where it is held
+  A33 one browser's view      with kept accounts, the view one browser is sent beside its phones (the demo's panel,
+                              filtered to it) carries no matching internals and no count of anyone else: no Matchmaker
+                              state or last run (its decided counts, its run's stats), no count of the board's
+                              listings, no count of what the audit read, no hidden detail's crowd, and no line of the
+                              log about the Matchmaker's own work (kind "inside"), anywhere in it (its own copy of the
+                              rule: browser_view_problems)
 """
 from __future__ import annotations
 
@@ -5469,4 +5475,40 @@ def _chat_link_problems(records) -> list:
         if digest in seen:
             out.append(f"chat link {n}'s secret went out twice")
         seen.add(digest)
+    return out
+
+
+# --------------------------------------------------------------------------------------
+# A33: one browser's view with kept accounts (its own copy of the rule; nothing from demo.py or the Warden).
+# --------------------------------------------------------------------------------------
+
+# Keys that hold matching internals or counts of other people, at the top of the view or anywhere inside it: the
+# Matchmaker's state and when it ran, the board's size, the audit's counts, a hidden detail's crowd, and the names the
+# Matchmaker's state and a run's stats go by.
+_A33_TOP = ("matchmaker", "matchmaker_last_run", "listings")
+_A33_ANYWHERE = ("checked", "crowd", "usable", "decided", "last_run", "judgeable", "requests_out", "refused")
+
+
+def browser_view_problems(view) -> list:
+    """A33. view: the presenter part of one browser's reply with kept accounts (server.view). [] when it carries no
+    matching internals and no counts of anyone else; else what it carries."""
+    if not isinstance(view, dict):
+        return ["the view isn't a dict"]
+    out = [f"the view carries {k!r}" for k in _A33_TOP if k in view]
+
+    def walk(obj, where):
+        if isinstance(obj, dict):
+            for k, v in obj.items():
+                if k in _A33_ANYWHERE:
+                    out.append(f"the view carries {k!r} at {where}")
+                walk(v, f"{where}.{k}")
+        elif isinstance(obj, list):
+            for n, v in enumerate(obj):
+                walk(v, f"{where}[{n}]")
+    for k, v in view.items():
+        if k != "events":
+            walk(v, k)
+    for n, e in enumerate(view.get("events") or []):
+        if not isinstance(e, dict) or e.get("kind") == "inside":
+            out.append(f"log line {n} is about the Matchmaker's own work")
     return out

@@ -73,8 +73,8 @@ def proposing(s: DemoSession, *followups):
     """A Matchmaker that also proposes these questions every run, whatever the board says (a compromised one)."""
     real = s.matcher.match
 
-    def match(board, focus=None, load=None):
-        result = real(board, focus=focus, load=load)
+    def match(board, focus=None, load=None, known=()):
+        result = real(board, focus=focus, load=load, known=known)
         result.followups.extend(followups)
         return result
     s.matcher.match = match

@@ -3151,7 +3151,7 @@ function renderRoom() {
     <p class="caption secondary" style="margin: var(--space-2) 0 0">The Matchmaker runs on its own while this page is open: whenever something changes, and once a minute${r.matchmaker_last_run ? ` (last run at ${esc(r.matchmaker_last_run.slice(11, 16))} demo time)` : ""}. The log shows only runs that send something or are held back.${aiLine(r.matchmaker)}</p>
     <div class="audit">${lr.ok ? badge("success", "Passing") : badge("error", "Failed")}<div>
       <p class="heading-s">${lr.ok ? "Leak audit: no hidden detail has been shown" : `Leak audit failed: ${lr.findings.length} finding${lr.findings.length > 1 ? "s" : ""}`}</p>
-      <p class="caption secondary" style="margin:0">${r.listings} listings on the Marketboard. Audited ${lr.checked.views} introduction views, ${lr.checked.followups} questions, ${lr.checked.receipts} receipts and ${lr.checked.received} views handed to people${lr.checked.judge_requests !== undefined ? `, and ${lr.checked.judge_requests} request${lr.checked.judge_requests === 1 ? "" : "s"} sent to the Matchmaker AI` : ""}. ${blocked} attempt${blocked === 1 ? "" : "s"} blocked. k = ${r.k}.</p></div></div>
+      <p class="caption secondary" style="margin:0">${lr.checked ? `${r.listings} listings on the Marketboard. Audited ${lr.checked.views} introduction views, ${lr.checked.followups} questions, ${lr.checked.receipts} receipts and ${lr.checked.received} views handed to people${lr.checked.judge_requests !== undefined ? `, and ${lr.checked.judge_requests} request${lr.checked.judge_requests === 1 ? "" : "s"} sent to the Matchmaker AI` : ""}. ` : ""}${blocked} attempt${blocked === 1 ? "" : "s"} blocked. k = ${r.k}.</p></div></div>
     ${r.inside.length ? `<div class="inside-grid">${r.inside.map(insideCard).join("")}</div>` : ""}
     ${listCard(r.details_in_use)}
     <p class="eyebrow">Data log</p>
@@ -3163,8 +3163,8 @@ function insideCard(l) {
     <p class="intent">${esc(l.intent_text)}</p>
     ${accountRow(l.account)}
     ${l.fields.map(f => `<div class="frow"><span class="k">${esc(f.label)}</span>
-      <span>${f.visibility === "hidden" ? `<span class="hidden-well">${esc(f.value)}</span> ${badge("ai", "Hidden")}
-        <span class="crowd ${f.usable ? "usable" : "rare"}">${f.crowd} ${f.crowd === 1 ? "person has" : "people have"} it: ${f.usable ? "can raise a score" : `too rare, ignored (needs ${S.room.k} others besides the two matched)`}</span>` : esc(f.value)}</span></div>`).join("")}</div>`;
+      <span>${f.visibility === "hidden" ? `<span class="hidden-well">${esc(f.value)}</span> ${badge("ai", "Hidden")}${f.crowd === undefined ? "" : `
+        <span class="crowd ${f.usable ? "usable" : "rare"}">${f.crowd} ${f.crowd === 1 ? "person has" : "people have"} it: ${f.usable ? "can raise a score" : `too rare, ignored (needs ${S.room.k} others besides the two matched)`}</span>`}` : esc(f.value)}</span></div>`).join("")}</div>`;
 }
 // Their account as matching reads it, for the presenter alone (never on a phone): verified or not, the way in it came
 // through (simulated doors), their plan, and whether this listing matches verified people only.

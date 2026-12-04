@@ -555,6 +555,8 @@ class AgentProbes(unittest.TestCase):
                 mock.patch.object(DemoSession, "holds_take_over", lambda self, slot, token: slot in self.take_overs)],
             ("See another browser's accounts, listings and log in the presenter's view",): [
                 mock.patch.object(DemoSession, "presenter_view", lambda self, labels=None: presenter_view(self, None))],
+            ("Read the Matchmaker's counts and runs from a kept account's browser",): [
+                mock.patch.object(DemoSession, "_one_browser", staticmethod(lambda view: view))],
             # While texts and the channel are simulated: made-up numbers and test addresses only, a browser's own messages, and
             # an address someone holds answering as a free one.
             ("Put a real person's phone number on a kept account (and learn whether it has one)",): [

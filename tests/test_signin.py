@@ -16,7 +16,7 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 
-from belong import accounts, server
+from belong import accounts, leaks, server
 from belong.accounts import AccountStore
 from belong.demo import DemoSession
 from belong.schema import HIDDEN, SHOWN
@@ -358,20 +358,27 @@ class Presenter(Served):
         self.assertEqual([e["n"] for e in events], list(range(events[0]["n"], events[0]["n"] + len(events))))
         self.assertFalse(any(re.fullmatch(r"s[0-9a-f]{14}", s) for e in events for s in e["slots"]))
 
-    def test_matchmaker_pairs_shown_only_when_both_visible(self):
+    def test_matchmaker_runs_and_counts_never_in_a_browsers_view(self):
+        """With kept accounts no browser gets matching internals (TRUST.md #170): no Matchmaker run, no line of its own
+        work, no Matchmaker state, no board or audit counts, no crowd count, whoever's pairs they are."""
         one, two = self.browser(), self.browser()
         one.sign_up("A", "Odile")
-        one.listing("A", "Odile", "a kite repairer", "a kite owner")
+        one.listing("A", "Odile", "a kite repairer", "a kite owner", hidden=SECRET)
         two.sign_up("A", "Bea")
         two.listing("A", "Bea", "a kite owner", "a kite repairer")
         self.session.run_matchmaker()
         ran = [e for e in self.session.events if e["title"] == "Matchmaker ran"]
         both = [p for e in ran for p in e["payload"] if "Odile" in p["pair"] and "Bea" in p["pair"]]
         self.assertTrue(both, "the two phones were proposed to each other")
-        for b, other in ((one, "Bea"), (two, "Odile")):
-            seen = [e for e in b.get("/api/state")[1]["room"]["events"] if e["title"] == "Matchmaker ran"]
-            self.assertFalse(any(other in json.dumps(e["payload"]) for e in seen))
-            self.assertTrue(any("not shown here" in e["text"] for e in seen))
+        self.assertIn("matchmaker", self.session.room_state())  # the presenter's view without labels keeps them
+        for b in (one, two):
+            room = b.get("/api/state")[1]["room"]
+            self.assertEqual(leaks.browser_view_problems(room), [])
+            self.assertFalse(any(e["kind"] == "inside" for e in room["events"]))
+            for key in ("matchmaker", "matchmaker_last_run", "listings"):
+                self.assertNotIn(key, room)
+            self.assertNotIn("checked", room["leak_report"])
+            self.assertFalse(any("crowd" in f or "usable" in f for l in room["inside"] for f in l["fields"]))
 
     def test_leak_findings_counted_for_others(self):
         one, two = self.browser(), self.browser()
@@ -709,7 +716,8 @@ class Admin(Served):
         with mock.patch.object(server, "SESSION", plain):
             out = server.admin_state()
         # Belong staff's added words are on staff's own page alone, never the demo's panel.
-        self.assertEqual(set(out), {"numbers", "ranges", "counts"})
+        self.assertEqual(set(out), {"numbers", "ranges", "counts", "matchmaker"})
+        self.assertIsInstance(out["matchmaker"], str)  # what runs the matching, in fixed words: no counts
 
 
 try:

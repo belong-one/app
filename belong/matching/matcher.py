@@ -347,11 +347,12 @@ class Bounds:
         return offers
 
     def finish(self, board: Marketboard, run: "Reading", candidates: list, also_offer: dict, focus=None,
-               load=None) -> MatchResult:
+               load=None, matched=()) -> MatchResult:
         """Step 6 and the questions: the best pairs among the candidates (every one already passed every check
-        above, with the Matchmaker AI's verdict), and the questions to ask (age range, "also offer", and "include close matches?")."""
+        above, with the Matchmaker AI's verdict), and the questions to ask (age range, "also offer", and "include close matches?").
+        matched: listings that already have a match from an earlier run (introduced, so no longer a candidate)."""
         listings, followups = run.listings, list(run.followups)
-        has_match = {pid for p in candidates for pid in (p.person_a, p.person_b)}
+        has_match = {pid for p in candidates for pid in (p.person_a, p.person_b)} | set(matched)
         for pid, fu in sorted(also_offer.items()):
             if pid not in has_match and fu.about not in has_match:
                 followups.append(fu)

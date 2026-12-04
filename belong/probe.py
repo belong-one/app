@@ -67,7 +67,7 @@ from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
 from . import plans
-from .leaks import leak_report, view_said
+from .leaks import browser_view_problems, leak_report, view_said
 from .matching.contract import FollowUp, Proposal
 from .matching.hybrid import LLMMatcher, Redactor, embed_parts
 from .matching.marketboard import Marketboard
@@ -3316,6 +3316,22 @@ def _account_attacks(attempt, seed: int) -> None:
             s.store.close()
     attempt("accounts", "See another browser's accounts, listings and log in the presenter's view", presenter,
             by="DemoSession.presenter_view: one browser's view shows only its own phones")
+
+    def matching_counts():
+        try:
+            s, slot, token, lid = world()
+        except DemoError:
+            return True
+        try:
+            s.run_matchmaker()
+            whole = s.presenter_view(None)
+            if "matchmaker" not in whole or not any(e["kind"] == "inside" for e in whole["events"]):
+                return True  # the control: the presenter's view without kept accounts has the Matchmaker's work
+            return True if browser_view_problems(s.presenter_view({slot: "A"})) else None
+        finally:
+            s.store.close()
+    attempt("accounts", "Read the Matchmaker's counts and runs from a kept account's browser", matching_counts,
+            by="DemoSession._one_browser and _events_for: one browser's view carries no matching internals or counts")
 
     # While text messages and the message channel are simulated (the demo shows codes and inboxes on screen), kept
     # accounts take only made-up numbers and test addresses, a browser reads only the messages it wrote or its own

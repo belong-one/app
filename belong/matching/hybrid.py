@@ -882,14 +882,20 @@ class LLMMatcher:
 
     # -- a run -------------------------------------------------------------------------------------------------------
 
-    def match(self, board: Marketboard, focus=None, load=None) -> MatchResult:
+    def match(self, board: Marketboard, focus=None, load=None, known=()) -> MatchResult:
         """focus: only find matches and questions for these listings (against everyone), e.g. the demo's phones.
         load: {listing id: introductions it got in the last 24 hours}, for fair ranking; it only changes the order of
-        pairs that already qualify. Every pair the structured bounds allow is the judge's: proposed only on its
-        verdict, and waiting (neither proposed nor refused) until it has one (see the module's docstring)."""
+        pairs that already qualify. known: pairs of listing ids already introduced to each other: never read as a pair
+        again (not judged, counted, decided or proposed), and each of their listings has a match, so it is not asked
+        "include close matches?" or an "also offer" question. Every pair the structured bounds allow is the judge's:
+        proposed only on its verdict, and waiting (neither proposed nor refused) until it has one (see the module's
+        docstring)."""
         bounds = self.bounds
         self._change = board.changes
         run = bounds.read(board, focus)
+        known = {tuple(sorted(pair)) for pair in known}
+        run.pairs = [pair for pair in run.pairs if pair not in known]
+        matched = {pid for pair in known for pid in pair}
         stats, dropped, self.run_payloads = Counter(pairs=len(run.pairs)), Counter(), []
         hard = {pair: self._hard(run, *pair) for pair in run.pairs}
         possible = {pair for pair in run.pairs if self._possible(run, *pair, hard[pair])}
@@ -928,7 +934,7 @@ class LLMMatcher:
         stats["hunting"] = len(hunting & set(run.listings))
         self.decisions = decisions
         self.last_run = {**{k: n for k, n in stats.items()}, "dropped": dict(dropped)}
-        result = bounds.finish(board, run, candidates, also_offer, focus, load)
+        result = bounds.finish(board, run, candidates, also_offer, focus, load, matched)
         if self.judge is None:  # matching can't run: "no match yet" is never known, so nobody is asked to widen
             result = MatchResult(proposals=result.proposals, followups=[
                 fu for fu in result.followups if fu.question_id not in ("broaden", "also_offer")])

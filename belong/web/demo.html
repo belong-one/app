@@ -1278,21 +1278,32 @@ const SCREENS = {
       <div class="stack${viewOf(p).compact ? " compact" : ""}">${shown.map(l => listingCard(slot, p, l)).join("")}</div>${first ? "" : opps}`;
   },
 
-  // Your info: what your listings say about you, gathered in one place, and your chat with your agent about it. Only
-  // this phone ever shows it. Hidden items sit in the red band, with the fixed hidden look.
+  // Your info: what you tell your agent about yourself, with what your listings' chats heard suggested to add, and
+  // your chat with your agent about it. Only this phone ever shows it. Hidden items sit in the red band, with the fixed hidden look.
   info(slot, p, L) {
     const items = p.info || [], shownItems = items.filter(i => i.visibility !== "hidden"), hiddenItems = items.filter(i => i.visibility === "hidden");
     // Each item a row to tap, as highlighted text on a listing is: it opens a sheet to edit, hide or remove it.
     const row = i => `<button class="info-row" data-key="${esc(i.key)}" data-vis="${i.visibility}" onclick="openInfoEdit('${slot}',this.dataset.key,this.dataset.vis)">
         <span class="grow"><span class="label tertiary">${esc(i.label)}</span><span>${esc(i.values.join(", "))}</span></span><span class="opp-chev info-chev" aria-hidden="true"></span></button>`;
+    // What a listing's agent heard them say about themselves: suggested, never in Your info until they add it (one tap)
+    // or let it go. A hidden one in the red band's look. Never coral: Add is secondary, Dismiss ghost.
+    const sug = p.info_suggested || [];
+    const sugRow = (x, n) => `<div class="info-row"><span class="grow"><span class="label tertiary">${esc(x.label)}</span><span>${esc(x.value)}</span></span>
+        <button class="btn secondary sm" onclick="infoSuggest('${slot}',${n},true)" aria-label="Add ${esc(x.value)} to your info">Add</button><button class="btn ghost sm" onclick="infoSuggest('${slot}',${n},false)" aria-label="Dismiss ${esc(x.value)}">Dismiss</button></div>`;
+    const sugShown = sug.map((x, n) => x.visibility === "hidden" ? "" : sugRow(x, n)).join("");
+    const sugHidden = sug.map((x, n) => x.visibility === "hidden" ? sugRow(x, n) : "").join("");
+    const suggestions = (sugShown ? `<div class="card md" style="margin-top: var(--space-3)"><p class="label secondary" style="margin:0 0 var(--space-2)">Suggested from your listings</p>${sugShown}</div>` : "")
+      + (sugHidden ? `<div class="hidden-band info-hidden"><div class="row"><span class="label grow">Suggested from your listings</span>${badge("ai", "Hidden")}</div>
+          <div style="margin-top: var(--space-2)">${sugHidden}</div><div class="hidden-note" style="margin-top: var(--space-2)">Used for matching, never shown</div></div>` : "");
     // The page in a pane, and the agent's chat as a listing has it: the same sheet, minimized to its latest message.
     return `<div class="profile-pane info-pane"><h2 class="heading-s page-title">Your info</h2>
-      <p class="body-s secondary" style="margin-top:0">Gathered from your listings and what you tell your agent. Only you can see it. Opportunities are found from what you show here.</p>
+      <p class="body-s secondary" style="margin-top:0">What you tell your agent about yourself. Only you can see it. Opportunities are found from what you show here.</p>
       ${p.age_band || p.gender ? `<div class="card md" style="margin-bottom: var(--space-3)">
           ${p.age_band ? `<div class="profile-line"><span class="label tertiary">Age</span><span class="body-s">${esc(String(p.age_band).replace("-", "–"))}</span></div>` : ""}
           ${p.gender ? `<div class="profile-line"><span class="label tertiary">Gender</span><span class="body-s">${esc(genderLabel(p.gender))}${p.gender_stated ? ` <span class="caption tertiary">stated</span>` : ""}</span></div>` : ""}
           <p class="caption tertiary" style="margin: var(--space-2) 0 0">${!verifyOn(p) ? "From your account" : p.id_verified ? (p.staff_verified ? "Checked by Belong staff" : "From your ID check") : "As you gave them when you signed up"}, so your agent never asks. They can't be changed here.</p></div>` : ""}
-      ${shownItems.length ? `<div class="card md">${shownItems.map(row).join("")}</div>` : !items.length ? `<div class="card md"><p class="body-s tertiary" style="margin:0">Nothing yet. It fills in as you write your listings, or tell your agent below.</p></div>` : ""}
+      ${shownItems.length ? `<div class="card md">${shownItems.map(row).join("")}</div>` : !items.length ? `<div class="card md"><p class="body-s tertiary" style="margin:0">Nothing yet. Tell your agent about yourself below.</p></div>` : ""}
+      ${suggestions}
       ${p.scope && p.scope.words ? `<div class="card md" style="margin-top: var(--space-3)"><button class="info-row" onclick="openView('${slot}','agent')">
           <span class="grow"><span class="label tertiary">Opportunities</span><span>${esc(p.scope.words)}</span></span><span class="opp-chev info-chev" aria-hidden="true"></span></button>
           <p class="caption tertiary" style="margin: var(--space-2) 0 0">Which opportunities you get. Tell your agent to change it.</p></div>` : ""}
@@ -1934,6 +1945,10 @@ async function infoDelete(slot) {
   if (await api("info_remove", { slot, key: e.key, visibility: e.from || e.vis })) { local[slot].infoEdit = null; renderPhone(slot); }
 }
 async function infoVis(slot, key, visibility) { await api("info_visibility", { slot, key, visibility }); renderPhone(slot); }
+async function infoSuggest(slot, n, add) {
+  const x = (S.phones[slot].info_suggested || [])[n];
+  if (x) { await api(add ? "info_accept" : "info_dismiss", { slot, key: x.key, value: x.value }); renderPhone(slot); }
+}
 async function infoRemove(slot, key, visibility) { await api("info_remove", { slot, key, visibility }); renderPhone(slot); }
 async function answerAsk(slot, yes) { await api("opportunity_ask", { slot, yes }); renderPhone(slot); }
 async function sendMain(slot) {

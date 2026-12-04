@@ -395,6 +395,12 @@ details.matches > summary { cursor: pointer; font: var(--text-label); font-weigh
 .hidden-band .fact-edit { border-color: var(--border-ai); }
 .fact-edit .row { flex-wrap: wrap; }
 .hidden-row { margin-top: var(--space-1); }
+/* Suggested for their main profile (from a listing's chat): each a row with Add and Dismiss, never coral. */
+.fact-row.suggest-row { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2) 0; }
+.suggest-row .grow { min-width: 0; overflow-wrap: anywhere; }
+.suggest-row .row { flex-shrink: 0; gap: var(--space-1); }
+.main-profile .hidden-band.suggested { margin-bottom: 0; }
+.main-profile .hidden-band.suggested + .hidden-band { margin-top: var(--space-3); }
 .segmented.steps { flex-wrap: wrap; }
 
 /* Composers: one line, as tall as the person's chip row; a click opens them up. */

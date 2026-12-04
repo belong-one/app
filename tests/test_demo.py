@@ -2420,3 +2420,29 @@ class RepeatedSaves(unittest.TestCase):
         # The first entry counted as one; the rest of the day's allowance went to real changes only.
         self.assertEqual(accepted, s.warden.updates_per_day - 1)
         self.assertEqual(s.board.listing(lid).exactness, round(0.2 + 0.05 * (accepted - 1), 2))
+
+
+class YourInfoSuggestsWhatAListingChatHeard(_Page, unittest.TestCase):
+    """demo.html, run with node on a real phone state: what a listing's agent heard the person say about themselves is
+    suggested on Your info, never among its items, with Add (secondary) and Dismiss (ghost), never coral; a hidden one in
+    the red band's look. The phone's own view only (TRUST.md #46). Stub agent, no network."""
+
+    def test_a_suggestion_shows_with_add_and_dismiss_and_a_hidden_one_in_the_band(self):
+        from tests.test_main_profile import WhatAListingChatHeard
+        s = DemoSession(seed=7, agent=None, people=30)
+        s.run_inline = True
+        s.verify("A", "Aino", born(36), "woman")
+        s.llm, _ = WhatAListingChatHeard.saving([["repairs clocks"]], [["sings in a choir"]])
+        s.agent_message("A", "Someone to share a workshop with", s.new_listing("A"))
+        state = json.loads(json.dumps({"phones": {"A": s.phone_state("A")}}))
+        self.assertEqual(state["phones"]["A"]["info"], [])
+        out = self.run_page(f"""S = {json.dumps(state)}; openView("A", "info");
+console.log(JSON.stringify({{ html: phone("A") }}));""")
+        html = out["html"]
+        self.assertIn("Suggested from your listings", html)
+        shown, band, hidden = html.index("repairs clocks"), html.index('class="hidden-band info-hidden"'), html.index("sings in a choir")
+        self.assertLess(shown, band)
+        self.assertLess(band, hidden)
+        self.assertEqual(html.count('class="btn secondary sm" onclick="infoSuggest('), 2)
+        self.assertEqual(html.count('class="btn ghost sm" onclick="infoSuggest('), 2)
+        self.assertNotIn("btn primary", html)

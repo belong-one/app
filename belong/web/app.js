@@ -765,6 +765,17 @@ function mainProfileHtml() {
   const birthday = born ? `<div class="body-s hidden-row">Birthday: <span class="fact">${esc(new Date(born[0], born[1] - 1, born[2]).toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" }))}</span></div>`
     : addBirthday ? `<div class="fact-row"><label class="label tertiary" for="me-birthday">Birthday</label><span class="row"><input class="input" id="me-birthday" type="date" autocomplete="bday" value="${esc(ui.birthday || "")}" data-on-input="birthday" data-on-change="birthday"><button class="btn secondary sm" id="me-birthday-save" data-act="save-birthday">Save</button></span></div>` : "";
   const facts = shown.filter(i => i !== city || isEd(i));
+  // What a listing's chat heard them say about themselves: suggested, never in their profile until they add it (one
+  // tap) or let it go. A hidden one sits in the hidden band's look. Never coral: Add is secondary, Dismiss ghost.
+  const suggested = (P && P.info_suggested) || [];
+  const from = x => { const l = ((P && P.listings) || []).find(y => y.id === x.listing); return l && l.title ? `From ${l.title}` : "From a listing's chat"; };
+  const sugRow = (x, n) => `<div class="fact-row suggest-row"><span class="grow"><span class="label tertiary">${esc(x.label)}</span> <span class="body-s">${esc(x.value)}</span><br><span class="caption tertiary">${esc(from(x))}</span></span>
+      <span class="row"><button class="btn secondary sm" id="sug-add-${n}" data-act="info-accept" data-n="${n}" aria-label="Add ${esc(x.value)} to your profile">Add</button><button class="btn ghost sm" id="sug-no-${n}" data-act="info-dismiss" data-n="${n}" aria-label="Dismiss ${esc(x.value)}">Dismiss</button></span></div>`;
+  const sugShown = suggested.map((x, n) => x.visibility === "hidden" ? "" : sugRow(x, n)).join("");
+  const sugHidden = suggested.map((x, n) => x.visibility === "hidden" ? sugRow(x, n) : "").join("");
+  const suggestions = (sugShown ? `<div class="profile-details suggested"><p class="label secondary" style="margin:0 0 var(--space-2)">Suggested for your profile</p>${sugShown}</div>` : "")
+    + (sugHidden ? `<div class="hidden-band suggested"><div class="row"><span class="label grow">Suggested for your profile</span>${badge("ai", "Hidden")}</div>${sugHidden}
+      <div class="hidden-note" style="margin-top: var(--space-2)">Used for matching, never shown</div></div>` : "");
   // Their public badges they hold, drawn as badges; hovering or focusing one says what it means (one line Belong's AI
   // wrote once for the badge, the same for everyone, through the Warden's check) and how it was verified, in Belong's
   // fixed words (badges.proven_line). Never its severity, which is Belong's own.
@@ -778,6 +789,7 @@ function mainProfileHtml() {
   return `<div class="profile-top"><div class="hello">${helloHtml(true)}${badgeRows}${sentence}${city && isEd(city) ? editorFor(city) : ""}</div></div>
     <div class="profile-details"><div class="facts">${age}${gender}${facts.filter(i => i !== city).map(row).join("")}</div>
       ${!items.length ? `<p class="body-s secondary" style="margin:0">Tell your agent about yourself: where you live, what you do, the languages you speak.</p>` : ""}</div>
+    ${suggestions}
     ${hidden.length || birthday ? `<div class="hidden-band"><div class="row"><span class="label grow">Other people never see this</span>${badge("ai", "Hidden")}</div>
       ${birthday}${hidden.map(i => isEd(i) ? editorFor(i) : `<div class="body-s hidden-row">${esc(i.label)}: <button class="fact" id="fact-me-${esc(id(i))}" data-act="edit-info" data-id="${esc(id(i))}" aria-label="Change ${esc(low(i.label))}: ${esc(val(i.values))}">${esc(val(i.values))}</button></div>`).join("")}
       <div class="hidden-note" style="margin-top: var(--space-2)">Used for matching, never shown</div></div>` : ""}`;
@@ -2259,6 +2271,8 @@ const ACTS = {
       toast(made && made.listed && shownIntros(made).some(i => i.status === "waiting" || i.status === "connected")
         ? "Match sent with your yes. You're connected if they say yes too." : "Listing made from your info.");
     } },
+  "info-accept": el => { const x = ((P && P.info_suggested) || [])[+el.dataset.n]; if (x) act("info_accept", { key: x.key, value: x.value }); },
+  "info-dismiss": el => { const x = ((P && P.info_suggested) || [])[+el.dataset.n]; if (x) act("info_dismiss", { key: x.key, value: x.value }); },
   "opp-dismiss": el => { delete ui.oppPicks[el.dataset.id]; act("dismiss_opportunity", { id: el.dataset.id }); },
   "suggest-dismiss": () => act("dismiss_suggestion", {}),
   "phone-go": el => phoneGo({ screen: el.dataset.screen, lid: el.dataset.lid }),

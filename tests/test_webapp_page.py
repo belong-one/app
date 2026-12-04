@@ -336,6 +336,35 @@ class TheDashboard(_Page, unittest.TestCase):
         self.assertEqual([b["text"] for b in out["sent"]], ["Make it weekday mornings", "I speak two languages",
                                                           "Someone to swap books with"])
 
+    def test_the_profile_suggests_what_a_listing_chat_heard_with_add_and_dismiss(self):
+        """What a listing's agent heard them say about themselves is suggested on their own profile, not among its
+        facts (TRUST.md #46): Add (secondary) and Dismiss (ghost), never coral; a hidden one in the hidden band's look.
+        Each tap sends that suggestion's own key and value."""
+        view = copy.deepcopy(self.ada)
+        lid = self.lids["Ada"]
+        view["info_suggested"] = [
+            {"key": "me:skills and interests", "label": "Skills and interests", "value": "repairs clocks",
+             "visibility": SHOWN, "listing": lid},
+            {"key": "me:skills and interests", "label": "Skills and interests", "value": "sings in a choir",
+             "visibility": HIDDEN, "listing": lid}]
+        out = self.run_page("""env.click("user-chip"); await env.advance(10); env.click("mi-profile"); await env.advance(10);
+  const h = env.app(); out.html = h; out.facts = h.indexOf('<div class="facts">');
+  out.shown = h.indexOf("repairs clocks"); out.band = h.indexOf('class="hidden-band suggested"'); out.hidden = h.indexOf("sings in a choir");
+  env.click("sug-add-0"); await env.advance(10); env.click("sug-no-1"); await env.advance(10);
+  out.sent = env.calls.filter(c => c.url === "/me/do/info_accept" || c.url === "/me/do/info_dismiss").map(c => [c.url, c.body]);""", view)
+        html = out["html"]
+        self.assertIn("Suggested for your profile", html)
+        self.assertGreater(out["shown"], out["facts"])
+        self.assertGreater(out["hidden"], out["band"])  # the hidden one in the hidden band's look
+        self.assertGreater(out["band"], out["shown"])
+        self.assertLessEqual(len(PRIMARY.findall(html)), 1, PRIMARY.findall(html))
+        self.assertNotIn("Add", PRIMARY.findall(html))
+        self.assertIn('class="btn secondary sm" id="sug-add-0"', html)
+        self.assertIn('class="btn ghost sm" id="sug-no-1"', html)
+        self.assertEqual([(u, b["key"], b["value"]) for u, b in out["sent"]],
+                         [("/me/do/info_accept", "me:skills and interests", "repairs clocks"),
+                          ("/me/do/info_dismiss", "me:skills and interests", "sings in a choir")])
+
     def test_save_changes_is_busy_until_belong_answers_and_more_taps_send_nothing(self):
         # A slow answer: from the first tap the button is disabled and busy, the page says what it's doing in the
         # agent's color (announced), and tapping again sends nothing; once Belong answers, the button is back.

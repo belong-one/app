@@ -113,7 +113,7 @@ from .matching.matcher import Bounds
 from .matchmaker_openai import JudgeUnavailable, OpenAIEmbedder, OpenAIJudge
 from .vector_store import CompactVectors
 from .schema import (AGE_BANDS, AVATAR_STYLES, DOORS, SIGN_UP_DOORS, SIGN_UP_DOORS_WITHOUT_TEXTS, FIELD_REGISTRY, FOLLOWUP_MENU, GENDERS, HIDDEN, K_CROWD, MATCH_KINDS, MAX_LISTINGS_PER_OWNER,
-                     INFO_ITEMS_MAX, OPPORTUNITIES_MAX, SHOWN, Field, Listing, Person, age_band_index, age_band_on, age_span_choice, birthday_problem, canonical,
+                     INFO_ITEMS_MAX, OPPORTUNITIES_MAX, SHOWN, Field, Listing, Person, age_band_index, age_band_on, age_facts, age_span_choice, birthday_problem, canonical,
                      ID_CHECK, OLDEST, YOUNGEST, age_on, calendar_date, display_form, field_to_json, is_detail_key, detail_key,
                      name_problems, split_key, value_to_json,
                      strip_invisible, text_problems, vouching_problems)
@@ -746,9 +746,10 @@ class _Slot:
         # as stated, not checked, on their own phone and Belong staff's card. Never on the board.
         self.gender_stated = False
         # Their birthday (YYYY-MM-DD), as they typed it at sign-up or as their ID check read it: a private account fact
-        # that only ever gives their age band (schema.age_band_on, on today's real date: refresh_age_bands). Never on
-        # the person on the board, never on a listing, never sent to an agent, the Matchmaker or anyone else; only their
-        # own phone shows it. None for an account kept before birthdays (its stored age band stands) and for synthetic
+        # that gives their age band and the age they turn this year (schema.age_facts, for the year in force:
+        # refresh_age_bands), the age kept on the person on the board only to check a stated dating age range (TRUST.md
+        # #171). The birthday itself is never on the board, never on a listing, never sent to an agent, the Matchmaker or
+        # anyone else; only their own phone shows it. None for an account kept before birthdays (its stored age band stands) and for synthetic
         # people.
         self.birth_date = None
         self.listings: list[_Listing] = []
@@ -1243,6 +1244,13 @@ class DemoSession:
         # for a week", the daily limits and message times are real days. The demo's clock is simulated and moves on with
         # every Matchmaker run (_advance_demo_clock).
         self.clock = self.wall if self.real else Clock()
+        # The year in force (TRUST.md #171): the year of this one clock, moved only by refresh_age_bands, so the board
+        # never mixes years. Each move is logged (board change, year), and every birthday as it takes effect (board
+        # change, person id, birthday), in memory only, for the audit (leaks A34).
+        self._ages_year = int(self.clock.now()[:4])
+        self.ages_years = [(0, self._ages_year)]
+        self.birthday_log = []
+        self._test_birthdays = {}
         self.warden = Warden(self.clock, key=hashlib.sha256(f"demo-audit-{seed}".encode()).digest(),
                              approach_limit_per_day=APPROACH_LIMIT)
         self.board = Marketboard()
@@ -1356,12 +1364,16 @@ class DemoSession:
         if self.store is None:
             self.doors = Doors(secrets.token_bytes(32), self.plan_numbers)
 
-    def _event(self, kind: str, title: str, text: str = "", payload=None, receipts=None, slots=(), pairs=None):
+    def _event(self, kind: str, title: str, text: str = "", payload=None, receipts=None, slots=(), pairs=None,
+               presenter_only: bool = False):
         """A line in the presenter's log. slots: every phone it concerns (with kept accounts, a browser's view shows it
         only if it may see them all: presenter_view). pairs: for a payload listing pairs, the phones of each pair, so a
-        browser's view shows only the pairs it may see in full."""
+        browser's view shows only the pairs it may see in full. presenter_only: never in a browser's view at all (an
+        introduction the Warden held back: TRUST.md #171)."""
         event = {"n": len(self.events), "kind": kind, "title": title, "text": text, "payload": payload,
                  "receipts": receipts or [], "slots": list(slots), "time": self.clock.now()}
+        if presenter_only:
+            event["presenter_only"] = True
         if pairs is not None:
             event["pairs"] = [list(p) for p in pairs]
         self.events.append(event)
@@ -1374,13 +1386,18 @@ class DemoSession:
         return new
 
     @staticmethod
-    def _for_phone(receipts: list) -> list:
-        """The receipts a phone may be given of what the Warden just did: none of them when it refused something for
-        verified people only (verified_only_met), since even its refusal would tell someone who isn't verified that a
-        listing for verified people only was paired with theirs, which they must never learn exists. The public log
-        and the presenter keep them, with no content, as for the other side of a close match."""
-        if any(r.get("check") in ("verified_only_met", "holders_only_met") and r.get("result") == "fail"
-               for r in receipts):
+    def _for_phone(receipts: list, refused: bool = False) -> list:
+        """The receipts a phone may be given of what the Warden just did. None of them of an introduction it refused
+        (refused), whatever it refused it for: an introduction is only proposed once every rule matching applies has
+        passed, a stated dating age range among them (TRUST.md #171), so even the receipts of one held back (at a daily
+        limit, say) would tell that a pair reached the Warden, and with it that someone's age fits. And none when it
+        refused something for verified people only (verified_only_met), since even its refusal would tell someone who
+        isn't verified that a listing for verified people only was paired with theirs, which they must never learn
+        exists. The public log and the presenter keep them, with no content, as for the other side of a close match."""
+        if refused:
+            return []
+        if any(r.get("check") in ("verified_only_met", "holders_only_met", "dating_ages_met")
+               and r.get("result") == "fail" for r in receipts):
             return []  # and the same for holders only: a non-holder never learns a holders-only listing exists
         return receipts
 
@@ -1753,8 +1770,8 @@ class DemoSession:
     def _stated(self, name, birthday, gender, current: str = None) -> tuple:
         """(first name, age band, gender, birthday) from what sign-up asks, or DemoError: a first name, a birthday
         (YYYY-MM-DD, as a date input sends it) of someone 18 to 99 on today's real date (schema.birthday_problem), and
-        one of schema.GENDERS (the form's Male, Female or Other). The age band is worked out from the birthday
-        (schema.age_band_on). current: the account's first name when signing in again, which isn't judged again
+        one of schema.GENDERS (the form's Male, Female or Other). The age band is worked out from the birthday for the
+        year in force (_age_facts, schema.age_facts: never None, so a demo clock behind the real date still gives one). current: the account's first name when signing in again, which isn't judged again
         unchanged (_name_holds checks a new or changed name only)."""
         name = (name or "").strip()[:30] if isinstance(name, str) or name is None else ""
         birthday = birthday.strip()[:10] if isinstance(birthday, str) else None
@@ -1770,7 +1787,7 @@ class DemoSession:
             raise DemoError(problem)
         if gender not in GENDERS:
             raise DemoError("Please choose your gender.")
-        return name, age_band_on(birthday, today), gender, birthday
+        return name, self._age_facts(birthday, None)[0], gender, birthday
 
     def _open_account(self, slot: str, st: _Slot, person: Person, name: str, title: str, how: str,
                       address=None, door_key=None, id_key=None, bind=None, username=None, birth_date=None) -> None:
@@ -1792,7 +1809,8 @@ class DemoSession:
         if bind is not None:
             bind()
         st.door_key, st.id_key = door_key, id_key
-        st.person = person
+        st.person = self._aged(person, birth_date)
+        self._log_birthday(person.id, birth_date)
         st.name = name
         self.warden.account_first_name(person.id, name)  # accepted just now (_name_holds)
         self._event("in", title, how,
@@ -1955,7 +1973,7 @@ class DemoSession:
         if via == "monthly" and st.plan != "monthly":
             raise DemoError("The ID check is included with Monthly; otherwise it's paid for.")
         born = st.birth_date if birthday is None else self._stated(st.name, birthday, GENDERS[0], st.name)[3]
-        band = st.person.age_band if birthday is None else age_band_on(born, self._real_now()[:10])
+        band = st.person.age_band if birthday is None else self._band_now(born, st.person.age_band)
         gender = st.person.gender if gender is None else gender
         if gender not in GENDERS:
             raise DemoError("Please choose your gender.")
@@ -1987,11 +2005,13 @@ class DemoSession:
         before = st.person
         self._drop_country_requests(self._badge_account(slot, st))  # a country it gave is theirs no longer as it was
         self._drop_name_requests(self._badge_account(slot, st))  # and so does the name on it
-        band = self._band_now(birth_date, band)  # a check applied on a later day: its birthday's band as of today
-        st.person = replace(before, verified=True, age_band=band, gender=gender)
+        # a check applied on a later day: its birthday's band (and the age they turn this year) for the year in force
+        band, years = self._age_facts(birth_date or st.birth_date, band)
+        st.person = replace(before, verified=True, age_band=band, gender=gender, age_years=years)
         st.verified_by = by
         if birth_date is not None:
             st.birth_date = birth_date
+            self._log_birthday(st.person.id, birth_date)
         # one receipt, the same for both ways (how only inside its commitment), so the public log can't tell them apart
         account_id = self.account_of.get(slot)
         self.warden.record_verified(self._staff_ref(account_id) if account_id else None, by)
@@ -2038,16 +2058,34 @@ class DemoSession:
                         receipts=self._receipts_since(start, slot), slots=[slot])
         return refused
 
-    def _band_now(self, birth_date, stored):
-        """An account's age band as of today's real date: worked out from its birthday (schema.age_band_on, which moves
-        every band on 1 January, never on a birthday), or the band it keeps when it has none."""
-        return (age_band_on(birth_date, self._real_now()[:10]) if birth_date else None) or stored
+    def _age_facts(self, birth_date, stored_band) -> tuple:
+        """(age band, age_years) of an account for the year in force (self._ages_year: the year of the session's one
+        clock, real time for real accounts, TRUST.md #131): from its birthday (schema.age_facts, which moves every band
+        and every age on 1 January, never on a birthday), or the band it keeps and no age when it has none."""
+        got = age_facts(birth_date, self._ages_year) if birth_date else None
+        return got if got is not None else (stored_band, None)
 
-    def _band_moved(self, slot: str, st: _Slot, band: str) -> None:
-        """Their person takes this age band through the same Warden-checked path as any change of an account fact
-        (_facts_changed); their main chat gets the Warden's word for a listing it refused."""
+    def _band_now(self, birth_date, stored):
+        """An account's age band for the year in force (_age_facts), or the band it keeps when it has no birthday."""
+        return self._age_facts(birth_date, stored)[0]
+
+    def _aged(self, person: Person, birth_date) -> Person:
+        """The person with the age band and the age they turn this year that their birthday gives (_age_facts)."""
+        band, years = self._age_facts(birth_date, person.age_band)
+        return replace(person, age_band=band, age_years=years)
+
+    def _log_birthday(self, person_id: str, birthday) -> None:
+        """A birthday took effect for this person (sign-up, the ID check's date, one added later, a test person): kept in
+        memory for the audit (leaks A34), never on the board."""
+        if birthday:
+            self.birthday_log.append((self.board.changes, person_id, birthday))
+
+    def _band_moved(self, slot: str, st: _Slot, band: str, age_years=None) -> None:
+        """Their person takes this age band (and the age they turn this year) through the same Warden-checked path as
+        any change of an account fact (_facts_changed); their main chat gets the Warden's word for a listing it
+        refused."""
         before = st.person
-        st.person = replace(before, age_band=band)
+        st.person = replace(before, age_band=band, age_years=age_years)
         refused = self._facts_changed(slot, st, before, "re-checked with their age band")
         if refused:
             st.main_chat.append({"from": "agent", "text": f"{len(refused)} live listing(s) no longer passed the "
@@ -2079,38 +2117,75 @@ class DemoSession:
         first = age_on(b, opened) if opened and opened <= now else age_on(b, now)
         fits = {AGE_BANDS[age_band_index(min(max(a, YOUNGEST), OLDEST))] for a in range(first, age_on(b, now) + 1)}
         fits.add(age_band_on(born, today))
+        fits.add(self._band_now(born, st.person.age_band))
         if st.person.age_band not in fits:
             raise DemoError("That birthday doesn't fit the age you gave when you signed up.")
         st.birth_date = born
-        band = age_band_on(born, today)
+        self._log_birthday(st.person.id, born)
+        band, years = self._age_facts(born, st.person.age_band)
         self._event("in", f"{st.name} added their birthday", "Kept on their account alone. Belong uses only the age "
                     "band worked out from it:", payload={"age_band": band}, slots=[slot])
-        if band != st.person.age_band:
-            self._band_moved(slot, st, band)
+        if (band, years) != (st.person.age_band, st.person.age_years):
+            self._band_moved(slot, st, band, years)
         self.changes += 1
 
     def refresh_age_bands(self) -> int:
-        """Each account's age band as of today's real date (never the demo's clock), worked out from its birthday
-        (schema.age_band_on: the band of their age on 1 January, so bands move for everyone on that one day and the day
-        a band moves says nothing about a birthday's month and day): once the year moves someone into the next band,
-        their person, drafts and live listings take it through the same Warden-checked path as any change of an account fact (_facts_changed). At most once a
-        real day; an account with no birthday (kept before birthdays, or synthetic) keeps its band. Their own receipts
-        and main chat get the Warden's word for a listing it refused. How many accounts changed band. Lock held."""
-        today = self._real_now()[:10]
-        if getattr(self, "_bands_day", None) == today:
+        """When the year in force moves on (the year of the session's one clock: real time for real accounts, TRUST.md
+        #131; the demo's clock otherwise), everyone's age band and the age they turn this year move with it, worked out
+        from their birthday (schema.age_facts: both move for everyone on 1 January, so the day says nothing about a
+        birthday's month and day), in this order (TRUST.md #171):
+          1. a seated account whose band moved: its person, drafts and live listings through the same Warden-checked
+             path as any change of an account fact (_band_moved, _facts_changed);
+          2. a simulated test person whose band moved: its listing's age band rewritten and re-checked by the Warden
+             (recheck_account), withdrawn if refused;
+          3. everyone else on the board whose age moved (only their age, or their band with no live listing): one batch
+             through the Warden (ages_changed: one receipt, whatever changed), called on every move of the year.
+        Every in-memory record later puts read from (a slot's person) takes the same values. An account with no
+        birthday (kept before birthdays, or synthetic) keeps its band and has no age. How many accounts changed band.
+        Lock held."""
+        year = int(self.clock.now()[:4])
+        if year == self._ages_year:
             return 0
-        self._bands_day = today
-        changed = 0
+        self._ages_year = year
+        self.ages_years.append((self.board.changes, year))
+        changed, batch = 0, []
         for slot, st in list(self.slots.items()):
             if st.person is None or not st.birth_date:
                 continue
-            band = age_band_on(st.birth_date, today)
-            if band is None or band == st.person.age_band:
+            band, years = self._age_facts(st.birth_date, st.person.age_band)
+            if (band, years) == (st.person.age_band, st.person.age_years):
                 continue
-            self._band_moved(slot, st, band)
-            changed += 1  # a kept account's new band is written by persist_accounts' next save
-        if changed:
-            self.changes += 1
+            if band != st.person.age_band:
+                self._band_moved(slot, st, band, years)
+                changed += 1  # a kept account's new band is written by persist_accounts' next save
+            else:
+                st.person = replace(st.person, age_years=years)
+            if self.board.has_person(st.person.id) and self.board.person_of(st.person.id) != st.person:
+                batch.append(st.person)
+        for pid in list(self.test_people):
+            born = self._test_birthdays.get(pid)
+            if not born or pid not in self.board:
+                continue
+            person = self.board.person(pid)
+            band, years = self._age_facts(born, person.age_band)
+            if (band, years) == (person.age_band, person.age_years):
+                continue
+            moved = replace(person, age_band=band, age_years=years)
+            if band == person.age_band:
+                batch.append(moved)
+                continue
+            current = self.board.listing(pid)
+            fields = tuple(replace(f, value=band) if f.key == "age_band" else f for f in current.fields)
+            result = self.warden.recheck_account(moved, replace(current, fields=fields, updated_at=self.clock.now(),
+                                                                version=current.version + 1), self.board)
+            if result.accepted:
+                self._refresh_intros(pid)
+            else:
+                self.warden.withdraw(person, pid, self.board)
+                batch.append(moved)
+            changed += 1
+        self.warden.ages_changed(batch, self.board)
+        self.changes += 1
         return changed
 
     # -- the ID check and payments through Stripe (payments.py; SPEC §2). Lock held for each. --------------------------
@@ -2516,10 +2591,10 @@ class DemoSession:
         # listings yet, so nothing else needs bringing in line, and persist_accounts writes the band back (its snapshot
         # below is the row as stored).
         st.birth_date = row.get("birth_date") or None
-        st.person = Person(id=st.person_id, verified=bool(row["verified"]),
-                           age_band=self._band_now(st.birth_date, row["age_band"]),
-                           created_at=self.clock.now(), gender=row["gender"], door=row["door"],
-                           held=self._held_of(account_id))  # as the last batch left them
+        st.person = self._aged(Person(id=st.person_id, verified=bool(row["verified"]), age_band=row["age_band"],
+                                      created_at=self.clock.now(), gender=row["gender"], door=row["door"],
+                                      held=self._held_of(account_id)), st.birth_date)  # as the last batch left them
+        self._log_birthday(st.person.id, st.birth_date)
         st.name, st.plan, st.front = row["first_name"], row["plan"], row["front"]
         self.warden.account_first_name(st.person.id, st.name, kept=True)  # accepted when it was set: not judged again
         st.door_key, st.id_key = row["door_key"], row["id_key"]
@@ -4901,10 +4976,12 @@ class DemoSession:
         slots = [s for s, _ in owners]
         receipts = self._receipts_since(start, None)
         # A close match is news only to its recipient: the other person's phone gets nothing of it, sent or held
-        # back, not even the receipts of the Warden's checks (the public log still has them, with no content).
+        # back, not even the receipts of the Warden's checks (the public log still has them, with no content). And an
+        # introduction held back reaches neither phone, nor any browser's view of the log, whatever it was held back
+        # for: it would tell that a pair reached the Warden, which for dating means both ages fitted (TRUST.md #171).
         for s, listing in owners:
             if not p.close or listing.id == p.close:
-                self.slots[s].receipts += self._for_phone(receipts)
+                self.slots[s].receipts += self._for_phone(receipts, refused=intro is None)
         if intro is None:
             failed = [r["check"] for r in receipts if r["result"] == "fail"]
             # The board's change count too: a check that reads other listings (a crowd of hidden details) can pass
@@ -4915,7 +4992,7 @@ class DemoSession:
                 self.at_limit.update({x: self.clock.now() for x in (p.person_a, p.person_b)
                                       if self.warden.at_approach_limit(x)})
             self._event("blocked", f"Introduction {self._name(p.person_a)} + {self._name(p.person_b)} held back",
-                        f"Failed: {', '.join(failed)}", receipts=receipts, slots=slots)
+                        f"Failed: {', '.join(failed)}", receipts=receipts, slots=slots, presenter_only=True)
             return None
         self.held_back.pop(pair, None)
         self.introduced_pairs.add(pair)
@@ -4954,8 +5031,9 @@ class DemoSession:
         leaves a trace in the presenter's log when something happens: a new introduction or question, or one the Warden
         held back. Returns whether it sent anything (then there may be more waiting for the next run), and False at
         once while a run off the lock (server._beat) is going. Then whoever has message updates on is sent what their
-        phone now shows (channel.Channel.sync; only while the message channel is on). First, once a real day, every age
-        band the new year has moved on (refresh_age_bands), so matching reads the bands as of today."""
+        phone now shows (channel.Channel.sync; only while the message channel is on). First, once the year in force has
+        moved on, every age band and age the new year has moved (refresh_age_bands), so matching reads them for this
+        year."""
         run = self.match_begin(quiet, off_lock=False)
         if run is None:
             return False
@@ -4992,6 +5070,12 @@ class DemoSession:
             if not focus:
                 raise DemoError("Neither phone has a listing yet.")
             self._advance_demo_clock(quiet)
+            self.refresh_age_bands()  # a run that crosses 1 January matches in the new year
+            focus = self._focus_listing_ids()  # (a listing the new year's re-check refused is off the board)
+            if not focus:
+                self.match_lock.release()
+                self.channel.sync()
+                return None
             self.last_run = self.clock.now()
             matcher = self.matcher
             clients = [c for c in (getattr(matcher, "judge", None), getattr(matcher, "embedder", None)) if c is not None]
@@ -4999,7 +5083,11 @@ class DemoSession:
                 and all(isinstance(c, _OffLock) and not c.answers_inline() for c in clients)
             # Only the phones' matches, not everyone's; listings introduced a lot today rank a little lower. A pair
             # already introduced is never read as a pair again (known): not judged, counted or proposed (TRUST.md #169).
-            run = _Run(quiet=quiet, focus=frozenset(focus), load=self._introductions_today(),
+            # "Include close matches?" is withheld only from a listing with an introduction its person knows of (seen):
+            # one capped, held back or sent one way to the other person looks like no match yet (TRUST.md #171).
+            seen = frozenset(lid for intro in self.intros.values() for lid in (intro.person_a, intro.person_b)
+                             if self._knows(intro, lid))
+            run = _Run(quiet=quiet, focus=frozenset(focus), load=self._introductions_today(), seen=seen,
                        known=frozenset(self.introduced_pairs), change=self.board.changes, generation=self.generation,
                        matcher=matcher, board=self.board.snapshot() if off else self.board, off=off,
                        held=clients if off else [])
@@ -5020,9 +5108,10 @@ class DemoSession:
         the lock (its requests, counts and decisions staged: LLMMatcher.match's publish=False), with it otherwise. No
         Warden, nothing of the session's own."""
         if run.off:
-            run.result = run.matcher.match(run.board, focus=run.focus, load=run.load, known=run.known, publish=False)
+            run.result = run.matcher.match(run.board, focus=run.focus, load=run.load, known=run.known, publish=False,
+                                           seen=run.seen)
         else:
-            run.result = run.matcher.match(run.board, focus=run.focus, load=run.load, known=run.known)
+            run.result = run.matcher.match(run.board, focus=run.focus, load=run.load, known=run.known, seen=run.seen)
 
     def match_abandon(self, run: "_Run") -> None:
         """Call with the lock held: a run that ends without match_apply (its compute failed or was stopped): its staged
@@ -5087,15 +5176,16 @@ class DemoSession:
     def _admit_test_people(self) -> None:
         from types import SimpleNamespace
         self.test_people, self.test_people_refused = {}, []
+        self._test_birthdays = {}
         for n, entry in enumerate(self._test_people_spec, 1):
             name = str(entry.get("name") or "")[:30] if isinstance(entry, dict) else ""
             pid = f"test{n}"
             try:
                 if not isinstance(entry, dict) or not isinstance(entry.get("listing"), dict):
                     raise DemoError("no listing")
-                first, band, gender, _ = self._stated(entry.get("name"), entry.get("birthday"), entry.get("gender"))
-                person = Person(id=pid, verified=False, age_band=band, created_at=self.clock.now(), gender=gender,
-                                door=self.sign_up_doors[0])
+                first, band, gender, born = self._stated(entry.get("name"), entry.get("birthday"), entry.get("gender"))
+                person = self._aged(Person(id=pid, verified=False, age_band=band, created_at=self.clock.now(),
+                                           gender=gender, door=self.sign_up_doors[0]), born)
                 mine = _Listing("test", n, listing_id=pid)
                 # Close matches on for every simulated test person (the owner's choice): a close match for them goes
                 # one way to them, they answer it by themselves (_deliver), and only their yes, through the Warden's
@@ -5113,11 +5203,13 @@ class DemoSession:
             except DemoError as e:
                 self.test_people_refused.append((name or pid, str(e)))
                 continue
+            self._log_birthday(pid, born)
             result = self.warden.admit(person, listing, self.board)
             if not result.accepted:
                 self.test_people_refused.append((first, "; ".join(result.problems)))
                 continue
             self.test_people[pid] = first
+            self._test_birthdays[pid] = born  # in memory only: their age moves with the year (refresh_age_bands)
         if self.test_people:  # one line for all of them, not one per person
             self._event("in", "Test people's listings accepted",
                         f"{len(self.test_people)} simulated test people (pre-alpha testing), each through the Warden's "
@@ -8908,9 +9000,10 @@ class DemoSession:
             return [{k: v for k, v in e.items() if k != "pairs"} for e in self.events[-150:]]
         kept = []
         for e in self.events:
-            if e["kind"] == "inside" or any(s not in labels for s in e["slots"]):
+            if e["kind"] == "inside" or e.get("presenter_only") or any(s not in labels for s in e["slots"]):
                 continue
-            e = {**e, "slots": [labels[s] for s in e["slots"]]}
+            e = {k: v for k, v in e.items() if k != "presenter_only"}
+            e["slots"] = [labels[s] for s in e["slots"]]
             pairs = e.pop("pairs", None)
             if pairs is not None and isinstance(e["payload"], list):
                 shown = [p for p, tags in zip(e["payload"], pairs) if all(t in labels for t in tags)]
@@ -8970,6 +9063,7 @@ class DemoSession:
                   agent_sent=self.agent_sent[-1000:], agent_accounts=self._agent_accounts(),
                   signin_secrets={"db": self.store._db, "lock": self.store._lock} if self.store is not None else None,
                   birthdays=self._birthday_audit(), public_badges=self._public_badge_audit(),
+                  ages=self._ages_audit(),
                   made_at={"intros": {k: dict(v) for k, v in self.intro_made.items()},
                            "followups": [dict(x, listings=list(x["listings"])) for x in self.followup_made]},
                   real={"personas": len(self.personas), "test_people": set(self.test_people),
@@ -9092,6 +9186,11 @@ class DemoSession:
                 "outputs": [list(self.events), [r.to_dict() for r in self.warden.receipts],
                             [self._phone_view(st, slot, False) for slot, st in self.slots.items()],
                             [r.get("reply") for r in self.ai_replies], [c.get("result") for c in self.ai_calls]]}
+
+    def _ages_audit(self) -> dict:
+        """What the audit's dating age check reads (leaks A34): each move of the year in force and each birthday as it
+        took effect, by board change (kept in memory, never on the board)."""
+        return {"years": list(self.ages_years), "birthdays": list(self.birthday_log)}
 
     def _birthday_audit(self) -> dict:
         """What the audit's birthday check reads (leaks A28): the account store's connection (its own SQL reads every

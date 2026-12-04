@@ -107,7 +107,7 @@ class Marketboard:
 
     def set_person(self, person: Person) -> bool:
         """A person's account facts changed with no listing of theirs changing (only the Warden calls this, in its fixed
-        batches of badge changes: Warden.held_changed). Kept like put() keeps them, a new change number, so the audit
+        batches of badge changes, Warden.held_changed, and of yearly age moves, Warden.ages_changed). Kept like put() keeps them, a new change number, so the audit
         reads each person as they were at every change (person_as_of). Whether they are on the board at all."""
         self._writable()
         if person.id not in self._persons:
@@ -117,6 +117,10 @@ class Marketboard:
             self._persons[person.id] = person
             self._person_events.setdefault(person.id, []).append((self.changes, person))
         return True
+
+    def person_events(self) -> list:
+        """Every version every person has had on the board, in order, as (change, Person), for the audit."""
+        return sorted(((at, p) for events in self._person_events.values() for at, p in events), key=lambda e: e[0])
 
     def has_person(self, person_id: str) -> bool:
         return person_id in self._persons

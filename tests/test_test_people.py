@@ -409,3 +409,54 @@ if __name__ == "__main__":
     unittest.main()
 
 
+
+
+class TheNewYear(unittest.TestCase):
+    def test_test_people_move_with_the_year_and_stay_on_the_board(self):
+        """Across 1 January a test person's band and age move like an account's (TRUST.md #171): one whose band moves
+        has its listing re-checked by the Warden with the new band and stays on the board; one whose band stays has
+        only its age moved, in the Warden's one yearly batch; the audit (A34) rebuilds both on its own."""
+        import secrets
+        from belong.accounts import AccountStore
+        from belong.warden import Clock
+        wall = Clock("2026-12-31T09:00:00")
+        s = DemoSession(people=0, real=True, verify=False, seed=5, agent=None, store=AccountStore(":memory:"),
+                        account_key=secrets.token_bytes(32), matchmaker=probe.agreeable_judge,
+                        embedder=probe.stand_in_embedder, wall=wall)
+        s.run_inline = True
+        try:
+            s.add_test_people([person(birthday="1991-06-10"), person("Lea", "a go partner", birthday="1990-03-03")])
+            self.assertEqual(set(s.test_people), {"test1", "test2"})
+            self.assertEqual((s.board.person("test1").age_band, s.board.person("test1").age_years), ("30-34", 35))
+            self.assertEqual((s.board.person("test2").age_band, s.board.person("test2").age_years), ("35-39", 36))
+            wall.advance(days=1)
+            s.refresh_age_bands()
+            self.assertIn("test1", s.board)
+            self.assertEqual((s.board.person("test1").age_band, s.board.person("test1").age_years), ("35-39", 36))
+            self.assertEqual(s.board.listing("test1").get("age_band").value, "35-39")
+            self.assertEqual((s.board.person("test2").age_band, s.board.person("test2").age_years), ("35-39", 37))
+            self.assertEqual([f for f in s._leak_report()["findings"] if f["audit"] == "A34"], [])
+        finally:
+            s.store.close()
+
+    def test_an_introduction_held_back_with_a_test_person_reaches_neither_the_phone_nor_the_browser(self):
+        """Held back (here at the daily limit), it would tell that a pair reached the Warden, which for dating means
+        both ages fitted (TRUST.md #171): no receipt of it on the real person's phone, and no line of it in their
+        browser's view of the log, even with nobody seated on the other side. The presenter's own log keeps it."""
+        s = probe._real_world(5)
+        try:
+            with s.lock:
+                s.add_test_people([person()])
+                slot = probe._real_account(s, "Odile")
+                probe._real_listing(s, slot, "Odile", "a chess partner")
+                before = len(s.phone_state(slot)["receipts"])
+                s.warden.approach_limit = 0
+                s.run_matchmaker()
+            self.assertTrue(s.held_back)
+            added = [r["check"] for r in s.phone_state(slot)["receipts"][before:]]
+            self.assertFalse({"proposal_mutual", "approach_limit", "dating_ages_met"} & set(added), added)
+            view = s.presenter_view({slot: "you"})
+            self.assertFalse([e for e in view["events"] if "held back" in e["title"]])
+            self.assertTrue([e for e in s.presenter_view()["events"] if "held back" in e["title"]])
+        finally:
+            s.store.close()

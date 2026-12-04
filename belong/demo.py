@@ -111,6 +111,7 @@ from .matching.hybrid import JudgeWaiting, LLMMatcher
 from .matching.intent import parse_intent
 from .matching.matcher import Bounds
 from .matchmaker_openai import JudgeUnavailable, OpenAIEmbedder, OpenAIJudge
+from .vector_store import CompactVectors
 from .schema import (AGE_BANDS, AVATAR_STYLES, DOORS, SIGN_UP_DOORS, SIGN_UP_DOORS_WITHOUT_TEXTS, FIELD_REGISTRY, FOLLOWUP_MENU, GENDERS, HIDDEN, K_CROWD, MATCH_KINDS, MAX_LISTINGS_PER_OWNER,
                      INFO_ITEMS_MAX, OPPORTUNITIES_MAX, SHOWN, Field, Listing, Person, age_band_index, age_band_on, age_span_choice, birthday_problem, canonical,
                      ID_CHECK, OLDEST, YOUNGEST, age_on, calendar_date, display_form, field_to_json, is_detail_key, detail_key,
@@ -1109,7 +1110,8 @@ class DemoSession:
             embedder = self._embedder_choice
             if callable(embedder) and self._embedder is None:
                 self._embedder = self._off_lock(embedder, self._embed_screen)
-            return (LLMMatcher(self._judge, self._embedder if callable(embedder) else None, bounds=bounds),
+            return (LLMMatcher(self._judge, self._embedder if callable(embedder) else None, bounds=bounds,
+                               vectors=CompactVectors()),
                     "Matchmaker AI: a stand-in judge (no model)")
         if self._judge is None or not isinstance(self._judge.judge, OpenAIJudge):
             try:
@@ -1127,7 +1129,7 @@ class DemoSession:
                 self._embedder = self._off_lock(OpenAIEmbedder(), self._embed_screen)
             except JudgeUnavailable as e:
                 self._embedder, note = None, f"; no embeddings, board order ({e})"
-        return LLMMatcher(self._judge, self._embedder, bounds=bounds), self._ai_label(note)
+        return LLMMatcher(self._judge, self._embedder, bounds=bounds, vectors=CompactVectors()), self._ai_label(note)
 
     def _ai_label(self, note: str = None) -> str:
         """The Matchmaker AI's label: its models (OpenAIJudge.describe, the ones that actually answered once some

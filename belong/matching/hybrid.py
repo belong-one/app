@@ -47,7 +47,8 @@ every one.
      proposes or refuses a pair. Without an embedder (or one that failed this run), candidates go in board order, those
      updated in the last day first.
   7. Cost: verdicts are kept per pair of listing versions (what the judge saw of each) and asked again only when one
-     changes, or any other listing of the request it came from changes or goes; vectors are kept per listing version.
+     changes, or any other listing of the request it came from changes or goes; vectors are kept per listing version,
+     in a mapping handed in from outside this package (vector_store.CompactVectors: 32-bit floats) or a plain dict.
      At most max_pairs_per_run pairs are sent in a run, the likeliest first across every focus listing: round after
      round, the focus listings whose next candidates are the likeliest (by counterpart_likeness; without vectors, those
      with the fewest pairs judged so far, the newest first) each take their next few, so every focus listing gets its
@@ -664,9 +665,11 @@ class LLMMatcher:
 
     def __init__(self, judge=None, embedder=None, bounds: Bounds = None, max_pairs_per_run: int = MAX_PAIRS_PER_RUN,
                  max_per_request: int = MAX_PER_REQUEST, embed_batch: int = EMBED_BATCH,
-                 payloads_kept=PAYLOADS_KEPT):
+                 payloads_kept=PAYLOADS_KEPT, vectors=None):
         """payloads_kept: requests kept for the audit (judge and embedder each), or None to keep every one (the
-        simulation's leak run, so every request sent is audited)."""
+        simulation's leak run, so every request sent is audited). vectors: an empty mapping to keep the embedder's
+        vectors in, handed in from outside this package (vector_store.CompactVectors keeps them as 32-bit floats);
+        a plain dict of tuples without one."""
         self.judge = judge
         self.embedder = embedder
         self.bounds = bounds or Bounds()
@@ -684,7 +687,7 @@ class LLMMatcher:
         # in the request it came from): good only while every one of them is on the board unchanged
         self._cache = OrderedDict()  # least recently used first (_remember, _reused)
         self._judged_for = {}  # pair -> the focus listing whose request it was last judged in (_judged)
-        self._vectors = {}  # (id, entry) -> {part: unit vector}, from the embedder (embed_parts)
+        self._vectors = {} if vectors is None else vectors  # (id, entry) -> {part: unit vector} (embed_parts)
         self._asked = {}  # listing id -> its (id, entry) when the judge was asked about it alone, and answered
         self._hunting = {}  # listing id -> its (id, entry) when the judge said it hunts one particular person
         self._secrets = None  # (board, its change, version, Redactor, ids, what the Redactor takes out)

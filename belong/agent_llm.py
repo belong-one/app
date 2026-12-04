@@ -1374,8 +1374,6 @@ def build_draft(args: dict, first_name: str, age_band: str, current=None, in_use
         for key in ("seeking", "offering"):
             if key in by and by[key]["value"] not in (None, "", []):
                 by[key]["visibility"] = SHOWN
-        if "topics" in by and isinstance(by["topics"]["value"], list):
-            by["topics"]["value"] = by["topics"]["value"][:5]
     city = by["city"]["value"] if "city" in by and isinstance(by["city"]["value"], str) else None
     where = by["country"]["value"] if "country" in by and isinstance(by["country"]["value"], str) else None
     known_city, reask, smaller_place = None, False, None

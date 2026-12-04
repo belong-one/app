@@ -1010,6 +1010,15 @@ class SaveDraft(unittest.TestCase):
         mine = s.phone_state("A")["listings"][0]
         self.assertEqual(next(f for f in mine["draft"]["fields"] if f["key"] == "me:free time")["value"], times)
 
+    def test_every_value_of_a_multi_valued_built_in_the_phone_sends_is_kept(self):
+        """The same for the built-ins that hold several values (topics, and on dating what gender they want and the
+        hidden intimacy detail): Save draft keeps every value the phone sends, never the first so many."""
+        s = self.s
+        self.assertIn("topics", self.values())
+        topics = [f"subject {chr(97 + i)}{chr(97 + j)}" for i in range(5) for j in range(5)]  # 25 values
+        s.save_draft("A", self.phone_copy(topics=topics))
+        self.assertEqual(self.values()["topics"], topics)
+
     def test_a_list_that_changed_since_never_stops_a_value_change(self):
         """One name, one meaning is the agents' rule for what they write. The shared list can change after the
         agent wrote a detail (a name it used comes into use another way), and the phone changes only values,

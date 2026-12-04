@@ -157,6 +157,14 @@ class Drafting(unittest.TestCase):
         self.assertIsNone(draft)
         self.assertTrue(any("contact details" in p for p in problems), problems)
 
+    def test_every_topic_is_kept_on_a_listing_that_isnt_dating(self):
+        """No count cut on topics either: a listing that isn't dating keeps every topic the agent saves."""
+        topics = ["origami", "beekeeping", "fencing", "calligraphy", "rowing", "chess", "baking", "sailing"]
+        draft, problems, _ = build_draft({**CLIMBER, "fields": CLIMBER["fields"] + [
+            {"key": "topics", "values": topics, "visibility": SHOWN}]}, "Yuki", "25-29")
+        self.assertEqual(problems, [])
+        self.assertEqual(next(f["value"] for f in draft["fields"] if f["key"] == "topics"), topics)
+
     def test_open_details_must_pass_the_wardens_own_rule(self):
         """build_draft checks the details with schema.detail_problems, the rule the Warden checks at entry,
         so the agent can fix them before the person ever sees a draft the Warden would refuse."""

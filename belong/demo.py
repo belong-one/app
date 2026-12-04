@@ -4162,7 +4162,7 @@ class DemoSession:
             if value in (None, "", []):
                 value = old["value"] if old.get("value") in (None, "", []) else [] if spec.multi else None
             elif spec.multi:
-                value = [str(x)[:200] for x in (value if isinstance(value, list) else [value])][:20]
+                value = [str(x)[:200] for x in (value if isinstance(value, list) else [value])]  # every value kept, never cut at a count
             else:
                 value = str(value)[:500]
                 if key == "wants_age":

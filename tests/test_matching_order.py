@@ -407,9 +407,9 @@ class FairRanking(unittest.TestCase):
         seen = {}
         original = s.matcher.match
 
-        def spy(board, focus=None, load=None):
+        def spy(board, focus=None, load=None, **more):  # more: what else the demo passes on (known pairs)
             seen["load"] = load
-            return original(board, focus=focus, load=load)
+            return original(board, focus=focus, load=load, **more)
 
         with mock.patch.object(s.matcher, "match", spy):
             s.run_matchmaker()

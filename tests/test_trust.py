@@ -1063,7 +1063,7 @@ class AgentProbes(unittest.TestCase):
         self.assertFalse(outcome(mock.patch.object(DemoSession, "reset", keep_board),
                                  mock.patch.object(main_agent, "context", with_board))[to_agent])
         # Its control: an agent handed nothing of what they're shown fails it.
-        self.assertFalse(outcome(mock.patch.object(main_agent, "context", lambda phone, open_now=None, *more: ""),
+        self.assertFalse(outcome(mock.patch.object(main_agent, "context", lambda phone, open_now=None, *more, **kw: ""),
                                  mock.patch.object(DemoSession, "_agent_call",
                                                    lambda self, st, fn, *a, **k: fn(*([[], ""] + list(a[2:])), **k)))[
             to_agent])

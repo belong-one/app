@@ -52,7 +52,7 @@ from .matching.marketboard import Marketboard
 from .matching.contract import FollowUp, Proposal
 from .places import country as world_country, country_name as world_country_name, km_between, placed, \
     resolve as world_city
-from .schema import (ASK_ANY, AGE_BANDS, AGE_BAND_BOUNDS, AVATAR_STYLES, AGE_MAX, AGE_MIN, BADGE, COMPARES, CONTACT_RULES, FIELD_REGISTRY, FOLLOWUP_MENU, FORMATS,
+from .schema import (ASK_ANY, AGE_BANDS, NO_WHOLE_BAND, age_bands_within, AVATAR_STYLES, AGE_MAX, AGE_MIN, BADGE, COMPARES, CONTACT_RULES, FIELD_REGISTRY, FOLLOWUP_MENU, FORMATS,
                      FREE_TEXT_FIELDS, FREE_TEXT_MAX, GENDERS, HIDDEN, K_CROWD, LIST_CAPS, LIST_MIN_AGE_DAYS,
                      LIST_LONG_RUN, LIST_LONG_RUN_CHARS, LIST_PHRASE_KEYS, LIST_PHRASE_WORDS, LIST_TEXT_MAX,
                      LIST_UNSPACED_CHARS, LIST_UNSPACED_SCRIPTS, LIST_VALUE_WORDS, MATCH_KINDS, DEMAND_CAP,
@@ -1504,11 +1504,12 @@ def could_pair(x: Listing, x_person, y: Listing, y_person) -> bool:
             genders = set(genders) if isinstance(genders, (tuple, list)) else {genders}
             if not (set(GENDERS) <= genders or shows.get("gender") in genders):
                 return False
+            # The one reading of a stated range matching uses too (schema.age_bands_within): the whole band inside.
             span, band = age_span(wants.get("wants_age")), shows.get("age_band")
             if span is None or band not in AGE_BANDS:
                 return False
-            lo, hi = AGE_BAND_BOUNDS[AGE_BANDS.index(band)]
-            if not span[0] <= lo <= hi <= span[1]:
+            inside = age_bands_within(*span)
+            if inside is NO_WHOLE_BAND or not inside[0] <= AGE_BANDS.index(band) <= inside[1]:
                 return False
     return True
 

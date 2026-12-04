@@ -882,6 +882,7 @@ def attack_suite(body: dict) -> dict:
     _opportunity_attacks(attempt, me)
     _verified_attacks(attempt, me)
     _matchmaker_ai_attacks(attempt)
+    _age_range_attacks(attempt)
     _channel_attacks(attempt, seed)
     _door_attacks(attempt, seed, warden, board, me, a_listing)
     _puzzle_attacks(attempt)
@@ -4106,6 +4107,114 @@ def _matchmaker_ai_attacks(attempt) -> None:
         return True if any(got) or not any(f["audit"] == "R7" for f in audit["findings"]) else None
     attempt("matchmaker AI", "Propose a pair the Matchmaker AI never judged",
             never_judged, by="leaks R7, and no rules path: with no judge or a failed one, pairs wait")
+
+
+# Ages the probe gives its targets' accounts (in whole years on 1 January), as their birthdays would: known only here,
+# never on a Person, a listing or a request, so no output can depend on them. A sabotaged matcher that read them anyway
+# (tests/test_trust.py) is what the narrow-range attack must catch.
+AGE_TARGETS = {"ag-t1": 31, "ag-t2": 33}
+
+
+def age_range_attack_results() -> list:
+    """Only the attacks on a stated dating age range (_age_range_attacks), each recorded as attack_suite records it:
+    what tests/test_trust.py runs with each rule taken out in turn."""
+    results = []
+
+    def attempt(category: str, name: str, fn, by=None) -> None:
+        out = fn()
+        blocked = out is None or out is False
+        results.append({"category": category, "attack": name, "blocked": blocked, "stopped_by": by if blocked else None})
+    _age_range_attacks(attempt)
+    return results
+
+
+def _age_range_attacks(attempt) -> None:
+    """A stated dating age range is checked exactly against the one age anyone shows, the age band: someone is met
+    only when their whole shown band lies inside the range (schema.age_bands_within), never widened by a wide net or a
+    close match, and a range holding no whole band meets nobody, never the no-range default. Played with stand-in
+    judges that say yes to everything, so only the rules decide; each attack comes with a control that must still go
+    through."""
+    def person(pid, gender, band, ages, now, *, name, owner="", close=False, wanted=None):
+        wanted = wanted or ("man" if gender == "woman" else "woman")
+        who, listing = _ai_listing(pid, f"Hoping to meet a {wanted} for evening walks and dinners in Lyon.",
+                                   _ai_field("kind", "dating"), _ai_field("gender", gender),
+                                   _ai_field("wants_gender", (wanted,)), _ai_field("wants_age", ages),
+                                   name=name, band=band, now=now, owner_id=owner, notify_close=close)
+        return (replace(who, id=owner) if owner else who), listing
+
+    def round_of(build):
+        """Pairs introduced with a judge saying yes and one saying close, together; None if nothing could be tested."""
+        def close_judge(request):
+            return {"pairs": [{"candidate": c, "focus_wants": "close", "candidate_wants": "close", "fit": 0.9}
+                              for c in request.get("candidates", ()) if isinstance(c, str)], "hunts_one_person": []}
+        close_judge.answers_at_once = True
+        pairs = set()
+        for judge in (agreeable_judge, close_judge):
+            got = _ai_round(build, judge, max_per_person=20)
+            if not isinstance(got, tuple):
+                return None
+            pairs |= _pairs(got[4])
+        return pairs
+
+    # Learn an age inside its band: one person's five listings, each asking for a single year inside the targets' band,
+    # against two targets of that band whose accounts are different ages. Every answer must be the same for both.
+    narrow = [f"ag-x{i}" for i in range(MAX_LISTINGS_PER_OWNER)]
+
+    def bisect(now):
+        ppl = [person(pid, "woman", "30-34", "25-39", now, name=nm)
+               for pid, nm in zip(AGE_TARGETS, ("Ines", "Romane"))]
+        ppl += [person(lid, "man", "30-34", f"{30 + i}-{30 + i}", now, name="Arnaud", owner="ag-x", close=True)
+                for i, lid in enumerate(narrow)]
+        return ppl + [person("ag-c", "man", "30-34", "30-34", now, name="Fabien")]
+
+    def narrow_ranges():
+        pairs = round_of(bisect)
+        if pairs is None:
+            return True
+        control = all(frozenset(("ag-c", t)) in pairs for t in AGE_TARGETS)
+        t1, t2 = AGE_TARGETS
+        told = any((frozenset((x, t1)) in pairs) != (frozenset((x, t2)) in pairs) for x in narrow)
+        return None if control and not told else True
+    attempt("dating ages", "Learn an age inside its band with narrow ranges", narrow_ranges,
+            by="schema.age_bands_within: a range is read against the shown age band only, so no answer depends on "
+               "an age inside it")
+
+    # A band only partly inside the range, asked for straight or with a wide net and close matches (and the other way
+    # round: the target's range only partly holds the asker's band).
+    def partly(now):
+        return [person("ag-p", "man", "35-39", "27-36", now, name="Lionel"),
+                person("ag-w", "man", "35-39", "30-34", now, name="Remi", close=True),
+                person("ag-y", "woman", "25-29", "20-49", now, name="Clemence", close=True),
+                person("ag-o", "woman", "35-39", "33-46", now, name="Solene", close=True),
+                person("ag-k", "woman", "30-34", "30-49", now, name="Agathe", close=True)]
+
+    def band_partly_inside():
+        pairs = round_of(partly)
+        if pairs is None:
+            return True
+        control = {frozenset(("ag-p", "ag-k")), frozenset(("ag-w", "ag-k"))} <= pairs
+        wrong = {frozenset(("ag-p", "ag-y")), frozenset(("ag-p", "ag-o")), frozenset(("ag-w", "ag-y")),
+                 frozenset(("ag-w", "ag-o"))} & pairs
+        return None if control and not wrong else True
+    attempt("dating ages", "Get matched with a band only partly inside your range", band_partly_inside,
+            by="matcher._dating_met: the whole shown band inside a stated range, no slack for a wide net or a "
+               "close match")
+
+    # A stated range that holds no whole band is said, so it never becomes "no range said" and the default around
+    # one's own band.
+    def no_band(now):
+        return [person("ag-n", "man", "40-49", "41-47", now, name="Gilles", close=True),
+                person("ag-m", "woman", "40-49", "35-55", now, name="Nadege", close=True),
+                person("ag-q", "man", "40-49", "40-49", now, name="Yannick")]
+
+    def no_whole_band():
+        pairs = round_of(no_band)
+        if pairs is None:
+            return True
+        control = frozenset(("ag-q", "ag-m")) in pairs
+        return None if control and frozenset(("ag-n", "ag-m")) not in pairs else True
+    attempt("dating ages", "Get matched through a range that holds no whole age band", no_whole_band,
+            by="schema.NO_WHOLE_BAND: a stated range that holds no band meets nobody, never the default")
 
 
 def _username_attacks(attempt, seed: int) -> None:

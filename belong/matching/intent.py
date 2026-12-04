@@ -29,7 +29,8 @@ import re
 from dataclasses import dataclass
 from typing import Optional
 
-from ..schema import AGE_BAND_BOUNDS, AGE_BANDS, GENDERS, MATCH_KINDS, age_bands_for, age_span, said
+from ..schema import (AGE_BAND_BOUNDS, AGE_BANDS, GENDERS, MATCH_KINDS, NO_WHOLE_BAND, age_bands_for, age_bands_within,
+                      age_span, said)
 
 # Where someone starts saying what they want ("... and I'm looking to meet a woman", "want a sailing
 # buddy", "I'd love to meet", "hope to meet", "I'd really like"). A hobby ends there, and text that still
@@ -398,6 +399,17 @@ def default_age_range(age_band) -> tuple:
     return 0, len(AGE_BANDS) - 1
 
 
+def meets_text(lo: int, hi: int) -> str:
+    """What a stated age range in years really meets, for the person's own agent and phone, read with the one rule
+    matching uses (schema.age_bands_within): "" when the bands inside it cover it exactly, else "meets people 35 to
+    39", or "meets nobody: no age band fits wholly inside it". Information, never a refusal."""
+    inside = age_bands_within(lo, hi)
+    if inside is NO_WHOLE_BAND:
+        return "meets nobody: no age band fits wholly inside it"
+    a, b = AGE_BAND_BOUNDS[inside[0]][0], AGE_BAND_BOUNDS[inside[1]][1]
+    return "" if (a, b) == (lo, hi) else f"meets people {ages_text(inside)}"
+
+
 def ages_text(age_range: tuple) -> str:
     """Plain words for a range of age bands: "25 to 39", "40 or older"."""
     lo, hi = AGE_BAND_BOUNDS[age_range[0]][0], AGE_BAND_BOUNDS[age_range[1]][1]
@@ -411,7 +423,9 @@ class ParsedIntent:
     # shows no format (narrow.meeting_modes); dating always meets in person, so it is never remote.
     remote_ok: bool = False
     seeking: tuple = ()  # dating: genders acceptable to this person
-    age_range: Optional[tuple] = None  # dating: (lo_idx, hi_idx) into AGE_BANDS, None if not said
+    # dating: (lo_idx, hi_idx) into AGE_BANDS; None if not said; schema.NO_WHOLE_BAND for a stated range that
+    # holds no whole band (it meets nobody and is never the default: test `is NO_WHOLE_BAND` before reading it).
+    age_range: object = None
 
 
 def _plain(text) -> str:
@@ -503,7 +517,8 @@ def read_listing(text: str, shown) -> ParsedIntent:
 
       kind     the shown "kind" if it is one of MATCH_KINDS, else read from the text: "dating" or None;
       dating   genders: the shown "wants_gender" if valid, else read from the text;
-               ages: the shown "wants_age" (years, onto the age bands it overlaps), else read from
+               ages: the shown "wants_age" (years, onto the age bands wholly inside it, as matching
+               reads it: schema.age_bands_within, maybe NO_WHOLE_BAND), else read from
                the text, absolute ("early 30s") or relative to their shown age band ("around my
                age"); still None if neither says (matching then uses default_age_range).
 
@@ -530,13 +545,13 @@ def _read(text, head, kind_f, genders, ages, band) -> ParsedIntent:
     if kind_f not in MATCH_KINDS:
         base = parse_intent(text, headline)  # no kind stated: the description says what it can
     elif kind_f == "dating" and wanted and span:
-        return ParsedIntent("dating", seeking=wanted, age_range=_bands(*span))  # all stated: nothing to read
+        return ParsedIntent("dating", seeking=wanted, age_range=age_bands_within(*span))  # all stated: nothing to read
     else:
         desc, hd = _plain(text), _plain(headline)
         base = _reading(f"{desc}. {hd}" if hd else desc, kind_f, desc, hd)  # read as the kind it states
     if base.kind != "dating":
         return base
-    age_range = _bands(*span) if span else base.age_range
+    age_range = age_bands_within(*span) if span else base.age_range
     if age_range is None:
         years = relative_years(text, band, headline)
         age_range = _bands(*years) if years else None

@@ -10,7 +10,7 @@ from dataclasses import dataclass, field, replace
 from functools import lru_cache
 
 from .schema import (AGE_BAND_BOUNDS, AGE_BANDS, AGE_MAX, AGE_MIN, ANY, FIELD_REGISTRY, FORMATS, NEED_OFFERING,
-                     NEED_PLACE, NEED_SEEKING, NEED_WHO_TO_MEET,
+                     NO_WHOLE_BAND, NEED_PLACE, NEED_SEEKING, NEED_WHO_TO_MEET,
                      FREE_TEXT_MAX, GENDERS, HIDDEN, MATCH_KINDS, MAX_VALUES, SENSITIVE_FIELD, SENSITIVE_WORDS, SHOWN,
                      LIST_UNSPACED_SCRIPTS, STRICT_EXACTNESS, TRAVEL, WITHIN, Field, Listing, age_span, canonical, detail_key,
                      display_form, genders_text, is_detail_key, mentions_sensitive, only_said, plain_place, said,
@@ -84,7 +84,7 @@ def also_offer(listing: Listing, phrase: str, now: str, mirror: str = "", pay: s
 import re as _re
 
 from .matching.intent import (_MEETING, _ROMANTIC, _TASK_AFTER, HOBBY_END, _is_dating, _set_aside,
-                              ages_text, dating_wants as _dating_wants, default_age_range, own_gender,
+                              ages_text, dating_wants as _dating_wants, default_age_range, meets_text, own_gender,
                               parse_intent as _parse_intent, read_listing, relative_years,
                               request_kind as _dating_request, without_hobbies)
 
@@ -460,6 +460,14 @@ def wants_text(genders, ages) -> str:
     span = age_span(ages)
     when = (f"{span[0]} or older" if span[1] >= AGE_MAX else f"{span[0]} to {span[1]}") if span else ""
     return ", ".join(p for p in (who, when) if p)
+
+
+def meets_note(ages) -> str:
+    """For the person's own summary: what a stated age range really meets when that differs from the range itself
+    (intent.meets_text, the rule matching uses), as " (that meets people 35 to 39)", else ""."""
+    span = age_span(ages)
+    note = meets_text(*span) if span else ""
+    return f" (that {note})" if note else ""
 
 
 # --- Asking when it's unclear ----------------------------------------------------------------
@@ -1228,7 +1236,8 @@ def draft_from_message(message: str, first_name: str, age_band: str, kind=None, 
     if city:
         understood.append(f"in {city}")
     if kind == "dating" and (v.get("wants_gender") or v.get("wants_age")):
-        understood.append("interested in " + wants_text(v.get("wants_gender"), v.get("wants_age")))
+        understood.append("interested in " + wants_text(v.get("wants_gender"), v.get("wants_age"))
+                          + meets_note(v.get("wants_age")))
     if v.get("format") == "Online":
         understood.append("(online only)")
     elif remote_ok:
@@ -1634,12 +1643,14 @@ def dating_wants(draft) -> dict | None:
     shown.setdefault("kind", "dating")
     parsed = read_listing(draft.get("intent_text") or "", shown.get)
     span = age_span(shown.get("wants_age"))
-    if span is None and parsed.age_range:
+    if span is None and parsed.age_range and parsed.age_range is not NO_WHOLE_BAND:
         span = (AGE_BAND_BOUNDS[parsed.age_range[0]][0], AGE_BAND_BOUNDS[parsed.age_range[1]][1])
     lo, hi = default_age_range(shown.get("age_band"))
     said = read_listing(draft.get("intent_text") or "", {k: v for k, v in shown.items() if k not in DATING_ONLY}.get)
-    years = lambda bands: [AGE_BAND_BOUNDS[bands[0]][0], AGE_BAND_BOUNDS[bands[1]][1]] if bands else None
+    years = lambda bands: [AGE_BAND_BOUNDS[bands[0]][0], AGE_BAND_BOUNDS[bands[1]][1]] \
+        if bands and bands is not NO_WHOLE_BAND else None
     return {"genders": [g for g in GENDERS if g in parsed.seeking], "ages": list(span) if span else None,
+            "meets": meets_text(*span) if span else "",
             "default": [AGE_BAND_BOUNDS[lo][0], AGE_BAND_BOUNDS[hi][1]],
             "said": {"genders": [g for g in GENDERS if g in said.seeking], "ages": years(said.age_range)}}
 

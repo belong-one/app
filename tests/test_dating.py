@@ -553,11 +553,12 @@ class TheReportedCase(unittest.TestCase):
 
     MESSAGE = "Looking to meet a man in Osaka, around early 30s, who's into photography and jazz."
 
-    def introduced(self, message):
+    def introduced(self, message, ages=None):
+        """ages: what she changes "Their age" to on her profile before she starts matching (none: as her agent wrote it)."""
         s = DemoSession(seed=7, agent=None)
         s.verify("B", "Mika", born(31), "woman")
         s.agent_message("B", message)
-        s.submit("B", fill(s.slots["B"].draft))
+        s.submit("B", fill(s.slots["B"].draft, values={"wants_age": ages} if ages else None))
         self.assertTrue(s.slots["B"].entry["accepted"])
         for _ in range(10):
             s.run_matchmaker(quiet=True)
@@ -569,17 +570,23 @@ class TheReportedCase(unittest.TestCase):
     def test_with_her_gender_shown_she_meets_a_synthetic_man_who_named_no_ages(self):
         # Her own interests, said of herself: what she says of the man is never read as hers (agent.listed_details).
         s, others, no_ages = self.introduced(self.MESSAGE + " I'm a woman and I like jazz too.")
+        # Her phone shows what her agent understood: a man, "early 30s" in years, as matching reads it: a stated range
+        # is checked exactly against the age band people show, and no whole band fits inside 30 to 33, so it meets
+        # nobody, and her phone says so (TRUST.md #33). "said": what her description alone says, which matching reads
+        # if she hides those details.
+        self.assertEqual(s.phone_state("B")["listings"][0]["wants"], {
+            "genders": ["man"], "ages": [30, 33], "meets": "meets nobody: no age band fits wholly inside it",
+            "default": [25, 39], "said": {"genders": ["man"], "ages": [30, 34]}})
+        self.assertEqual(others, set())
+        # Once her range holds his band whole, she meets him.
+        s, others, no_ages = self.introduced(self.MESSAGE + " I'm a woman and I like jazz too.", ages="30-39")
         self.assertTrue(no_ages, others)
         self.assertIn("p003", no_ages)  # the reported listing: "I'd like to meet women in Osaka for someone to date."
-        # Her phone shows what her agent understood: a man, "early 30s" in years, as matching reads it.
-        # "said": what her description alone says, which matching reads if she hides those details.
-        self.assertEqual(s.phone_state("B")["listings"][0]["wants"], {"genders": ["man"], "ages": [30, 33],
-                                                                      "default": [25, 39],
-                                                                      "said": {"genders": ["man"], "ages": [30, 34]}})
         self.assertTrue(s.room_state()["leak_report"]["ok"])
 
     def test_her_gender_comes_from_her_id_check_so_she_is_never_asked_and_men_looking_for_women_find_her(self):
-        s, others, _ = self.introduced(self.MESSAGE + " I like jazz too.")  # never says she's a woman: her ID check did
+        # Never says she's a woman: her ID check did. Her ages hold whole bands (30 to 33 holds none, so meets nobody).
+        s, others, _ = self.introduced(self.MESSAGE + " I like jazz too.", ages="30-39")
         self.assertIn("p003", others)
         self.assertFalse(any("gender" in m["text"].lower() for m in s.slots["B"].chat if m["from"] == "agent"))
         self.assertEqual(s.board.listing("demoB-1").get("gender").value, "woman")

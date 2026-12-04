@@ -598,7 +598,11 @@ and places also drop every accent (`schema.plain_place`). Values are stored as w
   same rule (`places.km_between`, within the longest travel distance).
 - **Dating, or anything else.** Dating has fixed rules of its own (the gender each wants to meet, an age in the
   other's range, read from the shown `wants_gender` and `wants_age`; with no range shown, one age band either side of
-  their own, asked about). Everything else is "other". **Whether what one looks for is what the other offers is the
+  their own, asked about). A stated range is checked exactly against the shown age band, the one age anyone shows:
+  the other's whole band must lie inside it (`schema.age_bands_within`), both ways, never widened by a wide net or a
+  close match; a range holding no whole band meets nobody (`schema.NO_WHOLE_BAND`), never the no-range default; and
+  the person's agent and phone say which ages a stated range meets when that differs from the range
+  (`intent.meets_text`). The Warden's holder floor reads a range with the same function (`warden.could_pair`). Everything else is "other". **Whether what one looks for is what the other offers is the
   Matchmaker AI's verdict** (§8.3), read from what both show (their "looking for" / "you are" phrases, topics, open
   details, same-named ones whose values are words included) and their descriptions: code holds no rule about words,
   no list of activities, roles, synonyms or social words, and no word decides, proposes or refuses a pair. Every

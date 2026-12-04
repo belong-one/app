@@ -75,11 +75,11 @@ from .agent import (_BY_KIND, _COMMON, _KIND_NAMES, CLEARED, COUNTRY_ANSWERED, C
                     asked_about,
                     carries, carry_over, city_country, detail_field, detail_row, field_options, fill_account_gender,
                     fill_gaps,
-                    ground_exactness, ground_wishes, keep_edit, mentions_sensitive, part_value, ready, said_words,
-                    wants_text)
+                    ground_exactness, ground_wishes, keep_edit, meets_note, mentions_sensitive, part_value, ready,
+                    said_words, wants_text)
 from . import places, usage
 from .matching.intent import ages_text, default_age_range, parse_intent
-from .schema import (ABOUTS, AGE_MAX, AGE_MIN, COMPARES, FIELD_REGISTRY, FREE_TEXT_MAX, GENDERS, HEADLINE_MAX, HIDDEN,
+from .schema import (ABOUTS, AGE_BANDS, AGE_MAX, AGE_MIN, COMPARES, FIELD_REGISTRY, FREE_TEXT_MAX, GENDERS, HEADLINE_MAX, HIDDEN,
                      LIST_CAPS, LIST_LONG_RUN, LIST_LONG_RUN_CHARS, LIST_PHRASE_KEYS, LIST_PHRASE_WORDS, LIST_PREFIX,
                      LIST_TEXT_MAX, LIST_UNSPACED_CHARS, STRICT_EXACTNESS,
                      LIST_UNSPACED_SCRIPTS, LIST_VALUE_WORDS, PRIVATE_FIELDS, PRIVATE_VALUE_MAX, SENSITIVE_FIELD, SHOWN,
@@ -309,7 +309,9 @@ def _options_catalog() -> str:
                          f"the person's own choice of hidden")
         elif key == "wants_age":
             lines.append(f"- wants_age ({tag}, dating only): an age range in years, written lo-hi, from {AGE_MIN} "
-                         f"to {AGE_MAX}, e.g. 30-39")
+                         f"to {AGE_MAX}, e.g. 30-39. It is checked exactly against the one age people show, their "
+                         f"age band ({', '.join(AGE_BANDS)}): someone is met only when their whole band is inside "
+                         f"the range, so the summary says when a range meets fewer ages than it names")
         elif key in STRICT_KEYS:
             lines.append(f"- {key} ({tag}{only(key)}): {', '.join(options.get(key) or [])}")
         elif key in PRIVATE_FIELDS:
@@ -1595,7 +1597,8 @@ def build_draft(args: dict, first_name: str, age_band: str, current=None, in_use
     what = merged["seeking"] if kind == "other" and isinstance(merged.get("seeking"), str) else _KIND_NAMES[kind]
     understood = f"Looking for {what}" + (f" in {where}" if where else "")
     if kind == "dating" and (merged.get("wants_gender") or merged.get("wants_age")):
-        understood += ", interested in " + wants_text(merged.get("wants_gender"), merged.get("wants_age"))
+        understood += ", interested in " + wants_text(merged.get("wants_gender"), merged.get("wants_age")) \
+            + meets_note(merged.get("wants_age"))
     draft.update({"understood": understood, "notes": notes, "missing": missing, "complete": not missing, "by": "claude",
                   "suggestions": _suggestions(args.get("suggestions")), "separate": args.get("separate_listing") is True})
     about = _about_me(args.get("about_me"))

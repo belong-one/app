@@ -1668,7 +1668,7 @@ class TheChatStyles(_Page, unittest.TestCase):
     three, kept in this browser alone and never sent; cards draw once in each, inline and in the panel beside the chat."""
     WIDTH = 1440
     with_reply = TheChat.with_reply
-    STYLES = ["mono", "hybrid", "messenger"]
+    STYLES = ["hybrid", "mono", "messenger"]
 
     @classmethod
     def setUpClass(cls):
@@ -1688,15 +1688,15 @@ class TheChatStyles(_Page, unittest.TestCase):
   const root = () => { const r = D.querySelector(".chat-app"); return r ? r.className : null; };
   const kept = () => { try { return env.storage.getItem("belong.chatStyle"); } catch (e) { return "throws"; } };"""
 
-    def test_the_picker_is_a_radio_group_of_three_with_mono_the_default(self):
+    def test_the_picker_is_a_radio_group_of_three_with_hybrid_the_default(self):
         out = self.run_page(f"""{self.LOOK} out.pick = pick(); out.root = root(); out.kept = kept();""", self.ada)
         p = out["pick"]
         self.assertEqual(p["label"], "Chat style")
         self.assertEqual(p["keys"], self.STYLES)
-        self.assertEqual(p["names"], ["Mono", "Hybrid", "Messenger"])
-        self.assertEqual((p["checked"], p["tabbable"]), (["mono"], ["mono"]))
+        self.assertEqual(p["names"], ["Hybrid", "Mono", "Messenger"])
+        self.assertEqual((p["checked"], p["tabbable"]), (["hybrid"], ["hybrid"]))
         self.assertTrue(p["inRail"])
-        self.assertIn("cs-mono", out["root"].split())
+        self.assertIn("cs-hybrid", out["root"].split())
         self.assertIsNone(out["kept"])  # nothing stored until they choose
         css = (WEB / "app.css").read_text(encoding="utf-8")
         self.assertIn(".rail-cs-wrap:hover .cs-pop, .rail-cs-wrap.open .cs-pop { display: block; }", css)  # opens on hover
@@ -1708,11 +1708,11 @@ class TheChatStyles(_Page, unittest.TestCase):
   const b = env.el("cs-btn"); out.btn = [b.getAttribute("aria-label"), b.getAttribute("aria-haspopup"), b.getAttribute("aria-expanded")];
   env.click("cs-btn"); await env.advance(10);
   out.open = [env.el("cs-btn").getAttribute("aria-expanded"), !!D.querySelector(".rail-cs-wrap.open"), D.activeElement && D.activeElement.id];
-  env.key("cs-mono", "Escape"); await env.advance(10);
+  env.key("cs-hybrid", "Escape"); await env.advance(10);
   out.closed = [env.el("cs-btn").getAttribute("aria-expanded"), D.activeElement && D.activeElement.id];""", self.ada)
         self.assertTrue(out["order"])
         self.assertEqual(out["btn"], ["Chat style", "true", "false"])
-        self.assertEqual(out["open"], ["true", True, "cs-mono"])  # focus goes to the chosen tile
+        self.assertEqual(out["open"], ["true", True, "cs-hybrid"])  # focus goes to the chosen tile
         self.assertEqual(out["closed"], ["false", "cs-btn"])
 
     def test_the_tiles_stay_open_after_a_choice_and_close_on_a_click_outside_or_the_button(self):
@@ -1731,28 +1731,28 @@ class TheChatStyles(_Page, unittest.TestCase):
 
     def test_clicks_and_arrows_change_the_look_and_keep_it_and_send_nothing(self):
         out = self.run_page(f"""{self.LOOK} const before = env.writes().length;
-  env.click("cs-hybrid"); await env.advance(10); out.a = {{ root: root(), pick: pick(), kept: kept(), focus: D.activeElement && D.activeElement.id,
+  env.click("cs-mono"); await env.advance(10); out.a = {{ root: root(), pick: pick(), kept: kept(), focus: D.activeElement && D.activeElement.id,
     page: env.ctx.document.documentElement.dataset.theme }};
-  env.key("cs-hybrid", "ArrowDown"); await env.advance(10); out.b = {{ root: root(), kept: kept(), focus: D.activeElement && D.activeElement.id }};
+  env.key("cs-mono", "ArrowDown"); await env.advance(10); out.b = {{ root: root(), kept: kept(), focus: D.activeElement && D.activeElement.id }};
   env.key("cs-messenger", "ArrowRight"); await env.advance(10); out.fwd = {{ root: root(), kept: kept(), focus: D.activeElement && D.activeElement.id }};
-  env.key("cs-mono", "ArrowUp"); await env.advance(10);
+  env.key("cs-hybrid", "ArrowUp"); await env.advance(10);
   out.c = {{ root: root(), kept: kept(), pick: pick() }};
   out.writes = env.writes().slice(before).filter(c => c.method !== "GET").map(c => c.url);""", self.ada)
-        self.assertIn("cs-hybrid", out["a"]["root"].split())
-        self.assertEqual(out["a"]["pick"]["checked"], ["hybrid"])
-        self.assertEqual(out["a"]["kept"], "hybrid")
-        self.assertEqual(out["a"]["focus"], "cs-hybrid")
+        self.assertIn("cs-mono", out["a"]["root"].split())
+        self.assertEqual(out["a"]["pick"]["checked"], ["mono"])
+        self.assertEqual(out["a"]["kept"], "mono")
+        self.assertEqual(out["a"]["focus"], "cs-mono")
         self.assertEqual(out["a"]["page"], "light")  # the page stays light
         self.assertEqual((out["b"]["kept"], out["b"]["focus"]), ("messenger", "cs-messenger"))
         self.assertIn("cs-messenger", out["b"]["root"].split())
-        self.assertEqual((out["fwd"]["kept"], out["fwd"]["focus"]), ("mono", "cs-mono"))  # wrapping round forward
-        self.assertIn("cs-mono", out["fwd"]["root"].split())
+        self.assertEqual((out["fwd"]["kept"], out["fwd"]["focus"]), ("hybrid", "cs-hybrid"))  # wrapping round forward
+        self.assertIn("cs-hybrid", out["fwd"]["root"].split())
         self.assertEqual(out["c"]["kept"], "messenger")  # and back
         self.assertEqual((out["c"]["pick"]["checked"], out["c"]["pick"]["tabbable"]), (["messenger"], ["messenger"]))
         self.assertEqual(out["writes"], [])  # nothing sent to Belong
 
-    def test_a_stored_look_is_used_and_an_unknown_one_reads_as_mono(self):
-        for stored, want in (("hybrid", "hybrid"), ("dark", "mono"), ("window", "mono"), ("neon", "mono"), ("", "mono")):
+    def test_a_stored_look_is_used_and_an_unknown_one_reads_as_hybrid(self):
+        for stored, want in (("mono", "mono"), ("dark", "hybrid"), ("window", "hybrid"), ("neon", "hybrid"), ("", "hybrid")):
             with self.subTest(stored=stored):
                 out = self.run_page(f"""{self.LOOK} out.root = root(); out.pick = pick();""", self.ada,
                                     extra=f'env.storage.setItem("belong.chatStyle", {json.dumps(stored)});')
@@ -1762,7 +1762,7 @@ class TheChatStyles(_Page, unittest.TestCase):
     def test_storage_that_throws_still_draws_and_still_changes(self):
         out = self.run_page(f"""{self.LOOK} out.a = root(); env.click("cs-messenger"); await env.advance(10); out.b = root(); out.pick = pick();""",
                             self.ada, storage="throws")
-        self.assertIn("cs-mono", out["a"].split())
+        self.assertIn("cs-hybrid", out["a"].split())
         self.assertIn("cs-messenger", out["b"].split())
         self.assertEqual(out["pick"]["checked"], ["messenger"])
 

@@ -1344,3 +1344,57 @@ class TheJudgeSeesPairsWhateverTheirWords(unittest.TestCase):
         asked = [f for f in LLMMatcher(judge=verdicts("close", "no")).match(board).followups
                  if f.question_id == "also_offer"]
         self.assertTrue(asked)  # only the judge's "close" asks
+
+
+class StatedAgesAfterTheVerdict(unittest.TestCase):
+    """A stated dating age range is read before the judge on shown bands only, and checked exactly, on the age each
+    person turns this year, only after its verdict (matcher.ages_ok; TRUST.md #171)."""
+
+    def board(self, his_years, close=False, exactness=0.6):
+        from belong.schema import SHOWN, Field, Listing, Person
+        w, board = warden(), Marketboard()
+        for pid, gender, band, years, wants in (("her", "woman", "30-34", 34, "man"),
+                                                ("him", "man", "30-34", his_years, "woman")):
+            fields = tuple(Field(k, v, SHOWN, False) for k, v in (
+                ("first_name", pid), ("city", "Porto"), ("country", "Portugal"), ("gender", gender), ("age_band", band),
+                ("kind", "dating"), ("wants_gender", (wants,)), ("wants_age", "29-34")))
+            listing_ = Listing(pid, "Hoping to meet someone for dinners and long walks.", exactness, fields,
+                               "2026-10-12T09:00:00Z", notify_close=close)
+            assert w.admit(Person(pid, True, band, "t", gender, age_years=years), listing_, board).accepted, pid
+        return board
+
+    def run_on(self, his_years, **kw):
+        asked = []
+
+        def judge(request):
+            asked.append(json.dumps(request, sort_keys=True))
+            return {"pairs": [{"candidate": c, "focus_wants": "match", "candidate_wants": "match", "fit": 0.9}
+                              for c in request["candidates"]], "hunts_one_person": []}
+        m = LLMMatcher(judge, stub_embedder, bounds=Bounds(), max_pairs_per_run=10_000)
+        result = m.match(self.board(his_years, **kw), seen=set())  # nothing introduced yet that anyone knows of
+        return result, m, asked
+
+    def test_a_pair_failing_only_on_age_is_judged_and_then_dropped(self):
+        inside, m_in, asked_in = self.run_on(33)
+        outside, m_out, asked_out = self.run_on(35)  # 35 this year: past 29-34
+        self.assertTrue(inside.proposals)
+        self.assertFalse(outside.proposals)
+        self.assertEqual(asked_in, asked_out)  # the same requests: the judge never gets the age
+        self.assertEqual({k: v["how"] for k, v in m_in.decisions.items()},
+                         {k: v["how"] for k, v in m_out.decisions.items()})
+        self.assertEqual(sorted((q.person_id, q.question_id) for q in inside.followups),
+                         sorted((q.person_id, q.question_id) for q in outside.followups))
+
+    def test_a_wide_net_and_close_matches_never_widen_a_stated_range(self):
+        outside, _, _ = self.run_on(35, close=True, exactness=0.2)
+        self.assertFalse(outside.proposals)
+
+    def test_seen_decides_who_is_asked_about_close_matches_and_none_keeps_the_rule_without_it(self):
+        board = self.board(33)
+        m = LLMMatcher(lambda r: {"pairs": [{"candidate": c, "focus_wants": "match", "candidate_wants": "match",
+                                             "fit": 0.9} for c in r["candidates"]], "hunts_one_person": []},
+                       stub_embedder, bounds=Bounds(), max_pairs_per_run=10_000)
+        asked = lambda result: {q.person_id for q in result.followups if q.question_id == "broaden"}  # noqa: E731
+        self.assertEqual(asked(m.match(board)), set())  # None: a candidate withholds it, as before
+        self.assertEqual(asked(m.match(board, seen=set())), {"her", "him"})  # nothing introduced that they know of
+        self.assertEqual(asked(m.match(board, seen={"her"})), {"him"})

@@ -214,6 +214,7 @@ class Truth:
     gender: Optional[str] = None
     seeking: tuple = ()
     age_idx: int = 0
+    age: int = 0  # their age on 1 January this year (the band's age): they turn age + 1 this year (Person.age_years)
     age_range: Optional[tuple] = None  # (lo_idx, hi_idx) into AGE_BANDS
     native: Optional[str] = None
     learning: Optional[str] = None
@@ -627,6 +628,7 @@ def generate(n: int = 300, seed: int = 7, dialects: float = 0.0, invented: float
         age_idx = age_band_index(age)
         kind = _weighted(rng, KINDS)
         t = _make_truth(rng, kind, city, country, age_idx)
+        t.age = age  # the age already drawn: no new draw, so nobody else's draws shift
         t.bad_intent = rng.random() < 0.02
         t.travel = _weighted(meet, TRAVEL_SHARE)
         assert t.travel in TRAVEL
@@ -708,9 +710,10 @@ def generate(n: int = 300, seed: int = 7, dialects: float = 0.0, invented: float
         # Most passed the ID check; a few opened their account through a door (a code by text message) and stated
         # their facts, unchecked: they enter all the same.
         verified = rng.random() > 0.03
+        # The drawn age is their age on 1 January (the band's), so the age they turn this year is one more.
         person = Person(id=pid, verified=verified, age_band=AGE_BANDS[age_idx],
                         created_at="2026-10-01T00:00:00Z", gender=v.get("gender", name_gender),
-                        door=ID_CHECK if verified else "sms")
+                        door=ID_CHECK if verified else "sms", age_years=age + 1)
         p = Persona(person=person, truth=t, intent_text=write_intent(t, rng), values=v, sensitive_on=sensitive_on,
                     visibility=visibility, confirmed_shown=confirmed, listed_days=since.randint(*LISTED_DAYS))
         say_musts(p, other_words=bool(other_words) and words.random() < other_words)

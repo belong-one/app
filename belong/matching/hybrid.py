@@ -6,7 +6,10 @@ every one.
   1. Code keeps only what is structured, never meaning (matcher.Bounds, hard_met): narrowing (how they meet, where, the
      same kind of match), dating's genders and ages wanted, a required step-scale wish on the identical declared scale
      (matcher.details_hard), never one person's two listings, verified people only and holders only (both ways), and
-     the opt-ins. The judge never adds a pair these bounds refuse, and these bounds never make a pair.
+     the opt-ins. The judge never adds a pair these bounds refuse, and these bounds never make a pair. A stated dating
+     age range is read here on shown age bands only (could anyone in the band meet it); the exact age each person turns
+     this year (Person.age_years) is applied only after the judge's verdict, to a pair that would otherwise be proposed
+     (matcher.ages_ok), so the judge never gets it and which pairs it is asked about never depends on it (TRUST.md #171).
   2. The judge, a callable injected from outside this package (plain data in, plain data out), decides every pair that
      passes them: does each offer what the other wants, from their shown phrases, topics, open details and
      descriptions. Per direction "match", "close" or "no"; a fit in [0, 1] for ranking; and per listing whether it
@@ -76,8 +79,8 @@ from dataclasses import replace
 from ..schema import HIDDEN, MATCH_KINDS, canonical, display_form, value_strings
 from .contract import MatchResult, Proposal
 from .marketboard import Marketboard
-from .matcher import (CLOSE_EXACTNESS, Bounds, Reading, asks_first, details_hard, detail_refs, hard_met,  # noqa: F401
-                      held_ok, reason_fields, recently_updated, understood, verified_ok)
+from .matcher import (CLOSE_EXACTNESS, Bounds, Reading, ages_ok, asks_first, details_hard, detail_refs,  # noqa: F401
+                      hard_met, held_ok, reason_fields, recently_updated, understood, verified_ok)
 from .narrow import ONLINE, ShownView, how_they_meet
 
 # A direction's verdict: what one listing wants, the other gives ("match"), nearly gives ("close"), or not ("no").
@@ -955,7 +958,8 @@ class LLMMatcher:
 
     # -- a run -------------------------------------------------------------------------------------------------------
 
-    def match(self, board: Marketboard, focus=None, load=None, known=(), publish: bool = True) -> MatchResult:
+    def match(self, board: Marketboard, focus=None, load=None, known=(), publish: bool = True,
+              seen=None) -> MatchResult:
         """focus: only find matches and questions for these listings (against everyone), e.g. the demo's phones.
         load: {listing id: introductions it got in the last 24 hours}, for fair ranking; it only changes the order of
         pairs that already qualify. known: pairs of listing ids already introduced to each other: never read as a pair
@@ -966,18 +970,22 @@ class LLMMatcher:
         publish: False to keep this run's requests, counts and decisions staged (nothing goes into the kept record, the
         last run or the decisions) until publish() (or discard_staged()): the demo's run off its session lock, whose
         judge holds every new request until then (demo._OffLock.hold), so a request is in the record before it can
-        leave."""
+        leave.
+        seen: the listings with an introduction their person knows of, for "include close matches?" (Bounds.finish);
+        None keeps the rule without it. A stated dating age range is checked exactly, both ways, only after the verdict
+        (ages_ok): a pair that fails it alone has waited and been judged like any other, and is dropped like a judge's
+        "no"."""
         self._publish, saved = bool(publish), self.run_payloads
         if not publish:
             self._staged = {"requests": [], "embeddings": [], "finished": False}
         try:
-            return self._match(board, focus, load, known)
+            return self._match(board, focus, load, known, seen)
         finally:
             if not self._publish:
                 self._staged["run_payloads"], self.run_payloads = self.run_payloads, saved
             self._publish = True
 
-    def _match(self, board: Marketboard, focus, load, known) -> MatchResult:
+    def _match(self, board: Marketboard, focus, load, known, seen=None) -> MatchResult:
         bounds = self.bounds
         self._change = board.changes
         run = bounds.read(board, focus)
@@ -1000,7 +1008,10 @@ class LLMMatcher:
             elif pair in verdicts:
                 how = source.get(pair, "judge")
                 proposal = self._proposal(run, a, b, verdicts[pair][:3], verdicts[pair][3])
-                offers = [] if proposal is not None else self._offers(run, a, b, verdicts[pair][:2])
+                if proposal is not None and not ages_ok(run, a, b):
+                    proposal = None  # a stated age range unmet: dropped after the verdict, never before it
+                elif proposal is None and ages_ok(run, a, b):
+                    offers = self._offers(run, a, b, verdicts[pair][:2])
             elif self.judge is None:
                 how = "no_judge"
                 stats["no_judge"] += 1
@@ -1025,7 +1036,7 @@ class LLMMatcher:
             self.decisions, self.last_run = decisions, last_run
         else:
             self._staged.update(decisions=decisions, last_run=last_run, finished=True)
-        result = bounds.finish(board, run, candidates, also_offer, focus, load, matched)
+        result = bounds.finish(board, run, candidates, also_offer, focus, load, matched, seen)
         if self.judge is None:  # matching can't run: "no match yet" is never known, so nobody is asked to widen
             result = MatchResult(proposals=result.proposals, followups=[
                 fu for fu in result.followups if fu.question_id not in ("broaden", "also_offer")])
@@ -1358,6 +1369,8 @@ class LLMMatcher:
         if pair[0] != listing.person_id:
             a_wants, b_wants = b_wants, a_wants
         proposal = self._proposal(run, *pair, (a_wants, b_wants, fit), hard)
+        if proposal is not None and not ages_ok(run, *pair):
+            return None  # a stated dating age range, exactly, after the verdict (TRUST.md #171)
         return proposal if proposal is not None and not proposal.close else None
 
     def sent_embeddings(self) -> list:

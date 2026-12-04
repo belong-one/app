@@ -327,7 +327,8 @@ def _options_catalog() -> str:
                          f"the person's own choice of hidden")
         elif key == "wants_age":
             lines.append(f"- wants_age ({tag}, dating only): an age range in years, written lo-hi, from {AGE_MIN} "
-                         f"to {AGE_MAX}, e.g. 30-39")
+                         f"to {AGE_MAX}, e.g. 30-39; checked exactly against the age each person turns this year "
+                         f"(lo-hi meets people turning lo+1 to hi)")
         elif key in STRICT_KEYS:
             lines.append(f"- {key} ({tag}{only(key)}): {', '.join(options.get(key) or [])}")
         elif key in PRIVATE_FIELDS:
@@ -450,8 +451,10 @@ anyone. They see these as Female, Male and Other, and all three as Anyone: when 
 words, never woman, man or nonbinary) and those people's ages in years ("wants_age", written lo-hi, e.g. "30-39"). Work the ages out from whatever they said, using their age band (below): "around my \
 age" is about one age band either side of theirs (age band 35-39: "30-49"), "early 30s" is "30-33", \
 "late 20s to mid 30s" is "27-36", "a bit younger" is the band below theirs and their own, "40 or \
-older" is "40-99". Ask only for what they gave nothing about; until they give ages they're open to \
-people one age band either side of their own.
+older" is "40-99". Belong checks a range exactly against the age each person turns this year: lo-hi \
+meets people turning lo+1 to hi this year (one starting at 18 also meets people turning 18), so write the years they \
+mean exactly; a one-year range meets nobody. Ask only for what they gave nothing about; until they give ages they're \
+open to people one age band either side of their own.
 - Their first name, age band and gender are account facts, known from their account (below): never ask for any of them, and \
 never write them yourself. Belong puts their gender on a dating listing by itself; it's shown by default, because \
 that's how people interested in their gender find them. They can keep it hidden if they ask (list "gender" as \
@@ -1581,8 +1584,9 @@ def build_draft(args: dict, first_name: str, age_band: str, current=None, in_use
         if "wants_age" not in merged:
             missing.append(f"the ages they'd like, in years: set wants_age (e.g. 30-39); work out wording like "
                            f"'around my age' or 'early 30s' from their age band {age_band}, and ask only if they "
-                           f"said nothing. Until then they're open to {ages_text(default_age_range(age_band))}, one age "
-                           f"band either side of their own")
+                           f"said nothing; it is checked exactly, meeting people turning lo+1 to hi this year. Until "
+                           f"then they're open to {ages_text(default_age_range(age_band))}, one age band either side "
+                           f"of their own")
         for key in DATING_ONLY:
             if key in merged and not shown(key):
                 # Their choice stands. A hidden detail never decides a match, so the description is read instead.

@@ -125711,5 +125711,4716 @@
     "details": []
    }
   ]
+ },
+ {
+  "area": "added_kinds",
+  "seeds": [
+   {
+    "kind": "other",
+    "seeking": "a free microwave or toaster oven",
+    "offering": "quick pickup of a free kitchen appliance",
+    "headline_options": [
+     "Wanted: a free microwave",
+     "Can pick up a spare toaster oven",
+     "Taking small kitchen appliances off your hands"
+    ],
+    "intent_options": [
+     "I just moved into a place in SF with no microwave and would gladly pick up a working one someone doesn't need.",
+     "Looking for a free or cheap toaster oven or microwave in San Francisco. I can come by the same day.",
+     "If you're clearing out small kitchen appliances in SF, I'll pick them up and put them to use."
+    ],
+    "topics": [
+     "kitchen appliances",
+     "free stuff",
+     "wanted"
+    ],
+    "format": "In person",
+    "pay_options": [],
+    "details": [
+     {
+      "about": "both",
+      "name": "free time",
+      "compare": "same",
+      "steps": [],
+      "value_options": [
+       [
+        "weekday evenings",
+        "weekend mornings",
+        "weekend afternoons"
+       ],
+       [
+        "weekend mornings",
+        "weekend afternoons"
+       ],
+       [
+        "weekday evenings",
+        "weekend afternoons"
+       ],
+       [
+        "weekday mornings",
+        "weekday afternoons",
+        "weekday evenings"
+       ]
+      ]
+     }
+    ]
+   },
+   {
+    "kind": "other",
+    "seeking": "free baby clothes and gear",
+    "offering": "a parent who'll pick up outgrown baby things",
+    "headline_options": [
+     "Expecting and gladly taking baby clothes",
+     "Wanted: outgrown baby clothes",
+     "New parent taking hand-me-downs"
+    ],
+    "intent_options": [
+     "We're expecting in SF and would love hand-me-down baby clothes, any size up to a year.",
+     "Looking for free baby clothes or gear in San Francisco. Happy to pick up anywhere in the city.",
+     "If your little one outgrew a bag of clothes, I'm a parent in SF who'd put them to good use."
+    ],
+    "topics": [
+     "baby clothes",
+     "hand-me-downs",
+     "parenting"
+    ],
+    "format": "In person",
+    "pay_options": [],
+    "details": []
+   },
+   {
+    "kind": "other",
+    "seeking": "spare baby formula, diapers and wipes",
+    "offering": "a family who can use unopened baby supplies",
+    "headline_options": [
+     "Can use spare formula or diapers",
+     "Family taking unopened baby supplies",
+     "Wanted: extra diapers and formula"
+    ],
+    "intent_options": [
+     "Money is tight this month and our family in SF could really use unopened formula or diapers someone has spare.",
+     "If your baby switched formula or sizes, we're in San Francisco and would gladly pick up what's left.",
+     "Looking for spare diapers, wipes or unopened formula in SF. We can pick up anytime."
+    ],
+    "topics": [
+     "baby formula",
+     "diapers",
+     "free stuff"
+    ],
+    "format": "In person",
+    "pay_options": [],
+    "details": []
+   },
+   {
+    "kind": "other",
+    "seeking": "free firewood or scrap wood",
+    "offering": "pickup and hauling of free firewood",
+    "headline_options": [
+     "I'll haul away your firewood",
+     "Wanted: free firewood",
+     "Taking cut logs and scrap wood"
+    ],
+    "intent_options": [
+     "I have a truck and a fire pit and will haul away firewood or cut logs anyone in SF wants gone.",
+     "Looking for free firewood in San Francisco, split or not. I'll do the loading.",
+     "If you had a tree cut down in SF, I'll take the wood off your hands."
+    ],
+    "topics": [
+     "firewood",
+     "free stuff",
+     "hauling"
+    ],
+    "format": "In person",
+    "pay_options": [],
+    "details": []
+   },
+   {
+    "kind": "other",
+    "seeking": "free furniture for a new apartment",
+    "offering": "quick pickup of furniture you no longer need",
+    "headline_options": [
+     "Furnishing a first apartment",
+     "Wanted: free or cheap furniture",
+     "I'll pick up furniture you're done with"
+    ],
+    "intent_options": [
+     "I'm furnishing my first apartment in SF on a tight budget and can pick up free furniture this week.",
+     "Looking for a free dresser, table or chairs in San Francisco. I have a friend with a van.",
+     "If you're moving out of SF and need furniture gone fast, I'll come get it."
+    ],
+    "topics": [
+     "furniture",
+     "free stuff",
+     "moving"
+    ],
+    "format": "In person",
+    "pay_options": [],
+    "details": []
+   },
+   {
+    "kind": "other",
+    "seeking": "free houseplants and cuttings",
+    "offering": "a good home for plants",
+    "headline_options": [
+     "Plant lover taking cuttings",
+     "Wanted: houseplants needing a home",
+     "I'll adopt your plants"
+    ],
+    "intent_options": [
+     "I'm in SF and will happily take houseplants or cuttings you can't keep.",
+     "Moving away and can't take your plants? I'm in San Francisco and will give them a sunny window.",
+     "Looking for free plant cuttings or pots in SF to grow my collection."
+    ],
+    "topics": [
+     "houseplants",
+     "free stuff",
+     "plants"
+    ],
+    "format": "In person",
+    "pay_options": [],
+    "details": []
+   },
+   {
+    "kind": "other",
+    "seeking": "free books for my shelves",
+    "offering": "a reader who'll pick up books you're done with",
+    "headline_options": [
+     "Taking boxes of books",
+     "Reader looking for free books",
+     "Wanted: books you're clearing out"
+    ],
+    "intent_options": [
+     "I'm a big reader in SF and will pick up any box of books you're clearing out.",
+     "Looking for free books in San Francisco, fiction or nonfiction, any amount.",
+     "If you're downsizing your shelves in SF, I'll give your books a new home."
+    ],
+    "topics": [
+     "books",
+     "free stuff",
+     "reading"
+    ],
+    "format": "In person",
+    "pay_options": [],
+    "details": []
+   },
+   {
+    "kind": "other",
+    "seeking": "leftover lumber, tile and building materials",
+    "offering": "pickup of leftover building materials",
+    "headline_options": [
+     "Wanted: leftover lumber and tile",
+     "Taking extra building materials",
+     "I'll reuse your project leftovers"
+    ],
+    "intent_options": [
+     "I do small home projects in SF and will pick up leftover lumber, tile or paint you'd otherwise toss.",
+     "Looking for free or cheap building materials in San Francisco after someone's remodel.",
+     "If your renovation left extra boards or tile, I'm in SF and can haul them away."
+    ],
+    "topics": [
+     "building materials",
+     "reuse",
+     "free stuff"
+    ],
+    "format": "In person",
+    "pay_options": [],
+    "details": []
+   },
+   {
+    "kind": "other",
+    "seeking": "outgrown kids' toys and books",
+    "offering": "a family who'll pick up outgrown toys",
+    "headline_options": [
+     "Taking outgrown toys and kids' books",
+     "Wanted: hand-me-down toys",
+     "Family looking for toys and books"
+    ],
+    "intent_options": [
+     "We're a family in SF and would gladly take toys and picture books your kids have outgrown.",
+     "Looking for free kids' toys, puzzles or books in San Francisco for a preschooler.",
+     "If you're clearing out the playroom in SF, we'll pick up the toys."
+    ],
+    "topics": [
+     "toys",
+     "kids' books",
+     "hand-me-downs"
+    ],
+    "format": "In person",
+    "pay_options": [],
+    "details": []
+   },
+   {
+    "kind": "other",
+    "seeking": "a used set of golf clubs",
+    "offering": "a buyer for golf clubs",
+    "headline_options": [
+     "Buying a used set of golf clubs",
+     "Wanted: golf clubs and a bag",
+     "Getting into golf, need clubs"
+    ],
+    "intent_options": [
+     "I'm getting into golf and want to buy a used set of clubs with a bag in SF.",
+     "Looking to buy secondhand golf clubs in San Francisco, right or left handed, nothing fancy.",
+     "I want a starter set of golf clubs in SF. Cash and quick pickup."
+    ],
+    "topics": [
+     "golf",
+     "sports gear",
+     "wanted"
+    ],
+    "format": "In person",
+    "pay_options": [
+     "$120",
+     "$180",
+     "$250"
+    ],
+    "details": []
+   },
+   {
+    "kind": "other",
+    "seeking": "a folding kick scooter",
+    "offering": "a buyer for a scooter",
+    "headline_options": [
+     "Buying a folding scooter",
+     "Wanted: a kick scooter for the commute",
+     "Looking for a used scooter"
+    ],
+    "intent_options": [
+     "I want to buy a folding kick scooter in SF for the ride to the train. Manual or electric.",
+     "Looking to buy a used scooter in San Francisco that folds small enough for the bus.",
+     "I'd buy a light folding scooter in SF for short trips around the city."
+    ],
+    "topics": [
+     "scooters",
+     "commuting",
+     "wanted"
+    ],
+    "format": "In person",
+    "pay_options": [
+     "$80",
+     "$120",
+     "$200"
+    ],
+    "details": []
+   },
+   {
+    "kind": "other",
+    "seeking": "a used electric guitar",
+    "offering": "a buyer for an electric guitar",
+    "headline_options": [
+     "Buying a used electric guitar",
+     "Wanted: an electric guitar",
+     "Looking for a guitar to play in a band"
+    ],
+    "intent_options": [
+     "I want to buy a used electric guitar in SF, something that plays well for practice and small gigs.",
+     "Looking to buy a secondhand electric guitar in San Francisco. Happy to try it first.",
+     "I'd buy an electric guitar in SF from someone upgrading."
+    ],
+    "topics": [
+     "electric guitar",
+     "music gear",
+     "wanted"
+    ],
+    "format": "In person",
+    "pay_options": [
+     "$200",
+     "$350",
+     "$500"
+    ],
+    "details": []
+   },
+   {
+    "kind": "other",
+    "seeking": "a buyer for my beginner electric guitar",
+    "offering": "a beginner electric guitar with a small amp",
+    "headline_options": [
+     "Beginner electric guitar and amp",
+     "Starter guitar and practice amp",
+     "First electric guitar, ready to play"
+    ],
+    "intent_options": [
+     "I'm selling a beginner electric guitar with a small practice amp and cable in SF.",
+     "Starter electric guitar for sale in San Francisco with a little amp. Great for learning.",
+     "Selling my first electric guitar and practice amp in SF; it stays in tune and plays fine."
+    ],
+    "topics": [
+     "electric guitar",
+     "beginner",
+     "music gear"
+    ],
+    "format": "In person",
+    "pay_options": [
+     "$150",
+     "$190",
+     "$230"
+    ],
+    "details": [
+     {
+      "about": "me",
+      "name": "condition",
+      "compare": "steps",
+      "steps": [
+       "fair",
+       "good",
+       "like new",
+       "new"
+      ],
+      "value_options": [
+       [
+        "good"
+       ],
+       [
+        "like new"
+       ],
+       [
+        "good"
+       ]
+      ]
+     }
+    ]
+   },
+   {
+    "kind": "other",
+    "seeking": "a buyer for my sewing machine",
+    "offering": "a sturdy sewing machine that handles heavy fabric",
+    "headline_options": [
+     "Heavy-duty sewing machine",
+     "Sewing machine for denim and canvas",
+     "Sturdy sewing machine for sale"
+    ],
+    "intent_options": [
+     "I'm selling a heavy-duty sewing machine in SF that sews through denim and canvas.",
+     "Sturdy sewing machine for sale in San Francisco, with extra feet and bobbins.",
+     "Selling my sewing machine in SF; it handles thick fabric and has been serviced."
+    ],
+    "topics": [
+     "sewing machines",
+     "sewing",
+     "for sale"
+    ],
+    "format": "In person",
+    "pay_options": [
+     "$120",
+     "$160",
+     "$200"
+    ],
+    "details": [
+     {
+      "about": "me",
+      "name": "condition",
+      "compare": "steps",
+      "steps": [
+       "fair",
+       "good",
+       "like new",
+       "new"
+      ],
+      "value_options": [
+       [
+        "good"
+       ],
+       [
+        "like new"
+       ],
+       [
+        "good"
+       ]
+      ]
+     }
+    ]
+   },
+   {
+    "kind": "other",
+    "seeking": "a used sewing machine",
+    "offering": "a buyer for a sewing machine",
+    "headline_options": [
+     "Buying a used sewing machine",
+     "Wanted: a working sewing machine",
+     "Looking for a sewing machine to learn on"
+    ],
+    "intent_options": [
+     "I want to buy a used sewing machine in SF that works well for mending and simple projects.",
+     "Looking to buy a secondhand sewing machine in San Francisco.",
+     "I'd buy a reliable sewing machine in SF from someone who no longer sews."
+    ],
+    "topics": [
+     "sewing machines",
+     "sewing",
+     "wanted"
+    ],
+    "format": "In person",
+    "pay_options": [
+     "$80",
+     "$140",
+     "$200"
+    ],
+    "details": []
+   },
+   {
+    "kind": "other",
+    "seeking": "camera gear to rent for a shoot",
+    "offering": "careful rental of your camera and lenses",
+    "headline_options": [
+     "Renting camera gear by the day",
+     "Need a camera and lenses for a shoot",
+     "Careful renter for camera gear"
+    ],
+    "intent_options": [
+     "I shoot small projects in SF and want to rent a camera body and a couple of lenses by the day.",
+     "Looking to rent camera gear in San Francisco for a weekend shoot. I'll treat it well.",
+     "I'd rent lenses and a camera in SF for a day at a time, picked up and returned on schedule."
+    ],
+    "topics": [
+     "camera rental",
+     "photography",
+     "gear rental"
+    ],
+    "format": "In person",
+    "pay_options": [
+     "$30 per day",
+     "$40 per day",
+     "$60 per day"
+    ],
+    "details": []
+   },
+   {
+    "kind": "other",
+    "seeking": "a camper van to rent for a weekend",
+    "offering": "a careful renter for your camper van",
+    "headline_options": [
+     "Want to rent a camper van",
+     "Weekend camper van renter",
+     "Looking for a van for a road trip"
+    ],
+    "intent_options": [
+     "I want to rent a camper van in SF for a weekend trip up the coast. I'm a careful driver.",
+     "Looking to rent someone's camper van in San Francisco for two or three days.",
+     "I'd rent a camper van in SF for weekend camping trips and bring it back clean."
+    ],
+    "topics": [
+     "camper vans",
+     "road trips",
+     "rental"
+    ],
+    "format": "In person",
+    "pay_options": [
+     "$120 per day",
+     "$150 per day",
+     "$350 per weekend"
+    ],
+    "details": []
+   },
+   {
+    "kind": "other",
+    "seeking": "a renter for my camper van",
+    "offering": "a camper van to rent for weekends",
+    "headline_options": [
+     "Camper van for weekend trips",
+     "Rent my camper van",
+     "Weekend camper van rental"
+    ],
+    "intent_options": [
+     "I rent out my camper van in SF for weekend trips; it has a bed, a stove and a cooler.",
+     "Camper van for rent in San Francisco by the weekend for careful drivers.",
+     "My converted van is free most weekends and I rent it out from SF."
+    ],
+    "topics": [
+     "camper vans",
+     "road trips",
+     "rental"
+    ],
+    "format": "In person",
+    "pay_options": [
+     "$120 per day",
+     "$150 per day",
+     "$350 per weekend"
+    ],
+    "details": []
+   },
+   {
+    "kind": "other",
+    "seeking": "power tools to rent for a weekend project",
+    "offering": "careful rental of your tools",
+    "headline_options": [
+     "Renting tools for a weekend",
+     "Need a few power tools briefly",
+     "Careful tool renter"
+    ],
+    "intent_options": [
+     "I need a few power tools for a weekend project in SF and would rent them from a neighbor.",
+     "Looking to rent a drill, saw or sander in San Francisco for a couple of days.",
+     "I'd rent tools in SF by the day instead of buying ones I'll use once."
+    ],
+    "topics": [
+     "tool rental",
+     "home projects",
+     "rental"
+    ],
+    "format": "In person",
+    "pay_options": [
+     "$15 per day",
+     "$25 per day",
+     "$50 per weekend"
+    ],
+    "details": []
+   },
+   {
+    "kind": "other",
+    "seeking": "a car to rent for a weekend trip",
+    "offering": "a careful renter for your car",
+    "headline_options": [
+     "Want to rent a car for a weekend",
+     "Careful renter for your car",
+     "Need a car for a short trip"
+    ],
+    "intent_options": [
+     "I don't own a car and want to rent one from a neighbor in SF for a weekend trip.",
+     "Looking to rent a car in San Francisco for two days. Clean record and careful driver.",
+     "I'd rent a car in SF now and then for trips out of the city."
+    ],
+    "topics": [
+     "car rental",
+     "road trips",
+     "rental"
+    ],
+    "format": "In person",
+    "pay_options": [
+     "$60 per day",
+     "$80 per day",
+     "$150 per weekend"
+    ],
+    "details": []
+   },
+   {
+    "kind": "other",
+    "seeking": "homemade hot sauce, jams and preserves",
+    "offering": "a regular buyer for homemade food",
+    "headline_options": [
+     "Buying homemade sauces and jams",
+     "Regular customer for small-batch food",
+     "Love homemade preserves"
+    ],
+    "intent_options": [
+     "I love small-batch food and want to buy homemade hot sauce, jam or pickles from someone in SF.",
+     "Looking for a home cook in San Francisco selling sauces or preserves. I'd buy regularly.",
+     "I'd buy homemade condiments and jams in SF, especially anything spicy."
+    ],
+    "topics": [
+     "homemade food",
+     "hot sauce",
+     "preserves"
+    ],
+    "format": "In person",
+    "pay_options": [
+     "$8 a jar",
+     "$10 a bottle",
+     "$12 a jar"
+    ],
+    "details": []
+   },
+   {
+    "kind": "other",
+    "seeking": "a weekly loaf of homemade bread",
+    "offering": "a regular customer for homemade bread",
+    "headline_options": [
+     "Weekly bread customer",
+     "Buying homemade sourdough",
+     "Want a loaf every week"
+    ],
+    "intent_options": [
+     "I'd love to buy a loaf of homemade bread every week from a home baker in SF.",
+     "Looking for a home baker in San Francisco selling sourdough or rye. I'll pick up weekly.",
+     "I want a regular bread order from a baker in SF, one or two loaves a week."
+    ],
+    "topics": [
+     "bread",
+     "homemade food",
+     "baking"
+    ],
+    "format": "In person",
+    "pay_options": [
+     "$9 per loaf",
+     "$12 per loaf",
+     "$40 a month"
+    ],
+    "details": []
+   },
+   {
+    "kind": "other",
+    "seeking": "vintage clothing and jackets",
+    "offering": "a buyer for vintage clothes",
+    "headline_options": [
+     "Buying vintage clothing",
+     "Wanted: vintage jackets and denim",
+     "Vintage lover buying pieces"
+    ],
+    "intent_options": [
+     "I want to buy vintage clothing in SF, especially jackets, denim and knits.",
+     "Looking to buy vintage clothes in San Francisco from someone clearing out a closet.",
+     "I'd buy good vintage pieces in SF, a few items or a whole bag."
+    ],
+    "topics": [
+     "vintage clothing",
+     "fashion",
+     "wanted"
+    ],
+    "format": "In person",
+    "pay_options": [
+     "$20 each",
+     "$40 each",
+     "$150 for a bag"
+    ],
+    "details": []
+   },
+   {
+    "kind": "other",
+    "seeking": "a used kayak or paddleboard",
+    "offering": "a buyer for a kayak or paddleboard",
+    "headline_options": [
+     "Buying a kayak or paddleboard",
+     "Wanted: inflatable paddleboard",
+     "Looking for a used kayak"
+    ],
+    "intent_options": [
+     "I want to buy a used kayak or inflatable paddleboard in SF for paddling the bay.",
+     "Looking to buy a secondhand paddleboard or small kayak in San Francisco.",
+     "I'd buy an inflatable kayak or board in SF that packs into a closet."
+    ],
+    "topics": [
+     "kayaks",
+     "paddleboards",
+     "wanted"
+    ],
+    "format": "In person",
+    "pay_options": [
+     "$200",
+     "$350",
+     "$500"
+    ],
+    "details": []
+   },
+   {
+    "kind": "other",
+    "seeking": "a high chair, crib or other baby gear",
+    "offering": "a buyer for used baby gear",
+    "headline_options": [
+     "Buying used baby gear",
+     "Wanted: crib and high chair",
+     "Expecting parent buying gear"
+    ],
+    "intent_options": [
+     "We're expecting in SF and want to buy a used crib, high chair or bouncer.",
+     "Looking to buy secondhand baby gear in San Francisco in good shape.",
+     "I'd buy baby gear in SF from parents whose kids outgrew it."
+    ],
+    "topics": [
+     "baby gear",
+     "parenting",
+     "wanted"
+    ],
+    "format": "In person",
+    "pay_options": [
+     "$40",
+     "$80",
+     "$150"
+    ],
+    "details": []
+   },
+   {
+    "kind": "other",
+    "seeking": "a used ukulele, violin or keyboard",
+    "offering": "a buyer for a used instrument",
+    "headline_options": [
+     "Buying a used instrument",
+     "Wanted: an instrument for lessons",
+     "Looking for a starter instrument"
+    ],
+    "intent_options": [
+     "I want to buy a used instrument in SF to start lessons, a ukulele, violin or keyboard.",
+     "Looking to buy a secondhand instrument in San Francisco for my kid's lessons.",
+     "I'd buy a starter instrument in SF from someone who stopped playing."
+    ],
+    "topics": [
+     "instruments",
+     "music",
+     "wanted"
+    ],
+    "format": "In person",
+    "pay_options": [
+     "$60",
+     "$120",
+     "$250"
+    ],
+    "details": []
+   },
+   {
+    "kind": "other",
+    "seeking": "dumbbells, a bench or a rack",
+    "offering": "a buyer for home gym gear",
+    "headline_options": [
+     "Buying home gym gear",
+     "Wanted: dumbbells and a bench",
+     "Setting up a garage gym"
+    ],
+    "intent_options": [
+     "I'm setting up a home gym in SF and want to buy used dumbbells, a bench or a rack.",
+     "Looking to buy secondhand weights in San Francisco. I can pick up heavy stuff.",
+     "I'd buy home gym equipment in SF from someone clearing out space."
+    ],
+    "topics": [
+     "home gym",
+     "fitness gear",
+     "wanted"
+    ],
+    "format": "In person",
+    "pay_options": [
+     "$80",
+     "$150",
+     "$300"
+    ],
+    "details": []
+   },
+   {
+    "kind": "other",
+    "seeking": "camping gear for a first trip",
+    "offering": "a buyer for used camping gear",
+    "headline_options": [
+     "Buying camping gear",
+     "Wanted: tent, pads and a stove",
+     "First camping trip, need gear"
+    ],
+    "intent_options": [
+     "I'm planning my first camping trip from SF and want to buy a used tent, sleeping pads and a stove.",
+     "Looking to buy secondhand camping gear in San Francisco, a small tent most of all.",
+     "I'd buy a starter set of camping gear in SF from someone upgrading."
+    ],
+    "topics": [
+     "camping gear",
+     "outdoors",
+     "wanted"
+    ],
+    "format": "In person",
+    "pay_options": [
+     "$80",
+     "$150",
+     "$250"
+    ],
+    "details": []
+   },
+   {
+    "kind": "other",
+    "seeking": "a clean used mattress",
+    "offering": "a buyer for a mattress",
+    "headline_options": [
+     "Buying a clean mattress",
+     "Wanted: queen or full mattress",
+     "Need a mattress for a new place"
+    ],
+    "intent_options": [
+     "I want to buy a clean, lightly used mattress in SF, queen or full.",
+     "Looking to buy a mattress in San Francisco from someone moving out.",
+     "I'd buy a newer mattress in SF with no stains. I can pick it up."
+    ],
+    "topics": [
+     "mattresses",
+     "furniture",
+     "wanted"
+    ],
+    "format": "In person",
+    "pay_options": [
+     "$100",
+     "$180",
+     "$300"
+    ],
+    "details": []
+   },
+   {
+    "kind": "other",
+    "seeking": "small kitchen appliances",
+    "offering": "a buyer for small kitchen appliances",
+    "headline_options": [
+     "Buying a kettle, toaster or microwave",
+     "Wanted: small kitchen appliances",
+     "Stocking a new kitchen"
+    ],
+    "intent_options": [
+     "I'm stocking a new kitchen in SF and want to buy a used microwave, kettle or toaster.",
+     "Looking to buy small kitchen appliances in San Francisco that still work well.",
+     "I'd buy a blender, rice cooker or toaster oven in SF from someone moving."
+    ],
+    "topics": [
+     "kitchen appliances",
+     "home",
+     "wanted"
+    ],
+    "format": "In person",
+    "pay_options": [
+     "$20",
+     "$40",
+     "$70"
+    ],
+    "details": []
+   },
+   {
+    "kind": "other",
+    "seeking": "vinyl records for my collection",
+    "offering": "a buyer for vinyl records",
+    "headline_options": [
+     "Buying vinyl records",
+     "Record collector buying crates",
+     "Wanted: records of any genre"
+    ],
+    "intent_options": [
+     "I collect records and want to buy vinyl in SF, a few albums or a whole crate.",
+     "Looking to buy used records in San Francisco. Happy to dig through boxes.",
+     "I'd buy vinyl in SF from someone clearing out a collection."
+    ],
+    "topics": [
+     "vinyl records",
+     "music",
+     "collecting"
+    ],
+    "format": "In person",
+    "pay_options": [
+     "$5 each",
+     "$10 each",
+     "$150 for a crate"
+    ],
+    "details": []
+   },
+   {
+    "kind": "other",
+    "seeking": "original art for my walls",
+    "offering": "a buyer for local art",
+    "headline_options": [
+     "Buying art from local artists",
+     "Wanted: original paintings and prints",
+     "Looking for art for a new home"
+    ],
+    "intent_options": [
+     "I want to buy original paintings or prints from an artist in SF for my apartment.",
+     "Looking to buy art in San Francisco directly from the person who made it.",
+     "I'd buy a couple of original pieces in SF, small or medium size."
+    ],
+    "topics": [
+     "art",
+     "paintings",
+     "wanted"
+    ],
+    "format": "In person",
+    "pay_options": [
+     "$100",
+     "$300",
+     "$600"
+    ],
+    "details": []
+   },
+   {
+    "kind": "other",
+    "seeking": "a cold-water wetsuit",
+    "offering": "a buyer for a wetsuit",
+    "headline_options": [
+     "Buying a cold-water wetsuit",
+     "Wanted: thick wetsuit",
+     "Looking for a used wetsuit"
+    ],
+    "intent_options": [
+     "I want to buy a used cold-water wetsuit in SF for surfing or swimming in the ocean.",
+     "Looking to buy a thick wetsuit in San Francisco in good shape.",
+     "I'd buy a secondhand wetsuit in SF with no tears."
+    ],
+    "topics": [
+     "wetsuits",
+     "surfing",
+     "wanted"
+    ],
+    "format": "In person",
+    "pay_options": [
+     "$80",
+     "$130",
+     "$200"
+    ],
+    "details": []
+   },
+   {
+    "kind": "other",
+    "seeking": "a used road or gravel bike",
+    "offering": "a buyer for a road or gravel bike",
+    "headline_options": [
+     "Buying a road or gravel bike",
+     "Wanted: a used drop-bar bike",
+     "Looking for a bike for longer rides"
+    ],
+    "intent_options": [
+     "I want to buy a used road or gravel bike in SF for weekend rides. I'd like to test ride first.",
+     "Looking to buy a secondhand drop-bar bike in San Francisco in a size that fits me.",
+     "I'd buy a road or gravel bike in SF from someone who rides a different one now."
+    ],
+    "topics": [
+     "road bikes",
+     "gravel bikes",
+     "wanted"
+    ],
+    "format": "In person",
+    "pay_options": [
+     "$400",
+     "$700",
+     "$1,000"
+    ],
+    "details": []
+   },
+   {
+    "kind": "other",
+    "seeking": "a buyer for my road bike",
+    "offering": "a used road bike in good shape",
+    "headline_options": [
+     "Used road bike, tuned and ready",
+     "Aluminum road bike for sale",
+     "Road bike for weekend rides"
+    ],
+    "intent_options": [
+     "I'm selling a used aluminum road bike in SF; recently tuned with new tires.",
+     "Road bike for sale in San Francisco, good for commuting and longer rides.",
+     "Selling my road bike in SF; happy to let you test ride it."
+    ],
+    "topics": [
+     "road bikes",
+     "cycling",
+     "for sale"
+    ],
+    "format": "In person",
+    "pay_options": [
+     "$250",
+     "$350",
+     "$450"
+    ],
+    "details": [
+     {
+      "about": "me",
+      "name": "condition",
+      "compare": "steps",
+      "steps": [
+       "fair",
+       "good",
+       "like new",
+       "new"
+      ],
+      "value_options": [
+       [
+        "good"
+       ],
+       [
+        "like new"
+       ],
+       [
+        "good"
+       ]
+      ]
+     }
+    ]
+   },
+   {
+    "kind": "other",
+    "seeking": "a buyer for my gravel bike",
+    "offering": "a used gravel bike",
+    "headline_options": [
+     "Gravel bike for sale",
+     "Used gravel bike, small and medium",
+     "Gravel bike ready for trails"
+    ],
+    "intent_options": [
+     "I'm selling a used gravel bike in SF that's great on pavement and dirt.",
+     "Gravel bike for sale in San Francisco; recently serviced.",
+     "Selling my gravel bike in SF; test rides welcome."
+    ],
+    "topics": [
+     "gravel bikes",
+     "cycling",
+     "for sale"
+    ],
+    "format": "In person",
+    "pay_options": [
+     "$500",
+     "$650",
+     "$800"
+    ],
+    "details": [
+     {
+      "about": "me",
+      "name": "condition",
+      "compare": "steps",
+      "steps": [
+       "fair",
+       "good",
+       "like new",
+       "new"
+      ],
+      "value_options": [
+       [
+        "good"
+       ],
+       [
+        "like new"
+       ],
+       [
+        "good"
+       ]
+      ]
+     }
+    ]
+   },
+   {
+    "kind": "other",
+    "seeking": "a buyer for my aquarium setup",
+    "offering": "a 30-gallon aquarium with filter and stand",
+    "headline_options": [
+     "Aquarium setup with filter",
+     "Fish tank with stand and heater",
+     "Complete aquarium kit"
+    ],
+    "intent_options": [
+     "I'm selling a 30-gallon aquarium in SF with a filter, heater, light and stand.",
+     "Complete fish tank setup for sale in San Francisco; fish not included.",
+     "Selling my aquarium kit in SF, cleaned and ready to set up."
+    ],
+    "topics": [
+     "aquariums",
+     "fish",
+     "for sale"
+    ],
+    "format": "In person",
+    "pay_options": [
+     "$60",
+     "$100",
+     "$150"
+    ],
+    "details": [
+     {
+      "about": "me",
+      "name": "condition",
+      "compare": "steps",
+      "steps": [
+       "fair",
+       "good",
+       "like new",
+       "new"
+      ],
+      "value_options": [
+       [
+        "good"
+       ],
+       [
+        "like new"
+       ],
+       [
+        "good"
+       ]
+      ]
+     }
+    ]
+   },
+   {
+    "kind": "other",
+    "seeking": "a buyer for my folding wheelchair",
+    "offering": "a folding wheelchair in good shape",
+    "headline_options": [
+     "Folding wheelchair for sale",
+     "Lightweight wheelchair, barely used",
+     "Standard folding wheelchair"
+    ],
+    "intent_options": [
+     "I'm selling a standard folding wheelchair in SF that was used for a few months after surgery.",
+     "Lightweight wheelchair for sale in San Francisco with footrests.",
+     "Selling a folding wheelchair in SF, clean and working well."
+    ],
+    "topics": [
+     "wheelchairs",
+     "mobility aids",
+     "for sale"
+    ],
+    "format": "In person",
+    "pay_options": [
+     "$80",
+     "$140",
+     "$200"
+    ],
+    "details": [
+     {
+      "about": "me",
+      "name": "condition",
+      "compare": "steps",
+      "steps": [
+       "fair",
+       "good",
+       "like new",
+       "new"
+      ],
+      "value_options": [
+       [
+        "good"
+       ],
+       [
+        "like new"
+       ],
+       [
+        "good"
+       ]
+      ]
+     }
+    ]
+   },
+   {
+    "kind": "other",
+    "seeking": "someone who needs a walker or shower chair",
+    "offering": "mobility aids to give or sell cheaply",
+    "headline_options": [
+     "Walker and shower chair available",
+     "Mobility aids for someone who needs them",
+     "Free or cheap mobility aids"
+    ],
+    "intent_options": [
+     "We have a walker, a shower chair and a cane in SF that we no longer need.",
+     "Giving away or selling mobility aids cheaply in San Francisco to someone who'll use them.",
+     "Clearing out medical equipment in SF: walker, rollator and bath bench."
+    ],
+    "topics": [
+     "mobility aids",
+     "medical equipment",
+     "free stuff"
+    ],
+    "format": "In person",
+    "pay_options": [],
+    "details": []
+   },
+   {
+    "kind": "other",
+    "seeking": "a buyer for two tickets I can't use",
+    "offering": "two tickets to a pro basketball game",
+    "headline_options": [
+     "Two basketball tickets",
+     "Pair of game tickets I can't use",
+     "Tickets for a home game"
+    ],
+    "intent_options": [
+     "I have two tickets to an upcoming pro basketball game in SF that I can't use, at face value.",
+     "Selling a pair of game tickets in San Francisco at what I paid.",
+     "Can't make the game; two seats available in SF."
+    ],
+    "topics": [
+     "sports tickets",
+     "basketball",
+     "for sale"
+    ],
+    "format": "In person",
+    "pay_options": [
+     "$60 each",
+     "$90 each",
+     "$150 each"
+    ],
+    "details": []
+   },
+   {
+    "kind": "other",
+    "seeking": "a buyer for concert tickets",
+    "offering": "concert tickets I can't use",
+    "headline_options": [
+     "Concert tickets at face value",
+     "Can't make the show, tickets available",
+     "Two concert tickets"
+    ],
+    "intent_options": [
+     "I have concert tickets in SF for a show I can't make anymore, at face value.",
+     "Selling two concert tickets in San Francisco for what I paid.",
+     "My plans changed; tickets to a show in SF are available."
+    ],
+    "topics": [
+     "concert tickets",
+     "live music",
+     "for sale"
+    ],
+    "format": "In person",
+    "pay_options": [
+     "$40 each",
+     "$75 each",
+     "$120 each"
+    ],
+    "details": []
+   },
+   {
+    "kind": "other",
+    "seeking": "a buyer for tickets to a baseball game",
+    "offering": "baseball game tickets",
+    "headline_options": [
+     "Baseball tickets available",
+     "Seats for an upcoming home game",
+     "Ballpark tickets at face value"
+    ],
+    "intent_options": [
+     "I have tickets to a baseball game at the ballpark in SF and can't go.",
+     "Selling baseball tickets in San Francisco at face value.",
+     "Two or four seats to an upcoming game in SF, at cost."
+    ],
+    "topics": [
+     "sports tickets",
+     "baseball",
+     "for sale"
+    ],
+    "format": "In person",
+    "pay_options": [
+     "$25 each",
+     "$45 each",
+     "$80 each"
+    ],
+    "details": []
+   },
+   {
+    "kind": "other",
+    "seeking": "people who want fresh eggs",
+    "offering": "fresh eggs from backyard hens",
+    "headline_options": [
+     "Fresh eggs from my backyard hens",
+     "Backyard eggs by the dozen",
+     "Weekly eggs from city chickens"
+    ],
+    "intent_options": [
+     "My backyard hens in SF lay more eggs than we can eat, so I sell them by the dozen.",
+     "Fresh eggs from happy city chickens in San Francisco, pick up weekly.",
+     "I sell extra eggs from my hens in SF to neighbors."
+    ],
+    "topics": [
+     "eggs",
+     "backyard chickens",
+     "local food"
+    ],
+    "format": "In person",
+    "pay_options": [
+     "$6 a dozen",
+     "$8 a dozen",
+     "$10 a dozen"
+    ],
+    "details": []
+   },
+   {
+    "kind": "other",
+    "seeking": "regular customers for homemade bread",
+    "offering": "homemade bread every week",
+    "headline_options": [
+     "Homemade sourdough every week",
+     "Weekly loaves from a home baker",
+     "Fresh bread to pick up"
+    ],
+    "intent_options": [
+     "I bake sourdough and rye at home in SF and sell a few loaves a week to neighbors.",
+     "Home baker in San Francisco with weekly bread pickup.",
+     "I sell fresh loaves from my kitchen in SF every Friday."
+    ],
+    "topics": [
+     "bread",
+     "homemade food",
+     "baking"
+    ],
+    "format": "In person",
+    "pay_options": [
+     "$9 per loaf",
+     "$12 per loaf",
+     "$40 a month"
+    ],
+    "details": []
+   },
+   {
+    "kind": "other",
+    "seeking": "buyers for homemade jam and preserves",
+    "offering": "small-batch jams and pickles",
+    "headline_options": [
+     "Small-batch jam and pickles",
+     "Homemade preserves",
+     "Jams made from local fruit"
+    ],
+    "intent_options": [
+     "I make small-batch jam and pickles in SF and sell jars to neighbors.",
+     "Homemade preserves for sale in San Francisco, seasonal flavors.",
+     "I sell jars of jam and pickled vegetables from my kitchen in SF."
+    ],
+    "topics": [
+     "preserves",
+     "homemade food",
+     "jam"
+    ],
+    "format": "In person",
+    "pay_options": [
+     "$8 a jar",
+     "$10 a jar",
+     "$25 for three"
+    ],
+    "details": []
+   },
+   {
+    "kind": "other",
+    "seeking": "buyers for homemade hot sauce",
+    "offering": "small-batch homemade hot sauce",
+    "headline_options": [
+     "Homemade hot sauce",
+     "Small-batch chili sauce",
+     "Fermented hot sauce by the bottle"
+    ],
+    "intent_options": [
+     "I make small batches of fermented hot sauce in SF and sell bottles to friends and neighbors.",
+     "Homemade hot sauce for sale in San Francisco, mild to very hot.",
+     "I sell bottles of chili sauce I make at home in SF."
+    ],
+    "topics": [
+     "hot sauce",
+     "homemade food",
+     "spicy food"
+    ],
+    "format": "In person",
+    "pay_options": [
+     "$8 a bottle",
+     "$10 a bottle",
+     "$25 for three"
+    ],
+    "details": []
+   },
+   {
+    "kind": "other",
+    "seeking": "buyers for local honey",
+    "offering": "honey from my backyard hives",
+    "headline_options": [
+     "Local honey from city hives",
+     "Backyard honey by the jar",
+     "Raw honey from SF bees"
+    ],
+    "intent_options": [
+     "I keep bees in my backyard in SF and sell raw honey by the jar.",
+     "Local honey for sale in San Francisco from my hives.",
+     "Selling jars of honey from bees I keep in SF."
+    ],
+    "topics": [
+     "honey",
+     "beekeeping",
+     "local food"
+    ],
+    "format": "In person",
+    "pay_options": [
+     "$12 a jar",
+     "$15 a jar",
+     "$20 a jar"
+    ],
+    "details": []
+   },
+   {
+    "kind": "other",
+    "seeking": "people who want homemade dumplings",
+    "offering": "homemade dumplings by the dozen",
+    "headline_options": [
+     "Homemade dumplings by the dozen",
+     "Frozen dumplings from my kitchen",
+     "Hand-folded dumplings"
+    ],
+    "intent_options": [
+     "I fold dumplings at home in SF and sell frozen bags by the dozen.",
+     "Homemade dumplings for sale in San Francisco, pork or vegetable.",
+     "I sell hand-made dumplings from my kitchen in SF for pickup."
+    ],
+    "topics": [
+     "dumplings",
+     "homemade food",
+     "local food"
+    ],
+    "format": "In person",
+    "pay_options": [
+     "$12 a dozen",
+     "$15 a dozen",
+     "$40 for four dozen"
+    ],
+    "details": []
+   },
+   {
+    "kind": "other",
+    "seeking": "someone who needs baby gear for a visit",
+    "offering": "a car seat and travel crib to lend",
+    "headline_options": [
+     "Car seat and crib to lend",
+     "Baby gear for visiting family",
+     "Lending kids' gear for a weekend"
+    ],
+    "intent_options": [
+     "Our kids outgrew their car seat and travel crib; neighbors in SF can borrow them for visits.",
+     "I lend a toddler car seat, a stroller and a pack-and-play in San Francisco, free.",
+     "Grandkids visiting? I'm in SF and can lend baby gear for a weekend."
+    ],
+    "topics": [
+     "baby gear",
+     "lending",
+     "car seats"
+    ],
+    "format": "In person",
+    "pay_options": [],
+    "details": []
+   },
+   {
+    "kind": "other",
+    "seeking": "baby gear to borrow for a short visit",
+    "offering": "careful use of borrowed baby gear",
+    "headline_options": [
+     "Borrowing baby gear for a visit",
+     "Need a car seat for a weekend",
+     "Short-term baby gear borrow"
+    ],
+    "intent_options": [
+     "Family is visiting SF with a toddler and we'd like to borrow a car seat or crib for a few days.",
+     "Looking to borrow baby gear in San Francisco for a short visit. Will return it clean.",
+     "I'd borrow a stroller and car seat in SF for a long weekend."
+    ],
+    "topics": [
+     "baby gear",
+     "borrowing",
+     "car seats"
+    ],
+    "format": "In person",
+    "pay_options": [],
+    "details": []
+   },
+   {
+    "kind": "other",
+    "seeking": "bike owners who need a tune-up or fix",
+    "offering": "mobile bike repair",
+    "headline_options": [
+     "Mobile bike repair",
+     "Bike tune-ups at your door",
+     "I come to you for bike fixes"
+    ],
+    "intent_options": [
+     "I'm a bike mechanic in SF with a van shop and come to you for tune-ups, flats and brakes.",
+     "Mobile bike repair anywhere in San Francisco, same day for flats when I can.",
+     "I fix bikes on the spot around SF: gears, brakes, wheels and tune-ups."
+    ],
+    "topics": [
+     "bike repair",
+     "bike mechanic",
+     "cycling"
+    ],
+    "format": "In person",
+    "pay_options": [
+     "$25 for a flat",
+     "$70 for a tune-up",
+     "$100 for a full tune-up"
+    ],
+    "details": [
+     {
+      "about": "me",
+      "name": "years of experience",
+      "compare": "steps",
+      "steps": [
+       "under 1 year",
+       "1-3 years",
+       "3-5 years",
+       "5-10 years",
+       "10+ years"
+      ],
+      "value_options": [
+       [
+        "1-3 years"
+       ],
+       [
+        "3-5 years"
+       ],
+       [
+        "5-10 years"
+       ],
+       [
+        "10+ years"
+       ]
+      ]
+     }
+    ]
+   },
+   {
+    "kind": "other",
+    "seeking": "bikes to tune up",
+    "offering": "bike tune-ups from a home shop",
+    "headline_options": [
+     "Bike tune-ups from my garage shop",
+     "Affordable bike repair",
+     "Gears, brakes and wheels fixed"
+    ],
+    "intent_options": [
+     "I tune up bikes from my garage shop in SF for less than a store charges.",
+     "Bike repair and tune-ups in San Francisco: brakes, gears, wheel truing.",
+     "I fix squeaky brakes and skipping gears in SF, usually within two days."
+    ],
+    "topics": [
+     "bike repair",
+     "tune-ups",
+     "cycling"
+    ],
+    "format": "In person",
+    "pay_options": [
+     "$50 for a tune-up",
+     "$75 for a tune-up",
+     "$40 per hour"
+    ],
+    "details": [
+     {
+      "about": "me",
+      "name": "years of experience",
+      "compare": "steps",
+      "steps": [
+       "under 1 year",
+       "1-3 years",
+       "3-5 years",
+       "5-10 years",
+       "10+ years"
+      ],
+      "value_options": [
+       [
+        "1-3 years"
+       ],
+       [
+        "3-5 years"
+       ],
+       [
+        "5-10 years"
+       ],
+       [
+        "10+ years"
+       ]
+      ]
+     }
+    ]
+   },
+   {
+    "kind": "other",
+    "seeking": "pianos that need tuning",
+    "offering": "piano tuning and small repairs",
+    "headline_options": [
+     "Piano tuning",
+     "Piano tuner and technician",
+     "Tuning for uprights and grands"
+    ],
+    "intent_options": [
+     "I tune and repair pianos in homes across SF, uprights and grands.",
+     "Piano tuning in San Francisco, plus sticky keys and small fixes.",
+     "I'm a piano technician in SF with weekday and weekend appointments."
+    ],
+    "topics": [
+     "piano tuning",
+     "pianos",
+     "music"
+    ],
+    "format": "In person",
+    "pay_options": [
+     "$150 per tuning",
+     "$180 per tuning",
+     "$220 per tuning"
+    ],
+    "details": [
+     {
+      "about": "me",
+      "name": "years of experience",
+      "compare": "steps",
+      "steps": [
+       "under 1 year",
+       "1-3 years",
+       "3-5 years",
+       "5-10 years",
+       "10+ years"
+      ],
+      "value_options": [
+       [
+        "1-3 years"
+       ],
+       [
+        "3-5 years"
+       ],
+       [
+        "5-10 years"
+       ],
+       [
+        "10+ years"
+       ]
+      ]
+     }
+    ]
+   },
+   {
+    "kind": "other",
+    "seeking": "instruments that need a setup or repair",
+    "offering": "guitar and string instrument repair",
+    "headline_options": [
+     "Guitar setups and repairs",
+     "String instrument repair",
+     "Fix buzzing frets and action"
+    ],
+    "intent_options": [
+     "I do guitar setups and repairs in SF: action, intonation, frets and electronics.",
+     "String instrument repair in San Francisco for guitars, basses and ukuleles.",
+     "I fix buzzing guitars and broken bridges in SF."
+    ],
+    "topics": [
+     "instrument repair",
+     "guitars",
+     "music"
+    ],
+    "format": "In person",
+    "pay_options": [
+     "$60 per setup",
+     "$80 per setup",
+     "$50 per hour"
+    ],
+    "details": [
+     {
+      "about": "me",
+      "name": "years of experience",
+      "compare": "steps",
+      "steps": [
+       "under 1 year",
+       "1-3 years",
+       "3-5 years",
+       "5-10 years",
+       "10+ years"
+      ],
+      "value_options": [
+       [
+        "1-3 years"
+       ],
+       [
+        "3-5 years"
+       ],
+       [
+        "5-10 years"
+       ],
+       [
+        "10+ years"
+       ]
+      ]
+     }
+    ]
+   },
+   {
+    "kind": "other",
+    "seeking": "clothes that need altering or mending",
+    "offering": "tailoring and alterations",
+    "headline_options": [
+     "Tailoring and alterations",
+     "Hems, zippers and fittings",
+     "Clothing repair and mending"
+    ],
+    "intent_options": [
+     "I'm a tailor in SF doing hems, zipper replacements, taking in and letting out.",
+     "Alterations and clothing repair in San Francisco with quick turnaround.",
+     "I fix zippers, tears and hems in SF, coats and jeans included."
+    ],
+    "topics": [
+     "alterations",
+     "tailoring",
+     "clothing repair"
+    ],
+    "format": "In person",
+    "pay_options": [
+     "$20 per hem",
+     "$35 per zipper",
+     "$60 per hour"
+    ],
+    "details": [
+     {
+      "about": "me",
+      "name": "years of experience",
+      "compare": "steps",
+      "steps": [
+       "under 1 year",
+       "1-3 years",
+       "3-5 years",
+       "5-10 years",
+       "10+ years"
+      ],
+      "value_options": [
+       [
+        "1-3 years"
+       ],
+       [
+        "3-5 years"
+       ],
+       [
+        "5-10 years"
+       ],
+       [
+        "10+ years"
+       ]
+      ]
+     }
+    ]
+   },
+   {
+    "kind": "other",
+    "seeking": "brides and wedding parties who need alterations",
+    "offering": "wedding and formal dress alterations",
+    "headline_options": [
+     "Wedding dress alterations",
+     "Bridal and formalwear fittings",
+     "Gown alterations"
+    ],
+    "intent_options": [
+     "I alter wedding dresses and formalwear in SF, with fittings over a few months.",
+     "Bridal alterations in San Francisco: hems, bustles, taking in and adding straps.",
+     "I'm a seamstress in SF who specializes in gowns and bridesmaid dresses."
+    ],
+    "topics": [
+     "alterations",
+     "wedding dresses",
+     "tailoring"
+    ],
+    "format": "In person",
+    "pay_options": [
+     "$150 for small changes",
+     "$300 for a gown",
+     "$500 for a full alteration"
+    ],
+    "details": [
+     {
+      "about": "me",
+      "name": "years of experience",
+      "compare": "steps",
+      "steps": [
+       "under 1 year",
+       "1-3 years",
+       "3-5 years",
+       "5-10 years",
+       "10+ years"
+      ],
+      "value_options": [
+       [
+        "1-3 years"
+       ],
+       [
+        "3-5 years"
+       ],
+       [
+        "5-10 years"
+       ],
+       [
+        "10+ years"
+       ]
+      ]
+     }
+    ]
+   },
+   {
+    "kind": "other",
+    "seeking": "outdoor gear that needs repair",
+    "offering": "outdoor gear and jacket repair",
+    "headline_options": [
+     "Outdoor gear repair",
+     "Jacket zippers and tent fixes",
+     "Repairs for packs, tents and coats"
+    ],
+    "intent_options": [
+     "I repair outdoor gear in SF: jacket zippers, torn tents, backpack straps.",
+     "Gear repair in San Francisco for coats, sleeping bags and packs.",
+     "I fix zippers and tears on jackets and outdoor gear in SF."
+    ],
+    "topics": [
+     "gear repair",
+     "zippers",
+     "outdoors"
+    ],
+    "format": "In person",
+    "pay_options": [
+     "$25 per zipper",
+     "$40 per repair",
+     "$60 per hour"
+    ],
+    "details": []
+   },
+   {
+    "kind": "other",
+    "seeking": "shoes and bags that need repair",
+    "offering": "shoe and bag repair",
+    "headline_options": [
+     "Shoe and bag repair",
+     "Resoling and heel repair",
+     "Leather goods fixed"
+    ],
+    "intent_options": [
+     "I repair shoes and leather bags in SF: heels, soles, straps and stitching.",
+     "Shoe repair in San Francisco with pickup and drop-off.",
+     "I resole boots and fix bag straps in SF."
+    ],
+    "topics": [
+     "shoe repair",
+     "leather",
+     "repairs"
+    ],
+    "format": "In person",
+    "pay_options": [
+     "$25 per heel",
+     "$60 to resole",
+     "$40 per repair"
+    ],
+    "details": []
+   },
+   {
+    "kind": "other",
+    "seeking": "acupuncture clients",
+    "offering": "acupuncture",
+    "headline_options": [
+     "Acupuncture sessions",
+     "Acupuncture with short-notice openings",
+     "Licensed acupuncturist"
+    ],
+    "intent_options": [
+     "I'm a licensed acupuncturist in SF with same-week and some same-day appointments.",
+     "Acupuncture in San Francisco for stress, sleep and aches.",
+     "I offer acupuncture in SF, walk-ins welcome when I have a gap."
+    ],
+    "topics": [
+     "acupuncture",
+     "wellness",
+     "health"
+    ],
+    "format": "In person",
+    "pay_options": [
+     "$90 per session",
+     "$110 per session",
+     "$130 per session"
+    ],
+    "details": [
+     {
+      "about": "me",
+      "name": "years of experience",
+      "compare": "steps",
+      "steps": [
+       "under 1 year",
+       "1-3 years",
+       "3-5 years",
+       "5-10 years",
+       "10+ years"
+      ],
+      "value_options": [
+       [
+        "1-3 years"
+       ],
+       [
+        "3-5 years"
+       ],
+       [
+        "5-10 years"
+       ],
+       [
+        "10+ years"
+       ]
+      ]
+     }
+    ]
+   },
+   {
+    "kind": "other",
+    "seeking": "clients for acupressure and cupping",
+    "offering": "acupressure and cupping sessions",
+    "headline_options": [
+     "Acupressure and cupping",
+     "Cupping sessions",
+     "Bodywork with acupressure"
+    ],
+    "intent_options": [
+     "I offer acupressure and cupping sessions in SF, in my studio or at your home.",
+     "Cupping and acupressure in San Francisco for tight shoulders and backs.",
+     "I do acupressure bodywork in SF with evening openings."
+    ],
+    "topics": [
+     "acupressure",
+     "cupping",
+     "wellness"
+    ],
+    "format": "In person",
+    "pay_options": [
+     "$80 per session",
+     "$100 per session",
+     "$120 at your home"
+    ],
+    "details": []
+   },
+   {
+    "kind": "other",
+    "seeking": "adults who want driving lessons",
+    "offering": "driving lessons for adults",
+    "headline_options": [
+     "Driving lessons for adults",
+     "Patient driving instructor",
+     "Get ready for your road test"
+    ],
+    "intent_options": [
+     "I'm a driving instructor in SF who works with adult learners and nervous drivers.",
+     "Driving lessons in San Francisco with a dual-control car, hills included.",
+     "I help adults in SF get ready for the road test, one lesson at a time."
+    ],
+    "topics": [
+     "driving lessons",
+     "road test",
+     "learning to drive"
+    ],
+    "format": "In person",
+    "pay_options": [
+     "$70 per lesson",
+     "$85 per lesson",
+     "$380 for five lessons"
+    ],
+    "details": [
+     {
+      "about": "me",
+      "name": "years of experience",
+      "compare": "steps",
+      "steps": [
+       "under 1 year",
+       "1-3 years",
+       "3-5 years",
+       "5-10 years",
+       "10+ years"
+      ],
+      "value_options": [
+       [
+        "1-3 years"
+       ],
+       [
+        "3-5 years"
+       ],
+       [
+        "5-10 years"
+       ],
+       [
+        "10+ years"
+       ]
+      ]
+     }
+    ]
+   },
+   {
+    "kind": "other",
+    "seeking": "teens who need driving lessons",
+    "offering": "driving lessons for teens",
+    "headline_options": [
+     "Teen driving lessons",
+     "Behind-the-wheel training",
+     "Driving practice for new drivers"
+    ],
+    "intent_options": [
+     "I teach teens to drive in SF with a dual-control car and lots of patience.",
+     "Behind-the-wheel lessons in San Francisco for permit holders.",
+     "I give driving lessons in SF to new drivers preparing for the test."
+    ],
+    "topics": [
+     "driving lessons",
+     "teens",
+     "learning to drive"
+    ],
+    "format": "In person",
+    "pay_options": [
+     "$75 per lesson",
+     "$90 per lesson",
+     "$400 for six hours"
+    ],
+    "details": []
+   },
+   {
+    "kind": "other",
+    "seeking": "a driving instructor",
+    "offering": "an adult learning to drive",
+    "headline_options": [
+     "Adult learning to drive",
+     "Need driving lessons",
+     "Learning to drive at last"
+    ],
+    "intent_options": [
+     "I'm an adult in SF who never learned to drive and want a patient instructor.",
+     "Looking for driving lessons in San Francisco to pass my road test.",
+     "I want a driving instructor in SF who's good with nervous beginners."
+    ],
+    "topics": [
+     "driving lessons",
+     "road test",
+     "learning to drive"
+    ],
+    "format": "In person",
+    "pay_options": [
+     "$70 per lesson",
+     "$85 per lesson"
+    ],
+    "details": []
+   },
+   {
+    "kind": "other",
+    "seeking": "beginners who want to learn woodworking",
+    "offering": "woodworking classes",
+    "headline_options": [
+     "Woodworking classes",
+     "Learn woodworking in a real shop",
+     "Beginner woodworking"
+    ],
+    "intent_options": [
+     "I teach beginner woodworking classes in my shop in SF: tools, joinery and a first project.",
+     "Woodworking lessons in San Francisco in small groups.",
+     "I run hands-on woodworking classes in SF where you build a box or a stool."
+    ],
+    "topics": [
+     "woodworking",
+     "classes",
+     "making"
+    ],
+    "format": "In person",
+    "pay_options": [
+     "$60 per class",
+     "$90 per class",
+     "$300 for a series"
+    ],
+    "details": [
+     {
+      "about": "them",
+      "name": "level",
+      "compare": "steps",
+      "steps": [
+       "beginner",
+       "novice",
+       "intermediate",
+       "advanced",
+       "expert"
+      ],
+      "value_options": [
+       [
+        "beginner",
+        "novice",
+        "intermediate"
+       ],
+       [
+        "beginner",
+        "novice"
+       ],
+       [
+        "beginner",
+        "novice",
+        "intermediate",
+        "advanced"
+       ]
+      ]
+     }
+    ]
+   },
+   {
+    "kind": "other",
+    "seeking": "makers who want shop time",
+    "offering": "a woodworking shop membership with tool training",
+    "headline_options": [
+     "Shop membership with tool training",
+     "Woodshop access",
+     "Shared woodshop membership"
+    ],
+    "intent_options": [
+     "Our shared woodshop in SF has memberships with tool training and bench time.",
+     "Woodshop access in San Francisco with a safety class first.",
+     "Join a shared workshop in SF with a table saw, bandsaw and lathe."
+    ],
+    "topics": [
+     "woodworking",
+     "workshop",
+     "makerspace"
+    ],
+    "format": "In person",
+    "pay_options": [
+     "$120 a month",
+     "$180 a month",
+     "$30 per day"
+    ],
+    "details": []
+   },
+   {
+    "kind": "other",
+    "seeking": "beginners who want to learn welding",
+    "offering": "welding and metalwork classes",
+    "headline_options": [
+     "Welding classes",
+     "Learn to weld",
+     "Metalwork for beginners"
+    ],
+    "intent_options": [
+     "I teach beginner welding and metalwork in a shop in SF.",
+     "Welding lessons in San Francisco for hobbyists.",
+     "I run small welding classes in SF; you'll make your first piece."
+    ],
+    "topics": [
+     "welding",
+     "metalwork",
+     "classes"
+    ],
+    "format": "In person",
+    "pay_options": [
+     "$80 per class",
+     "$120 per class",
+     "$400 for a series"
+    ],
+    "details": []
+   },
+   {
+    "kind": "other",
+    "seeking": "students who want upholstery skills",
+    "offering": "an upholstery teacher",
+    "headline_options": [
+     "Learn upholstery",
+     "Upholstery classes",
+     "Reupholster your own chair"
+    ],
+    "intent_options": [
+     "I teach upholstery in SF; bring a chair and redo it with me.",
+     "Upholstery lessons in San Francisco for beginners.",
+     "I help people in SF learn to reupholster furniture."
+    ],
+    "topics": [
+     "upholstery",
+     "furniture",
+     "classes"
+    ],
+    "format": "In person",
+    "pay_options": [
+     "$50 per hour",
+     "$70 per hour",
+     "$250 for a chair project"
+    ],
+    "details": []
+   },
+   {
+    "kind": "other",
+    "seeking": "a physics tutor",
+    "offering": "a high school student who needs physics help",
+    "headline_options": [
+     "Need help with physics",
+     "Student looking for a physics tutor",
+     "Struggling with physics class"
+    ],
+    "intent_options": [
+     "I'm a high school student in SF and need a physics tutor who can explain things clearly.",
+     "Looking for physics help online for my high school class.",
+     "My teen in San Francisco needs a physics tutor, online is fine."
+    ],
+    "topics": [
+     "physics",
+     "tutoring",
+     "high school"
+    ],
+    "format": "In person or online",
+    "pay_options": [
+     "$30 per hour",
+     "$45 per hour"
+    ],
+    "details": []
+   },
+   {
+    "kind": "other",
+    "seeking": "a math or science tutor",
+    "offering": "a student who needs free tutoring",
+    "headline_options": [
+     "Student needs free tutoring",
+     "Looking for a volunteer tutor",
+     "Help with math and science"
+    ],
+    "intent_options": [
+     "I'm a student in SF and my family can't pay much; I'm looking for a volunteer math or science tutor.",
+     "Looking for free tutoring online in math, chemistry or physics.",
+     "My kid in San Francisco needs homework help in science and math, ideally a volunteer."
+    ],
+    "topics": [
+     "tutoring",
+     "math",
+     "science"
+    ],
+    "format": "In person or online",
+    "pay_options": [],
+    "details": []
+   },
+   {
+    "kind": "other",
+    "seeking": "a chemistry tutor",
+    "offering": "a student who needs chemistry help",
+    "headline_options": [
+     "Need help with chemistry",
+     "Chemistry student looking for a tutor",
+     "Want chemistry explained simply"
+    ],
+    "intent_options": [
+     "I'm a high school student in SF struggling with chemistry and need a tutor online.",
+     "Looking for a chemistry tutor who can explain things simply, online twice a week.",
+     "My teen needs a chemistry tutor; we're in San Francisco and online works."
+    ],
+    "topics": [
+     "chemistry",
+     "tutoring",
+     "high school"
+    ],
+    "format": "Online",
+    "pay_options": [
+     "$35 per hour",
+     "$45 per hour",
+     "$55 per hour"
+    ],
+    "details": []
+   },
+   {
+    "kind": "other",
+    "seeking": "clients who need a book edited",
+    "offering": "developmental editing for books and proposals",
+    "headline_options": [
+     "Book and proposal editing",
+     "Developmental editor for nonfiction",
+     "Editing for authors"
+    ],
+    "intent_options": [
+     "I'm a freelance book editor working remotely on nonfiction books and proposals.",
+     "Developmental editing online for book proposals, sample chapters and manuscripts.",
+     "I edit books for authors over video calls and tracked changes, from SF."
+    ],
+    "topics": [
+     "book editing",
+     "nonfiction",
+     "publishing"
+    ],
+    "format": "Online",
+    "pay_options": [
+     "$75 per hour",
+     "$1,500 for a proposal",
+     "$0.05 per word"
+    ],
+    "details": [
+     {
+      "about": "me",
+      "name": "years of experience",
+      "compare": "steps",
+      "steps": [
+       "under 1 year",
+       "1-3 years",
+       "3-5 years",
+       "5-10 years",
+       "10+ years"
+      ],
+      "value_options": [
+       [
+        "1-3 years"
+       ],
+       [
+        "3-5 years"
+       ],
+       [
+        "5-10 years"
+       ],
+       [
+        "10+ years"
+       ]
+      ]
+     }
+    ]
+   },
+   {
+    "kind": "other",
+    "seeking": "writers who need a manuscript edited",
+    "offering": "fiction manuscript editing",
+    "headline_options": [
+     "Fiction manuscript editing",
+     "Line and story editing for novels",
+     "Editor for novelists"
+    ],
+    "intent_options": [
+     "I edit novel manuscripts remotely: story, structure and line edits.",
+     "Fiction editing online for first-time and returning novelists.",
+     "I'm a freelance fiction editor in SF working with writers anywhere."
+    ],
+    "topics": [
+     "manuscript editing",
+     "fiction",
+     "publishing"
+    ],
+    "format": "Online",
+    "pay_options": [
+     "$0.03 per word",
+     "$1,800 for a manuscript",
+     "$65 per hour"
+    ],
+    "details": []
+   },
+   {
+    "kind": "other",
+    "seeking": "a freelance book editor",
+    "offering": "a paid book editing project",
+    "headline_options": [
+     "Need a book editor",
+     "Hiring an editor for my proposal",
+     "Looking for a developmental editor"
+    ],
+    "intent_options": [
+     "I'm writing a nonfiction book and want a freelance editor to work on the proposal remotely.",
+     "Looking for an online editor for my manuscript, paid by the project.",
+     "I need an editor for a book proposal; we can work over email and video."
+    ],
+    "topics": [
+     "book editing",
+     "publishing",
+     "writing"
+    ],
+    "format": "Online",
+    "pay_options": [
+     "$1,000 for a proposal",
+     "$1,500 for a proposal",
+     "$60 per hour"
+    ],
+    "details": []
+   },
+   {
+    "kind": "other",
+    "seeking": "small nonprofits that need social media help",
+    "offering": "part-time social media help for small budgets",
+    "headline_options": [
+     "Social media help for small orgs",
+     "Affordable social media management",
+     "Part-time social posts and replies"
+    ],
+    "intent_options": [
+     "I manage social media part-time for small nonprofits and shops, remotely, on modest budgets.",
+     "Affordable social media help online: posts, scheduling and replies each month.",
+     "I run social accounts for small organizations from SF, working remotely."
+    ],
+    "topics": [
+     "social media",
+     "nonprofits",
+     "marketing"
+    ],
+    "format": "Online",
+    "pay_options": [
+     "$500 a month",
+     "$700 a month",
+     "$900 a month"
+    ],
+    "details": [
+     {
+      "about": "me",
+      "name": "years of experience",
+      "compare": "steps",
+      "steps": [
+       "under 1 year",
+       "1-3 years",
+       "3-5 years",
+       "5-10 years",
+       "10+ years"
+      ],
+      "value_options": [
+       [
+        "1-3 years"
+       ],
+       [
+        "3-5 years"
+       ],
+       [
+        "5-10 years"
+       ],
+       [
+        "10+ years"
+       ]
+      ]
+     }
+    ]
+   },
+   {
+    "kind": "other",
+    "seeking": "a part-time social media helper",
+    "offering": "a small paid social media contract",
+    "headline_options": [
+     "Need part-time social media help",
+     "Small nonprofit hiring social help",
+     "Monthly social media contract"
+    ],
+    "intent_options": [
+     "Our small nonprofit needs someone to run social media a few hours a week, remote.",
+     "Looking for a part-time social media helper online for a modest monthly fee.",
+     "We want a freelancer to post and reply on our social accounts each week."
+    ],
+    "topics": [
+     "social media",
+     "nonprofits",
+     "marketing"
+    ],
+    "format": "Online",
+    "pay_options": [
+     "$600 a month",
+     "$800 a month",
+     "$1,000 a month"
+    ],
+    "details": []
+   },
+   {
+    "kind": "other",
+    "seeking": "a freelance UX designer",
+    "offering": "a paid UX design project",
+    "headline_options": [
+     "Hiring a freelance UX designer",
+     "UX design project, remote",
+     "Need a product designer short term"
+    ],
+    "intent_options": [
+     "We're a small startup looking for a freelance UX designer for a few weeks, remote.",
+     "Looking for a UX designer online to redesign our app's signup and settings flows.",
+     "I need a freelance product designer for a short contract, working remotely."
+    ],
+    "topics": [
+     "UX design",
+     "product design",
+     "freelance"
+    ],
+    "format": "Online",
+    "pay_options": [
+     "$70 per hour",
+     "$95 per hour",
+     "$6,000 for the project"
+    ],
+    "details": []
+   },
+   {
+    "kind": "other",
+    "seeking": "freelance UX design work",
+    "offering": "freelance UX and product design",
+    "headline_options": [
+     "Freelance UX designer",
+     "Product design for small teams",
+     "UX design on contract"
+    ],
+    "intent_options": [
+     "I'm a freelance UX designer working remotely on apps and websites.",
+     "Product and UX design online for startups and small businesses.",
+     "I design app flows and prototypes for clients from SF, remote."
+    ],
+    "topics": [
+     "UX design",
+     "product design",
+     "freelance"
+    ],
+    "format": "Online",
+    "pay_options": [
+     "$70 per hour",
+     "$95 per hour",
+     "$120 per hour"
+    ],
+    "details": [
+     {
+      "about": "me",
+      "name": "years of experience",
+      "compare": "steps",
+      "steps": [
+       "under 1 year",
+       "1-3 years",
+       "3-5 years",
+       "5-10 years",
+       "10+ years"
+      ],
+      "value_options": [
+       [
+        "1-3 years"
+       ],
+       [
+        "3-5 years"
+       ],
+       [
+        "5-10 years"
+       ],
+       [
+        "10+ years"
+       ]
+      ]
+     }
+    ]
+   },
+   {
+    "kind": "other",
+    "seeking": "a line cook job",
+    "offering": "a line cook",
+    "headline_options": [
+     "Line cook looking for work",
+     "Experienced line cook available",
+     "Line cook ready for shifts"
+    ],
+    "intent_options": [
+     "I'm a line cook in SF looking for a restaurant job, grill or saute.",
+     "Find me line cook shifts in San Francisco; I can start right away.",
+     "I want a full-time line cook job in SF with steady hours."
+    ],
+    "topics": [
+     "restaurants",
+     "cooking",
+     "kitchen jobs"
+    ],
+    "format": "In person",
+    "pay_options": [],
+    "details": [
+     {
+      "about": "me",
+      "name": "years of experience",
+      "compare": "steps",
+      "steps": [
+       "under 1 year",
+       "1-3 years",
+       "3-5 years",
+       "5-10 years",
+       "10+ years"
+      ],
+      "value_options": [
+       [
+        "1-3 years"
+       ],
+       [
+        "3-5 years"
+       ],
+       [
+        "5-10 years"
+       ],
+       [
+        "10+ years"
+       ]
+      ]
+     }
+    ]
+   },
+   {
+    "kind": "other",
+    "seeking": "a line cook",
+    "offering": "line cook shifts at a restaurant",
+    "headline_options": [
+     "Hiring line cooks",
+     "Restaurant hiring for the line",
+     "Line cook shifts open"
+    ],
+    "intent_options": [
+     "Our restaurant in SF is hiring line cooks for dinner service.",
+     "Hiring line cooks in San Francisco, experience preferred, training available.",
+     "We need a line cook in SF for evening and weekend shifts."
+    ],
+    "topics": [
+     "restaurants",
+     "cooking",
+     "hiring"
+    ],
+    "format": "In person",
+    "pay_options": [
+     "$22 per hour",
+     "$25 per hour",
+     "$28 per hour"
+    ],
+    "details": []
+   },
+   {
+    "kind": "other",
+    "seeking": "a kitchen or dishwashing job",
+    "offering": "a prep cook and dishwasher",
+    "headline_options": [
+     "Prep cook and dishwasher",
+     "Kitchen helper looking for work",
+     "Ready for kitchen shifts"
+    ],
+    "intent_options": [
+     "I'm looking for prep cook or dishwasher work in SF, part-time or full-time.",
+     "Find me kitchen work in San Francisco; I work fast and show up early.",
+     "I want a job in a restaurant kitchen in SF, any shift."
+    ],
+    "topics": [
+     "kitchen jobs",
+     "restaurants",
+     "part-time work"
+    ],
+    "format": "In person",
+    "pay_options": [],
+    "details": [
+     {
+      "about": "me",
+      "name": "years of experience",
+      "compare": "steps",
+      "steps": [
+       "under 1 year",
+       "1-3 years",
+       "3-5 years",
+       "5-10 years",
+       "10+ years"
+      ],
+      "value_options": [
+       [
+        "under 1 year"
+       ],
+       [
+        "1-3 years"
+       ],
+       [
+        "3-5 years"
+       ]
+      ]
+     }
+    ]
+   },
+   {
+    "kind": "other",
+    "seeking": "a cleaning or kitchen job",
+    "offering": "part-time cleaning or kitchen work",
+    "headline_options": [
+     "Part-time cleaning or kitchen work",
+     "Experienced cleaner and cook",
+     "Looking for part-time work"
+    ],
+    "intent_options": [
+     "I have experience cleaning and cooking and want part-time work in SF.",
+     "Find me a part-time cleaning or kitchen job in San Francisco.",
+     "I'm looking for half-time work in SF cleaning homes or in a kitchen."
+    ],
+    "topics": [
+     "cleaning jobs",
+     "kitchen jobs",
+     "part-time work"
+    ],
+    "format": "In person",
+    "pay_options": [],
+    "details": [
+     {
+      "about": "me",
+      "name": "years of experience",
+      "compare": "steps",
+      "steps": [
+       "under 1 year",
+       "1-3 years",
+       "3-5 years",
+       "5-10 years",
+       "10+ years"
+      ],
+      "value_options": [
+       [
+        "1-3 years"
+       ],
+       [
+        "3-5 years"
+       ],
+       [
+        "5-10 years"
+       ],
+       [
+        "10+ years"
+       ]
+      ]
+     }
+    ]
+   },
+   {
+    "kind": "other",
+    "seeking": "a restaurant server or host job",
+    "offering": "a server and host",
+    "headline_options": [
+     "Server looking for shifts",
+     "Restaurant host and server",
+     "Front-of-house work wanted"
+    ],
+    "intent_options": [
+     "I'm a server and host looking for restaurant shifts in SF.",
+     "Find me front-of-house work in San Francisco, evenings and weekends.",
+     "I want a server job in SF at a busy restaurant."
+    ],
+    "topics": [
+     "restaurants",
+     "serving",
+     "hospitality jobs"
+    ],
+    "format": "In person",
+    "pay_options": [],
+    "details": [
+     {
+      "about": "me",
+      "name": "years of experience",
+      "compare": "steps",
+      "steps": [
+       "under 1 year",
+       "1-3 years",
+       "3-5 years",
+       "5-10 years",
+       "10+ years"
+      ],
+      "value_options": [
+       [
+        "1-3 years"
+       ],
+       [
+        "3-5 years"
+       ],
+       [
+        "5-10 years"
+       ],
+       [
+        "10+ years"
+       ]
+      ]
+     }
+    ]
+   },
+   {
+    "kind": "other",
+    "seeking": "a receptionist job",
+    "offering": "a front desk receptionist",
+    "headline_options": [
+     "Receptionist looking for work",
+     "Front desk and scheduling",
+     "Friendly receptionist available"
+    ],
+    "intent_options": [
+     "I'm a receptionist looking for a front desk job in SF, part-time or full-time.",
+     "Find me reception work in San Francisco at an office or clinic.",
+     "I want a front desk job in SF answering phones and scheduling."
+    ],
+    "topics": [
+     "reception",
+     "office jobs",
+     "front desk"
+    ],
+    "format": "In person",
+    "pay_options": [],
+    "details": [
+     {
+      "about": "me",
+      "name": "years of experience",
+      "compare": "steps",
+      "steps": [
+       "under 1 year",
+       "1-3 years",
+       "3-5 years",
+       "5-10 years",
+       "10+ years"
+      ],
+      "value_options": [
+       [
+        "1-3 years"
+       ],
+       [
+        "3-5 years"
+       ],
+       [
+        "5-10 years"
+       ],
+       [
+        "10+ years"
+       ]
+      ]
+     }
+    ]
+   },
+   {
+    "kind": "other",
+    "seeking": "a front desk receptionist",
+    "offering": "a part-time receptionist job",
+    "headline_options": [
+     "Hiring a part-time receptionist",
+     "Front desk help wanted",
+     "Receptionist for a small office"
+    ],
+    "intent_options": [
+     "Our clinic in SF is hiring a part-time receptionist to greet patients and schedule.",
+     "Hiring front desk help in San Francisco, weekdays.",
+     "We need a receptionist for a small office in SF."
+    ],
+    "topics": [
+     "reception",
+     "office jobs",
+     "hiring"
+    ],
+    "format": "In person",
+    "pay_options": [
+     "$22 per hour",
+     "$24 per hour",
+     "$27 per hour"
+    ],
+    "details": []
+   },
+   {
+    "kind": "other",
+    "seeking": "a medical office admin job",
+    "offering": "a medical office assistant",
+    "headline_options": [
+     "Medical office admin",
+     "Clinic front desk experience",
+     "Medical receptionist"
+    ],
+    "intent_options": [
+     "I'm a medical office assistant looking for work at a clinic or dental office in SF.",
+     "Find me a medical front desk job in San Francisco; I know insurance and scheduling.",
+     "I want admin work at a medical office in SF."
+    ],
+    "topics": [
+     "medical office",
+     "reception",
+     "office jobs"
+    ],
+    "format": "In person",
+    "pay_options": [],
+    "details": [
+     {
+      "about": "me",
+      "name": "years of experience",
+      "compare": "steps",
+      "steps": [
+       "under 1 year",
+       "1-3 years",
+       "3-5 years",
+       "5-10 years",
+       "10+ years"
+      ],
+      "value_options": [
+       [
+        "1-3 years"
+       ],
+       [
+        "3-5 years"
+       ],
+       [
+        "5-10 years"
+       ],
+       [
+        "10+ years"
+       ]
+      ]
+     }
+    ]
+   },
+   {
+    "kind": "other",
+    "seeking": "a retail job",
+    "offering": "a retail sales associate",
+    "headline_options": [
+     "Retail associate looking for work",
+     "Sales floor and register",
+     "Open to seasonal retail"
+    ],
+    "intent_options": [
+     "I'm looking for a retail job in SF, seasonal or ongoing.",
+     "Find me sales associate work in San Francisco; I can start now.",
+     "I want shifts at a shop in SF on the floor or at the register."
+    ],
+    "topics": [
+     "retail jobs",
+     "sales",
+     "seasonal work"
+    ],
+    "format": "In person",
+    "pay_options": [],
+    "details": [
+     {
+      "about": "me",
+      "name": "years of experience",
+      "compare": "steps",
+      "steps": [
+       "under 1 year",
+       "1-3 years",
+       "3-5 years",
+       "5-10 years",
+       "10+ years"
+      ],
+      "value_options": [
+       [
+        "under 1 year"
+       ],
+       [
+        "1-3 years"
+       ],
+       [
+        "3-5 years"
+       ]
+      ]
+     }
+    ]
+   },
+   {
+    "kind": "other",
+    "seeking": "seasonal sales associates",
+    "offering": "a seasonal retail job",
+    "headline_options": [
+     "Hiring seasonal retail help",
+     "Holiday shop help wanted",
+     "Seasonal sales associates"
+    ],
+    "intent_options": [
+     "Our shop in SF is hiring seasonal sales associates through the holidays.",
+     "Hiring seasonal retail help in San Francisco, flexible shifts.",
+     "We need extra help on the floor at our store in SF this season."
+    ],
+    "topics": [
+     "retail jobs",
+     "seasonal work",
+     "hiring"
+    ],
+    "format": "In person",
+    "pay_options": [
+     "$20 per hour",
+     "$22 per hour",
+     "$24 per hour"
+    ],
+    "details": []
+   },
+   {
+    "kind": "other",
+    "seeking": "a part-time cashier",
+    "offering": "a part-time cashier job",
+    "headline_options": [
+     "Hiring a part-time cashier",
+     "Cashier for a neighborhood store",
+     "Register help wanted"
+    ],
+    "intent_options": [
+     "Our neighborhood store in SF is hiring a part-time cashier.",
+     "Hiring cashiers in San Francisco for afternoon shifts.",
+     "We need register help at our shop in SF."
+    ],
+    "topics": [
+     "retail jobs",
+     "cashier",
+     "hiring"
+    ],
+    "format": "In person",
+    "pay_options": [
+     "$19 per hour",
+     "$21 per hour",
+     "$23 per hour"
+    ],
+    "details": []
+   },
+   {
+    "kind": "other",
+    "seeking": "an early-morning shift",
+    "offering": "an early riser for opening shifts",
+    "headline_options": [
+     "Early riser for opening shifts",
+     "Happy to work at dawn",
+     "Morning shift worker"
+    ],
+    "intent_options": [
+     "I'm an early riser looking for opening shifts at a bakery or cafe in SF.",
+     "Find me early-morning work in San Francisco, starting as early as 5.",
+     "I want morning shifts in SF before noon."
+    ],
+    "topics": [
+     "morning shifts",
+     "bakery jobs",
+     "cafe jobs"
+    ],
+    "format": "In person",
+    "pay_options": [],
+    "details": [
+     {
+      "about": "me",
+      "name": "years of experience",
+      "compare": "steps",
+      "steps": [
+       "under 1 year",
+       "1-3 years",
+       "3-5 years",
+       "5-10 years",
+       "10+ years"
+      ],
+      "value_options": [
+       [
+        "under 1 year"
+       ],
+       [
+        "1-3 years"
+       ],
+       [
+        "3-5 years"
+       ]
+      ]
+     }
+    ]
+   },
+   {
+    "kind": "other",
+    "seeking": "an early-morning helper",
+    "offering": "an early-morning bakery job",
+    "headline_options": [
+     "Bakery hiring morning help",
+     "Early shifts at a bakery",
+     "Morning helper wanted"
+    ],
+    "intent_options": [
+     "Our family bakery in SF needs an early-morning helper, no experience needed.",
+     "Hiring morning help at a bakery in San Francisco, starting before dawn.",
+     "We need someone reliable for early shifts at our bakery in SF."
+    ],
+    "topics": [
+     "bakery jobs",
+     "morning shifts",
+     "hiring"
+    ],
+    "format": "In person",
+    "pay_options": [
+     "$20 per hour",
+     "$22 per hour",
+     "$24 per hour"
+    ],
+    "details": []
+   },
+   {
+    "kind": "other",
+    "seeking": "a dishwasher",
+    "offering": "a dishwasher job",
+    "headline_options": [
+     "Hiring a dishwasher",
+     "Dishwasher for a busy kitchen",
+     "Kitchen help wanted"
+    ],
+    "intent_options": [
+     "Our restaurant in SF is hiring a dishwasher for evening shifts.",
+     "Hiring dishwashers in San Francisco, no experience needed.",
+     "We need kitchen help in SF washing dishes and prepping."
+    ],
+    "topics": [
+     "kitchen jobs",
+     "restaurants",
+     "hiring"
+    ],
+    "format": "In person",
+    "pay_options": [
+     "$19 per hour",
+     "$21 per hour",
+     "$23 per hour"
+    ],
+    "details": []
+   },
+   {
+    "kind": "other",
+    "seeking": "a bike courier",
+    "offering": "bike courier shifts",
+    "headline_options": [
+     "Hiring bike couriers",
+     "Courier shifts by bike",
+     "Delivery riders wanted"
+    ],
+    "intent_options": [
+     "Our courier company in SF is hiring bike messengers for downtown deliveries.",
+     "Hiring bike couriers in San Francisco, flexible shifts.",
+     "We need riders in SF for same-day deliveries."
+    ],
+    "topics": [
+     "courier jobs",
+     "delivery",
+     "hiring"
+    ],
+    "format": "In person",
+    "pay_options": [
+     "$20 per hour",
+     "$23 per hour",
+     "$26 per hour"
+    ],
+    "details": []
+   },
+   {
+    "kind": "other",
+    "seeking": "a warehouse or stocking job",
+    "offering": "a warehouse and stocking worker",
+    "headline_options": [
+     "Warehouse worker available",
+     "Stocking and inventory work",
+     "Ready for warehouse shifts"
+    ],
+    "intent_options": [
+     "I'm looking for warehouse or stocking work in SF.",
+     "Find me shifts stocking shelves or packing orders in San Francisco.",
+     "I want a warehouse job in SF, overnight is fine."
+    ],
+    "topics": [
+     "warehouse jobs",
+     "stocking",
+     "hourly work"
+    ],
+    "format": "In person",
+    "pay_options": [],
+    "details": [
+     {
+      "about": "me",
+      "name": "years of experience",
+      "compare": "steps",
+      "steps": [
+       "under 1 year",
+       "1-3 years",
+       "3-5 years",
+       "5-10 years",
+       "10+ years"
+      ],
+      "value_options": [
+       [
+        "under 1 year"
+       ],
+       [
+        "1-3 years"
+       ],
+       [
+        "3-5 years"
+       ]
+      ]
+     }
+    ]
+   },
+   {
+    "kind": "other",
+    "seeking": "a remote customer support rep",
+    "offering": "a remote customer support job",
+    "headline_options": [
+     "Hiring remote support reps",
+     "Customer support, fully remote",
+     "Bilingual support role"
+    ],
+    "intent_options": [
+     "We're hiring remote customer support reps, bilingual English and Spanish a plus.",
+     "Hiring for customer support online, chat and email, flexible hours.",
+     "Our company needs remote support agents; we're based in SF."
+    ],
+    "topics": [
+     "customer support",
+     "remote jobs",
+     "hiring"
+    ],
+    "format": "Online",
+    "pay_options": [
+     "$20 per hour",
+     "$23 per hour",
+     "$52,000 a year"
+    ],
+    "details": []
+   },
+   {
+    "kind": "other",
+    "seeking": "a remote customer support job",
+    "offering": "a bilingual customer support rep",
+    "headline_options": [
+     "Bilingual support rep",
+     "Remote customer support",
+     "Chat and email support"
+    ],
+    "intent_options": [
+     "I'm a bilingual customer support rep looking for remote work.",
+     "Find me a remote customer service role online; I speak English and another language fluently.",
+     "I want remote chat and email support work."
+    ],
+    "topics": [
+     "customer support",
+     "remote jobs",
+     "bilingual"
+    ],
+    "format": "Online",
+    "pay_options": [],
+    "details": [
+     {
+      "about": "me",
+      "name": "years of experience",
+      "compare": "steps",
+      "steps": [
+       "under 1 year",
+       "1-3 years",
+       "3-5 years",
+       "5-10 years",
+       "10+ years"
+      ],
+      "value_options": [
+       [
+        "1-3 years"
+       ],
+       [
+        "3-5 years"
+       ],
+       [
+        "5-10 years"
+       ],
+       [
+        "10+ years"
+       ]
+      ]
+     }
+    ]
+   },
+   {
+    "kind": "other",
+    "seeking": "a junior data analyst",
+    "offering": "a remote junior data analyst job",
+    "headline_options": [
+     "Hiring a junior data analyst",
+     "Data analyst, remote",
+     "Entry data role"
+    ],
+    "intent_options": [
+     "We're hiring a remote junior data analyst who knows SQL and Python.",
+     "Hiring a data analyst online for our growing team, remote.",
+     "Our company in SF needs a data analyst; fully remote is fine."
+    ],
+    "topics": [
+     "data analysis",
+     "remote jobs",
+     "hiring"
+    ],
+    "format": "Online",
+    "pay_options": [
+     "$80,000 a year",
+     "$95,000 a year",
+     "$110,000 a year"
+    ],
+    "details": []
+   },
+   {
+    "kind": "other",
+    "seeking": "a concert buddy",
+    "offering": "a concert buddy",
+    "headline_options": [
+     "Concert buddy wanted",
+     "Someone to see shows with",
+     "Live music friend"
+    ],
+    "intent_options": [
+     "I go to a lot of concerts in SF and would love a friend to go with, all genres.",
+     "Looking for someone to see live music with in San Francisco, just as friends.",
+     "New in SF and want a buddy for shows and gigs."
+    ],
+    "topics": [
+     "live music",
+     "concerts",
+     "friends"
+    ],
+    "format": "In person",
+    "pay_options": [],
+    "details": [
+     {
+      "about": "both",
+      "name": "free time",
+      "compare": "same",
+      "steps": [],
+      "value_options": [
+       [
+        "weekday evenings",
+        "weekend mornings",
+        "weekend afternoons"
+       ],
+       [
+        "weekend mornings",
+        "weekend afternoons"
+       ],
+       [
+        "weekday evenings",
+        "weekend afternoons"
+       ],
+       [
+        "weekday mornings",
+        "weekday afternoons",
+        "weekday evenings"
+       ]
+      ]
+     }
+    ]
+   },
+   {
+    "kind": "other",
+    "seeking": "people to see jazz with",
+    "offering": "a jazz club night crew",
+    "headline_options": [
+     "Jazz club nights",
+     "Friends for live jazz",
+     "Jazz night out"
+    ],
+    "intent_options": [
+     "I go to jazz clubs in SF a couple of times a month and want company.",
+     "Looking for friends to see live jazz in San Francisco.",
+     "A small group of us catch jazz sets in SF; join us."
+    ],
+    "topics": [
+     "jazz",
+     "live music",
+     "friends"
+    ],
+    "format": "In person",
+    "pay_options": [],
+    "details": [
+     {
+      "about": "both",
+      "name": "free time",
+      "compare": "same",
+      "steps": [],
+      "value_options": [
+       [
+        "weekday evenings",
+        "weekend mornings",
+        "weekend afternoons"
+       ],
+       [
+        "weekend mornings",
+        "weekend afternoons"
+       ],
+       [
+        "weekday evenings",
+        "weekend afternoons"
+       ],
+       [
+        "weekday mornings",
+        "weekday afternoons",
+        "weekday evenings"
+       ]
+      ]
+     }
+    ]
+   },
+   {
+    "kind": "other",
+    "seeking": "a theater and comedy buddy",
+    "offering": "a theater and comedy buddy",
+    "headline_options": [
+     "Theater buddy",
+     "Comedy show companion",
+     "Friend for plays and stand-up"
+    ],
+    "intent_options": [
+     "I love plays and stand-up and want a friend in SF to go with.",
+     "Looking for someone to see theater and comedy in San Francisco.",
+     "I'd like a buddy for shows in SF, just friends."
+    ],
+    "topics": [
+     "theater",
+     "comedy",
+     "friends"
+    ],
+    "format": "In person",
+    "pay_options": [],
+    "details": [
+     {
+      "about": "both",
+      "name": "free time",
+      "compare": "same",
+      "steps": [],
+      "value_options": [
+       [
+        "weekday evenings",
+        "weekend mornings",
+        "weekend afternoons"
+       ],
+       [
+        "weekend mornings",
+        "weekend afternoons"
+       ],
+       [
+        "weekday evenings",
+        "weekend afternoons"
+       ],
+       [
+        "weekday mornings",
+        "weekday afternoons",
+        "weekday evenings"
+       ]
+      ]
+     }
+    ]
+   },
+   {
+    "kind": "other",
+    "seeking": "someone to see classical music with",
+    "offering": "a classical and opera companion",
+    "headline_options": [
+     "Symphony and opera companion",
+     "Friend for classical concerts",
+     "Opera night buddy"
+    ],
+    "intent_options": [
+     "I go to the symphony and opera in SF and want a friend to share it with.",
+     "Looking for a classical music companion in San Francisco.",
+     "I'd like someone in SF to go to concerts and operas with."
+    ],
+    "topics": [
+     "classical music",
+     "opera",
+     "friends"
+    ],
+    "format": "In person",
+    "pay_options": [],
+    "details": [
+     {
+      "about": "both",
+      "name": "free time",
+      "compare": "same",
+      "steps": [],
+      "value_options": [
+       [
+        "weekday evenings",
+        "weekend mornings",
+        "weekend afternoons"
+       ],
+       [
+        "weekend mornings",
+        "weekend afternoons"
+       ],
+       [
+        "weekday evenings",
+        "weekend afternoons"
+       ],
+       [
+        "weekday mornings",
+        "weekday afternoons",
+        "weekday evenings"
+       ]
+      ]
+     }
+    ]
+   },
+   {
+    "kind": "other",
+    "seeking": "a backgammon partner",
+    "offering": "a backgammon partner at a cafe",
+    "headline_options": [
+     "Backgammon at a cafe",
+     "Backgammon partner",
+     "Weekly backgammon games"
+    ],
+    "intent_options": [
+     "I play backgammon and want a regular partner at a cafe in SF.",
+     "Looking for someone to play backgammon with in San Francisco over coffee.",
+     "I'd like a backgammon opponent in SF once a week."
+    ],
+    "topics": [
+     "backgammon",
+     "board games",
+     "cafe games"
+    ],
+    "format": "In person",
+    "pay_options": [],
+    "details": [
+     {
+      "about": "both",
+      "name": "free time",
+      "compare": "same",
+      "steps": [],
+      "value_options": [
+       [
+        "weekday evenings",
+        "weekend mornings",
+        "weekend afternoons"
+       ],
+       [
+        "weekend mornings",
+        "weekend afternoons"
+       ],
+       [
+        "weekday evenings",
+        "weekend afternoons"
+       ],
+       [
+        "weekday mornings",
+        "weekday afternoons",
+        "weekday evenings"
+       ]
+      ]
+     }
+    ]
+   },
+   {
+    "kind": "other",
+    "seeking": "cribbage players",
+    "offering": "a cribbage night at a cafe",
+    "headline_options": [
+     "Cribbage night",
+     "Cribbage players wanted",
+     "Card games at a cafe"
+    ],
+    "intent_options": [
+     "We play cribbage at a cafe in SF on weeknights and want more players.",
+     "Looking for cribbage players in San Francisco.",
+     "Join a relaxed cribbage night in SF."
+    ],
+    "topics": [
+     "cribbage",
+     "card games",
+     "cafe games"
+    ],
+    "format": "In person",
+    "pay_options": [],
+    "details": [
+     {
+      "about": "both",
+      "name": "free time",
+      "compare": "same",
+      "steps": [],
+      "value_options": [
+       [
+        "weekday evenings",
+        "weekend mornings",
+        "weekend afternoons"
+       ],
+       [
+        "weekend mornings",
+        "weekend afternoons"
+       ],
+       [
+        "weekday evenings",
+        "weekend afternoons"
+       ],
+       [
+        "weekday mornings",
+        "weekday afternoons",
+        "weekday evenings"
+       ]
+      ]
+     }
+    ]
+   },
+   {
+    "kind": "other",
+    "seeking": "players for classic card games",
+    "offering": "a card game night at a cafe",
+    "headline_options": [
+     "Card game night",
+     "Rummy and euchre at a cafe",
+     "Classic card games"
+    ],
+    "intent_options": [
+     "We play classic card games in SF at a cafe and want new players.",
+     "Looking for people to play card games in San Francisco weekly.",
+     "Join our card night in SF; we teach the rules."
+    ],
+    "topics": [
+     "card games",
+     "games night",
+     "cafe games"
+    ],
+    "format": "In person",
+    "pay_options": [],
+    "details": [
+     {
+      "about": "both",
+      "name": "free time",
+      "compare": "same",
+      "steps": [],
+      "value_options": [
+       [
+        "weekday evenings",
+        "weekend mornings",
+        "weekend afternoons"
+       ],
+       [
+        "weekend mornings",
+        "weekend afternoons"
+       ],
+       [
+        "weekday evenings",
+        "weekend afternoons"
+       ],
+       [
+        "weekday mornings",
+        "weekday afternoons",
+        "weekday evenings"
+       ]
+      ]
+     }
+    ]
+   },
+   {
+    "kind": "other",
+    "seeking": "a dominoes partner",
+    "offering": "a dominoes table in the park",
+    "headline_options": [
+     "Dominoes in the park",
+     "Dominoes players",
+     "Weekly dominoes"
+    ],
+    "intent_options": [
+     "We play dominoes in a park in SF on weekends and welcome new players.",
+     "Looking for people to play dominoes with in San Francisco.",
+     "Join a friendly dominoes game in SF."
+    ],
+    "topics": [
+     "dominoes",
+     "games",
+     "outdoors"
+    ],
+    "format": "In person",
+    "pay_options": [],
+    "details": [
+     {
+      "about": "both",
+      "name": "free time",
+      "compare": "same",
+      "steps": [],
+      "value_options": [
+       [
+        "weekday evenings",
+        "weekend mornings",
+        "weekend afternoons"
+       ],
+       [
+        "weekend mornings",
+        "weekend afternoons"
+       ],
+       [
+        "weekday evenings",
+        "weekend afternoons"
+       ],
+       [
+        "weekday mornings",
+        "weekday afternoons",
+        "weekday evenings"
+       ]
+      ]
+     }
+    ]
+   },
+   {
+    "kind": "other",
+    "seeking": "a fun run buddy",
+    "offering": "a fun run and race buddy",
+    "headline_options": [
+     "Fun run buddy",
+     "Race day partner",
+     "Someone to run races with"
+    ],
+    "intent_options": [
+     "I sign up for fun runs in SF and want a buddy to train with and run alongside.",
+     "Looking for a race partner in San Francisco, costumes optional.",
+     "I'd like a friend for fun runs and 10Ks in SF."
+    ],
+    "topics": [
+     "fun runs",
+     "races",
+     "running"
+    ],
+    "format": "In person",
+    "pay_options": [],
+    "details": [
+     {
+      "about": "both",
+      "name": "free time",
+      "compare": "same",
+      "steps": [],
+      "value_options": [
+       [
+        "weekday evenings",
+        "weekend mornings",
+        "weekend afternoons"
+       ],
+       [
+        "weekend mornings",
+        "weekend afternoons"
+       ],
+       [
+        "weekday evenings",
+        "weekend afternoons"
+       ],
+       [
+        "weekday mornings",
+        "weekday afternoons",
+        "weekday evenings"
+       ]
+      ]
+     }
+    ]
+   },
+   {
+    "kind": "other",
+    "seeking": "volunteer driving shifts",
+    "offering": "a volunteer driver with a car",
+    "headline_options": [
+     "Volunteer driver with a car",
+     "Can drive for a good cause",
+     "Weekend volunteer driver"
+    ],
+    "intent_options": [
+     "I have a car and free weekend mornings and want to volunteer driving deliveries in SF.",
+     "I'd like to volunteer as a driver in San Francisco for a food bank or pantry.",
+     "Looking for a volunteer driving shift in SF, I can do a few hours a week."
+    ],
+    "topics": [
+     "volunteer driving",
+     "food bank",
+     "volunteering"
+    ],
+    "format": "In person",
+    "pay_options": [],
+    "details": [
+     {
+      "about": "both",
+      "name": "free time",
+      "compare": "same",
+      "steps": [],
+      "value_options": [
+       [
+        "weekday evenings",
+        "weekend mornings",
+        "weekend afternoons"
+       ],
+       [
+        "weekend mornings",
+        "weekend afternoons"
+       ],
+       [
+        "weekday evenings",
+        "weekend afternoons"
+       ],
+       [
+        "weekday mornings",
+        "weekday afternoons",
+        "weekday evenings"
+       ]
+      ]
+     }
+    ]
+   },
+   {
+    "kind": "other",
+    "seeking": "volunteer shifts",
+    "offering": "a weekend volunteer",
+    "headline_options": [
+     "Weekend volunteer",
+     "Free time to help out",
+     "Looking to volunteer"
+    ],
+    "intent_options": [
+     "I want to volunteer in SF on weekends, sorting, serving or cleaning up.",
+     "Looking for a volunteer shift in San Francisco wherever help is needed.",
+     "I'd like to give a few hours a week to a cause in SF."
+    ],
+    "topics": [
+     "volunteering",
+     "community",
+     "helping out"
+    ],
+    "format": "In person",
+    "pay_options": [],
+    "details": [
+     {
+      "about": "both",
+      "name": "free time",
+      "compare": "same",
+      "steps": [],
+      "value_options": [
+       [
+        "weekday evenings",
+        "weekend mornings",
+        "weekend afternoons"
+       ],
+       [
+        "weekend mornings",
+        "weekend afternoons"
+       ],
+       [
+        "weekday evenings",
+        "weekend afternoons"
+       ],
+       [
+        "weekday mornings",
+        "weekday afternoons",
+        "weekday evenings"
+       ]
+      ]
+     }
+    ]
+   },
+   {
+    "kind": "other",
+    "seeking": "someone who understands grief",
+    "offering": "a grief support circle",
+    "headline_options": [
+     "Grief support circle",
+     "Peer support after a loss",
+     "Talking about grief"
+    ],
+    "intent_options": [
+     "I host a small peer grief support circle online for people who've lost someone.",
+     "A video grief circle for anyone missing a parent, partner or friend.",
+     "We meet online every other week to talk about loss and support each other."
+    ],
+    "topics": [
+     "grief",
+     "peer support",
+     "support group"
+    ],
+    "format": "Online",
+    "pay_options": [],
+    "details": []
+   },
+   {
+    "kind": "other",
+    "seeking": "a peer to talk with about loss",
+    "offering": "a grief peer to talk with",
+    "headline_options": [
+     "Peer to talk about loss",
+     "Grief buddy",
+     "Someone who gets it"
+    ],
+    "intent_options": [
+     "I lost my dad two years ago and want to be a peer for someone grieving, online.",
+     "I'd like a grief buddy to talk with by video now and then.",
+     "Looking for someone who's grieving too, to check in with online."
+    ],
+    "topics": [
+     "grief",
+     "peer support",
+     "loss"
+    ],
+    "format": "Online",
+    "pay_options": [],
+    "details": []
+   },
+   {
+    "kind": "other",
+    "seeking": "a check-in buddy",
+    "offering": "a daily check-in buddy",
+    "headline_options": [
+     "Daily check-in buddy",
+     "Let's check on each other",
+     "Safety check-ins for people living alone"
+    ],
+    "intent_options": [
+     "I live alone in SF and want a buddy we each text daily to make sure we're okay.",
+     "Looking for someone in San Francisco to check on each other every day.",
+     "I'd like a check-in partner in SF; if one of us goes quiet, the other calls."
+    ],
+    "topics": [
+     "check-ins",
+     "living alone",
+     "peer support"
+    ],
+    "format": "In person or online",
+    "pay_options": [],
+    "details": []
+   },
+   {
+    "kind": "other",
+    "seeking": "newcomers who want help settling in",
+    "offering": "help for newcomers with renting, banking and paperwork",
+    "headline_options": [
+     "Help settling in to the US",
+     "Newcomer help with forms and banking",
+     "Settling-in volunteer"
+    ],
+    "intent_options": [
+     "I volunteer helping newcomers understand leases, bank accounts and paperwork, by video or in SF.",
+     "Happy to explain renting, credit and banking to people new to the US, online.",
+     "I help newcomers in SF set up accounts and read leases, free."
+    ],
+    "topics": [
+     "newcomers",
+     "banking",
+     "renting"
+    ],
+    "format": "In person or online",
+    "pay_options": [],
+    "details": [
+     {
+      "about": "both",
+      "name": "free time",
+      "compare": "same",
+      "steps": [],
+      "value_options": [
+       [
+        "weekday evenings",
+        "weekend mornings",
+        "weekend afternoons"
+       ],
+       [
+        "weekend mornings",
+        "weekend afternoons"
+       ],
+       [
+        "weekday evenings",
+        "weekend afternoons"
+       ],
+       [
+        "weekday mornings",
+        "weekday afternoons",
+        "weekday evenings"
+       ]
+      ]
+     }
+    ]
+   },
+   {
+    "kind": "other",
+    "seeking": "volunteer help with forms",
+    "offering": "help filling out forms for people learning English",
+    "headline_options": [
+     "Help filling out forms",
+     "Form help for English learners",
+     "Applications made easier"
+    ],
+    "intent_options": [
+     "I volunteer in SF helping people who are still learning English fill out housing and job applications.",
+     "Free help in San Francisco with forms, applications and letters.",
+     "I'll sit down with you in SF and go through applications line by line."
+    ],
+    "topics": [
+     "forms",
+     "applications",
+     "English learners"
+    ],
+    "format": "In person",
+    "pay_options": [],
+    "details": [
+     {
+      "about": "both",
+      "name": "free time",
+      "compare": "same",
+      "steps": [],
+      "value_options": [
+       [
+        "weekday evenings",
+        "weekend mornings",
+        "weekend afternoons"
+       ],
+       [
+        "weekend mornings",
+        "weekend afternoons"
+       ],
+       [
+        "weekday evenings",
+        "weekend afternoons"
+       ],
+       [
+        "weekday mornings",
+        "weekday afternoons",
+        "weekday evenings"
+       ]
+      ]
+     }
+    ]
+   },
+   {
+    "kind": "other",
+    "seeking": "someone to share a dog with",
+    "offering": "a dog to share part-time",
+    "headline_options": [
+     "Share my dog part-time",
+     "Part-time dog for a dog lover",
+     "Co-parent my dog"
+    ],
+    "intent_options": [
+     "I have a friendly dog in SF and want someone to share him part-time: walks, weekends, sleepovers.",
+     "Looking for a dog lover in San Francisco to share my dog a few days a week.",
+     "My dog loves people; I'd like a part-time co-owner in SF."
+    ],
+    "topics": [
+     "dog sharing",
+     "dogs",
+     "pets"
+    ],
+    "format": "In person",
+    "pay_options": [],
+    "details": [
+     {
+      "about": "both",
+      "name": "free time",
+      "compare": "same",
+      "steps": [],
+      "value_options": [
+       [
+        "weekday evenings",
+        "weekend mornings",
+        "weekend afternoons"
+       ],
+       [
+        "weekend mornings",
+        "weekend afternoons"
+       ],
+       [
+        "weekday evenings",
+        "weekend afternoons"
+       ],
+       [
+        "weekday mornings",
+        "weekday afternoons",
+        "weekday evenings"
+       ]
+      ]
+     }
+    ]
+   },
+   {
+    "kind": "other",
+    "seeking": "a dog to share",
+    "offering": "a dog lover for part-time dog sharing",
+    "headline_options": [
+     "Dog lover for part-time sharing",
+     "Can't own a dog, love to share one",
+     "Part-time dog companion"
+    ],
+    "intent_options": [
+     "I love dogs but can't have one full time; I'd share someone's dog in SF a few days a week.",
+     "Looking to share a dog in San Francisco: walks, weekends and dog-sitting.",
+     "I'd be a part-time dog parent in SF for a friendly pup."
+    ],
+    "topics": [
+     "dog sharing",
+     "dogs",
+     "pets"
+    ],
+    "format": "In person",
+    "pay_options": [],
+    "details": [
+     {
+      "about": "both",
+      "name": "free time",
+      "compare": "same",
+      "steps": [],
+      "value_options": [
+       [
+        "weekday evenings",
+        "weekend mornings",
+        "weekend afternoons"
+       ],
+       [
+        "weekend mornings",
+        "weekend afternoons"
+       ],
+       [
+        "weekday evenings",
+        "weekend afternoons"
+       ],
+       [
+        "weekday mornings",
+        "weekday afternoons",
+        "weekday evenings"
+       ]
+      ]
+     }
+    ]
+   },
+   {
+    "kind": "other",
+    "seeking": "people who want a church community",
+    "offering": "a welcoming church community group",
+    "headline_options": [
+     "Church community group",
+     "Faith community and service",
+     "Join our church's small group"
+    ],
+    "intent_options": [
+     "Our church small group in SF meets weekly and does community service together; newcomers welcome.",
+     "Looking for people in San Francisco who want a faith community and service projects.",
+     "We welcome new friends to church and community events in SF."
+    ],
+    "topics": [
+     "church",
+     "faith",
+     "community"
+    ],
+    "format": "In person",
+    "pay_options": [],
+    "details": [
+     {
+      "about": "both",
+      "name": "free time",
+      "compare": "same",
+      "steps": [],
+      "value_options": [
+       [
+        "weekday evenings",
+        "weekend mornings",
+        "weekend afternoons"
+       ],
+       [
+        "weekend mornings",
+        "weekend afternoons"
+       ],
+       [
+        "weekday evenings",
+        "weekend afternoons"
+       ],
+       [
+        "weekday mornings",
+        "weekday afternoons",
+        "weekday evenings"
+       ]
+      ]
+     }
+    ]
+   },
+   {
+    "kind": "other",
+    "seeking": "a companion for church and community events",
+    "offering": "a companion for church and community events",
+    "headline_options": [
+     "Church companion",
+     "Friend for services and events",
+     "Faith and community friend"
+    ],
+    "intent_options": [
+     "I'd like a friend in SF to go to church and community events with.",
+     "Looking for a companion for services and volunteer days in San Francisco.",
+     "I want company at church and community activities in SF."
+    ],
+    "topics": [
+     "church",
+     "faith",
+     "friends"
+    ],
+    "format": "In person",
+    "pay_options": [],
+    "details": [
+     {
+      "about": "both",
+      "name": "free time",
+      "compare": "same",
+      "steps": [],
+      "value_options": [
+       [
+        "weekday evenings",
+        "weekend mornings",
+        "weekend afternoons"
+       ],
+       [
+        "weekend mornings",
+        "weekend afternoons"
+       ],
+       [
+        "weekday evenings",
+        "weekend afternoons"
+       ],
+       [
+        "weekday mornings",
+        "weekday afternoons",
+        "weekday evenings"
+       ]
+      ]
+     }
+    ]
+   },
+   {
+    "kind": "other",
+    "seeking": "people for a faith discussion group",
+    "offering": "a faith discussion group",
+    "headline_options": [
+     "Faith discussion group",
+     "Talk about faith and life",
+     "Spiritual conversation group"
+    ],
+    "intent_options": [
+     "We meet monthly in SF to talk about faith and life, all backgrounds welcome.",
+     "A faith and spirituality discussion group in San Francisco, in person or online.",
+     "Join a thoughtful conversation about belief and meaning in SF."
+    ],
+    "topics": [
+     "faith",
+     "spirituality",
+     "discussion"
+    ],
+    "format": "In person or online",
+    "pay_options": [],
+    "details": [
+     {
+      "about": "both",
+      "name": "free time",
+      "compare": "same",
+      "steps": [],
+      "value_options": [
+       [
+        "weekday evenings",
+        "weekend mornings",
+        "weekend afternoons"
+       ],
+       [
+        "weekend mornings",
+        "weekend afternoons"
+       ],
+       [
+        "weekday evenings",
+        "weekend afternoons"
+       ],
+       [
+        "weekday mornings",
+        "weekday afternoons",
+        "weekday evenings"
+       ]
+      ]
+     }
+    ]
+   },
+   {
+    "kind": "other",
+    "seeking": "families who want to borrow baby gear",
+    "offering": "a neighborhood baby gear lending library",
+    "headline_options": [
+     "Baby gear lending library",
+     "Borrow baby gear free",
+     "Kid gear to borrow"
+    ],
+    "intent_options": [
+     "We run a free baby gear lending library in SF: car seats, carriers, cribs and more.",
+     "Borrow baby gear in San Francisco instead of buying it.",
+     "Our lending shelf in SF has strollers and car seats for short visits."
+    ],
+    "topics": [
+     "baby gear",
+     "lending library",
+     "parenting"
+    ],
+    "format": "In person",
+    "pay_options": [],
+    "details": []
+   },
+   {
+    "kind": "other",
+    "seeking": "a family to rent my three-bedroom house",
+    "offering": "a three-bedroom house for rent",
+    "headline_options": [
+     "Three-bedroom house for rent",
+     "Family home with a yard",
+     "3BR house near schools"
+    ],
+    "intent_options": [
+     "I'm renting out a three-bedroom house in SF with a small yard, near a public elementary school.",
+     "Three-bedroom house for rent in San Francisco, long-term lease.",
+     "Family-sized home for rent in SF with a garage and laundry."
+    ],
+    "topics": [
+     "house for rent",
+     "three bedrooms",
+     "family housing"
+    ],
+    "format": "In person",
+    "pay_options": [
+     "$5,200 a month",
+     "$5,800 a month",
+     "$6,400 a month"
+    ],
+    "details": []
+   },
+   {
+    "kind": "other",
+    "seeking": "tenants for a three-bedroom flat",
+    "offering": "a three-bedroom flat for rent",
+    "headline_options": [
+     "Three-bedroom flat for rent",
+     "Big flat for a family",
+     "3BR flat with laundry"
+    ],
+    "intent_options": [
+     "I have a three-bedroom flat for rent in SF with in-unit laundry.",
+     "Three-bedroom flat in San Francisco, good for a family or roommates.",
+     "Renting a 3BR flat in SF, available next month."
+    ],
+    "topics": [
+     "apartment for rent",
+     "three bedrooms",
+     "family housing"
+    ],
+    "format": "In person",
+    "pay_options": [
+     "$4,600 a month",
+     "$5,000 a month",
+     "$5,500 a month"
+    ],
+    "details": []
+   },
+   {
+    "kind": "other",
+    "seeking": "a family-sized rental",
+    "offering": "a family looking for a three-bedroom rental",
+    "headline_options": [
+     "Family looking for a 3BR",
+     "Need a family-sized rental",
+     "Three-bedroom wanted"
+    ],
+    "intent_options": [
+     "We're a family of four looking for a three-bedroom rental in SF near good schools.",
+     "Looking for a family-sized home to rent in San Francisco.",
+     "We want a 3BR in SF with a long lease."
+    ],
+    "topics": [
+     "house for rent",
+     "family housing",
+     "three bedrooms"
+    ],
+    "format": "In person",
+    "pay_options": [
+     "$4,800 a month",
+     "$5,500 a month",
+     "$6,000 a month"
+    ],
+    "details": []
+   },
+   {
+    "kind": "other",
+    "seeking": "a two-bedroom apartment",
+    "offering": "two professionals looking for a two-bedroom",
+    "headline_options": [
+     "Two professionals seeking a 2BR",
+     "Tidy pair looking for a two-bedroom",
+     "2BR wanted"
+    ],
+    "intent_options": [
+     "Two of us with steady jobs want a two-bedroom apartment in SF, ideally with laundry.",
+     "Looking for a 2BR in San Francisco for two tidy professionals.",
+     "We want a two-bedroom in SF with a long lease."
+    ],
+    "topics": [
+     "apartment for rent",
+     "two bedrooms",
+     "roommates"
+    ],
+    "format": "In person",
+    "pay_options": [
+     "$3,400 a month",
+     "$3,800 a month",
+     "$4,200 a month"
+    ],
+    "details": []
+   },
+   {
+    "kind": "other",
+    "seeking": "someone to rent my garage workspace",
+    "offering": "a garage workspace for projects",
+    "headline_options": [
+     "Garage workspace for rent",
+     "Space to work on bikes or cars",
+     "Garage for projects"
+    ],
+    "intent_options": [
+     "I rent out my garage in SF as a workspace for motorcycles, bikes or projects, with power and light.",
+     "Garage workspace for rent in San Francisco by the month.",
+     "Need a place to wrench? My garage in SF is available."
+    ],
+    "topics": [
+     "garage space",
+     "workspace",
+     "projects"
+    ],
+    "format": "In person",
+    "pay_options": [
+     "$250 a month",
+     "$350 a month",
+     "$450 a month"
+    ],
+    "details": []
+   },
+   {
+    "kind": "other",
+    "seeking": "a bench in a shared workshop",
+    "offering": "a bench renter for a shared workshop",
+    "headline_options": [
+     "Workshop bench for rent",
+     "Shared workshop space",
+     "Bench space for makers"
+    ],
+    "intent_options": [
+     "Our shared workshop in SF has a bench open for a maker, with tools to share.",
+     "Bench space for rent in a San Francisco workshop.",
+     "We're renting a workbench in our SF shop by the month."
+    ],
+    "topics": [
+     "workshop space",
+     "makers",
+     "rental"
+    ],
+    "format": "In person",
+    "pay_options": [
+     "$200 a month",
+     "$300 a month",
+     "$400 a month"
+    ],
+    "details": []
+   },
+   {
+    "kind": "other",
+    "seeking": "a garage or workshop to rent",
+    "offering": "a tinkerer looking for workspace",
+    "headline_options": [
+     "Need a garage to work in",
+     "Looking for workshop space",
+     "Space for my projects"
+    ],
+    "intent_options": [
+     "I need a garage or workshop in SF to work on my motorcycle on weekends.",
+     "Looking for workspace in San Francisco with power for tools.",
+     "I'd rent a garage in SF by the month for projects."
+    ],
+    "topics": [
+     "garage space",
+     "workspace",
+     "projects"
+    ],
+    "format": "In person",
+    "pay_options": [
+     "$200 a month",
+     "$300 a month",
+     "$400 a month"
+    ],
+    "details": []
+   },
+   {
+    "kind": "other",
+    "seeking": "a tenant for a small room",
+    "offering": "a small room in a shared flat",
+    "headline_options": [
+     "Small room in a shared flat",
+     "Affordable room near transit",
+     "Cozy room for rent"
+    ],
+    "intent_options": [
+     "I have a small room for rent in a shared flat in SF, close to transit.",
+     "Affordable room in San Francisco in a friendly shared flat.",
+     "Renting a small room in SF with shared kitchen and bath."
+    ],
+    "topics": [
+     "room for rent",
+     "shared housing",
+     "affordable"
+    ],
+    "format": "In person",
+    "pay_options": [
+     "$1,000 a month",
+     "$1,100 a month",
+     "$1,200 a month"
+    ],
+    "details": []
+   },
+   {
+    "kind": "dating",
+    "seeking": "an ace-friendly romantic partner",
+    "offering": "an ace-friendly romantic partner",
+    "headline_options": [
+     "Romance without pressure",
+     "Asexual and dating",
+     "Ace-friendly dating"
+    ],
+    "intent_options": [
+     "I'm asexual and want a romantic relationship in SF with someone who's ace or happy with that.",
+     "Looking for romance in San Francisco that doesn't center sex.",
+     "I want a partner in SF for dates, affection and commitment, without sexual pressure."
+    ],
+    "topics": [
+     "asexual",
+     "romance",
+     "dating"
+    ],
+    "format": "In person",
+    "pay_options": [],
+    "details": [
+     {
+      "about": "both",
+      "name": "free time",
+      "compare": "same",
+      "steps": [],
+      "value_options": [
+       [
+        "weekday evenings",
+        "weekend mornings",
+        "weekend afternoons"
+       ],
+       [
+        "weekend mornings",
+        "weekend afternoons"
+       ],
+       [
+        "weekday evenings",
+        "weekend afternoons"
+       ],
+       [
+        "weekday mornings",
+        "weekday afternoons",
+        "weekday evenings"
+       ]
+      ]
+     }
+    ]
+   },
+   {
+    "kind": "dating",
+    "seeking": "a partner on the ace spectrum",
+    "offering": "a romantic partner on the ace spectrum",
+    "headline_options": [
+     "Ace spectrum and looking",
+     "Romantic, not sexual",
+     "Dating on the ace spectrum"
+    ],
+    "intent_options": [
+     "I'm on the ace spectrum and want a romantic partner in SF who is too or gets it.",
+     "Looking for an ace or ace-friendly partner in San Francisco.",
+     "I want a slow, affectionate relationship in SF with someone ace-friendly."
+    ],
+    "topics": [
+     "asexual",
+     "romance",
+     "dating"
+    ],
+    "format": "In person",
+    "pay_options": [],
+    "details": [
+     {
+      "about": "both",
+      "name": "free time",
+      "compare": "same",
+      "steps": [],
+      "value_options": [
+       [
+        "weekday evenings",
+        "weekend mornings",
+        "weekend afternoons"
+       ],
+       [
+        "weekend mornings",
+        "weekend afternoons"
+       ],
+       [
+        "weekday evenings",
+        "weekend afternoons"
+       ],
+       [
+        "weekday mornings",
+        "weekday afternoons",
+        "weekday evenings"
+       ]
+      ]
+     }
+    ]
+   },
+   {
+    "kind": "dating",
+    "seeking": "a partner who shares my faith",
+    "offering": "a partner who shares my faith",
+    "headline_options": [
+     "Faith matters to me",
+     "Looking for a partner of faith",
+     "Dating with faith at the center"
+    ],
+    "intent_options": [
+     "My faith is central to my life and I want a partner in SF who shares it.",
+     "Looking for a serious relationship in San Francisco with someone who takes faith seriously.",
+     "I want to date someone in SF who goes to church and wants a faith-centered home."
+    ],
+    "topics": [
+     "faith",
+     "church",
+     "dating"
+    ],
+    "format": "In person",
+    "pay_options": [],
+    "details": [
+     {
+      "about": "both",
+      "name": "free time",
+      "compare": "same",
+      "steps": [],
+      "value_options": [
+       [
+        "weekday evenings",
+        "weekend mornings",
+        "weekend afternoons"
+       ],
+       [
+        "weekend mornings",
+        "weekend afternoons"
+       ],
+       [
+        "weekday evenings",
+        "weekend afternoons"
+       ],
+       [
+        "weekday mornings",
+        "weekday afternoons",
+        "weekday evenings"
+       ]
+      ]
+     }
+    ]
+   },
+   {
+    "kind": "dating",
+    "seeking": "a churchgoing partner",
+    "offering": "a churchgoing partner",
+    "headline_options": [
+     "Churchgoer looking for love",
+     "Faith-centered dating",
+     "Sunday services and Sunday brunch"
+    ],
+    "intent_options": [
+     "I go to church every week and want to meet someone in SF who does too.",
+     "Looking for a churchgoing partner in San Francisco for something serious.",
+     "I'd like to date someone in SF who shares my faith and values."
+    ],
+    "topics": [
+     "church",
+     "faith",
+     "dating"
+    ],
+    "format": "In person",
+    "pay_options": [],
+    "details": [
+     {
+      "about": "both",
+      "name": "free time",
+      "compare": "same",
+      "steps": [],
+      "value_options": [
+       [
+        "weekday evenings",
+        "weekend mornings",
+        "weekend afternoons"
+       ],
+       [
+        "weekend mornings",
+        "weekend afternoons"
+       ],
+       [
+        "weekday evenings",
+        "weekend afternoons"
+       ],
+       [
+        "weekday mornings",
+        "weekday afternoons",
+        "weekday evenings"
+       ]
+      ]
+     }
+    ]
+   },
+   {
+    "kind": "dating",
+    "seeking": "a partner who loves live shows",
+    "offering": "a partner who loves live shows",
+    "headline_options": [
+     "Concerts and shows together",
+     "Live music lover dating",
+     "Shows, then late dinner"
+    ],
+    "intent_options": [
+     "I love concerts and theater and want to date someone in SF who'd go with me.",
+     "Looking for a partner in San Francisco who enjoys live music and shows.",
+     "I want to date someone in SF who's always up for a show."
+    ],
+    "topics": [
+     "live music",
+     "theater",
+     "dating"
+    ],
+    "format": "In person",
+    "pay_options": [],
+    "details": [
+     {
+      "about": "both",
+      "name": "free time",
+      "compare": "same",
+      "steps": [],
+      "value_options": [
+       [
+        "weekday evenings",
+        "weekend mornings",
+        "weekend afternoons"
+       ],
+       [
+        "weekend mornings",
+        "weekend afternoons"
+       ],
+       [
+        "weekday evenings",
+        "weekend afternoons"
+       ],
+       [
+        "weekday mornings",
+        "weekday afternoons",
+        "weekday evenings"
+       ]
+      ]
+     }
+    ]
+   }
+  ]
  }
 ]

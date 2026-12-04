@@ -5580,17 +5580,49 @@ class DemoSession:
             # Where they are looking decides where a fact about themselves goes (SPEC §2, the Concierge): on one of
             # their listings, a save to Your info goes to that listing's own agent instead, with their own words (which
             # carry whether to keep it hidden), so a detail they asked for on the listing never lands only in Your info.
-            if tool == "update_info" and context not in (None, "me", "new"):
-                tool, args = "message_listing", {"listing_id": context, "text": text}
-            # With nothing open, the same for the listing the chat is about (subject): a save to Your info goes to that
-            # listing with their own words, unless the agent marked it general (update_info's own "general": they said
-            # it is about them in general, for all their listings, or to keep it in their info), so the details they
-            # give for a listing they just started land on it, through build_draft, never only in Your info.
-            elif tool == "update_info" and subject is not None and args.get("general") is not True:
-                tool, args = "message_listing", {"listing_id": subject, "text": text}
-                if subject in opened:  # their words already went to it this turn: never twice
-                    return True, "Their message already went to that listing this turn: its result says what it kept."
-            return self._main_tool(slot, generation, tool, args, done, refused, opened, text)
+            # With nothing open, the same for the listing the chat is about (subject), unless the agent marked it
+            # general (update_info's own "general": they said it is about them in general, for all their listings, or
+            # to keep it in their info), so the details they give for a listing they just started land on it, through
+            # build_draft, never only in Your info.
+            lid = None
+            if tool == "update_info" and isinstance(args, dict):
+                if context not in (None, "me", "new"):
+                    lid = context
+                elif subject is not None and args.get("general") is not True:
+                    lid = subject
+            if lid is None:
+                return self._main_tool(slot, generation, tool, args, done, refused, opened, text)
+            return reroute(lid, args)
+
+        def reroute(lid, args):
+            # Taking something out is about Your info itself: removals still go there, by Your info's own rules. What it
+            # adds goes to the listing (a call that only takes out goes nowhere else). The model is told plainly where
+            # it went, and the person is shown it in fixed words (main_agent.FIXED), never a claim it is in their info.
+            items = args.get("items") if isinstance(args.get("items"), list) else []
+            remove = args.get("remove") if isinstance(args.get("remove"), list) else []
+            ok, said = True, []
+            if remove:
+                ok, out = self._main_tool(slot, generation, "update_info", {**args, "items": []}, done, refused,
+                                          opened, text)
+                said.append(out)
+                if not items:
+                    return ok, " ".join(said)
+            if lid in opened:  # their words already went to it this turn: never twice
+                said.append("Their message already went to that listing this turn: its result says what it kept. "
+                            "Nothing it asked to add went to their info.")
+                return ok, " ".join(said)
+            before = len(done)
+            went, out = self._main_tool(slot, generation, "message_listing", {"listing_id": lid, "text": text}, done,
+                                        refused, opened, text)
+            if went:
+                title, heard = self._main_said(slot, generation, lid)
+                if heard:
+                    done.insert(before + 1, heard)  # after "I took that into ...": the listing's own reply
+                refused.append(main_agent.FIXED)
+                out = (f"Nothing was added to their info: what they said went to listing {lid} "
+                       f"({title or 'untitled'}) instead, so never say it is in their info or profile. " + out)
+            said.append(out)
+            return ok and went, " ".join(said)
 
         reply, meter, modeled = None, None, llm is not None and hasattr(llm, "main_respond")
         try:

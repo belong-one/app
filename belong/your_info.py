@@ -306,7 +306,9 @@ def items_from_model(raw, info=()) -> tuple:
         else:
             fit = max(0, min(MAX_VALUES["me"], INFO_VALUES_MAX - len(held)))
             values, left = new[:fit], new[fit:]
-            why = (f"at most {MAX_VALUES['me']} values go into one item at a time" if fit == MAX_VALUES["me"]
+            # Whichever limit bound: once this save fills the item, it is the item's own, so no later save is implied.
+            why = (f"at most {MAX_VALUES['me']} values go into one item at a time"
+                   if len(held) + fit < INFO_VALUES_MAX
                    else f"an item in your info holds at most {INFO_VALUES_MAX} values")
         problems = item_problems(key, values) if values or not left else []
         if problems:

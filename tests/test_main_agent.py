@@ -243,6 +243,29 @@ class DetailsGoWhereTheChatIs(unittest.TestCase):
         self.assertEqual(stub.listing_texts[-1], "I speak Portuguese and some French")  # that listing's agent got it
         self.assertEqual(self.info(s), before)  # and Your info is unchanged
         self.assertEqual(last(s)["listings"], [lid])
+        ok, out = stub.results[0]
+        self.assertTrue(ok)
+        self.assertIn("Nothing was added to their info", out)  # the model is told where it went
+        self.assertIn(lid, out)
+        self.assertNotIn("your info", last(s)["text"])  # never the model's claim that it is in their info
+        self.assertIn("I took that into", last(s)["text"])
+        self.assertIn("Tell me more about it.", last(s)["text"])  # the listing's own reply, in fixed words
+
+    def test_taking_something_out_of_their_info_still_does_it_with_a_listing_as_subject(self):
+        stub = MainStub([("update_info", {"items": [{"name": "work", "values": ["nurse"], "hidden": False}],
+                                          "remove": [], "general": True})])
+        s = two_people(stub)
+        s.main_message("A", "Remember I'm a nurse, for all my listings")
+        stub.calls = [("create_listing", {"request": "a chess partner in Lisbon"})]
+        s.main_message("A", "Find me a chess partner in Lisbon")
+        lid = s.slots["A"].listings[0].id
+        sent = len(stub.listing_texts)
+        stub.calls = [("update_info", {"items": [], "remove": [{"name": "work", "value": ""}], "general": False})]
+        s.main_message("A", "Take my job out of my info")
+        self.assertIn(f"This chat is about: listing id {lid}", stub.contexts[-1])
+        self.assertNotIn("me:work", self.info(s))  # taken out of Your info
+        self.assertEqual(len(stub.listing_texts), sent)  # and nothing went to the listing
+        self.assertTrue(stub.results[0][0])
 
     def test_a_general_fact_still_goes_to_their_info_and_ends_the_subject(self):
         stub = MainStub([("create_listing", {"request": "a chess partner in Lisbon"})])

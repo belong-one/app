@@ -589,6 +589,20 @@ class MatchingRuns(unittest.TestCase):
         a.data("account")
         self.assertEqual(len(seen), 2)
 
+    def test_starting_matching_on_exactly_what_is_live_gives_the_matchmaker_nothing_new(self):
+        s = new_session()
+        a = Client(s, "Odile", known=True)
+        lid = a.data("save_listing", kiln())["listing"]["listing_id"]
+        a.data("start_matching", {"listing_id": lid})
+        with s.lock:
+            seen = (s.changes, s.board.changes)
+        self.assertTrue(a.data("start_matching", {"listing_id": lid})["listing"]["live"])  # unchanged: still live
+        with s.lock:
+            self.assertEqual((s.changes, s.board.changes), seen)  # so _match_if_due has nothing new to run for
+        a.data("pause_listing", {"listing_id": lid, "active": False})
+        with s.lock:
+            self.assertGreater(s.changes, seen[0])  # a real change still counts
+
     def test_matches_come_from_tool_calls_alone(self):
         from belong import server
         s = new_session(people=60)

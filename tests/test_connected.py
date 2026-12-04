@@ -172,7 +172,7 @@ class Drafts(unittest.TestCase):
         lid = item["listing_id"]
         out = self.a.call("set_visibility", {"listing_id": lid, "visibility": {"religion": "shown",
                                                                                 "neighborhood": "shown"}})
-        self.assertEqual(out["content"][-1]["text"], "Confirm on Belong.")
+        self.assertEqual(out["content"][-1]["text"], connected.CONFIRM)
         fields = {f["key"]: f["visibility"] for f in out["structuredContent"]["listing"]["fields"]}
         self.assertEqual((fields["religion"], fields["neighborhood"]), ("hidden", "shown"))
         with self.s.lock:

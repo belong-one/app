@@ -546,7 +546,7 @@ function sendAvatar() {
 // The chat's looks (the owner's choice), the first the default: each a class on the chat's root (app.css), plus the
 // shared part it takes (cs-lined: a transcript with a prompt or label before each line). The viewer's own convenience,
 // kept in this browser alone (never sent anywhere); what isn't one of these reads as the first.
-const CHAT_STYLES = [["mono", "Mono", "cs-lined"], ["hybrid", "Hybrid", "cs-lined"], ["messenger", "Messenger", ""]];
+const CHAT_STYLES = [["hybrid", "Hybrid", "cs-lined"], ["mono", "Mono", "cs-lined"], ["messenger", "Messenger", ""]];
 const CHAT_STYLE_KEY = "belong.chatStyle";
 const chatStyleOf = k => CHAT_STYLES.some(([a]) => a === k) ? k : CHAT_STYLES[0][0];
 let chatStyle = chatStyleOf(store.get(CHAT_STYLE_KEY));
@@ -920,8 +920,7 @@ function personalPrompts() {
   const mine = [];
   for (const l of order) {
     const t = low(titleOf(l)), key = "l-" + idPart(l.id), st = statusOf(l);
-    if (st === "live") {
-      mine.push([key + "-matches", `Any new matches for ${t}?`]);
+    if (st === "live") {  // new matches: the one fixed "Any new matches?" (the owner's choice), not one per listing
       if (questionsOf(l).length) mine.push([key + "-questions", `Any new questions for ${t}?`]);
     } else if (st === "paused") mine.push([key + "-resume", `Resume ${t}`]);
     else if (canSave({ draft: l.draft }, l)) mine.push([key + "-start", `Start matching for ${t}`]);

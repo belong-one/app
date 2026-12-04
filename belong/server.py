@@ -2552,8 +2552,9 @@ class _Handler(BaseHTTPRequestHandler):
             else:
                 with session.lock:
                     result = action(session, body)
-            with session.lock:
-                session.changes += 1  # something happened: the Matchmaker will look again
+            if not (action is ACTIONS["submit"] and result == "unchanged"):  # exactly what is live: nothing new
+                with session.lock:
+                    session.changes += 1  # something happened: the Matchmaker will look again
         except DemoError as e:
             with session.lock:
                 return self._json(400, {"error": str(e), **shape(session)})
@@ -2565,6 +2566,8 @@ class _Handler(BaseHTTPRequestHandler):
                 out["door"] = result  # the sign-up code
             if action is ACTIONS["signup_puzzle"]:
                 out["puzzle"] = result  # the sign-up's compute puzzle
+            if action is ACTIONS["submit"] and isinstance(result, str):
+                out["result"] = result  # "unchanged": a save of what is already live
             return self._json(200, out)
 
     # -- the account site (app.belong.one): every route on APP ----------------------------------------------------
@@ -3947,7 +3950,8 @@ class _Handler(BaseHTTPRequestHandler):
         return self._json(code, {"received": code == 200})
 
     def _reply(self, session: DemoSession, who: Browser, phone, name: str, result) -> None:
-        session.changes += 1  # something happened: the Matchmaker will look again
+        if not (name == "submit" and result == "unchanged"):  # a save of exactly what is live: nothing new to match
+            session.changes += 1  # something happened: the Matchmaker will look again
         session.persist_accounts()
         code, out = view(session, who, phone)
         if name == "take_over":

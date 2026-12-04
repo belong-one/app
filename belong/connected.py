@@ -221,6 +221,7 @@ def table_for(verify: bool) -> list:
             t["inputSchema"]["properties"].pop(prop)
     return out
 WRITES = {t["name"] for t in TABLE if not t["annotations"].get("readOnlyHint")}
+UNCHANGED = object()  # _run's answer for a write that changed nothing (counted as no change, so no Matchmaker run)
 _TYPES = {"string": str, "integer": int, "boolean": bool, "object": dict, "array": list}
 
 
@@ -568,11 +569,15 @@ class Tools:
                 extra = self._run(slot, account_id, grant, tool, args, view)
                 if isinstance(extra, dict):  # a refusal or a puzzle, already shaped
                     return extra
+                quiet = extra is UNCHANGED
+                if quiet:
+                    extra = None
             except DemoError as e:
                 return self._refused(account_id, tool, str(e), s.phone_state(slot, effects=False), args,
                                      draft=tool in ("save_listing", "offers"))
             if tool in WRITES:
-                s.changes += 1
+                if not quiet:
+                    s.changes += 1  # something happened: the Matchmaker will look again
                 s.persist_accounts()
             view = s.phone_state(slot, effects=False)
             return self._replied(account_id, tool, view, args, extra or ())
@@ -599,8 +604,9 @@ class Tools:
         return None
 
     def _run(self, slot: str, account_id: str, grant: dict, tool: str, args: dict, view: dict):
-        """The phone's own action for a tool, for this slot (lock held). Returns None, a list of extra fixed texts, or
-        an already shaped result (a refusal or a puzzle)."""
+        """The phone's own action for a tool, for this slot (lock held). Returns None, a list of extra fixed texts,
+        UNCHANGED (a start of matching on exactly what is live: nothing happened), or an already shaped result (a
+        refusal or a puzzle)."""
         s, act = self.session, self.actions
         body = {"slot": slot}
         label = _short(grant.get("label"))
@@ -629,7 +635,9 @@ class Tools:
                 return self._refused(account_id, tool, not_ready(needs), view, args)
             if listing.get("listed") and not self.limits.allow([("live_save", args["listing_id"])]):
                 return self._refused(account_id, tool, TOO_MANY, view, args)
-            act["submit"](s, {**body, "listing_id": args["listing_id"], "listing": listing.get("draft") or {}})
+            saved = act["submit"](s, {**body, "listing_id": args["listing_id"], "listing": listing.get("draft") or {}})
+            if saved == "unchanged":
+                return UNCHANGED  # exactly what is live: nothing happened, so the Matchmaker has nothing new to look at
             after = s.phone_state(slot, effects=False)
             entry = _listing(after, args["listing_id"]).get("entry") or {}
             if entry.get("accepted") is False:

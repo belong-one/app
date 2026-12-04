@@ -5,6 +5,7 @@ a signed-in account (a real session's phone_state through Warden.exit_app_view).
 No network: node and the stand-in only."""
 from __future__ import annotations
 
+import copy
 import json
 import os
 import re
@@ -315,6 +316,32 @@ class TheDashboard(_Page, unittest.TestCase):
         self.assertEqual([b["context"] for b in out["sent"]], [self.lids["Ada"], "me", "new"])
         self.assertEqual([b["text"] for b in out["sent"]], ["Make it weekday mornings", "I speak two languages",
                                                           "Someone to swap books with"])
+
+    def test_save_changes_is_busy_until_belong_answers_and_more_taps_send_nothing(self):
+        # A slow answer: from the first tap the button is disabled and busy, the page says what it's doing in the
+        # agent's color (announced), and tapping again sends nothing; once Belong answers, the button is back.
+        lid = self.lids["Ada"]
+        view = copy.deepcopy(self.ada)
+        mine = next(l for l in view["listings"] if l["id"] == lid)
+        mine["unsaved"] = True
+        out = self.run_page(f"""
+  env.onAct = () => ({{ delay: 4000 }});
+  env.click("row-{lid}"); await env.advance(50);
+  const btn = () => {{ const h = env.app(), i = h.indexOf('id="save-{lid}"'); return i < 0 ? "" : h.slice(h.lastIndexOf("<button", i), h.indexOf(">", i) + 1); }};
+  out.idle = btn();
+  env.click("save-{lid}"); await env.advance(10);
+  out.busy = btn(); out.during = env.app();
+  for (let i = 0; i < 5; i++) {{ env.click("save-{lid}"); await env.advance(200); }}
+  out.sent = env.calls.filter(c => c.url === "/me/do/submit").length;
+  await env.advance(5000);
+  out.done = btn(); out.after = env.app();""", view)
+        self.assertNotIn("disabled", out["idle"])
+        self.assertIn("disabled", out["busy"])
+        self.assertIn('aria-busy="true"', out["busy"])
+        self.assertIn('role="status">Saving your changes<', out["during"])
+        self.assertEqual(out["sent"], 1)
+        self.assertNotIn("aria-busy", out["done"])
+        self.assertNotIn("Saving your changes", out["after"])
 
     def test_a_new_listing_joins_the_column_only_with_its_profile_after_the_hold(self):
         s = probe._real_world(12)

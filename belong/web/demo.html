@@ -2225,8 +2225,8 @@ function profileCard(slot, p, l, c, top = "") {
         <div class="row" style="margin-top: var(--space-4)">
           ${!d ? "" : c.editing ? `<button class="btn secondary sm" onclick="toggleEdit('${slot}')">Done editing</button>`
             : !l.listed ? `<button class="btn secondary sm" ${l.agent_busy || c.sending ? "disabled" : ""} onclick="saveDraft('${slot}')">Save draft</button>` : ""}
-          <span class="grow"></span>
-          ${d ? `<button class="btn sm" ${ready && !l.agent_busy && !c.sending ? "" : "disabled"} onclick="submit('${slot}')">${l.listed ? "Save changes" : "Start matching"}</button>` : ""}</div>
+          ${c.submitting ? `<span class="caption text-ai grow" role="status">${l.listed ? "Saving your changes" : "Starting matching"}</span>` : `<span class="grow"></span>`}
+          ${d && (!l.listed || c.submitting || unsavedHere(slot)) ? `<button class="btn sm" ${c.submitting ? `aria-busy="true" ` : ""}${ready && !l.agent_busy && !c.sending && !c.submitting ? "" : "disabled"} onclick="submit('${slot}')">${l.listed ? "Save changes" : "Start matching"}</button>` : ""}</div>
       </div>` : ""}`;
 }
 
@@ -2850,18 +2850,30 @@ async function send(slot) {
 }
 // An open detail as its agent wrote it (the server keeps its own copy of this, and the phone only changes values).
 const definition = f => detailParts(f.key) ? { about: f.about, name: f.name, compare: f.compare, steps: f.steps, required: f.required } : {};
+// A live listing has something to save: changes on its draft that aren't live yet (the server's unsaved), or ones made
+// on this phone's own copy, in the editor or not yet sent.
+function unsavedHere(slot) {
+  const l = curListing(slot), c = cur(slot);
+  return !!(l && (l.unsaved || c.editing || (c.draft && c.draftFrom !== null && JSON.stringify(c.draft) !== c.draftFrom)));
+}
 async function submit(slot) {
   const c = cur(slot), listing_id = curId(slot), d = c.draft;
+  if (c.submitting) return;  // one save at a time: more taps while it's on its way send nothing
   if (!d) { toast("There's nothing to save yet. Tell your agent what you're looking for."); return; }
   const listing = withBase(c, { intent_text: d.intent_text, exactness: d.exactness,
     fields: d.fields.filter(f => f.enabled && hasValue(f.value)).map(f => ({ key: f.key, value: f.value, visibility: f.visibility, confirmed: !!f.confirmed, ...definition(f) })) });
-  // Start matching and Save changes both save, go live and take you back to your listings.
-  if (await api("submit", { slot, listing_id, listing }) && curListing(slot).listed) {
+  // Start matching and Save changes both save, go live and take you back to your listings. Until Belong answers, the
+  // button is busy and the phone says what it's doing.
+  c.submitting = true; renderPhone(slot);
+  let sent;
+  try { sent = await api("submit", { slot, listing_id, listing }); }
+  finally { c.submitting = false; renderPhone(slot); }
+  if (sent && curListing(slot).listed) {
     const entry = curListing(slot).entry;
     if (entry && !entry.accepted) { toast((entry.problems || []).join(" ") || "That change wasn't accepted."); return; }
     Object.assign(c, { editing: false, open: true, chatMin: false });
     go(slot, "belong");
-    toast("Your listing is live.");
+    if (!(lastReply && lastReply.result === "unchanged")) toast("Your listing is live.");
   }
 }
 // Save draft keeps your own changes on the listing without starting matching, for you and your agent to

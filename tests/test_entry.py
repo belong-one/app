@@ -8,7 +8,7 @@ from dataclasses import replace
 from belong.matching.marketboard import Marketboard
 from belong.schema import DOORS, HIDDEN, ID_CHECK, K_CROWD, MAX_LISTINGS_PER_OWNER, SHOWN, Field
 from belong.synth import draft_listing, generate
-from belong.warden import ENTRY_CHECKS, detail_person_problems, specific_person_problems
+from belong.warden import ENTRY_CHECKS, detail_person_problems, specific_person_problems, unchanged
 from tests.helpers import detail, fld, listing, person, warden
 
 
@@ -142,6 +142,38 @@ class Entry(unittest.TestCase):
         w, board = warden(updates_per_day=5), Marketboard()
         results = [w.admit(person(), listing(), board).accepted for _ in range(6)]
         self.assertEqual(results, [True] * 5 + [False])
+
+    def test_only_an_accepted_update_is_counted(self):
+        """A refused try changes nothing, so it never uses up the day's allowance, whatever refused it (another check,
+        or the limit itself, which would otherwise keep the day's window open for as long as someone kept trying)."""
+        w, board = warden(updates_per_day=2), Marketboard()
+        self.assertTrue(w.admit(person(), listing(), board).accepted)  # 1 of 2
+        for _ in range(5):
+            self.assertIn("listing_schema", w.admit(person(), replace(listing(), version=2, exactness=5.0),
+                                                    board).failed_checks)
+        self.assertTrue(w.admit(person(), replace(listing(), version=2, exactness=0.7), board).accepted)  # 2 of 2
+        for hours in range(23):  # refused all day long, by the limit
+            self.assertEqual(w.admit(person(), replace(listing(), version=3, exactness=0.8), board).failed_checks,
+                             ["update_rate_limit"])
+            w.clock.advance(hours=1)
+        w.clock.advance(hours=1)  # a day after the two that went in, whatever was tried meanwhile
+        self.assertTrue(w.admit(person(), replace(listing(), version=3, exactness=0.8), board).accepted)
+
+    def test_a_save_of_exactly_what_is_live_is_unchanged_and_nothing_else_is(self):
+        """warden.unchanged: the live listing as it is, in everything but its version and time (a phone keeps it
+        without another update); any other difference, however small, is an ordinary update."""
+        w, board = warden(), Marketboard()
+        live = replace(listing(fields=[fld("city", "Lyon"), fld("religion", "Quaker", HIDDEN)]), notify_close=True)
+        self.assertFalse(unchanged(live, board, "p1"))  # not live yet: a first entry
+        self.assertTrue(w.admit(person(), live, board).accepted)
+        self.assertTrue(unchanged(replace(live, version=7, updated_at="2026-12-01T00:00:00Z"), board, "p1"))
+        shown = tuple(replace(f, visibility=SHOWN) for f in live.fields)
+        for changes in ({"intent_text": live.intent_text + " Quiet."}, {"exactness": 0.51}, {"fields": live.fields[:1]},
+                        {"fields": shown, "confirmed_shown": ("religion",)}, {"notify_close": False},
+                        {"active": False}, {"verified_only": True}, {"owner_id": "p2"}):
+            with self.subTest(changes=changes):
+                self.assertFalse(unchanged(replace(live, version=2, **changes), board, "p1"))
+        self.assertFalse(unchanged(live, board, "p2"))  # someone else's
 
     def _past_the_limit(self, **switches):
         """A live listing with these switches, its day's updates used up (3 a day here)."""

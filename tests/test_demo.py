@@ -2368,3 +2368,55 @@ class OneEntryNeverKeepsThePageDown(unittest.TestCase):
                                                         "cards": [{"kind": "no-such-kind", "id": None}]}]
         self.assertIsNone(self.s.warden.exit_app_view(view, self.slot, self.s.account_of.get(self.slot),
                                                       self.s.account_of.get))
+
+
+class RepeatedSaves(unittest.TestCase):
+    """Start matching or Save changes tapped again and again (a slow answer, an impatient person, any client): a save of
+    exactly what is live (warden.unchanged) is no update. It isn't counted against the day's limit, doesn't touch the
+    board, and adds at most one line to the chat; real changes are still limited as before."""
+
+    def setUp(self):
+        self.s = DemoSession(seed=7, agent=None)
+        climbers(self.s)
+        self.mine = self.s.slots["A"].listing()
+        self.body = fill(self.mine.draft)
+
+    def _agent_lines(self):
+        return [m["text"] for m in self.mine.chat if m.get("from") == "agent"]
+
+    def test_repeated_identical_saves_make_one_update_and_one_message(self):
+        s, lid = self.s, self.mine.id
+        live, changes, receipts = s.board.listing(lid), s.board.changes, len(s.warden.receipts)
+        lines = self._agent_lines()
+        for _ in range(8):
+            self.assertEqual(s.submit("A", self.body), "unchanged")
+        self.assertEqual(s.board.listing(lid), live)  # same version, same time: nothing went in
+        self.assertEqual(s.board.changes, changes)  # matching isn't restarted
+        self.assertEqual(len(s.warden.receipts), receipts)  # nothing sent to the Warden, nothing receipted
+        self.assertEqual(self._agent_lines(), lines)  # straight after "Your listing is live": nothing more said
+        self.assertTrue(self.mine.entry["accepted"])
+        self.assertFalse(s.phone_state("A")["listings"][0]["unsaved"])
+
+    def test_after_other_news_an_unchanged_save_says_so_once(self):
+        s = self.s
+        self.mine.chat.append({"from": "agent", "text": "Something else happened."})
+        for _ in range(4):
+            s.submit("A", self.body)
+        self.assertEqual(self._agent_lines().count("Nothing changed, so your listing stays as it was."), 1)
+
+    def test_unchanged_saves_never_use_up_the_day_but_real_ones_still_stop(self):
+        s, lid = self.s, self.mine.id
+        for _ in range(20):
+            s.submit("A", self.body)  # far past the day's limit: none of them counted
+        accepted = 0
+        for i in range(10):
+            body = {**self.body, "exactness": round(0.2 + 0.05 * i, 2)}  # a real change each time, however small
+            s.submit("A", body)
+            if not self.mine.entry["accepted"]:
+                self.assertIn("too many listing updates today", self.mine.entry["problems"])
+                break
+            accepted += 1
+            s.submit("A", body)  # the same again: free, never another update
+        # The first entry counted as one; the rest of the day's allowance went to real changes only.
+        self.assertEqual(accepted, s.warden.updates_per_day - 1)
+        self.assertEqual(s.board.listing(lid).exactness, round(0.2 + 0.05 * (accepted - 1), 2))

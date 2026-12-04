@@ -115,7 +115,8 @@ from .schema import (AGE_BANDS, AVATAR_STYLES, DOORS, SIGN_UP_DOORS, SIGN_UP_DOO
                      name_problems, split_key, value_to_json,
                      strip_invisible, text_problems, vouching_problems)
 from .synth import draft_listing, generate  # only to build the demo's board of synthetic people
-from .warden import OWN_WORDS, PLACE_KEYS, PUBLIC_BADGES_MOST, Clock, RefusedByWarden, Warden, account_problem, kept_labels
+from .warden import OWN_WORDS, PLACE_KEYS, PUBLIC_BADGES_MOST, Clock, RefusedByWarden, Warden, account_problem, kept_labels, \
+    unchanged
 
 # Shown with a sign-up code, which the demo puts on screen because there is no SMS provider.
 SMS_NOTE = "Demo only: no text message is sent"
@@ -4509,11 +4510,14 @@ class DemoSession:
 
     # -- 3. entering the room -----------------------------------------------------
 
-    def submit(self, slot: str, body: dict, listing_id=None) -> None:
+    def submit(self, slot: str, body: dict, listing_id=None):
         """Start matching, or Save changes: the listing as the phone sends it goes to the Warden's entry check, and if
         it's accepted, live. Refused while the person's agent is replying or updating their profile, as Save draft is:
         its update would be made from the draft as it was. Changes made on an older copy of the draft (body["base"])
-        are made on the draft as it now is first, as keep_change makes them (_rebased)."""
+        are made on the draft as it now is first, as keep_change makes them (_rebased). A save of exactly what is live
+        (warden.unchanged) changes nothing: it isn't another update (never counted against the day's limit, never
+        restarting matching or dropping questions), says so at most once (not again straight after a save's own line,
+        so repeated taps add nothing) and answers "unchanged"."""
         st = self._signed_up(slot)
         mine = st.listing(listing_id)
         if mine.agent_busy:
@@ -4522,6 +4526,13 @@ class DemoSession:
         if isinstance(body, dict) and isinstance(body.get("base"), dict) and mine.draft:
             body, _ = self._rebased(mine, body, body["base"], live=True)  # made on the draft as it now is
         listing = self._listing_from_json(st, mine, body)
+        if unchanged(listing, self.board, st.person_id):
+            self._sync_draft(mine, self.board.listing(mine.id))
+            mine.entry = {"accepted": True, "problems": []}
+            if not (mine.chat and mine.chat[-1].get("live")):
+                mine.chat.append({"from": "agent", "text": "Nothing changed, so your listing stays as it was.",
+                                  "live": True})
+            return "unchanged"
         before = self.board.listing(mine.id) if mine.id in self.board else None
         start = len(self.warden.receipts)
         result = self.warden.admit(st.person, listing, self.board)
@@ -4542,7 +4553,7 @@ class DemoSession:
             else:
                 changed = self._what_changed(before, listing)
                 text = ("Saved, and live now. What changed: " + _join(changed) + "."
-                        if changed else "Nothing changed, so your listing stays as it was.")
+                        if changed else "Saved, and live now.")
             mine.chat.append({"from": "agent", "text": text, "live": True})
         else:
             self._event("blocked", f"{st.name}'s listing was refused",

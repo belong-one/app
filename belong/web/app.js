@@ -1074,7 +1074,8 @@ function conciergeBubbles() {
   const cardAt = {}, aboutAt = {}, asked = askedIn(log);
   if (chatFirst()) log.forEach((m, n) => {
     const named = [...(m.from === "agent" && Array.isArray(m.listings) ? m.listings : []), ...refsOf(m).filter(c => c.kind === "listing").map(c => c.id)];
-    for (const id of named) if (L(id)) cardAt[id] = n;
+    // A listing whose profile isn't made yet (hasProfile) gets no card and no link until it is (the owner's choice).
+    for (const id of named) if (L(id) && hasProfile(L(id))) cardAt[id] = n;
     for (const id of [m.lid, m.led]) if (id && L(id) && hasProfile(L(id))) aboutAt[id] = n;
   });
   for (const id of Object.keys(aboutAt)) if (!(id in cardAt)) cardAt[id] = aboutAt[id];

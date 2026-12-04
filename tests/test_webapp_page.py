@@ -175,6 +175,25 @@ class TheDashboard(_Page, unittest.TestCase):
             self.assertIn(said, out["h"], said)
         self.assertNotIn("Thinking of a pottery class", out["h"])
 
+    def test_a_listing_with_no_profile_yet_gets_no_card_or_link_until_it_has_one(self):
+        # The owner's choice: a reply naming a listing whose profile isn't made yet (has_profile false) shows no card
+        # and no "Open ..." link; once the profile is there, the same reply opens it.
+        view = json.loads(json.dumps(self.ada))
+        l = view["listings"][0]
+        l.update(listed=False, has_profile=False)
+        title = l["title"]
+        view["main_chat"].append({"from": "agent", "text": "Saved as a draft. Where are you?", "listings": [l["id"]]})
+        view["chat_seq"]["main"].append(max(view["chat_seq"]["main"] or [0]) + 1)
+        out = self.run_page(f"""
+  const A = env.ctx.window.BelongApp; A.ui.mode = "chat"; A.render(); await env.advance(50);
+  const pane = () => {{ const el = env.ctx.document.querySelector(".chat-pane") || env.ctx.document.body; return el.innerHTML; }};
+  out.before = pane();
+  const v = JSON.parse(JSON.stringify(A.view)); v.listings[0].has_profile = true; A.setView(v); await env.advance(50);
+  out.after = pane();""", view)
+        opener = "Open " + title[0].lower() + title[1:]
+        self.assertNotIn(opener, out["before"])
+        self.assertIn(opener, out["after"])
+
     def test_the_rail_one_coral_button_and_the_hidden_band(self):
         out = self.run_page("""out.html = env.app();""", self.ada)
         html = out["html"]

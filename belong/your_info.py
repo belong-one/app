@@ -154,6 +154,8 @@ def absorb(info: list, rows, removed=frozenset(), by_person: bool = False) -> bo
             changed = True
         for v in new:
             c = canonical(v)
+            if by_person:  # theirs: put there by the person, so no listing's going takes it back (take_back)
+                item.setdefault("told", set()).add(c)
             if c not in item["vis"]:
                 item["values"].append(v)
                 item["vis"][c] = HIDDEN if hidden else SHOWN
@@ -163,6 +165,25 @@ def absorb(info: list, rows, removed=frozenset(), by_person: bool = False) -> bo
                 changed = True
     info[:] = [i for i in info if i["values"]]
     return changed
+
+
+def take_back(info: list, key: str, values, kept=()) -> bool:
+    """What a listing that is gone put in their info, taken back out (in place; True if anything changed): each of
+    these values of the item, unless the person put it there themselves (absorb's by_person) or another listing of
+    theirs still gives it (kept, as schema.canonical compares it). Not a removal: nothing is kept from being gathered
+    again, so the same value said again in a listing's chat comes back."""
+    item = find(info, key)
+    if item is None:
+        return False
+    told, kept = item.get("told", set()), {canonical(v) for v in kept}
+    gone = {canonical(v) for v in values} - told - kept
+    before = len(item["values"])
+    item["values"] = [v for v in item["values"] if canonical(v) not in gone]
+    for c in gone:
+        item["vis"].pop(c, None)
+        item.get("chosen", set()).discard(c)
+    info[:] = [i for i in info if i["values"]]
+    return len(item["values"]) != before
 
 
 def set_visibility(info: list, key: str, visibility: str) -> None:

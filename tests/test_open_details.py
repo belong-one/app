@@ -134,13 +134,31 @@ class EntryRules(unittest.TestCase):
             self.assertEqual(problems(good), [], good)
 
     def test_values(self):
-        for bad in (detail("pets", ("cats", "dogs", "fish", "birds")), detail("pets", tuple("abcdef"), about="them"),
+        for bad in (detail("pets", tuple("abcdef"), about="them"),  # single letters: each value's own rule
                     detail("pets", ()), detail("pets", ("cats", "Cats")), detail("pets", "x" * 41), detail("pets", "5k"),
                     detail("pets", "12"), detail("pets", "Yes"), detail("pets", "TRUE"), detail("pets", "<b>cats</b>"),
                     detail("pets", "cats | dogs"), detail("pets", "see http://cats"), detail("pets", "cats​"),
                     detail("pets", "cats  dogs"), detail("pets", " cats"), detail("pets", ("any", "cats"))):
             self.assertTrue(problems(bad), bad)
         self.assertEqual(problems(detail("pets", ("cats", "dogs", "fish", "birds", "mice"), about="them")), [])
+
+    def test_a_detail_holds_every_value_given_with_no_limit(self):
+        """No limit on how many values a detail holds (the owner's choice, 2026-12-04): many values pass about the
+        person, about them and about the request, while every per-value rule still refuses a bad one among them, two
+        that are one value, and a scale's own rules (one step about the person or the request, neighboring steps in
+        a wish)."""
+        many = ("cats", "dogs", "fish", "birds", "mice", "rabbits", "ferrets", "tortoises", "parrots", "geckos",
+                "hamsters", "goats")
+        for about in ("me", "them", "both"):
+            self.assertEqual(problems(detail("pets", many, about=about)), [], about)
+        for bad in (many + ("x",), many + ("call 090 1234 5678",), many + ("Cats",), many + ("any",),
+                    many + ("ID verified",), many + ("asthma",)):
+            self.assertTrue(problems(detail("pets", bad)), bad[-1])
+        scale = ("one", "two", "three", "four", "five", "six", "seven")
+        self.assertTrue(problems(detail("level", ("two", "three"), compare="steps", steps=scale)))
+        self.assertTrue(problems(detail("level", ("two", "three"), about="both", compare="steps", steps=scale)))
+        self.assertEqual(problems(detail("level", scale[1:], about="them", compare="steps", steps=scale)), [])
+        self.assertTrue(problems(detail("level", ("one", "three", "four"), about="them", compare="steps", steps=scale)))
 
     def test_a_claim_the_id_check_or_belong_vouches_for_never_goes_in_a_value(self):
         """Names have TRUST_WORDS; values, steps and shown built-in free text can't claim it either. Only the vouching

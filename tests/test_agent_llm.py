@@ -141,6 +141,30 @@ class Drafting(unittest.TestCase):
             self.assertIsNone(draft, expected)
             self.assertTrue(any(expected in p for p in problems), (expected, problems))
 
+    def test_every_value_the_agent_saves_is_kept_with_no_limit(self):
+        """No limit on how many values a detail, or what they said about themselves, holds (the owner's choice,
+        2026-12-04): the draft keeps every one, and a bad one among them is still refused by its own rule."""
+        many = ["origami", "beekeeping", "fencing", "calligraphy", "rowing", "chess", "baking", "sailing"]
+        draft, problems, _ = build_draft({**CLIMBER, "details": [det("interests", *many),
+                                                                det("interests", *many, about="them", required=False)],
+                                          "about_me": many}, "Yuki", "25-29")
+        self.assertEqual(problems, [])
+        by = {f["key"]: f["value"] for f in draft["fields"]}
+        self.assertEqual((by["me:interests"], by["them:interests"]), (many, many))
+        self.assertEqual(list(draft["about_me"]), many)
+        draft, problems, _ = build_draft({**CLIMBER, "details": [det("interests", *many, "jane@example.com")]},
+                                         "Yuki", "25-29")
+        self.assertIsNone(draft)
+        self.assertTrue(any("contact details" in p for p in problems), problems)
+
+    def test_every_topic_is_kept_on_a_listing_that_isnt_dating(self):
+        """No count cut on topics either: a listing that isn't dating keeps every topic the agent saves."""
+        topics = ["origami", "beekeeping", "fencing", "calligraphy", "rowing", "chess", "baking", "sailing"]
+        draft, problems, _ = build_draft({**CLIMBER, "fields": CLIMBER["fields"] + [
+            {"key": "topics", "values": topics, "visibility": SHOWN}]}, "Yuki", "25-29")
+        self.assertEqual(problems, [])
+        self.assertEqual(next(f["value"] for f in draft["fields"] if f["key"] == "topics"), topics)
+
     def test_open_details_must_pass_the_wardens_own_rule(self):
         """build_draft checks the details with schema.detail_problems, the rule the Warden checks at entry,
         so the agent can fix them before the person ever sees a draft the Warden would refuse."""

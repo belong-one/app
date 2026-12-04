@@ -11,7 +11,7 @@ from functools import lru_cache
 
 from .schema import (AGE_BAND_BOUNDS, AGE_BANDS, AGE_MAX, AGE_MIN, ANY, FIELD_REGISTRY, FORMATS, NEED_OFFERING,
                      NEED_PLACE, NEED_SEEKING, NEED_WHO_TO_MEET,
-                     FREE_TEXT_MAX, GENDERS, HIDDEN, MATCH_KINDS, MAX_VALUES, SENSITIVE_FIELD, SENSITIVE_WORDS, SHOWN,
+                     FREE_TEXT_MAX, GENDERS, HIDDEN, MATCH_KINDS, SENSITIVE_FIELD, SENSITIVE_WORDS, SHOWN,
                      LIST_UNSPACED_SCRIPTS, STRICT_EXACTNESS, TRAVEL, WITHIN, Field, Listing, age_span, canonical, detail_key,
                      display_form, genders_text, is_detail_key, mentions_sensitive, only_said, plain_place, said,
                      says_nothing, split_key)
@@ -826,7 +826,7 @@ def listed_details(text: str, words=None, kind=None) -> list:
     for (about, name, how, steps), values in found.items():
         if how == "steps" and len(values) != 1:
             continue  # two steps said: not sure which
-        rows.append(detail_row(about, name, how, steps, values[:MAX_VALUES[about]]))
+        rows.append(detail_row(about, name, how, steps, values))
     return rows
 
 
@@ -1029,8 +1029,8 @@ def _kept_from(old: dict, v: dict, kind, same: bool, here=(None, None)) -> dict:
 
 
 def _with_earlier(rows: list, old: dict, same: bool) -> None:
-    """An open detail the message adds values to keeps those it had, before the ones it says (the oldest left out
-    past the most it may have), and its shown or hidden, where both mean the same (the same compare and steps); a step
+    """An open detail the message adds values to keeps every one it had, before the ones it says (no limit on
+    how many), and its shown or hidden, where both mean the same (the same compare and steps); a step
     on a scale is one place, so the new one replaces it. On a different request, only one about the person."""
     before = {f.get("key"): f for f in old.get("fields", []) or []
               if isinstance(f, dict) and is_detail_key(f.get("key")) and f.get("enabled", True)
@@ -1042,7 +1042,7 @@ def _with_earlier(rows: list, old: dict, same: bool) -> None:
             continue
         said_now = {canonical(x) for x in row["value"]}
         values = [str(x) for x in f["value"] if canonical(str(x)) not in said_now] + list(row["value"])
-        row["value"] = values[-MAX_VALUES[row["about"]]:]
+        row["value"] = values
         if f.get("visibility") == HIDDEN and row["about"] == "me":
             row["visibility"] = HIDDEN  # as they chose it (only one about them can be hidden)
 

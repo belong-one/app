@@ -107,6 +107,21 @@ class Entry(unittest.TestCase):
             self.assertIn("listing_schema", r.failed_checks, bad)
             self.assertTrue(r.problems, bad)
 
+    def test_a_detail_with_many_values_is_admitted_and_kept_whole(self):
+        """No limit on how many values a detail holds (the owner's choice, 2026-12-04): the Warden admits many, and the
+        listing goes on the board with every one; a bad value among them is still refused."""
+        many = tuple(f"{w} tide" for w in ("spring", "neap", "high", "low", "ebb", "flood", "slack", "king", "rip"))
+        good = listing(fields=[fld("kind", "other"), detail("fishing", many), detail("fishing", many, about="them"),
+                               detail("boat", many, about="both"), detail("knots", many, visibility=HIDDEN)])
+        board = Marketboard()
+        r = warden().admit(person(), good, board)
+        self.assertTrue(r.accepted, r.problems)
+        on_board = next(l for l in board.listings() if l.person_id == good.person_id)
+        for key in ("me:fishing", "them:fishing", "both:boat", "me:knots"):
+            self.assertEqual(next(f for f in on_board.fields if f.key == key).value, many)
+        bad = listing(fields=[fld("kind", "other"), detail("fishing", many + ("insta @janedoe99",))])
+        self.assertIn("listing_schema", warden().admit(person(), bad, Marketboard()).failed_checks)
+
     def test_built_in_fields_carry_no_compare_or_steps(self):
         l = listing(fields=[replace(fld("city", "Osaka"), compare="steps", steps=("near", "far"))])
         self.assertIn("listing_schema", warden().admit(person(), l, Marketboard()).failed_checks)

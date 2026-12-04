@@ -474,7 +474,7 @@ Listing                      # several per person (at most 5 live), versioned
 Field
   key: str                   # a built-in key ("first_name", "religion", …) or an open
                              #   detail's "about:name" ("me:instrument", "them:skill")
-  value: str | [str]         # an open detail's value is always a list (1-3; a wish 1-5)
+  value: str | [str]         # an open detail's value is always a list (one or more, no limit)
   visibility: "shown" | "hidden"
   sensitive: bool            # sensitive built-ins start hidden + off; open details never
   compare: "same" | "steps"  # open details only
@@ -1201,6 +1201,12 @@ name, kinds and a fixed severity; an answers request kept is always a finding; `
   their opportunity cards and receipts count), as data after its instructions. Its reply never claims what didn't happen: when a tool was refused or did less than asked, or the model
   refused, stopped after its rounds or couldn't be reached, the chat says what was and wasn't done in fixed words
   (`main_agent.reply`).
+- **Where facts go.** With nothing open, the chat is about the one listing its last reply started or passed a message
+  to (told to the model as data); what the person says about themselves or who they want then goes to that listing
+  through `message_listing` (its own agent, `build_draft`), and a save to Your info goes there too unless the agent
+  marks it general (`update_info`'s `general`: about them in general, for all their listings, or asked to keep in their
+  info). When more than one listing could be meant, the agent asks which. Each `update_info` value is kept or named as
+  not kept with the limit that left it out (`your_info.items_from_model`, `save_result`); new values merge into an item.
 - **Without a model agent** (at the start of the turn) it starts a new listing from the message and says so, except
   that a plain yes or no answers the question it is waiting on: the suggestion it asked about (that turn only), or its
   question about opportunities (that turn only, with no listing open, and only a message that is the answer and

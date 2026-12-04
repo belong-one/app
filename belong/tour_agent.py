@@ -261,7 +261,7 @@ class _Turn:
         """Your info's own rules on the sample: each item read strictly (items_from_model), added to the row of its key
         and shown or hidden (a value already there, either way, is not added twice), each removal matched as the
         person's info matches it (canonical)."""
-        rows, bad = your_info.items_from_model(a)
+        rows, bad = your_info.items_from_model(a, self.s["info"])
         gone = your_info.removals_from_model(a, self.s["info"])
         info, added, removed = copy.deepcopy(self.s["info"]), [], []
         for r in rows:

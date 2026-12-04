@@ -1505,7 +1505,9 @@ hidden leaks, built the way the service will run.
    judge, a failed request or the run's cap reached, pairs wait: there is no rules fallback (audit R7 holds every
    proposal to a request the judge was sent). It is also where a model may decline to match a listing it judges is
    hunting one person (§5): it can only drop pairs, never add one, and can't explain itself to the person. Cost: at
-   most 400 pairs a run, the likeliest by that order first across every focus listing (round after round,
+   most 400 pairs a run, the likeliest by that order first across every focus listing (only real people's listings
+   are focus listings: the pre-alpha simulated test people are candidates only, handed in from outside as the run's
+   focus, so no pair of two of them and no question about one alone is ever sent; round after round,
    the focus listings whose next candidate is likeliest each take their next few, so every one gets its top few before
    any gets more; without vectors, those with the fewest pairs judged first, then the newest), each focus listing's
    pairs in requests of at most 20 candidates, sent only once it has been asked about alone; verdicts kept per pair of

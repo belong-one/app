@@ -4616,6 +4616,13 @@ class DemoSession:
     def _demo_listing_ids(self) -> set:
         return {l.id for st in self.slots.values() for l in st.listings if l.id in self.board}
 
+    def _focus_listing_ids(self) -> set:
+        """The listings a Matchmaker run finds matches for (its focus, handed to it as plain data): the phones' own,
+        never a simulated test person's (add_test_people). Those are candidates only, for real people's listings: no
+        pair of two of them, and no question about one of them alone, is ever sent to the Matchmaker AI, while a pair of
+        a real listing and a test person's is judged both ways like any other (TRUST.md #127)."""
+        return self._demo_listing_ids() - set(getattr(self, "test_people", ()))
+
     def _deliver(self, p):
         """One proposal through the Warden's introduction check, and on to both phones if it passes (or held back, with
         why): every introduction goes this way, the Matchmaker's and an opportunity's alike. The Introduction, or None."""
@@ -4761,7 +4768,7 @@ class DemoSession:
     def _run_matchmaker(self, quiet: bool) -> bool:
         if not self._board_is_real():
             return False
-        demo_ids = self._demo_listing_ids()
+        demo_ids = self._focus_listing_ids()
         if not demo_ids:
             raise DemoError("Neither phone has a listing yet.")
         events_before, sent_before = len(self.events), (len(self.intros), len(self.outputs["followups"]))

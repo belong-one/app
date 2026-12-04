@@ -299,6 +299,67 @@ class CloseMatchesForTestPeople(unittest.TestCase):
         self.assertTrue(report["ok"], report["findings"])
 
 
+class CandidatesOnly(unittest.TestCase):
+    """A test person's listing is never a focus listing: only a candidate for real people's listings. No pair of two
+    test people and no question about one alone goes to the Matchmaker AI (a stub judge here); a pair of a real
+    listing and a test person's is judged both ways and introduced through the Warden like any other."""
+
+    def setUp(self):
+        self.seen = []
+
+        def judge(request):
+            self.seen.append(request)
+            return probe.agreeable_judge(request)
+        self.s = probe._real_world(3, judge=judge)
+        with self.s.lock:
+            self.s.add_test_people([person(name=n) for n in ("Noor", "Ada", "Bea", "Cyd", "Dee", "Eve")])
+
+    def tearDown(self):
+        self.s.store.close()
+
+    def test_only_real_listings_are_focus_listings_and_real_to_test_pairs_are_judged_both_ways(self):
+        s = self.s
+        with s.lock:
+            slot = probe._real_account(s, "Odile")
+            real = probe._real_listing(s, slot, "Odile", "a chess partner")
+            s.run_matchmaker()
+        tests = set(s.test_people)
+        sent = s.matcher.sent_requests()
+        self.assertTrue(sent)
+        for item in sent:
+            request, labels = item["request"], item["labels"]
+            self.assertEqual(labels[request["focus"]], real)  # every request is about the real listing
+            self.assertTrue(set(labels.values()) - tests)  # never test people alone or together
+        hunts = [item for item in sent if not item["request"]["candidates"]]
+        self.assertEqual([item["labels"][item["request"]["focus"]] for item in hunts], [real])
+        self.assertEqual({p for pair in s.matcher.decisions for p in pair} - tests, {real})
+        for pair, d in s.matcher.decisions.items():
+            self.assertIn(real, pair)
+            self.assertEqual((d["how"], d["judge"][:2]), ("judge", ("match", "match")))  # both directions judged
+        self.assertEqual(len(s.matcher.decisions), len(tests))
+        self.assertTrue(s.intros)  # through the Warden's introduction check
+        self.assertTrue(all(real in (i.person_a, i.person_b) for i in s.intros.values()))
+        self.assertTrue(s._leak_report()["ok"])
+
+    def test_without_the_focus_rule_test_people_would_be_matched_with_each_other(self):
+        """The control: it is the focus handed to the run that keeps them out. Matching the whole board (no focus)
+        sends pairs of two test people and asks about each of them alone."""
+        s = self.s
+        with s.lock:
+            slot = probe._real_account(s, "Odile")
+            probe._real_listing(s, slot, "Odile", "a chess partner")
+            self.seen.clear()
+            s.matcher.match(s.board)
+        tests = set(s.test_people)
+        self.assertTrue(any(set(item["labels"].values()) <= tests for item in s.matcher.sent_requests()))
+        self.assertTrue(any(set(pair) <= tests for pair in s.matcher.decisions))
+
+    def test_with_no_real_listing_nothing_is_sent(self):
+        with self.s.lock, self.assertRaises(Exception):
+            self.s.run_matchmaker()
+        self.assertEqual(self.seen, [])
+
+
 if __name__ == "__main__":
     unittest.main()
 

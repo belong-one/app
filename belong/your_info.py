@@ -3,9 +3,11 @@
 "Your info" is one person's own profile, cumulative from all their listings: each built-in that says something about
 them (schema.INFO_BUILT_INS) and each open detail about themselves (about "me"), every value once, several values kept
 when listings differ, each value keeping its own shown or hidden (hidden wins when a listing hides it; a sensitive item
-is always hidden). It grows as listings are drafted, saved or go live (absorb), and with what the person tells their agent about
+is always hidden). It grows only with what the person puts there: what they tell their main agent or its own chat about
 themselves (items_from_rules, items_from_model: only details about them, never a wish, held to the schema's rules by
-item_problems). It belongs to the person alone: only their own phone shows it (DemoSession.phone_state), it is never on
+item_problems), what they edit on it, and the suggestions they add. What they tell one listing's agent about themselves
+(its about_me) stays with that listing and is only suggested for their info (pending), shown or hidden as that agent
+saved it, until they add it with one tap or dismiss it; a deleted listing's suggestions go with it. It belongs to the person alone: only their own phone shows it (DemoSession.phone_state), it is never on
 the Marketboard, never sent to the Matchmaker, and the presenter's panel shows only how many items there are.
 
 Suggestions are read from it by one fixed rule (fit): a word of what someone is looking for, in some form
@@ -43,7 +45,7 @@ from .schema import (ASK_ANY, FIELD_REGISTRY, FREE_TEXT_MAX, HIDDEN, INFO_BUILT_
                      display_form, field_to_json, is_detail_key, mentions_sensitive, says_nothing, split_key, text_problems,
                      value_to_json)
 
-INFO_CHAT_START = ("This is your info: what your listings say about you, gathered in one place. Only you can see it. "
+INFO_CHAT_START = ("This is your info: what's true about you for all your listings. Only you can see it. "
                    "Tell me more about yourself and I'll add it, such as what you do or what you're good at.")
 NOTHING_ADDED = "I didn't find anything about you to add. Tell me something about yourself and I'll add it."
 
@@ -62,7 +64,8 @@ def _sensitive(key: str) -> bool:
     return key in FIELD_REGISTRY and FIELD_REGISTRY[key].sensitive
 
 
-# What the person told their listing's agent about themselves (agent_llm: about_me), kept in their info as one item.
+# What the person told their listing's agent about themselves (agent_llm: about_me): suggested for their info as this
+# one item (pending), added only when they say so.
 ABOUT_ME = "me:skills and interests"
 
 
@@ -154,7 +157,7 @@ def absorb(info: list, rows, removed=frozenset(), by_person: bool = False) -> bo
             changed = True
         for v in new:
             c = canonical(v)
-            if by_person:  # theirs: put there by the person, so no listing's going takes it back (take_back)
+            if by_person:  # theirs: put there by the person (their info chat, an agent, a suggestion they added)
                 item.setdefault("told", set()).add(c)
             if c not in item["vis"]:
                 item["values"].append(v)
@@ -167,23 +170,28 @@ def absorb(info: list, rows, removed=frozenset(), by_person: bool = False) -> bo
     return changed
 
 
-def take_back(info: list, key: str, values, kept=()) -> bool:
-    """What a listing that is gone put in their info, taken back out (in place; True if anything changed): each of
-    these values of the item, unless the person put it there themselves (absorb's by_person) or another listing of
-    theirs still gives it (kept, as schema.canonical compares it). Not a removal: nothing is kept from being gathered
-    again, so the same value said again in a listing's chat comes back."""
-    item = find(info, key)
-    if item is None:
-        return False
-    told, kept = item.get("told", set()), {canonical(v) for v in kept}
-    gone = {canonical(v) for v in values} - told - kept
-    before = len(item["values"])
-    item["values"] = [v for v in item["values"] if canonical(v) not in gone]
-    for c in gone:
-        item["vis"].pop(c, None)
-        item.get("chosen", set()).discard(c)
-    info[:] = [i for i in info if i["values"]]
-    return len(item["values"]) != before
+def pending(info: list, told, declined=frozenset()) -> list:
+    """What the person told one listing's agent about themselves (its about_me), as suggestions for their info: never in
+    it until they add one (DemoSession.accept_info_suggestion), and only ever on their own phone. told: (listing id,
+    value, shown or hidden) in the order their listings gave them. One suggestion per value (as schema.canonical
+    compares it), from the first listing that gave it, hidden if any listing that gave it keeps it hidden; never one
+    their info already has (under any item), one they dismissed or removed (declined: (key, canonical value)), or one
+    the schema's rules for their info don't pass (item_problems). Each: key, label, value, visibility, listing."""
+    have = {canonical(v) for i in info for v in i["values"]}
+    out, at = [], {}
+    for lid, value, visibility in told:
+        v = display_form(value) if isinstance(value, str) else ""
+        c = canonical(v)
+        if not v or c in have or (ABOUT_ME, c) in declined or item_problems(ABOUT_ME, [v]):
+            continue
+        if c in at:
+            if visibility == HIDDEN:
+                out[at[c]]["visibility"] = HIDDEN  # hidden wins, as it does in their info
+            continue
+        at[c] = len(out)
+        out.append({"key": ABOUT_ME, "label": agent.label_for(ABOUT_ME), "value": v,
+                    "visibility": HIDDEN if visibility == HIDDEN else SHOWN, "listing": lid})
+    return out
 
 
 def set_visibility(info: list, key: str, visibility: str) -> None:
@@ -201,7 +209,7 @@ def set_visibility(info: list, key: str, visibility: str) -> None:
 
 def remove(info: list, key: str, removed: set, value=None, visibility=None) -> None:
     """The person removes an item (or one of its values, or the values on one side: its shown or its hidden row). It
-    isn't gathered from their listings again; they can always tell their agent again."""
+    isn't suggested from their listings again; they can always tell their agent again."""
     item = find(info, key)
     if item is None:
         raise ValueError("No such item.")
@@ -249,7 +257,7 @@ def items_from_rules(text: str, first_name: str, age_band: str, words=None) -> l
 # -- the model agents' info chat (agent_llm.ClaudeAgent.info_respond, agent_openai.OpenAIAgent.info_respond) ----------
 
 INFO_SYSTEM = ("You are the person's own agent in Belong. They are telling you about themselves for their info: a "
-               "private profile only they can see, gathered from their listings, used to suggest new listings. Reply "
+               "private profile only they can see, true of them for all their listings, used to suggest new listings. Reply "
                "briefly and warmly in plain words. Save what they say about themselves with the save_info tool: each "
                "item has a name (one to three plain lower-case words naming what it is about them), every short value "
                "they gave, and hidden (true if they asked to keep it hidden). Use these names for where they are "

@@ -237,8 +237,17 @@ UPDATE_LISTING_TOOL = {
                                "teaching bookbinding binds books); never guess an activity the request doesn't name. Never what they want in someone else, "
                                "and never what they are looking for or want to learn: wanting someone for something "
                                "says nothing about them unless they say it does. Never anything sensitive (health, "
-                               "religion, politics, sexuality). It goes only on their own private profile, never on "
-                               "the listing. [] if they said nothing about themselves.",
+                               "religion, politics, sexuality). It is only suggested for their own private profile, "
+                               "which they add with one tap or dismiss, never put on the listing by this: never say it "
+                               "is on their profile or that you added it there (the app tells them what it suggested). "
+                               "Each one they asked to keep hidden goes in about_me_hidden instead. [] if they said "
+                               "nothing about themselves.",
+            },
+            "about_me_hidden": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "The same as about_me, for what they said about themselves and asked to keep hidden: "
+                               "suggested for their private profile as hidden, never shown to anyone. [] if none.",
             },
             "same_role": {
                 "type": "boolean",
@@ -257,7 +266,7 @@ UPDATE_LISTING_TOOL = {
             },
         },
         "required": ["kind", "intent_text", "exactness", "fields", "details", "suggestions", "separate_listing",
-                     "about_me", "same_role", "singles_out"],
+                     "about_me", "about_me_hidden", "same_role", "singles_out"],
         "additionalProperties": False,
     },
 }
@@ -1600,7 +1609,10 @@ def build_draft(args: dict, first_name: str, age_band: str, current=None, in_use
                   "suggestions": _suggestions(args.get("suggestions")), "separate": args.get("separate_listing") is True})
     about = _about_me(args.get("about_me"))
     if about:
-        draft["about_me"] = about  # for their own info only (your_info.rows_of), never a field of the listing
+        draft["about_me"] = about  # only suggested for their own info (your_info.pending), never a field of the listing
+    about_hidden = _about_me(args.get("about_me_hidden"))
+    if about_hidden:
+        draft["about_me_hidden"] = about_hidden  # the same, suggested as hidden
     if ideally:
         draft[KEPT_IDEALLY] = ideally
     return draft, [], notes

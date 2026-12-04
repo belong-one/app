@@ -2775,7 +2775,7 @@ APP_VIEW_KEYS = frozenset({
     "gender", "gender_stated", "pay", "settings", "channel", "tab", "info", "info_chat", "info_busy", "main_chat", "main_busy",
     "suggestion", "opportunities", "scope", "view", "asking", "greeted", "agent_kind", "badges", "listings", "current",
     "receipts", "chat", "draft", "entry", "listed", "followups", "agent_busy", "hidden_keys", "intros", "used_app",
-    "chat_seq", "offered_suggestion", "avatar"})
+    "chat_seq", "offered_suggestion", "avatar", "info_suggested"})
 # How an account signs in, and whose a view is: never in a web app view.
 APP_VIEW_NEVER = ("holder", "login_email", "login_key", "google_key", "password", "password_hash", "taken_over")
 

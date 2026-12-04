@@ -129,7 +129,10 @@ MAIN_SYSTEM = (
     "lower-case words), every short value they gave, and hidden (true if they asked to keep it hidden). Never save what "
     "they want in someone else, anything about another person, or contact details. To take something out, put it in "
     "remove (its name as their info shows it, and a value, or an empty value for the whole item). set_info_visibility "
-    "and edit_info change one item of their info by its key (in the data below), as their profile's own editor does.\n"
+    "and edit_info change one item of their info by its key (in the data below), as their profile's own editor does. "
+    "What they told one listing about themselves is only suggested for their info (the suggestions in the data below), "
+    "never in it until they add it: call accept_info_suggestion or dismiss_info_suggestion only when they ask to add or "
+    "dismiss that suggestion, never on your own, and never say a suggestion is in their info.\n"
     "set_visibility shows or hides details of one of their listings by key (in the data below): hiding applies at "
     "once, and showing a detail that isn't sensitive too; a sensitive one waits for their own tap on Show it, which the "
     "tool puts on screen. On a live listing, matching sees such a change once they tap Save changes. "
@@ -298,6 +301,14 @@ MAIN_TOOLS = [
                                          "that side out.",
      "input_schema": {"type": "object", "additionalProperties": False, "required": ["key", "shown", "values"],
                       "properties": {"key": {"type": "string"}, "shown": {"type": "boolean"}, "values": _TEXTS}}},
+    {"name": "accept_info_suggestion", "description": "Add one suggestion for their info (from the data below) to "
+                                                      "their info, as its own Add button does. Only when they ask.",
+     "input_schema": {"type": "object", "additionalProperties": False, "required": ["value"],
+                      "properties": {"value": {"type": "string"}}}},
+    {"name": "dismiss_info_suggestion", "description": "Let one suggestion for their info (from the data below) go: "
+                                                       "it isn't suggested again. Only when they ask.",
+     "input_schema": {"type": "object", "additionalProperties": False, "required": ["value"],
+                      "properties": {"value": {"type": "string"}}}},
     {"name": "answer_opportunity_question", "description": "Their answer to your question whether they'd like "
                                                         "opportunities: yes turns them on, no means that one isn't "
                                                         "asked about again.",
@@ -744,6 +755,10 @@ def context(phone: dict, open_now=None, made=None, kinds=None, subject=None) -> 
     lines.append("Their info:" if info else "Their info: empty so far.")
     lines += [f"- {_line(r['label'])} (key {_line(r.get('key'), 60)}): {_line(', '.join(r['values']))} ({r['visibility']})"
               for r in info]
+    suggested = phone.get("info_suggested") or []
+    if suggested:  # their own, as their profile shows them: never in their info until they add one
+        lines.append("Suggested for their info from what they told a listing, not in it until they add it:")
+        lines += [f"- {_line(x.get('label'))}: {_line(x.get('value'))} ({x.get('visibility')})" for x in suggested]
     s, tab = phone.get("settings") or {}, phone.get("tab") or {}
     lines.append(f"Settings: always_close {bool(s.get('always_close'))} (new listings start with close matches and "
                  f"questions on), opportunities {bool(tab.get('opportunities'))}, suggestions "

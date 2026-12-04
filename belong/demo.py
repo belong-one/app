@@ -519,9 +519,10 @@ class _Listing:
         # to their agent's question whether it must be met (DemoSession._answers, agent.answered). Kept while the wish
         # is on the draft as ideally; the person's own listing state, never sent anywhere.
         self.ideally_since = {}
-        # What they told this listing's agent about themselves (agent_llm: about_me), kept here as it was saved, for
-        # their own info only (DemoSession._absorb_info): never on the listing, and a later save of the draft can't drop it.
-        self.about_me = []
+        # What they told this listing's agent about themselves (agent_llm: about_me, and about_me_hidden for what they
+        # asked to keep hidden), kept here as it was saved: never on the listing, and a later save of the draft can't drop
+        # it. It is only suggested for their own info (DemoSession._info_pending), and goes when this listing goes.
+        self.about_me, self.about_me_hidden = [], []
         # Where they are, as the instant first draft guessed it from keywords, until an agent decides. Places
         # are the guesses that can say something about someone (an origin or a family's country), so a model
         # agent isn't handed them: it reads their words itself, and they're dropped unless its draft has them.
@@ -602,6 +603,8 @@ class _Slot:
         # Their own info (your_info.py): only their phone ever shows it. Items, the values they removed (never gathered
         # again from their listings), how many times it changed, and their chat with their agent about it.
         self.info, self.info_removed, self.info_rev = [], set(), 0
+        # The suggestions for their info they dismissed, (key, canonical value): never suggested again.
+        self.info_declined = set()
         self.info_chat = [{"from": "agent", "text": your_info.INFO_CHAT_START}]
         self.info_conversation, self.info_busy = [], False
         # Their chat with their main agent (main_agent.py), which acts for them through the same methods their taps
@@ -2739,7 +2742,7 @@ class DemoSession:
         agent.carry_over(draft, self._without_guesses(mine), mine.choices)
         agent.withhold_country(draft)
         mine.draft = self._account(st, mine, draft)
-        mine.about_me += [x for x in draft.get("about_me", []) if x not in mine.about_me]
+        self._keep_about_me(mine, draft)
         self._note_ideally(mine, kept_ideally, len(self._said(mine)))
         mine.provisional, mine.offers = set(), []
         fields = {f["key"]: f for f in mine.draft.get("fields", [])}
@@ -3081,18 +3084,16 @@ class DemoSession:
 
     def delete_listing(self, slot: str, listing_id: str) -> None:
         """Delete a listing: off the board (the Warden withdraws it) and gone from the person's list. What only its own
-        chat put in their info (its about_me, gathered by _absorb_info) goes with it: a value the person put there
-        themselves, or another listing of theirs still gives, stays (your_info.take_back)."""
+        chat said about them (its about_me) goes with it: its suggestions for their info are no longer offered
+        (_info_pending), and nothing of it was ever in their info unless they added it, which stays theirs."""
         st = self._signed_up(slot)
         mine = st.listing(listing_id)
         start = len(self.warden.receipts)
         if mine.id in self.board and not self.warden.withdraw(st.person, mine.id, self.board):
             raise DemoError("That listing couldn't be deleted.")
-        self._absorb_info(st)  # what every listing gave is in, so what this one alone gave is known
         st.listings.remove(mine)
-        if mine.about_me and your_info.take_back(st.info, your_info.ABOUT_ME, mine.about_me,
-                                                 [x for other in st.listings for x in other.about_me]):
-            st.info_rev += 1
+        if mine.about_me or mine.about_me_hidden:
+            st.info_rev += 1  # its suggestions for their info go with it
         st.current = st.listings[-1].id if st.listings else None
         self._event("in", f"{st.name} deleted a listing", "It's off the board and won't be matched again.",
                     receipts=self._receipts_since(start, slot), slots=[slot])
@@ -3791,7 +3792,6 @@ class DemoSession:
                        if listing.draft or listing.choices else None)
             # Their main profile (their own info): their agent starts the listing from it, each item that fits as it is,
             # with its shown or hidden choice (agent_llm.profile_so_far; TRUST.md #46).
-            self._absorb_info(st)
             if st.info:
                 current = {**(current or {}), "your_info": your_info.info_so_far(st.info)}
             chosen_before = dict(listing.choices)
@@ -3838,6 +3838,7 @@ class DemoSession:
             # said "both" to "a date, or a partner for that activity?" (one listing for each kind).
             drafts = [*(draft or {}).get("earlier", []), draft] if draft else []
             updated, moved = False, []
+            suggested_before = {(x["key"], canonical(x["value"])) for x in self._info_pending(st)}
             # A part of the draft that changed while it was replying (an answer that went live meanwhile) stays as it
             # is now: the agent worked from an older copy (agent.keep_meanwhile).
             ended = listing.draft if started is not None and listing.draft is not None and (
@@ -3860,7 +3861,7 @@ class DemoSession:
                     # one last).
                     new.said_before = said["separate"][:-1]
                     new.draft = self._account(st, new, d if knows else self._grounded(d, said["separate"]))
-                    new.about_me += [x for x in d.get("about_me", []) if x not in new.about_me]
+                    self._keep_about_me(new, d)
                     self._note_ideally(new, kept_ideally, len(said["separate"]))
                     moved.append(new.id)
                     continue
@@ -3884,21 +3885,27 @@ class DemoSession:
                 # it, and tells it): a wish saved as required that they didn't say is kept as ideally, and a must the
                 # draft already had stays.
                 listing.draft = self._account(st, listing, d if knows else self._grounded(d, said["listing"], started))
-                listing.about_me += [x for x in d.get("about_me", []) if x not in listing.about_me]
+                self._keep_about_me(listing, d)
                 self._note_ideally(listing, kept_ideally, len(said["listing"]))
                 updated = True
             if updated:
                 listing.provisional = set()  # the agent has decided them (kept or dropped)
             if moved and updated:
                 st.current = listing.id  # both: the person stays on this listing, and the other is waiting
+            # What this turn's saves suggested for their info, said in fixed words only when they did (_suggested_line).
+            suggested = self._suggested_line([x for x in self._info_pending(st)
+                                              if (x["key"], canonical(x["value"])) not in suggested_before])
             # The tick on the phone comes from what actually happened, not from what the agent says.
             if updated or not moved:
-                listing.chat.append({"from": "agent", "text": reply, "draft_updated": updated})
+                listing.chat.append({"from": "agent", "text": " ".join(w for w in (reply, suggested) if w),
+                                     "draft_updated": updated})
+                suggested = ""
             for new_id in moved:
-                listing.chat.append({"from": "agent", "text": "I've started a separate listing for that, so this one "
-                                                              "stays as it is." if not updated else
-                                     "I've started a separate listing for the other one, with its own details.",
+                said = ("I've started a separate listing for that, so this one stays as it is." if not updated else
+                        "I've started a separate listing for the other one, with its own details.")
+                listing.chat.append({"from": "agent", "text": " ".join(w for w in (said, suggested) if w),
                                      "moved_to": new_id})
+                suggested = ""
             self._charge(st, meter.tokens, listing.chat)  # after its reply: a notice follows it
 
     @staticmethod
@@ -5425,23 +5432,72 @@ class DemoSession:
             filled = True
         return filled
 
-    def _absorb_info(self, st: _Slot) -> None:
-        """Their main profile (their info) is what they set on it or tell their agents about themselves: a listing's
-        profile starts from it, but editing a listing changes only that listing (TRUST.md #46), so nothing on a draft
-        or a live listing is written back here. What they said about themselves in a listing's chat (about_me: their
-        own statement about themselves) is kept, each value once; a value they removed isn't gathered again."""
-        changed = False
-        for mine in st.listings:
-            if mine.about_me:
-                changed |= your_info.absorb(st.info, [{"key": your_info.ABOUT_ME, "value": list(mine.about_me),
-                                                       "visibility": SHOWN}], st.info_removed)
-        st.info_rev += changed
+    @staticmethod
+    def _keep_about_me(mine: _Listing, draft: dict) -> None:
+        """What a save of this listing's agent says the person told it about themselves, kept on the listing, each value
+        once: shown (about_me) or hidden (about_me_hidden), a value it later hides moving to hidden."""
+        hidden = [x for x in (draft or {}).get("about_me_hidden", []) if isinstance(x, str)]
+        mine.about_me_hidden += [x for x in hidden if x not in mine.about_me_hidden]
+        mine.about_me = [x for x in mine.about_me if x not in mine.about_me_hidden]
+        mine.about_me += [x for x in (draft or {}).get("about_me", []) if isinstance(x, str) and x not in mine.about_me
+                          and x not in mine.about_me_hidden]
+        if isinstance(mine.draft, dict):
+            mine.draft.pop("about_me_hidden", None)  # kept here only, never on the listing's draft
+
+    def _info_pending(self, st: _Slot) -> list:
+        """Their main profile (their info) is what they set on it or tell their main agent or its chat about themselves:
+        a listing's profile starts from it, but editing a listing changes only that listing (TRUST.md #46), so nothing
+        on a draft or a live listing is written back to it. What they told one listing's agent about themselves (its
+        about_me) stays with that listing and is only suggested for their info, shown or hidden as it was saved, until
+        they add it (accept_info_suggestion) or dismiss it (dismiss_info_suggestion); a value they removed from their
+        info or dismissed isn't suggested again, and a deleted listing's suggestions go with it (your_info.pending).
+        Their own phone only."""
+        told = [(m.id, v, vis) for m in st.listings for vis, values in ((SHOWN, m.about_me), (HIDDEN, m.about_me_hidden))
+                for v in values]
+        return your_info.pending(st.info, told, st.info_removed | st.info_declined)
+
+    def _info_suggestion(self, st: _Slot, key, value) -> dict:
+        found = next((x for x in self._info_pending(st) if isinstance(value, str) and x["key"] == key
+                      and canonical(x["value"]) == canonical(value)), None)
+        if found is None:
+            raise DemoError("That suggestion isn't there any more.")
+        return found
+
+    def accept_info_suggestion(self, slot: str, key, value) -> None:
+        """The person adds one suggestion to their info (one tap): through the same path as what they tell their info
+        chat (_apply_info), held to the same rules (your_info.item_problems), as their own, shown or hidden as it was
+        suggested. Their own info only: nothing here reaches the Warden, the board or anyone else."""
+        st = self._signed_up(slot)
+        found = self._info_suggestion(st, key, value)
+        problems = your_info.item_problems(found["key"], [found["value"]])
+        if problems:
+            raise DemoError(problems[0])
+        self._apply_info(st, [{"key": found["key"], "value": [found["value"]], "visibility": found["visibility"]}], [])
+        item = your_info.find(st.info, found["key"])
+        if item is None or canonical(found["value"]) not in {canonical(v) for v in item["values"]}:
+            raise DemoError("Your info is full. Remove an item first.")
+        st.info_rev += 1
+
+    def dismiss_info_suggestion(self, slot: str, key, value) -> None:
+        """The person lets one suggestion for their info go: not suggested again for that value, from any listing."""
+        st = self._signed_up(slot)
+        found = self._info_suggestion(st, key, value)
+        st.info_declined.add((found["key"], canonical(found["value"])))
+        st.info_rev += 1
+
+    @staticmethod
+    def _suggested_line(made: list) -> str:
+        """What a listing's agent says when its save suggested something for their info: only what it really did."""
+        if not made:
+            return ""
+        words = [x["value"] + (" (hidden)" if x["visibility"] == HIDDEN else "") for x in made]
+        listed = words[0] if len(words) == 1 else ", ".join(words[:-1]) + " and " + words[-1]
+        return f"I've suggested adding {listed} to your profile. You can add it there or dismiss it."
 
     def set_info_visibility(self, slot: str, key, visibility) -> None:
         """The person switches an item of their info shown or hidden (a sensitive one always stays hidden). Their own
         info only: nothing here reaches the Warden, the board or anyone else."""
         st = self._signed_up(slot)
-        self._absorb_info(st)
         try:
             your_info.set_visibility(st.info, key, visibility)
         except ValueError as e:
@@ -5450,9 +5506,8 @@ class DemoSession:
 
     def remove_info(self, slot: str, key, value=None, visibility=None) -> None:
         """The person removes an item of their info (or one of its values, or one of its rows: its shown or its hidden
-        values): it isn't gathered from their listings again (their listings themselves don't change)."""
+        values): it isn't suggested from their listings again (their listings themselves don't change)."""
         st = self._signed_up(slot)
-        self._absorb_info(st)
         try:
             your_info.remove(st.info, key, st.info_removed, value, visibility if visibility in (SHOWN, HIDDEN) else None)
         except ValueError as e:
@@ -5465,7 +5520,6 @@ class DemoSession:
         these, held to the schema's rules as anything in their info is (your_info.item_problems), on that side (a
         sensitive item always hidden). Nothing here reaches anyone else, and no listing changes."""
         st = self._signed_up(slot)
-        self._absorb_info(st)
         if visibility not in (SHOWN, HIDDEN) or not your_info.is_info_key(key) or (
                 your_info.find(st.info, key) is None and len(st.info) >= INFO_ITEMS_MAX):
             raise DemoError("No such item.")
@@ -5497,7 +5551,6 @@ class DemoSession:
             if st.info_busy:
                 raise DemoError("Your agent is still replying.")
             self._hold_if_paused(st)
-            self._absorb_info(st)
             st.info_chat.append({"from": "me", "text": text})
             st.info_busy = True
             generation, llm = self.generation, self.llm
@@ -5902,7 +5955,6 @@ class DemoSession:
     def _main_greeted_rules(self, slot: str, generation: int, text: str) -> str:
         with self.lock:
             st = self._main_check(slot, generation)
-            self._absorb_info(st)
             rows = your_info.items_from_rules(text, st.name, st.person.age_band,
                                               agent.words_in_use(self.details_in_use()))
             added, _ = self._apply_info(st, rows, [])
@@ -5919,6 +5971,7 @@ class DemoSession:
                   "set_listing_options": "change that listing's close matches", "answer_question": "answer that "
                   "question", "dismiss_opportunity": "let that opportunity go", "set_info_visibility": "change what "
                   "your info shows", "edit_info": "change your info",
+                  "accept_info_suggestion": "add that to your info", "dismiss_info_suggestion": "dismiss that suggestion",
                   "apply_for_badge": "apply for that badge", "set_badge_place": "say where you hold that badge",
                   "set_badge_active": "turn that badge on or off", "remove_badge": "remove that badge",
                   "send_message": "send that message"}
@@ -7202,7 +7255,6 @@ class DemoSession:
             raise DemoError("Say what to add or take out.")
         with self.lock:
             st = self._main_check(slot, generation)
-            self._absorb_info(st)
             rows, no = your_info.items_from_model(args, st.info)
             info_was = [{**i, "values": list(i["values"])} for i in st.info]  # as it was, not as absorb changes it
             had = {(i["key"], canonical(v)) for i in info_was for v in i["values"]}
@@ -7463,6 +7515,26 @@ class DemoSession:
             self.set_info_visibility(slot, args["key"], SHOWN if args["shown"] else HIDDEN)
         done.append(f"{agent.label_for(args['key'])} in your info is now {'shown' if args['shown'] else 'hidden'}.")
         return "Changed."
+
+    def _main_info_suggestion(self, slot, generation, args, accept: bool, done) -> str:
+        """Add or dismiss one suggestion for their info, as they asked their agent: the very methods its buttons call
+        (accept_info_suggestion, dismiss_info_suggestion), for a suggestion their own phone shows."""
+        if not isinstance(args.get("value"), str):
+            raise DemoError("Say which suggestion.")
+        with self.lock:
+            st = self._main_check(slot, generation)
+            found = next((x for x in self._info_pending(st) if canonical(x["value"]) == canonical(args["value"])), None)
+            if found is None:
+                raise DemoError("That suggestion isn't there any more.")
+            (self.accept_info_suggestion if accept else self.dismiss_info_suggestion)(slot, found["key"], found["value"])
+        done.append(f"I added {found['value']} to your info." if accept else f"I dismissed the suggestion {found['value']}.")
+        return "Added." if accept else "Dismissed."
+
+    def _main_accept_info_suggestion(self, slot, generation, args, done, refused, opened, typed) -> str:
+        return self._main_info_suggestion(slot, generation, args, True, done)
+
+    def _main_dismiss_info_suggestion(self, slot, generation, args, done, refused, opened, typed) -> str:
+        return self._main_info_suggestion(slot, generation, args, False, done)
 
     def _main_edit_info(self, slot, generation, args, done, refused, opened, typed) -> str:
         values = args.get("values")
@@ -8119,7 +8191,7 @@ class DemoSession:
     def phone_state(self, slot: str, effects: bool = True) -> dict:
         """Only what this person may know: their own listings, their own info, the one suggestion and the opportunity
         cards the Warden let out for them alone. effects=False: the view a connected AI's tool reads (connected.py), in
-        which nothing changes because it was read (no info gathered, no suggestion, opportunity card or main agent's
+        which nothing changes because it was read (no suggestion, opportunity card or main agent's
         question worked out, so none is spent or counted), and which names the account it is of ("holder", never
         sent on: Warden.exit_ai_reply checks it is the account the AI's token stands for)."""
         st = self._slot(slot)
@@ -8189,7 +8261,7 @@ class DemoSession:
             typed = lambda chat: [e.get("text") for e in chat or () if isinstance(e, dict) and e.get("from") == "me"]
             words += typed(st.main_chat) + typed(st.info_chat)
             for mine in st.listings:
-                words += typed(mine.chat)
+                words += typed(mine.chat) + list(mine.about_me) + list(mine.about_me_hidden)
                 words.append(copy.deepcopy(mine.draft))
                 for intro_id in mine.intro_ids:
                     words += [m.get("text") for m in self.threads.get(intro_id, [])]
@@ -8227,8 +8299,6 @@ class DemoSession:
 
     def _phone_view_all(self, st: _Slot, slot: str, effects: bool = True) -> dict:
         if st.person is not None:
-            if effects:
-                self._absorb_info(st)
             for mine in st.listings:  # a draft shows their gender as the ID check's (_account)
                 self._account(st, mine, mine.draft)
         suggestion = self._suggestion(st) if effects else None
@@ -8274,6 +8344,9 @@ class DemoSession:
                 "tab": dict(st.tab),  # what their Belong tab offers: suggestions, opportunities
                 # Their own info, theirs alone (your_info.py): never on the board, never to the Matchmaker.
                 "info": your_info.rows_for_phone(st.info),
+                # What their listings' agents heard them say about themselves, suggested for their info until they add
+                # or dismiss it (_info_pending): theirs alone, hidden ones as hidden, never in their info until added.
+                "info_suggested": self._info_pending(st) if st.person is not None else [],
                 "info_chat": st.info_chat, "info_busy": st.info_busy,
                 # Their chat with their main agent (main_agent.py), theirs alone.
                 # Each reply's cards kept only while they are still theirs to draw (main_agent.chat_cards_kept).

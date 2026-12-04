@@ -8,7 +8,7 @@ import unittest
 
 from belong import agent, main_agent
 from belong.agent_llm import build_draft, profile_so_far
-from belong.demo import DemoSession
+from belong.demo import DemoError, DemoSession
 from belong.schema import HIDDEN, SHOWN
 from tests.helpers import born
 
@@ -148,22 +148,27 @@ class EditingAListingChangesOnlyIt(unittest.TestCase):
 
 
 
-class WhatAGoneListingGave(unittest.TestCase):
-    """What only a listing's own chat put in their info (its about_me) goes when that listing is deleted, so a later,
-    unrelated listing's agent is never handed it as true of them everywhere (DemoSession.delete_listing,
-    your_info.take_back; TRUST.md #46). A value the person put there themselves, or another listing of theirs still
-    gives, stays. A model agent is told to carry only what bears on the new listing and to never mention the rest."""
+class WhatAListingChatHeard(unittest.TestCase):
+    """What the person tells one listing's agent about themselves (its about_me) is never added to their info by itself
+    (the owner's decision, 2026-12-05; it replaced the automatic add these tests asserted before): it stays with that
+    listing and is suggested on their own profile, shown or hidden as the agent saved it, until they add it with one
+    tap or dismiss it. A dismissed value isn't suggested again; a deleted listing's suggestions go with it; carry-over to
+    a new listing uses only their info (DemoSession._info_pending, accept_info_suggestion, dismiss_info_suggestion;
+    TRUST.md #46). A model agent is told to carry only what bears on the new listing and to never mention the rest."""
 
     @staticmethod
-    def saving(about_by_turn):
+    def saving(about_by_turn, hidden_by_turn=None):
         seen = []
+        hidden_by_turn = list(hidden_by_turn or [])
 
         class Agent:
             def respond(self, conversation, text, name, band, current, **kw):
                 seen.append(current)
                 about = about_by_turn.pop(0)
+                hidden = hidden_by_turn.pop(0) if hidden_by_turn else []
                 draft, _, _ = build_draft({"kind": "other", "intent_text": "A partner in Tallinn.", "exactness": 0.6,
                                            "suggestions": [], "details": [], "about_me": about,
+                                           "about_me_hidden": hidden,
                                            "fields": [{"key": "city", "values": ["Tallinn"], "visibility": "shown"},
                                                       {"key": "seeking", "values": ["a partner"], "visibility": "shown"},
                                                       {"key": "offering", "values": ["a partner"],
@@ -175,40 +180,81 @@ class WhatAGoneListingGave(unittest.TestCase):
     def told(s):
         return [v for r in s.phone_state("A")["info"] if r["key"] == "me:skills and interests" for v in r["values"]]
 
-    def test_deleting_a_listing_takes_back_only_what_its_chat_alone_gave(self):
+    @staticmethod
+    def suggested(s):
+        return {x["value"]: x["visibility"] for x in s.phone_state("A")["info_suggested"]}
+
+    def session(self, about, hidden=None):
         s = DemoSession(seed=7, agent=None, people=30)
         s.run_inline = True
         s.verify("A", "Aino", born(36), "woman")
-        s.llm, seen = self.saving([["falconry", "beekeeping"], ["beekeeping"], []])
+        s.llm, seen = self.saving(about, hidden)
+        return s, seen
+
+    def test_a_listing_chat_fact_is_suggested_never_added_and_its_reply_says_so(self):
+        s, _ = self.session([["repairs clocks"]])
+        lid = s.new_listing("A")
+        s.agent_message("A", "Someone to share a workshop with. I repair clocks.", lid)
+        self.assertEqual(self.told(s), [])  # not in their info
+        self.assertEqual(self.suggested(s), {"repairs clocks": SHOWN})
+        x = s.phone_state("A")["info_suggested"][0]
+        self.assertEqual((x["key"], x["listing"]), ("me:skills and interests", lid))
+        said = s.slots["A"].listing(lid).chat[-1]["text"]
+        self.assertIn("I've suggested adding repairs clocks to your profile", said)
+
+    def test_a_reply_says_it_suggested_only_when_it_did(self):
+        s, _ = self.session([[], ["origami"], ["origami"]])
+        lid = s.new_listing("A")
+        s.agent_message("A", "Someone to fold paper with", lid)
+        self.assertNotIn("suggested", s.slots["A"].listing(lid).chat[-1]["text"])
+        s.agent_message("A", "I fold origami", lid)
+        self.assertIn("suggested adding origami", s.slots["A"].listing(lid).chat[-1]["text"])
+        s.agent_message("A", "Still origami", lid)  # nothing new suggested: nothing said
+        self.assertNotIn("suggested", s.slots["A"].listing(lid).chat[-1]["text"])
+
+    def test_accepting_adds_it_as_theirs_and_dismissing_lets_it_go_for_good(self):
+        s, _ = self.session([["birdwatching", "speaks Tagalog"], ["speaks Tagalog"]])
+        first = s.new_listing("A")
+        s.agent_message("A", "A birding partner", first)
+        s.accept_info_suggestion("A", "me:skills and interests", "birdwatching")
+        self.assertEqual(self.told(s), ["birdwatching"])
+        self.assertEqual(self.suggested(s), {"speaks Tagalog": SHOWN})
+        s.dismiss_info_suggestion("A", "me:skills and interests", "speaks Tagalog")
+        self.assertEqual(self.suggested(s), {})
+        second = s.new_listing("A")
+        s.agent_message("A", "A language exchange", second)  # said again, in another listing: not suggested again
+        self.assertEqual(self.suggested(s), {})
+        self.assertNotIn("suggested", s.slots["A"].listing(second).chat[-1]["text"])
+        with self.assertRaises(DemoError):
+            s.accept_info_suggestion("A", "me:skills and interests", "speaks Tagalog")
+        s.delete_listing("A", first)  # what they added is theirs: it stays
+        self.assertEqual(self.told(s), ["birdwatching"])
+
+    def test_a_deleted_listings_suggestions_go_with_it_and_carry_over_ignores_them(self):
+        s, seen = self.session([["falconry"], ["beekeeping"], []])
         gone = s.new_listing("A")
         s.agent_message("A", "Someone to fly hawks with", gone)
         stays = s.new_listing("A")
         s.agent_message("A", "A beekeeping mentor", stays)
-        # theirs, told to their agent (Your info's own save, as its chat and the main agent's update_info make it)
-        s._apply_info(s.slots["A"], [{"key": "me:skills and interests", "value": ["glassblowing"], "visibility": SHOWN}], [])
-        self.assertEqual(sorted(self.told(s)), ["beekeeping", "falconry", "glassblowing"])
-        s.delete_listing("A", gone)
-        self.assertEqual(sorted(self.told(s)), ["beekeeping", "glassblowing"])  # another listing still gives one
+        self.assertEqual(set(self.suggested(s)), {"falconry", "beekeeping"})
         s.agent_message("A", "A sculpting class", s.new_listing("A"))
-        self.assertNotIn("falconry", seen[-1]["your_info"])  # the new listing's agent is never handed it
-        s.delete_listing("A", stays)
-        self.assertEqual(self.told(s), ["glassblowing"])  # what they put there themselves stays
+        self.assertNotIn("falconry", str(seen[-1]))  # pending: never handed to a new listing's agent
+        self.assertNotIn("beekeeping", str(seen[-1]))
+        s.delete_listing("A", gone)
+        self.assertEqual(set(self.suggested(s)), {"beekeeping"})
+        self.assertNotIn("falconry", str(s.phone_state("A")))
 
-    def test_what_they_put_there_themselves_stays_and_a_value_said_again_comes_back(self):
-        s = DemoSession(seed=7, agent=None, people=30)
-        s.run_inline = True
-        s.verify("A", "Aino", born(36), "woman")
-        s.llm, _ = self.saving([["woodturning"], ["woodturning"]])
-        first = s.new_listing("A")
-        s.agent_message("A", "A lathe to share", first)
-        s.delete_listing("A", first)
-        self.assertEqual(self.told(s), [])
-        again = s.new_listing("A")
-        s.agent_message("A", "A lathe to share", again)  # not a removal: said again, it is gathered again
-        self.assertEqual(self.told(s), ["woodturning"])
-        s.edit_info("A", "me:skills and interests", SHOWN, ["woodturning"])
-        s.delete_listing("A", again)
-        self.assertEqual(self.told(s), ["woodturning"])
+    def test_a_hidden_one_stays_hidden_and_goes_nowhere_else(self):
+        s, _ = self.session([[]], [["sings in a choir"]])
+        lid = s.new_listing("A")
+        s.agent_message("A", "A choir partner. Keep it hidden that I sing in a choir.", lid)
+        self.assertEqual(self.suggested(s), {"sings in a choir": HIDDEN})
+        self.assertNotIn("sings in a choir", str(s.slots["A"].listing(lid).draft))  # never on the listing by this
+        self.assertNotIn("sings in a choir", str(s.events))  # nor the presenter's log
+        self.assertNotIn("sings in a choir", str(s.phone_state("B")))
+        s.accept_info_suggestion("A", "me:skills and interests", "sings in a choir")
+        row = next(r for r in s.phone_state("A")["info"] if r["key"] == "me:skills and interests")
+        self.assertEqual((row["values"], row["visibility"]), (["sings in a choir"], HIDDEN))
 
     def test_a_model_agent_carries_only_what_bears_on_the_listing_and_never_mentions_the_rest(self):
         said = profile_so_far({"your_info": "Their info so far:\n- Skills and interests: origami (shown)"}).lower()
@@ -271,7 +317,8 @@ class OnlyWhatBearsOnTheNewListing(unittest.TestCase):
         s = self.session(stub)
         gone = s.new_listing("A")
         s.agent_message("A", "Someone to restore old motorbikes with", gone)
-        self.assertIn("restores vintage motorbikes", str(s.phone_state("A")["info"]))
+        self.assertIn("restores vintage motorbikes", str(s.phone_state("A")["info_suggested"]))  # suggested only
+        self.assertNotIn("restores vintage motorbikes", str(s.phone_state("A")["info"]))
         s.delete_listing("A", gone)
         stub.calls = [("create_listing", {"request": "a partner to play go with in Tallinn"})]
         s.main_message("A", "Find me someone to play go with in Tallinn")

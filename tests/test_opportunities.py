@@ -169,7 +169,7 @@ class TheListingAgentStartsFromIt(unittest.TestCase):
         s = session()
         tell(s)
         st = s.slots["A"]
-        s._absorb_info(st)
+        s.phone_state("A")  # a view of their phone gathers nothing into their info
         said = profile_so_far({"your_info": your_info.info_so_far(st.info)})
         self.assertIn("bookbinding", said)
         self.assertIn("Start from it", said)
@@ -185,7 +185,7 @@ class TheInfoChatTakesThingsOut(unittest.TestCase):
         s = session()
         tell(s)
         st = s.slots["A"]
-        s._absorb_info(st)
+        s.phone_state("A")  # a view of their phone gathers nothing into their info
         s.llm = InfoAgent([{"name": "craft", "values": ["marbling"], "hidden": False}])
         s.info_message("A", "I also do marbling.")
         self.assertEqual(sorted(your_info.find(st.info, "me:craft")["values"]), ["bookbinding", "marbling"])
@@ -198,7 +198,7 @@ class TheInfoChatTakesThingsOut(unittest.TestCase):
         s.llm = InfoAgent([], words="Gone.", remove=[{"name": "craft", "value": ""}])
         s.info_message("A", "remove craft altogether")
         self.assertIsNone(your_info.find(st.info, "me:craft"))
-        s._absorb_info(st)
+        s.phone_state("A")  # a view of their phone gathers nothing into their info
         self.assertIsNone(your_info.find(st.info, "me:craft"))  # not gathered back
 
 
@@ -209,12 +209,12 @@ class EditingAnItem(unittest.TestCase):
         s = session()
         tell(s)
         st = s.slots["A"]
-        s._absorb_info(st)
+        s.phone_state("A")  # a view of their phone gathers nothing into their info
         s.edit_info("A", "me:craft", SHOWN, ["letterpress", "marbling"])
         self.assertEqual(sorted(your_info.find(st.info, "me:craft")["values"]), ["letterpress", "marbling"])
         with self.assertRaises(DemoError):
             s.edit_info("A", "me:craft", SHOWN, ["call me on 0612345678"])
-        s._absorb_info(st)
+        s.phone_state("A")  # a view of their phone gathers nothing into their info
         self.assertNotIn("bookbinding", your_info.find(st.info, "me:craft")["values"])
         s.edit_info("A", "me:craft", SHOWN, [])
         self.assertIsNone(your_info.find(st.info, "me:craft"))

@@ -1535,3 +1535,46 @@ class AgentSendsMessages(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TheMainAgentAndSuggestionsForYourInfo(unittest.TestCase):
+    """What a listing's agent heard the person say about themselves is only suggested for their info (TRUST.md #46):
+    the main agent is told the suggestions, as their own phone shows them, never as part of their info, and adds or
+    dismisses one only through the very methods the profile's buttons call, for a suggestion their phone shows. Stub
+    agents only."""
+
+    class Stub(MainStub):
+        def __init__(self, about):
+            super().__init__()
+            self.about = about
+
+        def respond(self, conversation, user_text, name, band, current, **kw):
+            draft, _, _ = build_draft({"kind": "other", "intent_text": "A partner in Tallinn.", "exactness": 0.6,
+                                       "suggestions": [], "details": [], "about_me": self.about, "about_me_hidden": [],
+                                       "fields": [{"key": "city", "values": ["Tallinn"], "visibility": "shown"},
+                                                  {"key": "seeking", "values": ["a partner"], "visibility": "shown"},
+                                                  {"key": "offering", "values": ["a partner"], "visibility": "shown"}]},
+                                      name, band)
+            return "Here it is.", draft
+
+    def test_it_knows_them_and_adds_or_dismisses_one_only_as_asked(self):
+        stub = self.Stub(["keeps bees", "plays the oud"])
+        s = DemoSession(seed=7, agent=None, people=30)
+        s.run_inline = True
+        s.verify("A", "Aino", born(36), "woman")
+        s.llm = stub
+        s.agent_message("A", "A partner for the bee yard", s.new_listing("A"))
+        s.main_message("A", "What have you suggested for my profile?")
+        context = stub.contexts[-1]
+        self.assertIn("Suggested for their info", context)
+        self.assertIn("keeps bees", context)
+        self.assertNotIn("keeps bees", context.split("Their info")[1].split("Suggested")[0])  # never as their info
+        stub.calls = [("accept_info_suggestion", {"value": "keeps bees"}),
+                      ("dismiss_info_suggestion", {"value": "plays the oud"}),
+                      ("accept_info_suggestion", {"value": "juggles"})]
+        s.main_message("A", "Add the bees one, drop the oud, and add juggling")
+        self.assertEqual([ok for ok, _ in stub.results], [True, True, False])  # only a suggestion their phone shows
+        info = [v for r in s.phone_state("A")["info"] for v in r["values"]]
+        self.assertEqual(info, ["keeps bees"])
+        self.assertEqual(s.phone_state("A")["info_suggested"], [])
+        self.assertIn("accept_info_suggestion or dismiss_info_suggestion only when they ask", main_agent.MAIN_SYSTEM)

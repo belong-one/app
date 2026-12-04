@@ -365,7 +365,8 @@ TRUST.md #131) and does exactly what a person's own phone can, for their own acc
   the person also uses the Concierge (warden.AI_APP_NOTE; TRUST.md #133).
 - **The main profile** is Your info (§6.1): a new listing's profile is filled from it, only with what bears on that
   listing (the rules agent takes where they are as a whole, only when the draft has no place); editing a listing
-  changes only that listing, and deleting one takes back what its chat alone put in Your info.
+  changes only that listing. What a listing's chat heard them say about themselves is only suggested for Your info
+  (§6.1), never added by itself, and deleting the listing takes its suggestions with it.
 - **Each person's own agent** is OpenAI's model when the server has `OPENAI_API_KEY` (else the rules); it is sent what
   that person is shown and their own hidden details, never another person's hidden data (TRUST.md #132).
 - **The tour** runs in the browser on fixed sample data (`belong/web/tour/tour.json`) and fixed narration
@@ -802,7 +803,7 @@ and places also drop every accent (`schema.plain_place`). Values are stored as w
   themselves (never written back from a listing: editing a listing changes only that listing; a new
   listing's profile is filled from it, a model agent putting on, with its shown or hidden choice, only
   what bears on what that listing is for, saying so when it does and never mentioning an unrelated item, the
-  rules agent taking where they are; what a listing's chat alone put there goes when that listing is deleted): the built-ins that
+  rules agent taking where they are): the built-ins that
   say something about them (`schema.INFO_BUILT_INS`) and their open details about themselves (`me`)
   (their age band and gender are account facts, stated at sign-up or the ID check's, shown beside it, never items),
   each value once, several values kept, each value keeping its own shown or hidden
@@ -812,6 +813,19 @@ and places also drop every accent (`schema.plain_place`). Values are stored as w
   agent reads it as it reads a request). Never a wish. They can switch items shown or hidden and remove
   them. It goes only to their own phone: never on the Marketboard, never to the Matchmaker or the
   Matchmaker AI; the presenter's panel shows a count.
+- **Suggested for Your info** (the owner's decision, 2026-12-05): what the person tells one listing's agent about
+  themselves (its `about_me`, and `about_me_hidden` for what they asked to keep hidden) is never added to Your info by
+  itself. It stays with that listing and shows on their own profile (the web app's and the phone's Your info) as a
+  suggestion, one per value, shown or hidden as the agent saved it (a hidden one in the hidden band's look), with
+  "Add" (secondary) and "Dismiss" (ghost), never coral (`your_info.pending`, `DemoSession._info_pending`, the phone's
+  `info_suggested`). Add puts it in Your info as their own, through the same path as Your info's chat
+  (`accept_info_suggestion`, `info_accept`); Dismiss means that value isn't suggested again from any listing, nor is
+  one they removed from Your info (`dismiss_info_suggestion`, `info_dismiss`). A deleted listing's suggestions go with
+  it. A listing's agent says "I've suggested adding ... to your profile" in fixed words only when its save suggested
+  something new; the main agent is told the suggestions (its own view only) and adds or dismisses one only when asked.
+  Carry-over to a new listing, suggestions and opportunities read only Your info, never a pending suggestion; nothing
+  of one reaches anyone else, the presenter's log or the Matchmaker AI. Your info lives in memory like listings, so
+  there is nothing kept for an account across a restart.
 - **What a person could offer** is read from their info by one fixed rule (`your_info.fit`): a word
   of what someone looks for, in some form (`agent.same_word`), grammar aside, in a value of an item
   they show that isn't sensitive and isn't where or who they are. No word list.

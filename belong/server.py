@@ -312,6 +312,9 @@ ACTIONS = {
     "info_visibility": lambda s, b: s.set_info_visibility(b.get("slot"), b.get("key"), b.get("visibility")),
     "info_remove": lambda s, b: s.remove_info(b.get("slot"), b.get("key"), b.get("value"), b.get("visibility")),
     "info_edit": lambda s, b: s.edit_info(b.get("slot"), b.get("key"), b.get("visibility"), b.get("values")),
+    # A suggestion for their info from what a listing's agent heard them say about themselves: add it, or let it go.
+    "info_accept": lambda s, b: s.accept_info_suggestion(b.get("slot"), b.get("key"), b.get("value")),
+    "info_dismiss": lambda s, b: s.dismiss_info_suggestion(b.get("slot"), b.get("key"), b.get("value")),
     "dismiss_suggestion": lambda s, b: s.dismiss_suggestion(b.get("slot")),
     "start_suggested": lambda s, b: s.start_suggested(b.get("slot")),
     "dismiss_opportunity": lambda s, b: s.dismiss_opportunity(b.get("slot"), b.get("id")),
@@ -354,7 +357,7 @@ UNLOCKED = {ACTIONS["agent"], ACTIONS["info_message"], ACTIONS["main_message"]}
 APP_PHONE_ACTIONS = frozenset({
     "new_listing", "open_listing", "delete_listing", "set_active", "set_prefs", "settings", "prefill", "agent",
     "save_draft", "offers", "visibility", "confirm_shown", "submit", "answer", "decide", "message", "react",
-    "tab_settings", "info_message", "info_edit", "info_visibility", "info_remove", "main_message",
+    "tab_settings", "info_message", "info_edit", "info_visibility", "info_remove", "info_accept", "info_dismiss", "main_message",
     "dismiss_suggestion", "start_suggested", "suggest_ask", "dismiss_opportunity", "app_opened", "take_opportunity", "opportunity_ask",
     "set_birthday", "set_avatar", "badge_public_leave", "badge_public_place", "badge_public_active"})
 

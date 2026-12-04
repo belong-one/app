@@ -256,6 +256,11 @@ const ui = {
   mode: "chat",
 };
 const chatFirst = () => ui.mode === "chat" && !tourOn;
+// /chat/<id>: one chat of the person's own in a window of its own (the match card's pop-out button). The server serves
+// it only signed in and only for a connection of that account's own (server.chat_window); this page shows just that chat
+// from the same view as the main page (GET /me/phone), live, with its own Send.
+const POP = (((typeof location === "object" && location && location.pathname) || "").match(/^\/chat\/([A-Za-z0-9_-]{1,64})$/) || [])[1] || null;
+const popUrl = id => "/chat/" + encodeURIComponent(id);
 // Cards open beside the chat (the owner's choice) on the chat's own screen when the window has room; inline otherwise.
 const sideOn = () => chatFirst() && !ui.page && isDesk() && isWide();
 let pending = 0;       // this page's own requests on their way
@@ -1170,14 +1175,23 @@ function messageRows(i) {
 }
 // A connection's chat inside its card in the main chat: the same messages, reactions and composer as Found's.
 function chatThreadHtml(i) {
-  return `<div class="thread chat-thread" data-chat-thread="${esc(i.intro_id)}"><div class="thread-pane" role="log" aria-live="polite" aria-label="Chat with ${esc(nameOf(i))}" data-scroll="clog-${esc(i.intro_id)}" data-log>
+  // Its header's pop-out button opens this chat in a window of its own (pop-chat); the link itself is the way when a
+  // popup is blocked.
+  const pop = `<a class="icon-sq chat-pop" id="cpop-${esc(i.intro_id)}" href="${esc(popUrl(i.intro_id))}" target="_blank" data-act="pop-chat" data-id="${esc(i.intro_id)}" aria-label="Open chat in a new window" title="Open chat in a new window">${NEW_TAB}</a>`;
+  return `<div class="thread chat-thread" data-chat-thread="${esc(i.intro_id)}"><div class="chat-thread-head"><span class="caption secondary">Chat with ${esc(nameOf(i))}</span>${pop}</div><div class="thread-pane" role="log" aria-live="polite" aria-label="Chat with ${esc(nameOf(i))}" data-scroll="clog-${esc(i.intro_id)}" data-log>
       <p class="caption tertiary thread-note">You both said yes. Only the two of you can see this conversation.</p>${messageRows(i)}</div>${composerHtml(i.intro_id, "Message " + nameOf(i))}</div>`;
 }
 function threadHtml(i, where) {
   const back = where === "phone" ? `<button class="btn ghost sm back" id="back-btn" aria-label="Back" data-act="phone-back"><span class="back-chev" aria-hidden="true"></span></button>` : "";
-  const head = where === "phone" ? `<div class="thread-head">${back}${avatar(nameOf(i))}<div class="grow"><span class="heading-s">${esc(nameOf(i))}</span><span class="caption secondary">for ${esc(low(titleOf(i.listing)))}</span></div></div>` : "";
+  const head = where === "phone" || where === "pop" ? `<div class="thread-head">${back}${avatar(nameOf(i))}<div class="grow"><span class="heading-s">${esc(nameOf(i))}</span><span class="caption secondary">for ${esc(low(titleOf(i.listing)))}</span></div></div>` : "";
   return `<div class="thread${where === "desk" ? " in-group-thread" : ""}">${head}<div class="thread-pane" role="log" aria-live="polite" aria-label="Chat with ${esc(nameOf(i))}" data-scroll="log-${esc(i.intro_id)}" data-log>
       <p class="caption tertiary thread-note">You both said yes. Only the two of you can see this conversation.</p>${messageRows(i)}</div>${composerHtml(i.intro_id, "Message " + nameOf(i))}</div>`;
+}
+// The chat's own window (/chat/<id>): that one chat and nothing else of the page.
+function popHtml() {
+  const i = F(POP);
+  document.title = i ? `${nameOf(i)} on Belong` : "Belong";
+  return `<main class="pop-chat">${i ? threadHtml(i, "pop") : `<p class="empty-line">This chat isn't available.</p>`}</main>`;
 }
 function personHtml(i) {
   if (!i) return `<p class="empty-line">No one selected</p>`;
@@ -1804,7 +1818,8 @@ function render() {
   if (conciergeVisible()) ui.cSeen = agentLines();
   if (isDesk() && ui.nav === "found" && !ui.page) markSeen(ui.thread && F(ui.thread));
   if (!isDesk() && ui.phone.screen === "chat") markSeen(F(ui.phone.chat));
-  app.innerHTML = chatFirst() ? chatHtml() : isDesk() ? deskHtml() : phoneHtml();
+  if (POP) markSeen(F(POP));
+  app.innerHTML = POP ? popHtml() : chatFirst() ? chatHtml() : isDesk() ? deskHtml() : phoneHtml();
   // A chat on screen in its card in the main chat is read, as one open on Found is.
   if (chatFirst() && app.querySelectorAll) app.querySelectorAll("[data-chat-thread]").forEach(el => markSeen(F(el.dataset.chatThread)));
   applyWidths();
@@ -2167,6 +2182,11 @@ const ACTS = {
   "answer-ages": el => { const k = `${el.dataset.lid}-${el.dataset.q}`, lo = $("fu-min-" + k), hi = $("fu-max-" + k);
     act("answer", { listing_id: el.dataset.lid, question_id: el.dataset.q, answer: { min: +(lo && lo.value), max: +(hi && hi.value) } }); },
   // From the chat, a chat with a match opens on the dashboard's Found (the chat has no threads of its own yet).
+  // A window sized for a chat, from the click itself; if a blocker stops it, the link opens the chat as links do.
+  "pop-chat": (el, e) => {
+    const w = window.open ? window.open(popUrl(el.dataset.id), "belong-chat-" + el.dataset.id, "popup,width=440,height=680") : null;
+    if (w) { if (e && e.preventDefault) e.preventDefault(); try { w.focus(); } catch (err) { /* fine unfocused */ } }
+  },
   "open-chat": el => { const id = el.dataset.id; if (!F(id)) return; if (chatFirst()) goMode("dashboard"); openChat(id); },
   "open-concierge": () => openConcierge(),
   "edit": el => startEdit(el.dataset.lid, el.dataset.key),
@@ -2454,7 +2474,7 @@ async function startReal(opened = true, first = null) {
   if (opened) await act("app_opened", {});
   // A draft they were describing to the Concierge when the page was last open, with no profile yet: carry on with it.
   const cur = L(P && P.current);
-  if (cur && !hasProfile(cur) && (cur.chat || []).some(m => m.from === "me" || m.from === "main")) ui.drafting = { lid: cur.id };
+  if (cur && !POP && !hasProfile(cur) && (cur.chat || []).some(m => m.from === "me" || m.from === "main")) ui.drafting = { lid: cur.id };
   render(); schedule();
   realTransport.account().then(a => { account = a; render(); }).catch(() => {});
 }
@@ -2488,6 +2508,8 @@ async function mount() {
   // The tour link (/#tour) starts the tour at once, for anyone signed in; the name leaves the address so a reload
   // opens their own Belong. The tour is never offered by itself for now (the owner's choice: a new tour showing the way to the dashboard comes
   // later); Settings' Tour row and the tour link start it, on the dashboard's layout alone.
+  // The chat's own window is only that chat: no tour, and opening it isn't opening the app.
+  if (POP) { await startReal(false, data); return; }
   const linked = location.hash === "#tour";
   if (linked) history.replaceState(null, "", location.pathname + location.search);
   if (linked && window.BelongTour && isDesk()) { window.BelongTour.start(); return; }

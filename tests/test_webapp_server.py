@@ -207,5 +207,42 @@ class WebApp(Site):
             self.assertEqual([f for f in self.app._leak_report()["findings"] if f["audit"] == "A26"], [])
 
 
+    def test_a_chat_window_is_only_the_signed_in_accounts_own_chat(self):
+        """/chat/<id> (the match card's pop-out): signed out it goes to sign-in; signed in it is the web app's page only
+        for a connection on that account's own phone; anyone else's chat, one not yet connected, or an unknown id
+        answers as an unknown route does, the same for each, so it never says whether a chat exists."""
+        ada, bea, cy = self.me(), self.me(email="bea@example.org", name="Bea"), self.me(email="cy@example.org", name="Cy")
+        for who, name in ((ada, "Ada"), (bea, "Bea")):
+            lid = who.post("/me/do/new_listing", {})[1]["result"]
+            rows = [{"key": k, "value": v, "visibility": SHOWN} for k, v in
+                    {"first_name": name, "country": "Portugal", "city": "Porto", "seeking": "a pottery partner",
+                     "offering": "a pottery partner"}.items()]
+            status, out = who.post("/me/do/submit", {"listing_id": lid, "listing": {
+                "intent_text": "Looking for a pottery partner in Porto.", "exactness": 0.6, "fields": rows}})
+            self.assertEqual(status, 200, out)
+        with self.app.lock:
+            self.app.run_matchmaker()
+        iid = next(i for i in ada.get("/me/phone")[1]["phone"]["intros"])["intro_id"]
+        self.assertEqual(ada.get(f"/chat/{iid}")[0], 404)  # not connected yet: no chat to show
+        for who in (ada, bea):
+            self.assertEqual(who.post("/me/do/decide", {"intro_id": iid, "yes": True})[0], 200)
+        for who in (ada, bea):
+            status, page = who.get(f"/chat/{iid}")
+            self.assertEqual(status, 200)
+            self.assertIn('<script src="/app.js" defer></script>', page)
+            self.assertEqual(who.last_headers["Content-Security-Policy"], server.FRAMELESS_CSP)
+            self.assertEqual(who.last_headers["X-Frame-Options"], "DENY")
+            self.assertEqual(who.last_headers["Cache-Control"], "no-store")
+        signed_out = self.page()
+        self.assertEqual(signed_out.get(f"/chat/{iid}")[0], 303)
+        self.assertEqual(signed_out.last_headers["Location"], server.site_origin() + "/signin.html")
+        others = [cy.get(f"/chat/{iid}"), cy.get("/chat/i9999"), ada.get("/chat/i9999")]
+        self.assertEqual({o[0] for o in others}, {404})
+        self.assertEqual(len({o[1] for o in others}), 1)  # the same answer: nothing says the chat exists
+        self.assertNotIn(iid, json.dumps(cy.get("/me/phone")[1]))  # and Cy's own view never holds it
+        self.assertEqual(server.route_kind(f"/chat/{iid}"), "product")
+        self.assertIsNone(server.chat_window("/chat/../me/phone"))
+
+
 if __name__ == "__main__":
     unittest.main()

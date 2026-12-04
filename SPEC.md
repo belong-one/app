@@ -335,6 +335,11 @@ TRUST.md #131) and does exactly what a person's own phone can, for their own acc
   `Warden.exit_app_view`, with a version (an unchanged one skips a redraw). `light=1` (a hidden tab) has no effects.
 - **Acts** through `POST /me/do/<action>`, only `server.APP_PHONE_ACTIONS`, the slot always the signed-in account's;
   the reply is the new view.
+- **A chat in its own window**: a connection's chat drawn in its card in the main chat has a pop-out icon button in its
+  header ("Open chat in a new window") that opens `/chat/<id>` in a popup sized for a chat (its plain link when a
+  popup is blocked). That route is the same page, signed in only and only for a connection on the account's own phone
+  (anything else answers as an unknown route does); it shows just that chat, from the same view, polled like the main
+  page, with its own Send (TRUST.md #134).
 - **Never down because of one entry** (TRUST.md #152): a person's main chat keeps only entries the exit check passes,
   each checked once as it is added (`warden.app_chat_entry`, `demo._MainChat`); one that fails is kept as the Warden's
   fixed line "Something here couldn't be shown." with no cards. A view Belong still refuses (500) leaves the page on its

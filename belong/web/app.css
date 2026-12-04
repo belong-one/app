@@ -381,6 +381,9 @@ details.matches > summary { cursor: pointer; font: var(--text-label); font-weigh
 .in-group-thread { flex: 1; min-height: 0; }
 .chat-thread { height: auto; margin-top: var(--space-4); border: 1px solid var(--border-subtle); border-radius: var(--radius-lg); overflow: hidden; }
 .chat-thread .thread-pane { max-height: 360px; }
+.chat-thread-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); padding: var(--space-1) var(--space-1) var(--space-1) var(--space-4); border-bottom: 1px solid var(--border-subtle); }
+.pop-chat { height: 100vh; height: 100dvh; display: flex; flex-direction: column; }
+.pop-chat .empty-line { margin: var(--space-6) var(--space-4); }
 .msg-by { display: block; margin-top: 2px; }
 .msg-row.me .msg-by { text-align: right; }
 .person-name { margin: 0; font-family: var(--font-display); font-weight: 600; font-size: 24px; line-height: 1.2; letter-spacing: var(--tracking-tight); }

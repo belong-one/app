@@ -8,6 +8,9 @@ OpenAI's model or the rules). Open without the demo's password; each part has it
 sign-in. On the hosted server it answers on every allowed name but BELONG_DEMO_HOSTS.
   /                         the web app (belong/web/app.html, /app.js) for a signed-in account, else 303 to the
                             website's sign-in page (site_origin() + "/signin.html")
+  /chat/<id>                one of the signed-in account's own chats (a connection on its own phone) in a window of its
+                            own: the web app's page showing only that chat; signed out, 303 to the sign-in page; any
+                            other id, an unknown route's answer
   /account, /pay/return     303 to the website's account page (site/account.html), keeping only a Stripe return's ref
   /badges, /me/badges       the badge dashboard (belong/web/badges.html, /badges.js) for the signed-in account's own
                             badges, for an account that may issue (DemoSession.badge_issuer; Warden.exit_badge_counts)
@@ -909,6 +912,20 @@ def product_here(host) -> bool:
 PRODUCT_PATHS = {"/", "/account", "/pay/return", "/badges", "/tour-preview"}
 
 
+def chat_window(path: str):
+    """The connection id in /chat/<id> (the web app's chat in a window of its own), or None."""
+    m = re.fullmatch(r"/chat/([A-Za-z0-9_-]{1,64})", path)
+    return m.group(1) if m else None
+
+
+def own_chat(session, slot: str, intro_id: str) -> bool:
+    """Is this a chat the account's own phone shows: a connection (both said yes) on one of its own listings, read from
+    its own phone view without effects. Lock held."""
+    view = session.phone_state(slot, effects=False)
+    return any(isinstance(i, dict) and i.get("intro_id") == intro_id and i.get("status") == "connected"
+               for l in view.get("listings") or [] for i in l.get("intros") or [])
+
+
 _TOUR_BUSY: set = set()  # accounts (or the local preview) with a tour Concierge turn running
 
 
@@ -934,6 +951,8 @@ def route_kind(path: str):
     if path in OLD_DEMO_PATHS:
         return "old"
     if path == "/talk" or path.startswith("/talk/"):  # a chat link and its window (TRUST.md #166)
+        return "product"
+    if chat_window(path):  # one of the signed-in account's own chats in a window of its own
         return "product"
     if path in PRODUCT_FILES or path in PRODUCT_PATHS or path in OAUTH_OPEN or \
             path.startswith(("/oauth/", "/auth/", "/me/", "/staff/api/")) or path == "/staff":
@@ -2180,7 +2199,8 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", ctype)
         self.send_header("Cache-Control", "no-store")
         path = self.path.split("?")[0]
-        talk = path.startswith("/talk/")  # a chat link's window and its reads (TRUST.md #166): never framed, no inline script
+        # a chat link's window and its reads (TRUST.md #166), and the web app's chat window: never framed, no inline script
+        talk = path.startswith("/talk/") or chat_window(path) is not None
         strict = path in STRICT_SCRIPT_PAGES
         for header, value in SECURITY_HEADERS.items():
             if header == "Content-Security-Policy":
@@ -2610,18 +2630,24 @@ class _Handler(BaseHTTPRequestHandler):
                 else None
             keep = f"?pay={ref}" + ("&cancel=1" if q.get("cancel") == "1" else "") if ref else ""
             return self._redirect(site_origin() + "/account.html" + keep)
-        if path in ("/", "/badges"):
+        if path in ("/", "/badges") or chat_window(path):
             with APP.lock:
                 who = self._browser(APP)
                 who.legacy_bridge()
-                signed = who.resolve("me").kind == "account"
+                found = who.resolve("me")
+                signed = found.kind == "account"
+                # The chat window only for one of this account's own chats; any other id answers as an unknown route
+                # does, so it never says whether that chat exists.
+                theirs = signed and (not chat_window(path) or own_chat(APP, found.slot, chat_window(path)))
             if not signed:
                 return self._redirect(site_origin() + "/signin.html")
+            if not theirs:
+                return self.send_error(404)
             if path == "/badges":  # the badge dashboard for this account (DemoSession.badge_issuer decides who may issue)
                 page = self._page("badges.html").replace(b'<script src="/demo/nav.js"></script>\n', b"").replace(
                     b'src="/demo/badges.js"', b'src="/badges.js"')
                 return self._send(200, page, _HTML)
-            if path == "/":  # the web app (app.html: no inline script; its data from GET /me/phone)
+            if path == "/" or chat_window(path):  # the web app (app.html: no inline script; its data from GET /me/phone)
                 return self._send(200, self._page("app.html").replace(b'href="https://belong.one/"',
                                                                       f'href="{site_origin()}/"'.encode()), _HTML)
         if path == "/auth/whoami":

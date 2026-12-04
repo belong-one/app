@@ -863,6 +863,79 @@ class TheChat(_Page, unittest.TestCase):
             view["chat_seq"]["main"].append(max(view["chat_seq"]["main"] + [0]) + 10 ** 9)
         return view
 
+    def connected_view(self):
+        """Ada's view once she and Bea both said yes and Bea wrote, with a reply showing that match (its chat inline)."""
+        s, slots, canary, lids = world()
+        try:
+            a, b = slots["Ada"], slots["Bea"]
+            iid = s.slots[a].listing(lids["Ada"]).intro_ids[0]
+            s.decide(a, iid, True)
+            s.decide(b, iid, True)
+            s.send_message(b, iid, "Hello from the harbor")
+            view = app_view(s, a)
+        finally:
+            s.store.close()
+        view["main_chat"].append({"from": "agent", "text": "Here's your chat with Bea.", "cards": [{"kind": "match", "id": iid}]})
+        view["chat_seq"]["main"].append(max(view["chat_seq"]["main"] + [0]) + 10 ** 9)
+        return view, iid, canary
+
+    def test_the_chat_in_a_match_card_pops_out_into_a_window_of_its_own(self):
+        """The inline chat's header has a ghost icon button that opens that chat in a window sized for a chat, at the
+        same-origin /chat/<id>, from the click alone (nothing sent to Belong); with the popup blocked, its link opens
+        the chat as links do."""
+        view, iid, _ = self.connected_view()
+        out = self.run_page(f"""const opened = []; let give = {{ focus() {{}} }};
+  env.ctx.window.open = (url, name, features) => {{ opened.push([url, name, features]); return give; }};
+  const b = env.el("cpop-{iid}");
+  out.html = b ? b.outerHTML : null; out.inThread = !!(b && b.closest("[data-chat-thread]"));
+  const before = env.calls.length;
+  out.followed = b.click(); await env.advance(10);
+  out.sent = env.calls.slice(before).map(c => c.method + " " + c.url);
+  give = null; out.blockedFollowed = env.el("cpop-{iid}").click(); await env.advance(10);
+  out.opened = opened;""", view)
+        html = out["html"]
+        self.assertIsNotNone(html)
+        self.assertTrue(out["inThread"])
+        self.assertIn('aria-label="Open chat in a new window"', html)
+        self.assertIn('title="Open chat in a new window"', html)
+        self.assertIn(f'href="/chat/{iid}"', html)
+        self.assertIn('class="icon-sq chat-pop"', html)  # a quiet icon button, never a coral one
+        self.assertNotIn("btn", html)
+        self.assertEqual(out["opened"][0][0], f"/chat/{iid}")
+        self.assertIn("popup", out["opened"][0][2])
+        self.assertFalse(out["followed"])  # opened as a window, so the link itself isn't followed too
+        self.assertEqual(out["sent"], [])  # the click sends nothing to Belong
+        self.assertEqual(len(out["opened"]), 2)
+        self.assertTrue(out["blockedFollowed"])  # blocked: the plain link opens it
+
+    def test_the_chat_window_shows_only_that_chat_live_and_sends_from_there(self):
+        view, iid, canary = self.connected_view()
+        out = self.run_page(f"""out.html = env.app(); out.title = env.ctx.document.title;
+  out.opened = env.calls.filter(c => c.url === "/me/do/app_opened").length;
+  env.type("comp-{iid}", "See you at the pier"); env.click("send-{iid}"); await env.advance(10);
+  out.sent = env.calls.filter(c => c.url === "/me/do/message").map(c => c.body);
+  {{ const v = JSON.parse(JSON.stringify(env.view())); for (const l of v.phone.listings) for (const i of l.intros) if (i.intro_id === "{iid}") i.thread.push({{ mine: false, text: "Great, at noon", at: "2026-12-05T12:00:00+00:00", reactions: [] }});
+    v.version = "v2"; env.view = () => v; }}
+  const polls = env.calls.filter(c => c.url.startsWith("/me/phone")).length;
+  await env.advance(6000);
+  out.polled = env.calls.filter(c => c.url.startsWith("/me/phone")).length > polls;
+  out.later = env.app();""", view, pathname=f"/chat/{iid}")
+        html = out["html"]
+        self.assertIn("Hello from the harbor", html)
+        self.assertIn('class="pop-chat"', html)
+        self.assertNotIn("Here's your chat with Bea.", html)  # nothing of the main chat
+        self.assertNotIn('id="comp-main"', html)
+        self.assertNotIn("cpop-", html)  # no pop-out inside the window itself
+        self.assertNotIn(canary["Bea"], html)
+        self.assertEqual(out["title"], "Bea on Belong")
+        self.assertEqual(out["opened"], 0)
+        self.assertEqual(out["sent"], [{"intro_id": iid, "text": "See you at the pier"}])
+        self.assertTrue(out["polled"])
+        self.assertIn("Great, at noon", out["later"])
+        gone = self.run_page("out.html = env.app();", view, pathname="/chat/i9999")
+        self.assertIn("This chat isn't available.", gone["html"])
+        self.assertNotIn("Hello from the harbor", gone["html"])
+
     def test_a_reply_with_a_profile_card_draws_the_profile_once_under_the_latest_reply(self):
         view = self.with_reply(("Here's your profile.", [{"kind": "profile", "id": None}]),
                                ("Here it is again.", [{"kind": "profile", "id": None}]))

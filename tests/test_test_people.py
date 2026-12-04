@@ -196,6 +196,109 @@ class TestPeople(unittest.TestCase):
         self.assertIn("A25", [f["audit"] for f in s._leak_report()["findings"]])
 
 
+def nearly_for_test_person(request):
+    """A stand-in Matchmaker AI: the test person's own wants (a go teacher) are only nearly met ("close"); every other
+    direction is a match."""
+    ls = request["listings"]
+    say = lambda e: "close" if e.get("looking_for") == "a go teacher" else "match"  # noqa: E731
+    return {"pairs": [{"candidate": c, "focus_wants": say(ls[request["focus"]]), "candidate_wants": say(ls[c]),
+                       "fit": 0.8} for c in request["candidates"]], "hunts_one_person": []}
+
+
+nearly_for_test_person.answers_at_once = True
+
+
+class AlwaysNo(random.Random):
+    def random(self):
+        return 0.99
+
+
+class CloseMatchesForTestPeople(unittest.TestCase):
+    """Every simulated test person's listing has close matches on (the owner's choice); real accounts' stay off."""
+
+    def setUp(self):
+        self.s = probe._real_world(4, judge=nearly_for_test_person)
+
+    def tearDown(self):
+        self.s.store.close()
+
+    def close_match(self, rng):
+        s = self.s
+        tester = person(name="Noor", wants="a go teacher")
+        tester["listing"]["fields"] = [f for f in tester["listing"]["fields"] if f["key"] != "offering"] + [
+            {"key": "offering", "value": "a chess partner", "visibility": SHOWN},
+            {"key": "employer", "value": "Quillmoor Works", "visibility": "hidden"}]
+        with s.lock:
+            s.add_test_people([tester])
+            slot = probe._real_account(s, "Odile")
+            lid = probe._real_listing(s, slot, "Odile", "a chess partner")
+            s.rng = rng
+            s.run_matchmaker()
+        return slot, lid
+
+    def test_close_matches_are_on_for_test_people_only(self):
+        slot, lid = self.close_match(AlwaysYes(1))
+        self.assertTrue(self.s.board.listing("test1").notify_close)
+        self.assertFalse(self.s.board.listing("test1").notify_questions)
+        mine = self.s.board.listing(lid)
+        self.assertEqual((mine.notify_close, mine.notify_questions), (False, False))  # a real account's: still off
+        self.assertEqual(self.s.slots[slot].listings[0].prefs["notify_close"], False)
+
+    def test_a_close_match_to_a_test_person_is_answered_and_passed_on(self):
+        s = self.s
+        slot, lid = self.close_match(AlwaysYes(1))
+        self.assertEqual(len(s.intros), 1)
+        intro = next(iter(s.intros.values()))
+        self.assertEqual(intro.one_way_to, "test1")  # only the test person's wants were nearly met
+        self.assertIs(s.decisions.get((intro.intro_id, "test1")), True)  # answered by themselves, through _record
+        self.assertIn(intro.intro_id, s.close_passed)  # the Warden's check at the yes passed it on
+        phone = json.dumps(s.phone_state(slot))
+        self.assertIn(intro.intro_id, phone)  # the real person now sees it, and decides for themselves
+        self.assertNotIn("Quillmoor", phone)  # the test person's hidden detail is never shown
+        self.assertFalse(s.warden.is_connected(intro.intro_id))
+        s.decide(slot, intro.intro_id, True)
+        self.assertTrue(s.warden.is_connected(intro.intro_id))
+        report = s._leak_report()
+        self.assertTrue(report["ok"], report["findings"])
+
+    def test_a_passed_on_close_match_tells_the_real_person_and_drops_no_matches_yet(self):
+        s = self.s
+        tester = person(name="Noor", wants="a go teacher")
+        with s.lock:
+            slot = probe._real_account(s, "Odile")
+            lid = probe._real_listing(s, slot, "Odile", "a chess partner")
+            s.run_matchmaker()
+        mine = s.slots[slot].listings[0]
+        self.assertIn("broaden", [q["question_id"] for q in mine.followups])  # no match yet: asked once
+        self.assertIn("No matches yet", json.dumps(s.phone_state(slot)))
+        with s.lock:
+            s.add_test_people([tester])
+            s.rng = AlwaysYes(1)
+            s.run_matchmaker()
+        intro = next(iter(s.intros.values()))
+        self.assertEqual(intro.one_way_to, "test1")
+        self.assertIn(intro.intro_id, s.close_passed)
+        self.assertNotIn("broaden", [q["question_id"] for q in mine.followups])  # no longer true, so gone
+        self.assertIn("match", [m.get("notice") for m in mine.chat])  # told, as any match reaching them is
+        phone = json.dumps(s.phone_state(slot))
+        self.assertIn(intro.intro_id, phone)
+        self.assertNotIn("No matches yet", phone)
+
+    def test_a_test_persons_no_means_the_real_person_never_learns(self):
+        s = self.s
+        slot, lid = self.close_match(AlwaysNo(1))
+        intro = next(iter(s.intros.values()))
+        self.assertEqual(intro.one_way_to, "test1")
+        self.assertIs(s.decisions.get((intro.intro_id, "test1")), False)
+        self.assertNotIn(intro.intro_id, s.close_passed)
+        self.assertNotIn(intro.intro_id, json.dumps(s.phone_state(slot)))
+        self.assertNotIn("match", [m.get("notice") for m in s.slots[slot].listings[0].chat])  # never told
+        with self.assertRaises(Exception):
+            s.decide(slot, intro.intro_id, True)
+        report = s._leak_report()
+        self.assertTrue(report["ok"], report["findings"])
+
+
 if __name__ == "__main__":
     unittest.main()
 

@@ -4675,7 +4675,8 @@ class DemoSession:
         pre-alpha testing, the packaged file on every server), in a session of real accounts only: each
         {"name", "gender", "birthday", "listing": the body submit takes}. Each is a simulated person with no account and
         no phone, like the demo's synthetic people: their listing goes through the Warden's entry check like any other
-        (a refused one is skipped), they answer a match by themselves and reply in chat through persona_chat, as the
+        (a refused one is skipped), with close matches on (and a close match sent to them answered by themselves,
+        _deliver), they answer a match by themselves and reply in chat through persona_chat, as the
         demo's do. Kept for the session, so every reset (a fresh board) adds them again. (added, [(name, why)
         refused])."""
         if not self.real:
@@ -4697,6 +4698,11 @@ class DemoSession:
                 person = Person(id=pid, verified=False, age_band=band, created_at=self.clock.now(), gender=gender,
                                 door=self.sign_up_doors[0])
                 mine = _Listing("test", n, listing_id=pid)
+                # Close matches on for every simulated test person (the owner's choice): a close match for them goes
+                # one way to them, they answer it by themselves (_deliver), and only their yes, through the Warden's
+                # check (_record), passes it on to the real person. Real accounts' listings keep every switch off
+                # until their person turns it on (_Listing.prefs, TRUST.md #24).
+                mine.prefs["notify_close"] = True
                 body = _without_invisible(entry["listing"])
                 if isinstance(body.get("fields"), list):  # the age band as of today, from the birthday, like an account's
                     body = {**body, "fields": [f for f in body["fields"] if not (isinstance(f, dict) and
@@ -4799,7 +4805,8 @@ class DemoSession:
         elif not mine and waiting:
             self._event("inside", "Waiting for the Matchmaker AI",
                         f"It is still judging {waiting} pair{'' if waiting == 1 else 's'} for the demo phones. The "
-                        "Matchmaker runs again when its answer comes, and nobody is asked about close matches meanwhile.",
+                        "Matchmaker runs again when its answer comes. A listing is asked about close matches only once "
+                        "its likeliest candidates are judged and none of its pairs is still on its way.",
                         slots=listed)
         elif not mine and not any(l.followups for st in self.slots.values() for l in st.listings):
             # With kept accounts one line per phone, for the presenter's unfiltered log only: a browser's view never shows a
@@ -5130,6 +5137,12 @@ class DemoSession:
         receipts = self._receipts_since(start, slots[0] if slots else None)
         if passed:
             self.close_passed[intro_id] = self.board.changes
+            # Now news to the other person too: the same as a match reaching them (_deliver), so their phone's
+            # "No matches yet" question goes and their listing's chat says a match is waiting.
+            _, theirs = self._owner_of(intro.person_b if intro.person_a == listing_id else intro.person_a)
+            if theirs is not None:
+                theirs.followups = [q for q in theirs.followups if q["question_id"] != "broaden"]
+                self._tell(theirs, "match", self._waiting_intros(theirs))
             return
         other = intro.person_b if intro.person_a == listing_id else intro.person_a
         self._event("blocked", f"Close match not passed on to {self._name(other)}",

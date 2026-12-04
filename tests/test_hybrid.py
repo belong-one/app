@@ -18,6 +18,7 @@ from belong.leaks import leak_report
 from belong.matching.hybrid import (ANSWER_KEYS, FIT_FLOOR, MATCH, MIN_SHARE, PAIR_KEYS, REMOVED, VERDICTS, JudgeWaiting,
                                     LLMMatcher, Redactor, answer_schema, build_entry, counterpart_likeness,
                                     counterpart_order, embed_parts, read_answer, read_vectors, VARIETY_POOL)
+from belong.matching.contract import FollowUp
 from belong.matching.marketboard import Marketboard
 from belong.matching.matcher import Bounds, ShownView, detail_refs, reason_fields, understood
 from belong.schema import HIDDEN, canonical
@@ -1066,6 +1067,148 @@ class AnAnswerOnItsWay(unittest.TestCase):
         later.judge = everyone_matches  # the answer came
         self.assertTrue(later.match(board, focus={"bk2"}).proposals)
         self.assertEqual(later.last_run.get("waiting", 0), 0)
+
+
+
+def harps(n=30, dating=False, **focus):
+    """A harp player in Porto looking for a tuner, and n tuners there (more than one run's cap in the tests below); or,
+    with dating, a woman looking for a man and n men looking for a woman."""
+    w, board = warden(), Marketboard()
+    names = ("Rui", "Tiago", "Mateo", "Kai", "Sam", "Bo")
+    if dating:
+        def date(pid, name, gender, wants, text):
+            return listing(pid, text, [fld("first_name", name), fld("country", "Portugal"), fld("city", "Porto"),
+                                       fld("age_band", "25-29"), fld("gender", gender), fld("kind", "dating"),
+                                       fld("wants_gender", (wants,)), fld("wants_age", "25-35")])
+        first = replace(date("h0", "Marta", "woman", "man", "Hoping to meet a kind man in Porto."), **focus)
+        rest = [date(f"h{i}", names[i % len(names)], "man", "woman", f"Looking for a woman to date, number {i}.")
+                for i in range(1, n + 1)]
+    else:
+        first = other("h0", "My harp needs tuning in Porto.", "a harp tuner", "a harp to tune", **focus)
+        rest = [other(f"h{i}", f"I tune harps around Porto, studio {i}.", "a harp to tune", "a harp tuner",
+                      name=names[i % len(names)]) for i in range(1, n + 1)]
+    admit(w, board, first, *rest)
+    return w, board
+
+
+def broadened(result) -> set:
+    return {q.person_id for q in result.followups if q.question_id == "broaden"}
+
+
+def capped_pairs(matcher, pid) -> int:
+    return sum(1 for pair, how in matcher.decisions.items() if pid in pair and how["how"] == "cap")
+
+
+class CloseMatchesOfferedOnceTheLikeliestAreJudged(unittest.TestCase):
+    """Owner, 2026-12-04: "Include close matches?" is offered to every kind of listing with no full match once its
+    likeliest candidates are judged (at least one full request's worth, max_per_request, judged likeliest first, and
+    nothing of its on its way), not only once every candidate is: with more candidates than one run's cap, the rest
+    would keep it waiting for ever (LLMMatcher._likeliest_judged)."""
+
+    def test_a_big_pool_with_no_full_match_in_the_likeliest_is_offered(self):
+        for kind in (False, True):
+            for said in (("no", "no"), ("close", "match"), ("no", "match")):
+                with self.subTest(dating=kind, said=said):
+                    w, board = harps(dating=kind)
+                    matcher = LLMMatcher(judge=verdicts(*said), embedder=stub_embedder, max_pairs_per_run=8,
+                                         max_per_request=5)
+                    result = matcher.match(board, focus={"h0"})
+                    self.assertEqual(result.proposals, [])
+                    self.assertGreater(capped_pairs(matcher, "h0"), 0)  # most still wait on the cap
+                    self.assertIn("h0", broadened(result))
+                    self.assertIsNotNone(w.exit_followup(FollowUp("h0", "broaden"), board))  # the Warden lets it out
+
+    def test_not_before_one_full_request_has_its_verdicts(self):
+        for kind in (False, True):
+            with self.subTest(dating=kind):
+                w, board = harps(dating=kind)
+                matcher = LLMMatcher(judge=verdicts("no", "no"), embedder=stub_embedder, max_pairs_per_run=3,
+                                     max_per_request=5)
+                self.assertNotIn("h0", broadened(matcher.match(board, focus={"h0"})))  # 3 judged of 5
+                self.assertIn("h0", broadened(matcher.match(board, focus={"h0"})))  # 6 judged
+                self.assertGreater(capped_pairs(matcher, "h0"), 0)
+
+    def test_a_full_match_among_the_likeliest_is_never_offered(self):
+        def first_matches(request):  # the likeliest candidate of each request is a full match, the rest no
+            out = verdicts("no", "no")(request)
+            if out["pairs"]:
+                out["pairs"][0].update(focus_wants="match", candidate_wants="match")
+            return out
+        for kind in (False, True):
+            with self.subTest(dating=kind):
+                w, board = harps(dating=kind)
+                matcher = LLMMatcher(judge=first_matches, embedder=stub_embedder, max_pairs_per_run=8,
+                                     max_per_request=5)
+                result = matcher.match(board, focus={"h0"})
+                self.assertTrue([p for p in result.proposals if "h0" in (p.person_a, p.person_b) and not p.close])
+                self.assertGreater(capped_pairs(matcher, "h0"), 0)
+                self.assertNotIn("h0", broadened(result))
+
+    def test_without_vectors_board_order_counts_the_same(self):
+        def broken(request):
+            raise TimeoutError("no vectors")
+        for embedder in (None, broken):
+            with self.subTest(embedder=embedder):
+                w, board = harps()
+                matcher = LLMMatcher(judge=verdicts("no", "no"), embedder=embedder, max_pairs_per_run=8,
+                                     max_per_request=5)
+                result = matcher.match(board, focus={"h0"})
+                self.assertGreater(capped_pairs(matcher, "h0"), 0)
+                self.assertIn("h0", broadened(result))
+
+    def test_a_pair_on_its_way_still_holds_it(self):
+        """Only the cap is let pass: a pair sent and not yet answered (or failed) keeps "no match yet" unknown."""
+        def on_its_way(request):
+            raise JudgeWaiting()
+        for later in (on_its_way, failing):
+            with self.subTest(later=later):
+                w, board = harps()
+                matcher = LLMMatcher(judge=verdicts("no", "no"), embedder=stub_embedder, max_pairs_per_run=8,
+                                     max_per_request=5)
+                self.assertIn("h0", broadened(matcher.match(board, focus={"h0"})))
+                matcher.judge = later
+                self.assertNotIn("h0", broadened(matcher.match(board, focus={"h0"})))
+
+    def test_a_small_pool_is_asked_once_everything_is_judged_as_before(self):
+        for kind in (False, True):
+            with self.subTest(dating=kind):
+                w, board = harps(n=3, dating=kind)
+                matcher = LLMMatcher(judge=verdicts("no", "no"), embedder=stub_embedder, max_pairs_per_run=2,
+                                     max_per_request=5)
+                self.assertNotIn("h0", broadened(matcher.match(board, focus={"h0"})))  # one still waits
+                self.assertIn("h0", broadened(matcher.match(board, focus={"h0"})))  # all three judged
+
+    def test_verdicts_from_other_listings_requests_never_count(self):
+        """A listing whose pairs were all judged inside other listings' requests (each in that listing's own order) has
+        had none of its own likeliest judged, so it isn't asked while its pairs wait on the cap."""
+        w, board = warden(), Marketboard()
+        tuners = [other(f"t{i}", f"I tune harps around Porto, studio {i}.", "a harp to tune", "a harp tuner",
+                        name=("Rui", "Tiago", "Mateo")[i % 3]) for i in range(1, 31)]
+        admit(w, board, *tuners, other("z0", "My harp needs tuning in Porto.", "a harp tuner", "a harp to tune"))
+        matcher = LLMMatcher(judge=verdicts("no", "no"), embedder=stub_embedder, max_pairs_per_run=40,
+                             max_per_request=5)
+        result = matcher.match(board)
+        mine = [pair for pair in matcher.decisions if "z0" in pair]
+        judged = [pair for pair in mine if matcher.decisions[pair]["how"] not in ("cap", "bounds", "hunting")]
+        self.assertGreaterEqual(len(judged), 5)  # enough verdicts, all from the tuners' requests
+        self.assertGreater(capped_pairs(matcher, "z0"), 0)
+        self.assertNotIn("z0", broadened(result))
+
+    def test_after_a_yes_close_matches_reach_it_through_the_same_cap(self):
+        """With close matches on, the close verdicts already in become close matches, one a run (a spare slot), and
+        the pairs still on the cap are judged run after run, likeliest first."""
+        for kind in (False, True):
+            with self.subTest(dating=kind):
+                w, board = harps(dating=kind, notify_close=True, notify_questions=True)
+                matcher = LLMMatcher(judge=verdicts("close", "match"), embedder=stub_embedder, max_pairs_per_run=8,
+                                     max_per_request=5)
+                result = matcher.match(board, focus={"h0"})
+                self.assertEqual([p.close for p in result.proposals], ["h0"])
+                self.assertNotIn("h0", broadened(result))  # already on: never asked
+                waiting = capped_pairs(matcher, "h0")
+                again = matcher.match(board, focus={"h0"})
+                self.assertEqual([p.close for p in again.proposals], ["h0"])
+                self.assertLess(capped_pairs(matcher, "h0"), waiting)  # more judged
 
 
 if __name__ == "__main__":

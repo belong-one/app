@@ -422,7 +422,19 @@ listing sets both, and the account setting "always include close matches" (off u
 listings with both on; on a listing made before it, it turns both on, through the usual Warden-checked update,
 only where the Warden would let out "No matches yet. Want to include close matches?" (no match yet, once ever,
 asked only after the run's introductions); the person is told in that listing's chat. Settings never change a
-listing's choices once it has its own. A yes to that question turns on both (TRUST.md #24, #25).
+listing's choices once it has its own. A yes to that question turns on both (TRUST.md #24, #25). "No match yet" is
+known, for every kind of listing, once enough of its candidates are judged with no full match among them: at least one
+full request's worth (`MAX_PER_REQUEST`) of its pairs have the Matchmaker AI's verdicts (only pairs judged in its own requests count, so
+these are its own likeliest: likeliest first, or in board order without vectors; a verdict from another listing's
+request never counts toward it) and every pair of its still waiting waits only on the run's cap, none sent and unanswered
+or failed (`LLMMatcher._likeliest_judged`); a listing with fewer candidates is asked once all are judged. The rest are
+judged on later runs through the same cap, so a full match found later still reaches it (and takes the question
+away), and after a yes its close matches come from the same verdicts, one per run, through the same Warden checks
+(TRUST.md #167). The one exception is the clearly marked simulated test people of a session of real accounts
+(pre-alpha testing, `DemoSession.add_test_people`, ids `test<n>`, no account): their listings have close matches on, a
+close match sent to one is answered by that simulated person (`_deliver`, through `_record` and the Warden's check like
+any recipient's yes), and only that yes passes it on to the real person. Real accounts' listings are unchanged: off
+until their person turns them on (TRUST.md #24).
 
 **Verified people only** (`verified_only`) is a listing's own choice too, off until the person turns it on (never on
 by default, dating included); the account setting "always verified people only", off until they turn it on, is where
@@ -605,7 +617,7 @@ and places also drop every accent (`schema.plain_place`). Values are stored as w
   listing passing the structured bounds (kind of match, where and how they can meet, dating's genders and ages,
   verified and holders only, never one person's two listings) is a candidate; the order the AI reads them in comes from
   embeddings of the same entries it is sent, by how well each side's wants meet the other's offer. Without the Matchmaker AI nothing is matched: the pairs wait, and nobody
-  is asked "include close matches?" meanwhile. What a listing is for, as matching reads it, is its shown structured
+  is asked "include close matches?" meanwhile (with it, a listing is asked once its likeliest are judged, §3). What a listing is for, as matching reads it, is its shown structured
   fields alone (its kind; a listing showing both phrases and no kind is "other"; one showing neither isn't matched
   until its agent records what it is for): matching never reads the description, which is never shown and never in
   a reason. For a pair the AI read, an "also offer" question follows its verdict (only a listing whose wants it says

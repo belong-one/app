@@ -213,6 +213,49 @@ class TheDescriptionsWishes(unittest.TestCase):
         self.assertIn("Wishes saved as details: none.", _summary(draft))
 
 
+class TheFormat(unittest.TestCase):
+    """Format is a hard bound on who can be found: saved only from what the person said or what the request plainly
+    needs, and each save says what the chosen one shuts out. Notes only: what a listing needs to go live is unchanged."""
+
+    def test_the_agent_is_told_format_is_a_hard_bound_saved_only_when_said(self):
+        prompt = " ".join(agent_llm.SYSTEM_PROMPT.split())
+        self.assertIn("Format is a hard bound on who can be found", prompt)
+        self.assertIn("set it only from what they said about how they'd meet the person they're looking for", prompt)
+        self.assertIn('Otherwise leave "format" out, save the rest, and ask how they\'d like to meet.', prompt)
+
+    def test_each_format_says_what_it_shuts_out(self):
+        for fmt, said in (("In person", "anyone who meets only online is left out"),
+                          ("Online", "anyone who meets only in person is left out, wherever they are"),
+                          ("In person or online", "in person only near the place they show")):
+            draft, _ = build(save("Porto", "Portugal", fmt=fmt))
+            summary = _summary(draft)
+            self.assertIn(f"Format {fmt}: ", summary)
+            self.assertIn(said, summary, fmt)
+            self.assertIn("keep it only if they said how they'd meet", summary)
+        draft, _ = build(save("Porto", "Portugal"))
+        self.assertNotIn("Format ", _summary(draft))  # no format saved, nothing said
+
+    def test_either_way_with_no_place_says_only_online_can_be_found_and_readiness_is_unchanged(self):
+        draft, _ = build(save(fmt="In person or online", seeking="a harmonica teacher", offering="a harmonica student"))
+        summary = _summary(draft)
+        self.assertIn("No place is saved, so it can go live, but only people online can be found: in person nobody "
+                      "can be until they say where they are.", summary)
+        self.assertTrue(agent.ready(draft))  # a note: nothing new is needed to go live
+        self.assertNotIn("No place is saved", _summary(build(save("Porto", "Portugal", fmt="In person or online"))[0]))
+        self.assertNotIn("No place is saved", _summary(build(save(fmt="Online"))[0]))
+
+    def test_an_unsaid_format_saves_without_one_and_the_rest_still_saves(self):
+        """A stub model that leaves format out (as told when the person never said how they'd meet): the save goes
+        through, and nothing in the summary claims a format."""
+        args = save("Porto", "Portugal", seeking="a calligraphy teacher", offering="a calligraphy student")
+        post = ScriptedPost(oa_tool(args), oa_text("How would you like to meet: in person, online or either?"))
+        reply_, draft = OpenAIAgent(api_key="test", post=post).respond([], "I'd like to learn calligraphy", "Ines",
+                                                                       "30-34")
+        self.assertIsNotNone(draft)
+        self.assertNotIn("format", {f["key"] for f in draft["fields"] if f.get("value")})
+        self.assertIn("How would you like to meet", reply_)
+
+
 GOOD = save("Porto", "Portugal")
 BAD = {**GOOD, "kind": "nonsense"}  # refused: kind must be one of its fixed choices
 

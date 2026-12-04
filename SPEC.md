@@ -492,7 +492,11 @@ DetailsInUse  (the shared list every personal agent sees, built by the Warden; Â
 - account facts (stated at sign-up, or the ID check's once verified): `first_name`, `age_band`, and on a dating
   listing `gender` (filled in from the account; the person chooses only shown or hidden);
 - where and how to meet: `city`, `country` (free text), `format` (in person, online, or either;
-  never on a dating listing, which is always in person), `travel` (same city, up to 30 km, up to 100 km). Where a city is comes from the world city list
+  never on a dating listing, which is always in person; a hard bound on who can be found, so a model agent saves it
+  only from what the person said about how they'd meet or what the request plainly needs, and otherwise asks; each
+  save's summary says what the chosen format shuts out, `agent_llm._format_line`, and one that can meet in person with
+  no place at all is told that only people online can be found until they say where; notes only, what a listing
+  needs to go live is unchanged), `travel` (same city, up to 30 km, up to 100 km). Where a city is comes from the world city list
   (`places.py`, reading `places.tsv`: every city of 15,000 people or more, from GeoNames, CC BY 4.0), a city
   read only in the country shown with it; a model agent's save takes the list's names for both ("lisboa",
   Portugal -> Lisbon, Portugal), and a place the list doesn't know is kept as written and has no distance, never a

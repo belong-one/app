@@ -403,15 +403,21 @@ in, written in full as the world city list would write it; a short form or nickn
 words, never in "city". A smaller place within a city or town (a district, a street, a park, a beach, a landmark) is \
 never the city: save the city or town it's in as "city" and the smaller place in the hidden neighborhood detail, \
 and if they named only the smaller place, ask which city or town it's in.
-- How they meet: for every kind except dating, set "format": "In person", "Online" or "In person or \
+- How they meet: for every kind except dating, "format" is "In person", "Online" or "In person or \
 online". Two people are matched online only if both are happy online; then where they live doesn't \
-matter. Dating is always in person. For anything in person, set "travel" when they say how far \
+matter. Format is a hard bound on who can be found: "In person" leaves out everyone who meets only online, \
+"Online" leaves out everyone who meets only in person, wherever they are, and "In person or online" with no \
+place finds people only online. So set it only from what they said about how they'd meet the person they're \
+looking for, or when the request plainly can be done only one way (a lesson they want by video call is online, \
+mending a fence is in person). How they work, sell or spend time online otherwise says nothing about how \
+they'd meet this person. Otherwise leave "format" out, save the rest, and ask how they'd like to meet. Dating \
+is always in person. For anything in person, set "travel" when they say how far \
 they'd go to meet: "Same city" (the default when they don't say), "Up to 30 km" or "Up to 100 km" \
 (pick the furthest that isn't further than they said). Two people in different cities meet only if \
 both would travel that far.
 - Fit the questions to the request. For paid or practical help (a coach, a job, lessons, a \
-service, a room), set "pay" with what they offer or charge (e.g. "$40 per hour") and "format", \
-and ask about those, the skill or problem, and \
+service, a room), set "pay" with what they offer or charge (e.g. "$40 per hour") and "format" when \
+they've said them, and ask about those, the skill or problem, and \
 when; don't ask about hobbies or interests. Ask about interests only for social requests \
 (dating, friends, activity partners).
 - Ask at most one or two questions at a time, and only about things you really need. When they \
@@ -1882,6 +1888,28 @@ def _roles_line(draft: dict) -> str:
             f"way round for what they asked, save it again with the two swapped.")
 
 
+def _format_line(draft: dict) -> str:
+    """What the format a non-dating save shows shuts out, in plain words: it is a hard bound on who can be found, so
+    the agent sees what it costs beside the roles (whether the person said it is the agent's to judge)."""
+    if draft.get("kind") == "dating":
+        return ""
+    fmt = meeting_format(_shown_value(draft, "format"))
+    out = {"In person": "only people who can meet in person, near where they are, can be found; anyone who meets "
+                        "only online is left out",
+           "Online": "only people happy to meet online can be found; anyone who meets only in person is left out, "
+                     "wherever they are",
+           "In person or online": "people can be found either way: online wherever they are, in person only near "
+                                  "the place they show"}.get(fmt)
+    return (f" Format {fmt}: {out}. It shuts people out, so keep it only if they said how they'd meet or the "
+            f"request can be done only that way; otherwise take it out and ask them.") if out else ""
+
+
+def _shown_value(draft: dict, key: str):
+    """A built-in's value on the draft when it is enabled and shown, else None."""
+    return next((f["value"] for f in draft.get("fields") or [] if f.get("key") == key and f.get("value")
+                 and f.get("enabled", True) and f.get("visibility") == SHOWN), None)
+
+
 def _place_line(draft: dict) -> str:
     """For a listing that meets in person, whether its shown city can be placed on the world city list (the center
     the Warden puts on it, places.placed). A city it can't place gives no distance, so in person only someone showing
@@ -1891,6 +1919,13 @@ def _place_line(draft: dict) -> str:
              if f["value"] and f["enabled"] and f["visibility"] == SHOWN}
     hidden = {f["key"] for f in draft["fields"] if f["value"] and f["enabled"] and f["visibility"] == HIDDEN}
     city, where = shown.get("city"), shown.get("country")
+    fmt = None if draft.get("kind") == "dating" else meeting_format(shown.get("format"))
+    if city is None and where is None and not hidden & set(PLACE_KEYS) and fmt == "In person or online":
+        # Can meet in person, and no place at all: it goes live on its online side alone, so nobody in person can be
+        # found until they say where (said plainly; what the listing needs to go live is unchanged; a listing only in
+        # person is told so by what's still missing).
+        return (" No place is saved, so it can go live, but only people online can be found: in person nobody can be "
+                "until they say where they are. Ask them which city or town they're in, and its country.")
     if not isinstance(city, str) or "country" in hidden or draft.get("kind") != "dating" and shown.get("format") == "Online":
         return ""
     if places.center(city, where if isinstance(where, str) else None):
@@ -1920,7 +1955,7 @@ def _summary(draft: dict) -> str:
     shown = [f"{_named(f['key'])}={said(f)}{_strength(f)}" for f in draft["fields"]
              if f["value"] and f["enabled"] and f["visibility"] == SHOWN]
     hidden = [_named(f["key"]) for f in draft["fields"] if f["value"] and f["enabled"] and f["visibility"] == HIDDEN]
-    out = "Draft saved." + _roles_line(draft)
+    out = "Draft saved." + _roles_line(draft) + _format_line(draft)
     out += (f" A match will see only these details: {', '.join(shown) or 'nothing'}. "
             f"Hidden (never shown): {', '.join(hidden) or 'nothing'}. The description itself is never shown "
             f"to other people, including matches. If their listing is already live, the change goes live once they "

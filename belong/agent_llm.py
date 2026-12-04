@@ -234,7 +234,9 @@ UPDATE_LISTING_TOOL = {
                 "description": "What the person says about themselves beyond this listing, each a few words: a "
                                "hobby, a skill, a language, what they do ('birdwatching', 'speaks Tagalog', 'repairs "
                                "clocks'), and what their request itself shows they do, only where it names it (someone "
-                               "teaching bookbinding binds books); never guess an activity the request doesn't name. Never what they want in someone else, never anything sensitive (health, "
+                               "teaching bookbinding binds books); never guess an activity the request doesn't name. Never what they want in someone else, "
+                               "and never what they are looking for or want to learn: wanting someone for something "
+                               "says nothing about them unless they say it does. Never anything sensitive (health, "
                                "religion, politics, sexuality). It goes only on their own private profile, never on "
                                "the listing. [] if they said nothing about themselves.",
             },
@@ -1875,9 +1877,13 @@ def profile_so_far(draft) -> str:
     told = (draft or {}).get("your_info")
     if told:  # their main profile: each listing starts from it (TRUST.md #46)
         kept += ("\n\nTheir main profile, what is true about them everywhere (their own info, only theirs to see):\n"
-                 + told + "\nStart from it: put each item that fits this listing on it as it is (where they are, a "
-                 "language, a skill), with its shown or hidden choice, so one they keep hidden stays hidden here too; "
-                 "leave out what doesn't fit this listing. Be strict with what they keep hidden: a hidden item goes on "
+                 + told + "\nStart from it, with only what bears on what this listing is for: put an item on it "
+                 "as it is, with its shown or hidden choice (so one they keep hidden stays hidden here too), only when "
+                 "the person this listing looks for would need it to know whether they fit (where they are always "
+                 "does; a language or a skill only when this request is about it or calls for it). An interest or "
+                 "skill unrelated to this request stays off, however it got into their main profile, and your reply "
+                 "never mentions it: say an item from their main profile is on this listing only when this save puts "
+                 "it there. Be strict with what they keep hidden: a hidden item goes on "
                  "only if this listing's request needs it to find the right person, or they ask for it here; never "
                  "carry one just because it is in their main profile, and never a personal belief, health, money or "
                  "family detail onto a listing that isn't about it. When unsure, leave it out (they can add it). The "

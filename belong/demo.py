@@ -3077,13 +3077,19 @@ class DemoSession:
                             + self._refusal(result))
 
     def delete_listing(self, slot: str, listing_id: str) -> None:
-        """Delete a listing: off the board (the Warden withdraws it) and gone from the person's list."""
+        """Delete a listing: off the board (the Warden withdraws it) and gone from the person's list. What only its own
+        chat put in their info (its about_me, gathered by _absorb_info) goes with it: a value the person put there
+        themselves, or another listing of theirs still gives, stays (your_info.take_back)."""
         st = self._signed_up(slot)
         mine = st.listing(listing_id)
         start = len(self.warden.receipts)
         if mine.id in self.board and not self.warden.withdraw(st.person, mine.id, self.board):
             raise DemoError("That listing couldn't be deleted.")
+        self._absorb_info(st)  # what every listing gave is in, so what this one alone gave is known
         st.listings.remove(mine)
+        if mine.about_me and your_info.take_back(st.info, your_info.ABOUT_ME, mine.about_me,
+                                                 [x for other in st.listings for x in other.about_me]):
+            st.info_rev += 1
         st.current = st.listings[-1].id if st.listings else None
         self._event("in", f"{st.name} deleted a listing", "It's off the board and won't be matched again.",
                     receipts=self._receipts_since(start, slot), slots=[slot])

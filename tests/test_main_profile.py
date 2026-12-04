@@ -149,3 +149,75 @@ class EditingAListingChangesOnlyIt(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WhatAGoneListingGave(unittest.TestCase):
+    """What only a listing's own chat put in their info (its about_me) goes when that listing is deleted, so a later,
+    unrelated listing's agent is never handed it as true of them everywhere (DemoSession.delete_listing,
+    your_info.take_back; TRUST.md #46). A value the person put there themselves, or another listing of theirs still
+    gives, stays. A model agent is told to carry only what bears on the new listing and to never mention the rest."""
+
+    @staticmethod
+    def saving(about_by_turn):
+        seen = []
+
+        class Agent:
+            def respond(self, conversation, text, name, band, current, **kw):
+                seen.append(current)
+                about = about_by_turn.pop(0)
+                draft, _, _ = build_draft({"kind": "other", "intent_text": "A partner in Tallinn.", "exactness": 0.6,
+                                           "suggestions": [], "details": [], "about_me": about,
+                                           "fields": [{"key": "city", "values": ["Tallinn"], "visibility": "shown"},
+                                                      {"key": "seeking", "values": ["a partner"], "visibility": "shown"},
+                                                      {"key": "offering", "values": ["a partner"],
+                                                       "visibility": "shown"}]}, name, band)
+                return "Here it is.", draft
+        return Agent(), seen
+
+    @staticmethod
+    def told(s):
+        return [v for r in s.phone_state("A")["info"] if r["key"] == "me:skills and interests" for v in r["values"]]
+
+    def test_deleting_a_listing_takes_back_only_what_its_chat_alone_gave(self):
+        s = DemoSession(seed=7, agent=None, people=30)
+        s.run_inline = True
+        s.verify("A", "Aino", born(36), "woman")
+        s.llm, seen = self.saving([["falconry", "beekeeping"], ["beekeeping"], []])
+        gone = s.new_listing("A")
+        s.agent_message("A", "Someone to fly hawks with", gone)
+        stays = s.new_listing("A")
+        s.agent_message("A", "A beekeeping mentor", stays)
+        # theirs, told to their agent (Your info's own save, as its chat and the main agent's update_info make it)
+        s._apply_info(s.slots["A"], [{"key": "me:skills and interests", "value": ["glassblowing"], "visibility": SHOWN}], [])
+        self.assertEqual(sorted(self.told(s)), ["beekeeping", "falconry", "glassblowing"])
+        s.delete_listing("A", gone)
+        self.assertEqual(sorted(self.told(s)), ["beekeeping", "glassblowing"])  # another listing still gives one
+        s.agent_message("A", "A sculpting class", s.new_listing("A"))
+        self.assertNotIn("falconry", seen[-1]["your_info"])  # the new listing's agent is never handed it
+        s.delete_listing("A", stays)
+        self.assertEqual(self.told(s), ["glassblowing"])  # what they put there themselves stays
+
+    def test_what_they_put_there_themselves_stays_and_a_value_said_again_comes_back(self):
+        s = DemoSession(seed=7, agent=None, people=30)
+        s.run_inline = True
+        s.verify("A", "Aino", born(36), "woman")
+        s.llm, _ = self.saving([["woodturning"], ["woodturning"]])
+        first = s.new_listing("A")
+        s.agent_message("A", "A lathe to share", first)
+        s.delete_listing("A", first)
+        self.assertEqual(self.told(s), [])
+        again = s.new_listing("A")
+        s.agent_message("A", "A lathe to share", again)  # not a removal: said again, it is gathered again
+        self.assertEqual(self.told(s), ["woodturning"])
+        s.edit_info("A", "me:skills and interests", SHOWN, ["woodturning"])
+        s.delete_listing("A", again)
+        self.assertEqual(self.told(s), ["woodturning"])
+
+    def test_a_model_agent_carries_only_what_bears_on_the_listing_and_never_mentions_the_rest(self):
+        said = profile_so_far({"your_info": "Their info so far:\n- Skills and interests: origami (shown)"}).lower()
+        for words in ("only what bears on what this listing is for", "unrelated to this request stays off",
+                      "your reply never mentions it", "only when this save puts it there"):
+            self.assertIn(words, said)
+        from belong.agent_llm import UPDATE_LISTING_TOOL
+        about = UPDATE_LISTING_TOOL["input_schema"]["properties"]["about_me"]["description"]
+        self.assertIn("never what they are looking for or want to learn", about)

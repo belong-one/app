@@ -358,8 +358,9 @@ TRUST.md #131) and does exactly what a person's own phone can, for their own acc
   AI made listings, it says once that it can look after them; an empty account is asked for its first listing
   (`app_opened`), which replaces the sign-up greeting as the chat's one opening. A connected AI is told only that
   the person also uses the Concierge (warden.AI_APP_NOTE; TRUST.md #133).
-- **The main profile** is Your info (§6.1): a new listing's profile is filled from it (the rules agent takes where they
-  are as a whole, only when the draft has no place); editing a listing changes only that listing.
+- **The main profile** is Your info (§6.1): a new listing's profile is filled from it, only with what bears on that
+  listing (the rules agent takes where they are as a whole, only when the draft has no place); editing a listing
+  changes only that listing, and deleting one takes back what its chat alone put in Your info.
 - **Each person's own agent** is OpenAI's model when the server has `OPENAI_API_KEY` (else the rules); it is sent what
   that person is shown and their own hidden details, never another person's hidden data (TRUST.md #132).
 - **The tour** runs in the browser on fixed sample data (`belong/web/tour/tour.json`) and fixed narration
@@ -794,8 +795,9 @@ and places also drop every accent (`schema.plain_place`). Values are stored as w
 
 - **Your info** is the person's main profile: what they set on it themselves or tell their agents about
   themselves (never written back from a listing: editing a listing changes only that listing; a new
-  listing's profile is filled from it, a model agent putting on each item that fits with its shown or
-  hidden choice, the rules agent taking where they are): the built-ins that
+  listing's profile is filled from it, a model agent putting on, with its shown or hidden choice, only
+  what bears on what that listing is for, saying so when it does and never mentioning an unrelated item, the
+  rules agent taking where they are; what a listing's chat alone put there goes when that listing is deleted): the built-ins that
   say something about them (`schema.INFO_BUILT_INS`) and their open details about themselves (`me`)
   (their age band and gender are account facts, stated at sign-up or the ID check's, shown beside it, never items),
   each value once, several values kept, each value keeping its own shown or hidden

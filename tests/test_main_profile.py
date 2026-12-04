@@ -147,9 +147,6 @@ class EditingAListingChangesOnlyIt(unittest.TestCase):
         self.assertNotIn("Tartu", repr(s.phone_state("A")["info"]))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class WhatAGoneListingGave(unittest.TestCase):
     """What only a listing's own chat put in their info (its about_me) goes when that listing is deleted, so a later,
@@ -221,3 +218,95 @@ class WhatAGoneListingGave(unittest.TestCase):
         from belong.agent_llm import UPDATE_LISTING_TOOL
         about = UPDATE_LISTING_TOOL["input_schema"]["properties"]["about_me"]["description"]
         self.assertIn("never what they are looking for or want to learn", about)
+
+
+class OnlyWhatBearsOnTheNewListing(unittest.TestCase):
+    """A detail from a deleted listing never reaches a new, unrelated listing: not its agent, not the main agent's
+    context it replies from, not what the listing's turn hands back to it. A fact of Your info that bears on a new
+    listing still reaches its agent, which is told to say so when it puts it on. And the main agent still sends details
+    to the listing the chat is about, never to a deleted one (TRUST.md #46, #50). Stub clients only."""
+
+    class Stub:
+        """A model agent for both chats: a listing's turn saves through build_draft with the next scripted about_me
+        (and what it was handed in its reply, so anything carried would show); a main turn runs its scripted calls."""
+
+        def __init__(self, about_by_turn, calls=()):
+            self.about, self.calls = list(about_by_turn), list(calls)
+            self.currents, self.contexts, self.results, self.texts = [], [], [], []
+
+        def respond(self, conversation, text, name, band, current, **kw):
+            self.currents.append(current or {})
+            self.texts.append(text)
+            about = self.about.pop(0) if self.about else []
+            draft, _, _ = build_draft({"kind": "other", "intent_text": "A partner in Tallinn.", "exactness": 0.6,
+                                       "suggestions": [], "details": [], "about_me": about,
+                                       "fields": [{"key": "city", "values": ["Tallinn"], "visibility": "shown"},
+                                                  {"key": "seeking", "values": ["a partner"], "visibility": "shown"},
+                                                  {"key": "offering", "values": ["a partner"],
+                                                   "visibility": "shown"}]}, name, band)
+            return "Here it is. " + str((current or {}).get("your_info", "")), draft
+
+        def main_respond(self, conversation, user_text, first_name, context, run):
+            self.contexts.append(context)
+            self.results = [run(name, args) for name, args in self.calls]
+            return "All done."
+
+    def session(self, stub):
+        s = DemoSession(seed=7, agent=None, people=30)
+        s.run_inline = True
+        s.verify("A", "Aino", born(36), "woman")
+        s.llm = stub
+        return s
+
+    def test_a_gone_listings_fact_never_reaches_a_new_listings_agent_or_its_reply(self):
+        stub = self.Stub([["restores vintage motorbikes"]])
+        s = self.session(stub)
+        gone = s.new_listing("A")
+        s.agent_message("A", "Someone to restore old motorbikes with", gone)
+        self.assertIn("restores vintage motorbikes", str(s.phone_state("A")["info"]))
+        s.delete_listing("A", gone)
+        stub.calls = [("create_listing", {"request": "a partner to play go with in Tallinn"})]
+        s.main_message("A", "Find me someone to play go with in Tallinn")
+        new = s.slots["A"].listings[-1]
+        self.assertNotEqual(new.id, gone)
+        self.assertNotIn("motorbike", str(stub.currents[-1]))  # the new listing's agent is never handed it
+        self.assertNotIn("motorbike", stub.contexts[-1])  # nor the main agent, which writes the reply
+        self.assertNotIn("motorbike", str(stub.results))  # nor what the listing's turn hands back to it
+        self.assertNotIn("motorbike", str(new.draft))
+        self.assertNotIn("motorbike", str(s.phone_state("A")))
+
+    def test_a_fact_that_bears_on_a_new_listing_still_reaches_its_agent(self):
+        stub = self.Stub([[]])
+        s = self.session(stub)
+        # theirs, as Your info's own chat and the main agent's update_info save it
+        s._apply_info(s.slots["A"], [{"key": "me:skills and interests", "value": ["letterpress printing"],
+                                      "visibility": SHOWN}], [])
+        s.edit_info("A", "city", SHOWN, ["Tartu"])
+        lid = s.new_listing("A")
+        s.agent_message("A", "A print studio to share", lid)
+        handed = stub.currents[-1]["your_info"]
+        self.assertIn("letterpress printing", handed)  # still there for a listing it bears on
+        self.assertIn("Tartu", handed)
+        said = profile_so_far(stub.currents[-1]).lower()
+        self.assertIn("when it does, say so", said)  # and the person is told when it goes on
+
+    def test_the_main_agent_still_sends_details_to_the_listing_the_chat_is_about_never_a_deleted_one(self):
+        stub = self.Stub([], [("create_listing", {"request": "a partner to play go with in Tallinn"})])
+        s = self.session(stub)
+        s.main_message("A", "Find me someone to play go with in Tallinn")
+        lid = s.slots["A"].listings[-1].id
+        stub.calls = [("update_info", {"items": [{"name": "languages", "values": ["estonian"], "hidden": False}],
+                                       "remove": [], "general": False})]
+        s.main_message("A", "I speak Estonian")
+        self.assertIn(f"This chat is about: listing id {lid}", stub.contexts[-1])
+        self.assertEqual(stub.texts[-1], "I speak Estonian")  # that listing's own agent got it
+        s.main_message("A", "I speak Estonian")  # its last reply passed a message to it: still the subject
+        s.delete_listing("A", lid)
+        sent = len(stub.texts)
+        s.main_message("A", "I speak Estonian")
+        self.assertNotIn("This chat is about", stub.contexts[-1])  # a deleted listing is never the subject
+        self.assertEqual(len(stub.texts), sent)  # and nothing went to it
+
+
+if __name__ == "__main__":
+    unittest.main()

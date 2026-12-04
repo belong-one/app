@@ -1883,7 +1883,7 @@ def profile_so_far(draft) -> str:
                  "does; a language or a skill only when this request is about it or calls for it). An interest or "
                  "skill unrelated to this request stays off, however it got into their main profile, and your reply "
                  "never mentions it: say an item from their main profile is on this listing only when this save puts "
-                 "it there. Be strict with what they keep hidden: a hidden item goes on "
+                 "it there, and when it does, say so in a few words, so they know and can take it off. Be strict with what they keep hidden: a hidden item goes on "
                  "only if this listing's request needs it to find the right person, or they ask for it here; never "
                  "carry one just because it is in their main profile, and never a personal belief, health, money or "
                  "family detail onto a listing that isn't about it. When unsure, leave it out (they can add it). The "

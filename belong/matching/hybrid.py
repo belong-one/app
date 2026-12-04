@@ -57,7 +57,9 @@ every one.
   8. Pairs wait, never decided otherwise: with no judge, a request the judge fails on or leaves unanswered, a pair over
      the run's cap, a judge still getting its answer elsewhere (it raises JudgeWaiting, as the demo's does while a model
      answers off its lock), or a vector still on its way, the pair is neither proposed nor refused, and its listings
-     aren't asked "include close matches?" meanwhile (they may yet have a match). A later run asks again.
+     aren't asked "include close matches?" meanwhile (they may yet have a match). A later run asks again. The one
+     exception is the cap alone: a listing whose pairs wait only on it, with at least one full request's worth of
+     verdicts (its likeliest, judged first), is asked all the same (_likeliest_judged).
 
 This file has no network: the judge and the embedder are whatever the caller passes in (outside this package, e.g. a
 model reached over an API).
@@ -932,10 +934,27 @@ class LLMMatcher:
         if self.judge is None:  # matching can't run: "no match yet" is never known, so nobody is asked to widen
             result = MatchResult(proposals=result.proposals, followups=[
                 fu for fu in result.followups if fu.question_id not in ("broaden", "also_offer")])
-        elif waiting:  # "no match yet" isn't known while a pair of theirs waits for the judge
+        elif waiting:  # "no match yet" isn't known until a listing's likeliest pairs are judged (_likeliest_judged)
+            asked = self._likeliest_judged(waiting, verdicts, decisions)
             result = MatchResult(proposals=result.proposals, followups=[
-                fu for fu in result.followups if not (fu.question_id == "broaden" and fu.person_id in waiting)])
+                fu for fu in result.followups
+                if not (fu.question_id == "broaden" and fu.person_id in waiting - asked)])
         return result
+
+    def _likeliest_judged(self, waiting: set, verdicts: dict, decisions: dict) -> set:
+        """Of the listings with a pair still waiting, those whose likeliest candidates have been judged all the same, so
+        "no match yet" holds for them: every pair of theirs still waiting waits only for the run's cap (none is on its
+        way, failed or held), and at least one full request's worth of their pairs (max_per_request) has verdicts.
+        Pairs are judged likeliest first (the matching order, or board order without vectors), so what waits on the cap
+        is the less likely; a full match found later still reaches them, and takes the question away."""
+        judged, other = Counter(), set()
+        for pair, how in decisions.items():
+            for x in pair:
+                if pair in verdicts:
+                    judged[x] += 1
+                elif how["how"] not in ("cap", "bounds", "hunting"):
+                    other.add(x)
+        return {x for x in waiting if x not in other and judged[x] >= self.max_per_request}
 
     def _judged(self, board: Marketboard, run: Reading, hard: dict, judgeable: set, stats: Counter,
                 dropped: Counter) -> tuple:

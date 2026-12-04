@@ -205,6 +205,30 @@ class AlwaysIncludeCloseMatches(unittest.TestCase):
                     self.assertEqual(checks.get(check), "pass", check)
                 self.assertTrue(s.room_state()["leak_report"]["ok"])
 
+    def test_with_more_candidates_than_a_run_judges_it_happens_once_the_likeliest_are_judged(self):
+        """A listing with more candidates than one run's cap: once its likeliest are judged and none is a full match,
+        it is asked (or, with the setting, switched on), the rest still waiting on the cap
+        (LLMMatcher._likeliest_judged)."""
+        def nobody(request):
+            return {"pairs": [{"candidate": c, "focus_wants": "no", "candidate_wants": "no", "fit": 0.1}
+                              for c in request["candidates"]], "hunts_one_person": []}
+        for settings, prefs, asked in (({"always_close": True}, BOTH, []), (None, OFF, ["broaden"])):
+            with self.subTest(settings=settings):
+                s = DemoSession(seed=7, agent=None, matchmaker=nobody)
+                s.run_inline = True
+                s.verify("A", "Yuki", born(27), "woman")
+                lid = go_live(s, "A", "Yuki", "Looking for a bouldering partner in Osaka.",
+                              {"country": "Japan", "city": "Osaka", "seeking": "a bouldering partner",
+                               "offering": "a bouldering partner"})
+                if settings is not None:
+                    s.set_settings("A", settings)
+                s.matcher.max_pairs_per_run, s.matcher.max_per_request = 6, 3
+                s.run_matchmaker()
+                self.assertTrue([p for p, how in s.matcher.decisions.items() if lid in p and how["how"] == "cap"])
+                self.assertEqual(live_prefs(s, lid), prefs)
+                self.assertEqual([q["question_id"] for q in s.slots["A"].listing(lid).followups], asked)
+                self.assertTrue(s.room_state()["leak_report"]["ok"])
+
     def test_not_while_there_is_a_match(self):
         """Two people who meet each other exactly: their close matches stay off, and nobody is told anything about
         close matches. A Matchmaker that proposes the switch anyway is refused by the Warden."""

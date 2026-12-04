@@ -4797,7 +4797,8 @@ class DemoSession:
         elif not mine and waiting:
             self._event("inside", "Waiting for the Matchmaker AI",
                         f"It is still judging {waiting} pair{'' if waiting == 1 else 's'} for the demo phones. The "
-                        "Matchmaker runs again when its answer comes, and nobody is asked about close matches meanwhile.",
+                        "Matchmaker runs again when its answer comes. A listing is asked about close matches only once "
+                        "its likeliest candidates are judged and none of its pairs is still on its way.",
                         slots=listed)
         elif not mine and not any(l.followups for st in self.slots.values() for l in st.listings):
             # With kept accounts one line each, so a browser sees only its own phones' (presenter_view).

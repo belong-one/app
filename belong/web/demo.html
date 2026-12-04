@@ -2003,11 +2003,7 @@ function sides(shown) {
 function lookingFor(c, l) {
   const { shown } = draftValues(c), w = (l && l.wants) || {}, said = w.said || {};
   const genders = shown.wants_gender ? [].concat(shown.wants_gender) : said.genders || [];
-  const ages = spanOf(shown.wants_age) || said.ages || null;
-  // What a stated range really meets (whole age bands inside it), worked out by the server with matching's own rule;
-  // said only while the range on screen is the one it read.
-  const meets = ages && w.ages && ages[0] === w.ages[0] && ages[1] === w.ages[1] ? w.meets || "" : "";
-  return { genders, ages, meets, def: w.default };
+  return { genders, ages: spanOf(shown.wants_age) || said.ages || null, def: w.default };
 }
 
 // Save (or Start matching) needs what it's for and where (DemoSession._ready, the same rule); a live listing
@@ -2125,8 +2121,7 @@ function profileWords(c, l) {
     const lf = lookingFor(c, l), who = wantsText(lf.genders, null), ages = agesText(lf.ages);
     const whom = who ? word("wants_gender", who) : blank("Interested in", "add who");
     const aged = ages ? word("wants_age", ages) : blank("Their age", "add ages");
-    sentences.push(["Interested in: ", whom || "someone", ...(aged ? [", aged ", aged] : []),
-                    ...(aged && lf.meets ? [` (${lf.meets})`] : []), ...at]);
+    sentences.push(["Interested in: ", whom || "someone", ...(aged ? [", aged ", aged] : []), ...at]);
   } else if (shown.headline) {
     // Their own words lead: the headline, which the agent starts with an -ing word. "Looking for" and
     // "you are" are written as [what] [role] for matching only, so they can read stiffly as a sentence.

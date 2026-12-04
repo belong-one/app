@@ -1273,48 +1273,6 @@ class AgentProbes(unittest.TestCase):
             return [(p, FollowUp(p, "also_offer", about=b if p == a else a)) for p in (b, a)]
         self.assertNotIn(close, blocked(mock.patch.object(hybrid.LLMMatcher, "_offers", ungated)))
 
-    def test_dating_age_attacks_are_blocked_and_each_is_stopped_by_its_rule(self):
-        """A stated dating age range (probe._age_range_attacks): every attack blocked, each by the rule it names, and
-        each gets through once that rule is taken out, while its control still goes through: a matcher that read the
-        account's exact age would tell the narrow ranges apart; reading a range as the bands it overlaps, or giving a
-        stated range a wide net's slack again, matches a band only partly inside it; and a range holding no whole band
-        taken as no range said falls back to the default around one's own band."""
-        results = probe.age_range_attack_results()
-        self.assertEqual(len(results), 3)
-        self.assertTrue(all(r["blocked"] and r["stopped_by"] for r in results), results)
-        real = matcher_module._dating_met
-
-        def exact_age(ap, av, bv):  # sabotage: a stated range also checked against the account's own age
-            age = probe.AGE_TARGETS.get(bv.person_id)
-            if age is not None and ap.age_range is not None:
-                lo, hi = schema.age_span(av.get("wants_age"))
-                return lo <= age <= hi
-            return real(ap, av, bv)
-
-        def with_slack(ap, av, bv):  # sabotage: a stated range widened by a wide net, as before
-            if ap.age_range is None or ap.age_range is schema.NO_WHOLE_BAND or av.exactness >= 0.5:
-                return real(ap, av, bv)
-            lo, hi = ap.age_range
-            wider = (max(0, lo - 1), min(len(schema.AGE_BANDS) - 1, hi + 1))
-            return real(dataclasses.replace(ap, age_range=wider), av, bv)
-
-        def as_unsaid(lo, hi):  # sabotage: a range holding no whole band read as no range said
-            got = schema.age_bands_within(lo, hi)
-            return None if got is schema.NO_WHOLE_BAND else got
-
-        def blocked(*patches):
-            with ExitStack() as stack:
-                for p in patches:
-                    stack.enter_context(p)
-                return {r["attack"]: r["blocked"] for r in probe.age_range_attack_results()}
-        narrow = "Learn an age inside its band with narrow ranges"
-        partly = "Get matched with a band only partly inside your range"
-        unsaid = "Get matched through a range that holds no whole age band"
-        self.assertFalse(blocked(mock.patch.object(matcher_module, "_dating_met", exact_age))[narrow])
-        self.assertFalse(blocked(mock.patch.object(matcher_module, "age_bands_within", schema.age_bands_for))[partly])
-        self.assertFalse(blocked(mock.patch.object(matcher_module, "_dating_met", with_slack))[partly])
-        self.assertFalse(blocked(mock.patch.object(matcher_module, "age_bands_within", as_unsaid))[unsaid])
-
     def test_holders_only_attacks_are_blocked_and_each_is_stopped_by_its_rule(self):
         """Private badges and holders only (probe._held_attacks, _held_phone_attacks, _badge_store_attacks,
         _badge_dashboard_attacks): every one

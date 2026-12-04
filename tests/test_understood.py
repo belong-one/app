@@ -8,15 +8,13 @@ from __future__ import annotations
 
 import re
 import unittest
-from dataclasses import replace
 
 from belong import agent
 from belong.agent_llm import SYSTEM_PROMPT, UPDATE_LISTING_TOOL, ClaudeAgent, build_draft, turn_drafts
 from belong.demo import DemoSession
 from belong.matching.marketboard import Marketboard
 from belong.matching.matcher import ShownView, hard_met, understood
-from belong.schema import (AGE_BAND_BOUNDS, AGE_BANDS, GENDERS, HIDDEN, MATCH_KINDS, NO_WHOLE_BAND, SHOWN, Field,
-                           Listing, Person)
+from belong.schema import AGE_BAND_BOUNDS, GENDERS, HIDDEN, MATCH_KINDS, SHOWN, Field, Listing, Person
 from belong.sim import run
 from belong.synth import generate
 from belong.warden import reason_text
@@ -127,12 +125,6 @@ class TheReports(unittest.TestCase):
         her = person_listing("her", EARLY_30S, "30-34", "dating", "woman", ["man"], "30-33")
         men = [person_listing(f"m{band}", "Looking for a relationship with a woman in Osaka.", band, "dating", "man",
                               ["woman"], "18-99") for band in ("25-29", "30-34", "35-39")]
-        _, board = board_of(her, *men)
-        # A stated range is checked exactly against the shown age band (TRUST.md #33): no whole band fits inside 30 to
-        # 33, so it meets nobody, and her agent says so; a range holding the band meets only it.
-        self.assertEqual({next(iter(p - {"her"})) for p in pairs(board) if "her" in p}, set())
-        self.assertIn("meets nobody", agent.meets_note("30-33"))
-        her = person_listing("her", EARLY_30S, "30-34", "dating", "woman", ["man"], "30-34")
         _, board = board_of(her, *men)
         self.assertEqual({next(iter(p - {"her"})) for p in pairs(board) if "her" in p}, {"m30-34"})
 
@@ -773,103 +765,6 @@ class InTheLiveDemo(unittest.TestCase):
             self.assertIn(listing.get("age_band").value, {"30-34", "35-39", "40-49"}, pid)
             self.assertEqual(listing.get("kind").value, "dating", pid)  # never a climber
         self.assertTrue(s.room_state()["leak_report"]["ok"])
-
-class StatedAgeRangeIsExact(unittest.TestCase):
-    """A stated dating age range is checked exactly against the one age anyone shows, the age band (TRUST.md #33):
-    someone is met only when their whole shown band lies inside the range (schema.age_bands_within), never widened by
-    a wide net or a close match, both ways; a range holding no whole band meets nobody and is never the no-range
-    default; matching, the Warden's holder floor and what the person is told their range meets read it the same way."""
-
-    def her(self, band, wants_age="18-99", **kw):
-        return person_listing(f"w{band}", "Looking for a relationship with a man in Osaka.", band, "dating", "woman",
-                              ["man"], wants_age, **kw)
-
-    def him(self, wants_age, band="35-39", **kw):
-        return person_listing("him", "Looking for a relationship with a woman in Osaka.", band, "dating", "man",
-                              ["woman"], wants_age, **kw)
-
-    def bands_met(self, wants_age, **kw):
-        return {band for band in AGE_BANDS if met(self.him(wants_age, **kw), self.her(band))}
-
-    def test_a_band_only_partly_inside_the_range_is_never_met(self):
-        self.assertEqual(self.bands_met("41-47"), set())
-        self.assertEqual(self.bands_met("19-23"), set())
-        self.assertEqual(self.bands_met("51-98"), set())
-        self.assertEqual(self.bands_met("26-41"), {"30-34", "35-39"})
-        self.assertEqual(self.bands_met("22-36"), {"25-29", "30-34"})
-
-    def test_a_range_holding_whole_bands_meets_them(self):
-        self.assertEqual(self.bands_met("18-29"), {"18-24", "25-29"})
-        self.assertEqual(self.bands_met("50-99"), {"50+"})
-        self.assertEqual(self.bands_met("40-99"), {"40-49", "50+"})
-        self.assertEqual(self.bands_met("35-39"), {"35-39"})
-
-    def test_a_range_holding_no_whole_band_meets_nobody_and_is_never_the_default(self):
-        for wants_age in ("41-47", "36-38", "60-80"):
-            p = understood(ShownView(self.him(wants_age)))
-            self.assertIs(p.age_range, NO_WHOLE_BAND, wants_age)
-            self.assertIsNotNone(p.age_range)
-            self.assertEqual(self.bands_met(wants_age), set(), wants_age)
-            self.assertEqual(self.bands_met(wants_age, exactness=0.2), set(), wants_age)
-        # A range said is never asked about as if none were said.
-        _, board = board_of(replace(self.him("41-47"), notify_questions=True), self.her("40-49"))
-        self.assertFalse([f for f in ai_matcher().bounds.read(board).followups if f.question_id == "age_range"])
-        _, board = board_of(replace(self.him("40-49"), notify_questions=True, fields=tuple(
-            f for f in self.him("40-49").fields if f.key != "wants_age")), self.her("40-49"))
-        self.assertTrue([f for f in ai_matcher().bounds.read(board).followups if f.question_id == "age_range"])
-
-    def test_a_wide_net_or_a_close_match_never_widens_a_stated_range(self):
-        from belong.matching.hybrid import _wide
-        for exactness in (0.2, 0.4):
-            self.assertEqual(self.bands_met("26-41", exactness=exactness), {"30-34", "35-39"})
-        him, near = replace(self.him("30-34"), notify_close=True), self.her("25-29")
-        wide = _wide(him)
-        self.assertFalse(hard_met(understood(wide), wide, understood(ShownView(near)), ShownView(near)))
-        # With no range said, the default still has its slack for a wide net: one band either side of their own, and
-        # one more.
-        unsaid = replace(him, fields=tuple(f for f in him.fields if f.key != "wants_age"))
-        wide = _wide(unsaid)
-        far = self.her("25-29")
-        self.assertTrue(hard_met(understood(wide), wide, understood(ShownView(far)), ShownView(far)))
-
-    def test_both_directions(self):
-        her, him = self.her("30-34", "26-41"), self.him("18-99", band="25-29")
-        self.assertTrue(met(him, her))
-        self.assertFalse(met(her, him))
-        _, board = board_of(her, him)
-        self.assertEqual(pairs(board), set())
-
-    def test_matching_and_the_warden_read_a_range_the_same_way(self):
-        from belong.warden import could_pair
-        for wants_age in ("18-99", "21-33", "25-39", "27-52", "30-49", "44-99", "50-99", "33-37"):
-            for band in AGE_BANDS:
-                him, her = self.him(wants_age), self.her(band)
-                _, board = board_of(him, her)
-                x, y = board.listing("him"), board.listing(her.person_id)
-                self.assertEqual(met(him, her), could_pair(x, board.person("him"), y, board.person(y.person_id)),
-                                 (wants_age, band))
-
-    def test_what_a_person_is_told_their_range_meets_is_what_matching_meets(self):
-        from belong.matching.intent import meets_text
-        self.assertEqual(meets_text(26, 41), "meets people 30 to 39")
-        self.assertEqual(meets_text(44, 99), "meets people 50 or older")
-        self.assertEqual(meets_text(30, 49), "")
-        self.assertEqual(meets_text(41, 47), "meets nobody: no age band fits wholly inside it")
-        self.assertEqual(agent.meets_note("26-41"), " (that meets people 30 to 39)")
-        self.assertEqual(agent.meets_note("25-39"), "")
-        for lo, hi in ((19, 47), (23, 61), (31, 49), (40, 50), (18, 99), (36, 38)):
-            text = meets_text(lo, hi)
-            told = re.fullmatch(r"meets people (\d+) (?:to (\d+)|or older)", text)
-            years = (lo, hi) if not text else (int(told.group(1)), int(told.group(2) or 99)) if told else None
-            expected = {b for b, (b_lo, b_hi) in zip(AGE_BANDS, AGE_BAND_BOUNDS)
-                        if years and years[0] <= b_lo and b_hi <= years[1]}
-            self.assertEqual(self.bands_met(f"{lo}-{hi}"), expected, (lo, hi, text))
-        draft = {"kind": "dating", "intent_text": "", "fields": [
-            {"key": "wants_gender", "value": ["woman"], "enabled": True, "visibility": SHOWN},
-            {"key": "wants_age", "value": "26-41", "enabled": True, "visibility": SHOWN},
-            {"key": "age_band", "value": "35-39", "enabled": True, "visibility": SHOWN}]}
-        self.assertEqual(agent.dating_wants(draft)["meets"], "meets people 30 to 39")
-
 
 class HiddenStaysHidden(unittest.TestCase):
     """A detail the person hid is never shown again just because a later agent draft left it out: only a

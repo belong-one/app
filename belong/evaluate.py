@@ -42,9 +42,7 @@ def truth_intent_met(a: Truth, b: Truth) -> bool:
     if a.kind == "dating":
         if b.gender not in a.seeking:
             return False
-        # A recorded age range is a strict bound, as matching reads it (whole bands, never widened); only someone who
-        # left it out is open a little wider.
-        slack = 1 if a.exactness < 0.5 and a.omit_age else 0
+        slack = 1 if a.exactness < 0.5 else 0
         lo, hi = a.age_range
         return lo - slack <= b.age_idx <= hi + slack
     if a.kind == "language":

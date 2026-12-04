@@ -318,33 +318,6 @@ def age_bands_for(lo: int, hi: int) -> Optional[tuple]:
     return (idx[0], idx[-1]) if idx else None
 
 
-class _NoWholeBand:
-    """A stated age range that holds no whole age band ("41-47"): it is said, so it never falls back to the
-    no-range default, and it meets nobody. Truthy and never None, so `or` and `is None` can't mistake it for
-    "no range said"; it has no indices, so nothing can read years from it by accident."""
-    __slots__ = ()
-
-    def __bool__(self) -> bool:
-        return True
-
-    def __repr__(self) -> str:
-        return "NO_WHOLE_BAND"
-
-
-NO_WHOLE_BAND = _NoWholeBand()
-
-
-def age_bands_within(lo: int, hi: int):
-    """The age bands lying wholly inside an age range in years, as (first, last) indices into AGE_BANDS, or
-    NO_WHOLE_BAND when none does. A stated range is checked exactly against the one age detail anyone shows,
-    the band: someone is met only when their whole band is inside the range, so nobody outside it is ever met
-    and being met says nothing finer than the band. Matching (matcher.understood) and the Warden's holder floor
-    (warden.could_pair) both read a range with this one function, and the wording a person is shown about
-    which ages their range meets (intent.meets_text) does too, so the three can't disagree."""
-    idx = [i for i, (b_lo, b_hi) in enumerate(AGE_BAND_BOUNDS) if lo <= b_lo and b_hi <= hi]
-    return (idx[0], idx[-1]) if idx else NO_WHOLE_BAND
-
-
 # How two people can meet (the "format" field). Any wording is read into one of these by meeting_format().
 FORMATS = ("In person", "Online", "In person or online")
 

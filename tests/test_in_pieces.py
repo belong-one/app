@@ -150,7 +150,8 @@ class AddingToAReadyDraft(unittest.TestCase):
         self.assertEqual(values(d)["me:hobbies"], ["baking", "crosswords"])
         self.assertEqual(values(d)["me:experience"], ["regular"])  # one place on its scale
         d = pieces("I'm into baking, darts and birdwatching.", "I'm into crosswords.", start=d)
-        self.assertEqual(values(d)["me:hobbies"], ["darts", "birdwatching", "crosswords"])  # the most it may have
+        # No limit on how many values a detail holds (the owner's choice, 2026-12-04): every one is kept.
+        self.assertEqual(values(d)["me:hobbies"], ["baking", "darts", "birdwatching", "crosswords"])
 
     def test_saying_the_request_again_keeps_the_persons_own_wording(self):
         d = pieces(*self.READY)

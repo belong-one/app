@@ -175,6 +175,25 @@ class TheDashboard(_Page, unittest.TestCase):
             self.assertIn(said, out["h"], said)
         self.assertNotIn("Thinking of a pottery class", out["h"])
 
+    def test_a_listing_with_no_profile_yet_gets_no_card_or_link_until_it_has_one(self):
+        # The owner's choice: a reply naming a listing whose profile isn't made yet (has_profile false) shows no card
+        # and no "Open ..." link; once the profile is there, the same reply opens it.
+        view = json.loads(json.dumps(self.ada))
+        l = view["listings"][0]
+        l.update(listed=False, has_profile=False)
+        title = l["title"]
+        view["main_chat"].append({"from": "agent", "text": "Saved as a draft. Where are you?", "listings": [l["id"]]})
+        view["chat_seq"]["main"].append(max(view["chat_seq"]["main"] or [0]) + 1)
+        out = self.run_page(f"""
+  const A = env.ctx.window.BelongApp; A.ui.mode = "chat"; A.render(); await env.advance(50);
+  const pane = () => {{ const el = env.ctx.document.querySelector(".chat-pane") || env.ctx.document.body; return el.innerHTML; }};
+  out.before = pane();
+  const v = JSON.parse(JSON.stringify(A.view)); v.listings[0].has_profile = true; A.setView(v); await env.advance(50);
+  out.after = pane();""", view)
+        opener = "Open " + title[0].lower() + title[1:]
+        self.assertNotIn(opener, out["before"])
+        self.assertIn(opener, out["after"])
+
     def test_the_rail_one_coral_button_and_the_hidden_band(self):
         out = self.run_page("""out.html = env.app();""", self.ada)
         html = out["html"]
@@ -1692,10 +1711,26 @@ class TheSidePanel(_Page, unittest.TestCase):
   out.a = look(); out.newRef = out.a.refs.find(r => r[1] === "Open receipts");
   env.el("comp-main").focus(); env.ctx.window.BelongApp.setView(JSON.parse(JSON.stringify(v))); await env.advance(10);
   out.b = look();""", view)
-        self.assertEqual(out["a"]["side"], ["profile"])  # what they work on stays open
-        self.assertEqual(out["a"]["focus"], out["inside"])  # and keeps focus
-        self.assertTrue(out["newRef"] and not out["newRef"][2])  # the newer reply waits behind its control
-        self.assertEqual((out["b"]["side"], out["b"]["focus"]), (["receipts"], "comp-main"))  # and opens once they leave
+        # The owner's choice: a newer reply with one thing to open opens it at once, even with focus on something in
+        # the panel; only typing or changing something there holds it (the next test).
+        self.assertEqual(out["a"]["side"], ["receipts"])
+        self.assertTrue(out["newRef"] and out["newRef"][2])
+        self.assertEqual(out["b"]["side"], ["receipts"])
+
+    def test_a_newer_single_reply_waits_while_they_are_changing_something_in_the_panel(self):
+        view = self.with_reply(("Here's your profile.", [{"kind": "profile", "id": None}]))
+        view["info"] = [{"key": "city", "label": "City", "values": ["Bergen"], "visibility": "shown", "sensitive": False}]
+        out = self.run_page(f"""{self.WHERE}
+  env.click(look().refs.find(r => r[1] === "Open profile")[0]); await env.advance(10);
+  const A = env.ctx.window.BelongApp; A.ui.editing = {{ lid: "me", key: "city" }};
+  const v = JSON.parse(JSON.stringify(env.view().phone)); v.main_chat.push({{ from: "agent", text: "Here are your receipts.", cards: [{{ kind: "receipts", id: null }}] }});
+  v.chat_seq.main.push(Math.max(...v.chat_seq.main) + 1); A.setView(v); await env.advance(10);
+  out.a = look(); out.newRef = out.a.refs.find(r => r[1] === "Open receipts");
+  A.ui.editing = null; env.el("comp-main").focus(); A.setView(JSON.parse(JSON.stringify(v))); await env.advance(10);
+  out.b = look();""", view)
+        self.assertEqual(out["a"]["side"], ["profile"])  # what they're changing stays open
+        self.assertTrue(out["newRef"] and not out["newRef"][2])  # the newer reply waits behind its button
+        self.assertEqual(out["b"]["side"], ["receipts"])  # and opens once they're done
         for k in ("a", "b"):
             self.assertTrue(out[k]["once"] and out[k]["ids"])
 
@@ -2164,6 +2199,20 @@ class TheNotifications(_Page, unittest.TestCase):
         self.assertIsNone(out["b"]["notes"])  # answered: gone by itself
         css = (WEB / "app.css").read_text(encoding="utf-8")
         self.assertNotIn("accent-default", css[css.index(".chat-aside {"):css.index(".chat-app .ref-btn {")])  # never coral
+
+    def test_a_chat_read_but_not_answered_stays_until_answered(self):
+        # The owner's choice: reading a chat doesn't take its notification away while the last word is theirs; it says
+        # they're waiting for a reply, and goes once the person answers.
+        theirs = [{"mine": False, "text": "QZXSECRET are you free Sunday?", "at": "2026-11-28T10:00:00+00:00"}]
+        out = self.run_page(f"""{self.LOOK}
+  const A = env.ctx.window.BelongApp; A.ui.seen["i0"] = 1; A.render(); await env.advance(20); out.a = look();
+  await setView(v => {{ v.listings[0].intros[0].thread.push({{ mine: true, text: "Yes", at: "2026-11-28T10:05:00+00:00" }}); }});
+  out.b = look();""", self.view([("Bea", "connected", theirs)]))
+        self.assertEqual(out["a"]["notes"], ["nt-c-i0"])
+        self.assertEqual(out["a"]["words"], ["Bea is waiting for your reply"])
+        self.assertEqual(out["a"]["dots"], 1)
+        self.assertNotIn("QZXSECRET", out["a"]["html"])  # never what a chat holds
+        self.assertIsNone(out["b"]["notes"])  # answered: gone
 
     def test_mark_all_read_hides_them_until_something_new_comes(self):
         """Mark all read, at the top right of the list (the owner's choice): every row shown goes, nothing is sent, and

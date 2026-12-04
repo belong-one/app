@@ -340,6 +340,8 @@ const mineInConcierge = () => conciergeLog().filter(m => m.from === "me").length
 const stillSending = p => !!p && p.mine === p.count();
 const unread = i => { const t = threadOf(i), seen = ui.seen[i.intro_id]; return seen === undefined ? true : t.length > seen && !t[t.length - 1].mine; };
 const foundDot = i => unread(i) && (threadOf(i).length === 0 ? ui.seen[i.intro_id] === undefined : !threadOf(i)[threadOf(i).length - 1].mine);
+// Read but not answered: the last message in the chat is theirs.
+const awaitingReply = i => { const t = threadOf(i); return t.length > 0 && !t[t.length - 1].mine; };
 const markSeen = i => { if (i) ui.seen[i.intro_id] = threadOf(i).length; };
 // Found's order, as a messaging app's: the most recent first, by each chat's latest message; a match nobody has written
 // in yet is the newest of all (it just happened), so it stays on top while its first messages are written. Unread chats
@@ -856,6 +858,11 @@ const refButton = (g, on, panel) => `<button class="ref-btn${on ? " on" : ""}" i
 // one it falls back to changes nothing. While they work in the panel (focus there, or an editor open) a newer one waits
 // behind its line's control and opens once they have left the panel.
 let sideNow = { group: null, atEnd: [] }, sideShown = null;
+function typingInSide() {
+  if (ui.editing) return true;
+  const ae = document.activeElement, side = $("chat-side");
+  return !!(ae && side && side.contains && side.contains(ae) && (ae.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName)));
+}
 function inSide() {
   if (ui.editing) return true;
   const ae = document.activeElement, side = $("chat-side");
@@ -864,8 +871,11 @@ function inSide() {
 function sideFor(groups, atEnd) {
   const S = ui.side, latest = groups.length ? groups[groups.length - 1].key : null;
   const newer = !!latest && !S.known[latest];
+  // A reply with one thing to open opens it at once, over what they're looking at (the owner's choice), unless they're
+  // typing or changing something in the panel (typingInSide): that waits, as any newer reply does while they work there.
+  const single = newer && groups[groups.length - 1].labels.length === 1;
   for (const g of groups) S.known[g.key] = true;
-  if (newer && sideShown && !S.closed && inSide()) { S.pick = S.pick || sideShown; S.held = true; }
+  if (newer && sideShown && !S.closed && (single ? typingInSide() : inSide())) { S.pick = S.pick || sideShown; S.held = true; }
   else if (newer) { S.pick = null; S.closed = false; S.from = null; S.held = false; }
   else if (S.held && !inSide()) { S.pick = null; S.from = null; S.held = false; }
   const byKey = k => groups.find(g => g.key === k) || null;
@@ -989,12 +999,14 @@ function notifications() {
       : ["questions", q === 1 ? "You have a question from Belong" : "You have questions from Belong", "Any new questions?", q]);
   }
   const found = foundAll(), first = i => { const n = i.view && i.view.fields && i.view.fields.first_name; return typeof n === "string" ? n.trim() : ""; };
-  for (const i of found.filter(foundDot).sort(foundOrder)) {
+  // A chat stays here while the last word is theirs (the owner's choice): unread, or read and not yet answered.
+  for (const i of found.filter(i => foundDot(i) || awaitingReply(i)).sort(foundOrder)) {
     const n = first(i), one = nameable(n) && found.filter(o => first(o).toLowerCase() === n.toLowerCase()).length === 1;
     // How many of theirs came since the person last read it (the dot's own rule): a new connection has none yet.
     const t = threadOf(i), from = ui.seen[i.intro_id] === undefined ? 0 : ui.seen[i.intro_id];
     const k = t.slice(from).filter(m => !m.mine).length;
     const shown = !t.length ? (one ? `You're connected with ${n}` : "You have a new connection")
+      : !foundDot(i) ? (one ? `${n} is waiting for your reply` : "A chat is waiting for your reply")
       : `You have ${k > 1 ? "new messages" : "a new message"}${one ? ` from ${n}` : ""}`;
     out.push(one ? ["c-" + idPart(i.intro_id), shown, `Open my chat with ${n}`, t.length] : ["connections", shown, "Show my connections", t.length]);
   }
@@ -1079,7 +1091,8 @@ function conciergeBubbles() {
   const cardAt = {}, aboutAt = {}, asked = askedIn(log);
   if (chatFirst()) log.forEach((m, n) => {
     const named = [...(m.from === "agent" && Array.isArray(m.listings) ? m.listings : []), ...refsOf(m).filter(c => c.kind === "listing").map(c => c.id)];
-    for (const id of named) if (L(id)) cardAt[id] = n;
+    // A listing whose profile isn't made yet (hasProfile) gets no card and no link until it is (the owner's choice).
+    for (const id of named) if (L(id) && hasProfile(L(id))) cardAt[id] = n;
     for (const id of [m.lid, m.led]) if (id && L(id) && hasProfile(L(id))) aboutAt[id] = n;
   });
   for (const id of Object.keys(aboutAt)) if (!(id in cardAt)) cardAt[id] = aboutAt[id];

@@ -601,12 +601,16 @@ details.matches > summary { cursor: pointer; font: var(--text-label); font-weigh
 .chat-prompts .prompt-btn:focus-visible { outline: 2px solid var(--border-accent); outline-offset: 2px; }
 .cs-lined .chat-prompts .prompt-btn { border-style: dashed; }
 .cs-mono .chat-prompts .prompt-btn, .cs-mono .chat-prompts .label { font-family: var(--font-mono); }
-.chat-app .ref-btn { font: inherit; text-indent: 0; padding: 0; margin: 0; border: 0; background: none; color: var(--text-tertiary);
-  text-decoration: underline dotted; text-underline-offset: 3px; cursor: pointer; }
-.chat-app .ref-btn:hover { color: var(--text-secondary); }
-/* The one whose card is open in the side panel: coral, the thin accent line, until another opens or the panel closes. */
-.chat-app .ref-btn.on, .cs-messenger .chat-pane .bubble.me .ref-btn.on { color: var(--text-accent); text-decoration: underline solid var(--border-accent);
-  text-decoration-thickness: 2px; text-underline-offset: 3px; }
+/* An action in the chat is a button of its own (the owner's choice): the system's small secondary button, on its own
+   line under the words, never coral. */
+.chat-app .ref-btn { display: flex; width: fit-content; margin: var(--space-2) 0 0; text-indent: 0; cursor: pointer;
+  font: var(--text-label); font-weight: 600; padding: 6px 12px; border-radius: var(--radius-md);
+  border: 1px solid var(--border-strong); background: transparent; color: var(--text-primary); text-decoration: none;
+  transition: background var(--duration-base) var(--ease-standard), border-color var(--duration-base) var(--ease-standard); }
+.chat-app .ref-btn:hover { background: var(--surface-raised); color: var(--text-primary); }
+/* The one whose card is open in the side panel: the thin accent line round it, until another opens or the panel closes. */
+.chat-app .ref-btn.on, .cs-messenger .chat-pane .bubble.me .ref-btn.on { color: var(--text-primary); border-color: var(--border-accent);
+  box-shadow: inset 0 0 0 1px var(--border-accent); }
 .chat-app .ref-btn:focus-visible { outline: 2px solid var(--border-accent); outline-offset: 2px; border-radius: var(--radius-sm); }
 .cs-messenger .chat-pane .bubble.me .ref-btn:not(.on) { color: var(--text-secondary); }
 /* The switch of looks: the rail's chat style button, above dark mode; its tiles open in a row beside it on hover, or

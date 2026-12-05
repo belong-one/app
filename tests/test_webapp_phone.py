@@ -5,7 +5,9 @@ and questions off until turned on, one switch for both (TRUST.md #24); a listing
 not on screen until the person says yes (#47, #52); a change on the profile kept and told to the agent, one at a time
 (#34); the main agent's chat (#50, #51); display preferences change only this person's layout (#54); their own
 opportunity limits in Your info (#53); a wish kept as ideally reads as ideally (limit 28); and a shown or hidden
-choice goes to Belong as soon as it is made (#34). Run with node on the web app's stand-in browser
+choice goes to Belong as soon as it is made (#34); a new kind of match keeps open details (#34); and with text
+messages, the ID check and the message channel off, nothing shows a Verified mark or offers the channel (#122, #136).
+Run with node on the web app's stand-in browser
 (tests/webapp_dom.js), fed real views from GET /me/phone's exit check. No network."""
 from __future__ import annotations
 
@@ -546,8 +548,38 @@ class ShownOrHiddenOnTheWebApp(_World, _Page, unittest.TestCase):
         self.assertEqual(out["sent"], [{"listing_id": self.lid, "visibility": {"religion": SHOWN}, "confirmed": ["religion"]}])
 
 
-if __name__ == "__main__":
-    unittest.main()
+
+class KindChangeOnTheWebApp(_World, _Page, unittest.TestCase):
+    """test_demo's kind-change tests on app.js (TRUST.md #34): changing the kind of match on the profile keeps open
+    details, each with its values, its definition and its shown or hidden, and changes nothing else on the draft; the
+    web app sets nothing aside on its own copy (so nothing set aside can outlive it), and Belong's Save draft does the
+    rest (test_a_detail_a_new_kind_adds_takes_the_phones_choice_but_hidden_wins, test_demo.py)."""
+
+    def test_a_new_kind_keeps_the_open_details_and_changes_only_the_kind(self):
+        view = copy.deepcopy(self.ada)
+        fields = self.mine(view)["draft"]["fields"]
+        fields.append({"key": "kind", "label": "Kind of match", "value": "dating", "options": ["dating", "other"],
+                       "visibility": SHOWN, "enabled": True, "sensitive": False, "multi": False, "locked": False})
+        fields.append({"key": "me:free time", "label": "Free time", "about": "me", "name": "free time",
+                       "value": ["evenings"], "visibility": HIDDEN, "compare": "same", "steps": [], "required": True,
+                       "enabled": True, "sensitive": False, "multi": True, "locked": False})
+        out = self.run_page(f"""env.onAct = () => ({{}});
+  env.click("row-{self.lid}"); await env.advance(50);
+  env.click("fact-{self.lid}-kind"); await env.advance(10);
+  env.el("edit-input").value = "other"; env.change("edit-input", false); await env.advance(10);
+  env.click("edit-done"); await env.advance(50);
+  out.posts = env.calls.filter(c => c.method === "POST" && !/app_opened/.test(c.url)).map(c => [c.url, c.body]);""", view)
+        self.assertEqual([u for u, _ in out["posts"]], ["/me/do/save_draft"])
+        sent = {f["key"]: f for f in out["posts"][0][1]["draft"]["fields"]}
+        self.assertEqual(sent["kind"]["value"], "other")
+        open_detail = sent["me:free time"]
+        self.assertEqual((open_detail["value"], open_detail["visibility"]), (["evenings"], HIDDEN))
+        self.assertEqual({k: open_detail[k] for k in ("about", "name", "compare", "steps", "required")},
+                         {"about": "me", "name": "free time", "compare": "same", "steps": [], "required": True})
+        before = {f["key"]: (f["value"], f["visibility"]) for f in fields}
+        self.assertEqual({k: (f["value"], f["visibility"]) for k, f in sent.items() if k != "kind"},
+                         {k: v for k, v in before.items() if k != "kind"})
+        self.assertNotIn("stash", web_text("app.js"))  # nothing set aside on the web app's copy
 
 
 class LogOutOnTheWebApp(_World, _Page, unittest.TestCase):
@@ -574,3 +606,56 @@ class LogOutOnTheWebApp(_World, _Page, unittest.TestCase):
         self.assertEqual((out["after_cancel"], out["gone"]), (0, True))
         self.assertEqual(out["sent"], [["POST", {}]])
         self.assertEqual(out["replaced"], ["https://belong.one/signin.html"])
+
+
+class SwitchesOffOnTheWebApp(_World, _Page, unittest.TestCase):
+    """test_verify_off OnThePhoneOff and test_channel_off's phone test on app.js (TRUST.md #122, #136): with text
+    messages, the ID check and the message channel off (the default, as world() runs), the web app's dashboard, a
+    listing, its gear and matches, the Found tab, Settings and Your info show no Verified or Not verified, no Get
+    verified, no verified people only, no ID check's fee, and nothing of the channel; and app.js has no channel part to
+    show (it carries none of its words or actions, marked or not)."""
+
+    VERIFY_WORDS = ("Verified", "Not verified", "Get verified", "verified people only", "Verified people only",
+                    "Verification included", "ID check", "text message")
+    CHANNEL_WORDS = ("channelSettings", "Address for messages", "Use Belong by message", "/demo/channel",
+                     "channel_address", "channel_confirm", "channel_settings", "Belong by email", "mailbox")
+
+    def screens(self) -> dict:
+        lid = self.lid
+        desk = self.run_page(f"""out.dash = env.app();
+  env.click("row-{lid}"); await env.advance(50); out.listing = env.app();
+  env.click("gear-btn"); await env.advance(10); out.gear = env.app();
+  {SETTINGS} out.settings = env.app();
+  {PROFILE} out.profile = env.app();""", self.ada)
+        phone = self.run_page(f"""out.belong = env.app();
+  env.click("tab-found"); await env.advance(10); out.found = env.app();
+  env.click("tab-belong"); await env.advance(10); env.click("lc-{lid}"); await env.advance(50); out.listing = env.app();""",
+                              self.ada, width=375)
+        return {**{"desk " + k: v for k, v in desk.items()}, **{"phone " + k: v for k, v in phone.items()}}
+
+    def test_with_text_messages_and_the_id_check_off_nothing_shows_a_verified_mark(self):
+        self.assertIs(self.ada["verify"], False)
+        for key in ("id_verified", "gender_stated"):
+            self.assertNotIn(key, self.ada)  # the view the web app is handed carries none of it
+        screens = self.screens()
+        self.assertIn("Bea", screens["desk listing"])  # the match is there, without a badge
+        self.assertIn('class="gear-pop', screens["desk gear"])
+        self.assertIn("Always include close matches", screens["desk settings"])
+        self.assertIn("main-profile", screens["desk profile"])
+        self.assertIn('id="tab-found"', screens["phone found"])
+        for name, html in screens.items():
+            for words in self.VERIFY_WORDS:
+                self.assertNotIn(words, html, (name, words))
+
+    def test_with_the_channel_off_nothing_offers_it(self):
+        self.assertNotIn("channel", self.ada)
+        source = web_text("app.js")
+        for words in self.CHANNEL_WORDS:
+            self.assertNotIn(words, source, words)
+        for name, html in self.screens().items():
+            for words in self.CHANNEL_WORDS + ("Messages</p>",):
+                self.assertNotIn(words, html, (name, words))
+
+
+if __name__ == "__main__":
+    unittest.main()

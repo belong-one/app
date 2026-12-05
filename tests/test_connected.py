@@ -675,7 +675,7 @@ class Wardens(unittest.TestCase):
 
 
 class StartNeeds(unittest.TestCase):
-    """Start matching by the phone's own rule (agent.ready, demo.html canSave): the listing the AI reads names what it
+    """Start matching by the phone's own rule (agent.ready, app.js canSave): the listing the AI reads names what it
     still needs (agent.still_needs, schema.START_NEEDS's fixed phrases), start_matching refuses a draft that isn't
     ready with that list, and the Warden's entry refusal comes back with its own reasons."""
 
@@ -813,7 +813,7 @@ class MatchingRuns(unittest.TestCase):
             seen = (s.changes, s.board.changes)
         self.assertTrue(a.data("start_matching", {"listing_id": lid})["listing"]["live"])  # unchanged: still live
         with s.lock:
-            self.assertEqual((s.changes, s.board.changes), seen)  # so _match_if_due has nothing new to run for
+            self.assertEqual((s.changes, s.board.changes), seen)  # so the ticker's beat has nothing new to run for
         a.data("pause_listing", {"listing_id": lid, "active": False})
         with s.lock:
             self.assertGreater(s.changes, seen[0])  # a real change still counts

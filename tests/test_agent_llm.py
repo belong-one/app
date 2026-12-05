@@ -1303,7 +1303,7 @@ class ASmallerPlaceIsNotAName(unittest.TestCase):
 
 class WhatThePhoneShows(unittest.TestCase):
     """A new listing's profile is on the person's phone only once its draft has what matching needs (agent.ready, the
-    rule the phone shows it by, demo.html profileShown). Each save tells the model whether it is, a turn that writes
+    rule the phone shows it by, the profile appearing). Each save tells the model whether it is, a turn that writes
     nothing never points at a profile that isn't shown, and both providers get the same words (one instruction text)."""
 
     def test_each_save_says_whether_the_profile_is_on_screen(self):

@@ -6,7 +6,7 @@ built by the Warden from what K_CROWD different people near them show they look 
 person turns them on, are real listings by other people looking for what their info says they could offer, found by the
 Matchmaker's own rules and let out only through the checks an introduction passes; taking one makes a listing of their
 own, through the entry check, and only a real introduction both say yes to connects them. And the phone's Belong tab
-(demo.html, run with node): the grey Opportunities section, the suggestion footnote, the cards and Your info."""
+(its web app twins are in tests/test_webapp_phone.py, OpportunitiesOnTheWebApp)."""
 from __future__ import annotations
 
 import json
@@ -97,7 +97,7 @@ def tell(s: DemoSession, slot="A") -> None:
 
 
 def start_matching(s: DemoSession, slot: str, lid: str) -> None:
-    """Start matching from the listing's draft, as the phone sends it (demo.html submit)."""
+    """Start matching from the listing's draft, as the phone sends it."""
     d = s.slots[slot].listing(lid).draft
     keep = ("about", "name", "compare", "steps", "required")
     fields = [{"key": f["key"], "value": f["value"], "visibility": f["visibility"], "confirmed": bool(f.get("confirmed")),

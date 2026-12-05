@@ -1013,8 +1013,8 @@ class DashboardPage(unittest.TestCase):
     """badges.js (run with node): a badge's controls and label from its status and end date."""
 
     def test_a_future_end_date_leaves_a_badge_live(self):
-        from tests.test_demo import _Node
-        node = _Node()
+        from tests.helpers import Node
+        node = Node()
         node.skipTest, node.assertEqual = self.skipTest, self.assertEqual
         out = node.run_js(["function badgeState"], """
           const t = "2026-11-17";

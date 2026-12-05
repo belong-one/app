@@ -2,9 +2,9 @@
 Off until the person turns it on. "Always include close matches" starts a new listing with close matches and questions
 on; on a listing made before it was turned on, it turns both on by itself, only where Belong would ask whether to
 include them (no match yet, once ever, by the Warden's own checks for that question), through the usual update the
-Warden re-checks, and the person is told. The Warden still enforces each listing's own flags, each on its own. And the
-phone (demo.html, run with node): the Settings page's one switch, the listing menu's one "Close matches" switch, and the
-menu's delete confirmation."""
+Warden re-checks, and the person is told. The Warden still enforces each listing's own flags, each on its own. The
+web app's Settings page, its one switch and the listing menu's delete confirmation are in tests/test_webapp_phone.py
+(SettingsOnTheWebApp)."""
 from __future__ import annotations
 
 import json

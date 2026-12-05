@@ -1691,6 +1691,16 @@ def ready(draft) -> bool:
     return bool(draft) and not still_needs(draft)
 
 
+def save_needs(needs, listed: bool) -> list:
+    """Of what a draft still needs (still_needs' phrases), what holds its own button: Start matching for a draft holds to
+    all of it; Save changes on a live listing to none of it, except who they'd like to meet on dating (nobody could be
+    matched without it). The one rule for every path that offers that button: the phone's canSave (in its own script),
+    the main agent's start_matching (DemoSession._main_start_matching) and the person's own AI (connected.Tools.
+    _start_needs)."""
+    needs = [n for n in needs or () if isinstance(n, str)]
+    return [n for n in needs if n == NEED_WHO_TO_MEET] if listed else needs
+
+
 def empty_draft(first_name: str, age_band: str) -> dict:
     """A blank work-in-progress profile, shown before the agent has drafted anything."""
     fields = []
@@ -2578,6 +2588,10 @@ def _listed(words: list) -> str:
     return words[0] if len(words) == 1 else ", ".join(words[:-1]) + " and " + words[-1]
 
 
+# The short line the person's chat shows after their own tap past their agent's questions (DemoSession.skip_questions).
+SKIPPED_LINE = "You skipped your agent's questions."
+
+
 def change_line(changes: list) -> str:
     """The short line the person's chat shows when their agent is told about a change they made: which parts, never
     their values (an old hidden value never stays on screen)."""
@@ -2831,12 +2845,13 @@ def _same_value(a, b) -> bool:
 
 
 def quoted(text, words: set) -> bool:
-    """Are these few words (at most THEIR_WORDS_MAX) the person's own: every word of them, in some form (_word_said), in
-    what they typed (words: said_words)? A word rule only checks they are theirs, never what they mean: their agent
-    quotes them as what says a wish."""
+    """Are these few words (at most THEIR_WORDS_MAX) the person's own: every word of them that says something
+    (_wording), in some form (_word_said), in what they typed (words: said_words), and at least one such word (a quote of
+    only one- or two-letter words, which any message has, says nothing)? A word rule only checks they are theirs, never
+    what they mean: their agent quotes them as what says a wish."""
     if not isinstance(text, str) or not 0 < len(_text_words(text)) <= THEIR_WORDS_MAX:
         return False
-    return _in_words(text, words, True)
+    return _in_words(text, words, False)  # never grammar-sized words alone (_wording): alone, they say nothing
 
 
 def wishes_read(texts, age_band=None) -> dict:
@@ -2871,18 +2886,22 @@ def ground_built_in_wishes(rows, words: set, their_words=None, before=None, read
     """A built-in wish (DATING_ONLY: who they'd like to meet, those people's ages) only when the person said it: an agent
     that fills one in on its own (all three genders, say, while it still asks) would make a draft look ready and pick
     whom it looks for. Each one a save gives stays only by one of three fixed rules, else its value is taken off: the
-    draft the turn began from already had that same value (before: its rows; what the person set on their profile
-    themselves, or a value said earlier); or the few words their agent quotes as theirs for it (their_words: key ->
+    draft the turn began from, or the one an earlier save of this turn left (each grounded by these rules when saved),
+    already had that same value (before: their rows; what the person set on their profile themselves, or a value said
+    earlier); or the few words their agent quotes as theirs for it (their_words: key ->
     text) are all in what they typed (quoted: a word rule checks only that they are theirs); or matching's own reading
     of their words says it (read: wishes_read). It only ever takes a value off; shown or hidden stays as it was.
     Returns (rows, the keys taken off)."""
-    was = {r.get("key"): r.get("value") for r in before or () if isinstance(r, dict)}
+    was = {}
+    for r in before or ():
+        if isinstance(r, dict):
+            was.setdefault(r.get("key"), []).append(r.get("value"))
     their_words = their_words or {}
     out, dropped = [], []
     for row in rows:
         key = row.get("key") if isinstance(row, dict) else None
         value = row.get("value") if key in DATING_ONLY else None
-        if value not in (None, "", []) and not _same_value(value, was.get(key)) \
+        if value not in (None, "", []) and not any(_same_value(value, v) for v in was.get(key, ())) \
                 and not quoted(their_words.get(key), words) and not _read_says(key, value, read):
             row = {**row, "value": None}
             dropped.append(key)

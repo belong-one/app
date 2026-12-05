@@ -45,7 +45,7 @@ from pathlib import Path
 from .agent_llm import UPDATE_LISTING_TOOL
 from .demo import MESSAGE_MAX, REACTIONS, DemoError
 from .doors import DoorError
-from .schema import NEED_WHO_TO_MEET
+from . import agent
 from .warden import (AI_APP_NOTE, AI_BLOCKED, AI_CARD_MIME, AI_CARDS_SHOWN, AI_CHANGES_NOTE, AI_CONNECTED_NOTE,
                      AI_DATA_NOTICE, AI_MATCHING_NOTE, AI_NOTE, AI_NOTE_PLAIN, AI_PROFILE_SHOWN, AI_PUZZLE_TEXT,
                      ai_card_uri)
@@ -833,13 +833,10 @@ class Tools:
 
     @staticmethod
     def _start_needs(listing: dict) -> list:
-        """What Start matching still needs, by the phone's own rule (app.js canSave, agent.ready): a draft that
+        """What Start matching still needs, by the phone's own rule (agent.save_needs, as app.js canSave): a draft that
         isn't ready can't start; a live listing may be saved without them, except a dating one nobody can match (no
         one it would like to meet)."""
-        needs = [n for n in listing.get("needs") or [] if isinstance(n, str)]
-        if listing.get("listed"):
-            return [n for n in needs if n == NEED_WHO_TO_MEET]
-        return needs
+        return agent.save_needs(listing.get("needs"), bool(listing.get("listed")))
 
     @staticmethod
     def _known(grant: dict) -> bool:

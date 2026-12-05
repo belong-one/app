@@ -136,6 +136,53 @@ class TheModelAgentPath(unittest.TestCase):
         self.assertEqual(mine["needs"], [])
 
 
+class TheyCanAlwaysGoOn(unittest.TestCase):
+    """The questions never trap the person: their own tap skips them (DemoSession.skip_questions), also while their
+    agent can't answer (today's allowance used), and a live listing's Save changes never waits for them, on every path
+    (agent.save_needs: the phone's canSave, the main agent's start_matching, the person's own AI)."""
+
+    def asked(self):
+        client = ScriptedClient(reply(tool(telescope(QUESTIONS), "t1")), reply(text("")))
+        s = DemoSession(seed=7, agent=ClaudeAgent(client=client), people=30)
+        s.verify("A", "Lotte", born(32), "woman")
+        s.agent_message("A", "I want a used telescope in Ghent.")
+        return s, s.slots["A"].listings[0]
+
+    def test_a_quiet_turn_asks_the_questions(self):
+        s, mine = self.asked()
+        said = [m["text"] for m in mine.chat if m.get("from") == "agent"][-1]
+        self.assertEqual(said, agent_llm.SAVED_ASKS.format(questions=" ".join(QUESTIONS)))
+
+    def test_their_own_tap_skips_them_even_while_paused(self):
+        s, mine = self.asked()
+        self.assertEqual(s.phone_state("A")["listings"][0]["needs"], [NEED_ANSWERS])
+        with mock.patch.object(DemoSession, "_paused", lambda self, st: True):
+            with self.assertRaises(Exception):
+                s.agent_message("A", "Any kind is fine.")
+            s.skip_questions("A", mine.id)
+        item = s.phone_state("A")["listings"][0]
+        self.assertEqual(item["needs"], [])
+        self.assertTrue(item["ready"])
+        self.assertEqual(mine.chat[-1], {"from": "change", "text": agent.SKIPPED_LINE})
+        self.assertIn("skip_questions", __import__("belong.actions", fromlist=["x"]).APP_PHONE_ACTIONS)
+
+    def test_a_live_listing_saves_changes_with_questions_left(self):
+        from tests.test_main_agent import matched, turn
+        s = matched()
+        mine = s.slots["A"].listings[0]
+        mine.draft = {**mine.draft, ASK_FIRST: ["Which evenings suit you?"],
+                      "intent_text": mine.draft.get("intent_text", "") + " Weekends too."}
+        item = next(l for l in s.phone_state("A")["listings"] if l["id"] == mine.id)
+        self.assertTrue(item["listed"])
+        self.assertEqual(agent.save_needs(item["needs"], True), [])
+        self.assertEqual(connected.Tools._start_needs(item), [])
+        stub = turn(s, [("start_matching", {"listing_id": mine.id})])
+        self.assertTrue(stub.results[0][0], stub.results)
+        # A draft that isn't live still waits for them, and a live dating listing for someone to meet.
+        self.assertEqual(agent.save_needs([NEED_ANSWERS], False), [NEED_ANSWERS])
+        self.assertEqual(agent.save_needs([NEED_WHO_TO_MEET, NEED_ANSWERS], True), [NEED_WHO_TO_MEET])
+
+
 class YourOwnAIPath(unittest.TestCase):
     """The person's own AI (connected.py) gets the same rule: still_needed names it and start_matching refuses."""
 
@@ -208,6 +255,25 @@ class BuiltInWishesOnlyWhenSaid(unittest.TestCase):
         self.assertIsNone(value(aged, "wants_age"))
         aged, _, _ = build_draft(args, "Rafa", "35-39", current=start, said=["Ideally 30 to 45."])
         self.assertEqual(value(aged, "wants_age"), "30-45")
+
+    def test_a_later_save_of_the_same_turn_keeps_what_an_earlier_one_grounded(self):
+        said = ["Hola, busco conocer mujeres en Valencia"]
+        first, _, _ = build_draft(dating(("woman",), {"wants_gender": "mujeres", "wants_age": ""}), "Rafa", "35-39",
+                                  said=said, start=None)
+        self.assertEqual(value(first, "wants_gender"), ["woman"])
+        for again in (dating(), dating(("woman",))):  # left out, or restated without quoting again
+            later, problems, notes = build_draft(again, "Rafa", "35-39", current=first, said=said, start=None)
+            self.assertEqual(problems, [])
+            self.assertEqual(value(later, "wants_gender"), ["woman"], again)
+            self.assertFalse(any("wasn't kept" in n for n in notes), notes)
+
+    def test_a_quote_of_only_grammar_sized_words_says_nothing(self):
+        said = ["Hoping to meet someone special in Valencia."]
+        for words in ("in", "to in"):
+            draft, _, _ = build_draft(dating(("woman", "man", "nonbinary"), {"wants_gender": words, "wants_age": ""}),
+                                      "Rafa", "35-39", said=said)
+            self.assertIsNone(value(draft, "wants_gender"), words)
+            self.assertFalse(agent.ready(draft))
 
     def test_without_said_words_nothing_is_grounded(self):
         # No rule without what they typed (a save the demo gives no words for): as before.

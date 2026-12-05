@@ -381,11 +381,20 @@ TRUST.md #131) and does exactly what a person's own phone can, for their own acc
   short plain questions held to `schema.text_problems` (`agent_llm.ask_first_problems`), kept on the person's own draft
   (`schema.ASK_FIRST`, never shown to anyone else). While it isn't empty the draft needs `schema.NEED_ANSWERS`, so
   Start matching isn't offered and a new listing's profile doesn't appear; each save tells the agent so and to ask its
-  questions in the same reply (`agent_llm._summary`). It empties the list once the person answered, or said it doesn't
-  matter, anyone or anything is fine, or to start anyway, so the person can always reach Start matching. A save that
-  leaves it out keeps the draft's own; the offline rules agent asks nothing this way. A built-in wish (who they'd like
-  to meet, those people's ages) is kept only when the person said it (`agent.ground_built_in_wishes`, §5): never one
-  the agent filled in while still asking.
+  questions in the same reply (`agent_llm._summary`; a turn that ends without words asks them itself,
+  `agent_llm.quiet_reply`'s `SAVED_ASKS`). It empties the list once the person answered, or said it doesn't matter,
+  anyone or anything is fine, or to start anyway; and the person can always go on themselves: the phone shows the
+  questions with "Skip questions" (app.js `askFirstHtml`, in the chat too while there is no profile yet), which takes
+  them off their own draft without their agent (`DemoSession.skip_questions`), so it works while their agent can't
+  answer (today's allowance used) too. A live listing's Save changes never waits for them (`agent.save_needs`, the one
+  rule for that button on the phone, the main agent and the person's own AI: a live listing needs only someone to meet
+  on dating). A save that leaves it out keeps the draft's own; the offline rules agent asks nothing this way. A
+  built-in wish (who they'd like to meet, those people's ages) is kept only when the person said it
+  (`agent.ground_built_in_wishes`, §5): never one the agent filled in while still asking. It stays when the draft the
+  turn began from, or an earlier save of the same turn, already had it; when the few words the agent quotes for it are
+  all the person's own and say something (never one- or two-letter words alone); or when matching's own reading of
+  their words says it. Whether the quoted words mean the wish is the agent's judgment; code checks only that they are
+  theirs.
 - **The tour** runs in the browser on fixed sample data (`belong/web/tour/tour.json`) and fixed narration
   (`belong/web/tour/voice/*.mp3`), saves and sends nothing, and leaves for the person's own empty dashboard.
 

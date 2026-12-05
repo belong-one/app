@@ -113,7 +113,7 @@ from .matching.intent import parse_intent
 from .matching.matcher import Bounds
 from .matchmaker_openai import JudgeUnavailable, OpenAIEmbedder, OpenAIJudge
 from .vector_store import CompactVectors
-from .schema import (AGE_BANDS, AVATAR_STYLES, DOORS, SIGN_UP_DOORS, SIGN_UP_DOORS_WITHOUT_TEXTS, FIELD_REGISTRY, FOLLOWUP_MENU, GENDERS, HIDDEN, K_CROWD, MATCH_KINDS, MAX_LISTINGS_PER_OWNER,
+from .schema import (AGE_BANDS, ASK_FIRST, AVATAR_STYLES, DOORS, SIGN_UP_DOORS, SIGN_UP_DOORS_WITHOUT_TEXTS, FIELD_REGISTRY, FOLLOWUP_MENU, GENDERS, HIDDEN, K_CROWD, MATCH_KINDS, MAX_LISTINGS_PER_OWNER,
                      INFO_ITEMS_MAX, OPPORTUNITIES_MAX, SHOWN, Field, Listing, Person, age_band_index, age_band_on, age_facts, age_span_choice, birthday_problem, canonical,
                      ID_CHECK, OLDEST, YOUNGEST, age_on, calendar_date, display_form, field_to_json, is_detail_key, detail_key,
                      name_problems, split_key, value_to_json,
@@ -4753,6 +4753,21 @@ class DemoSession:
         mine.provisional -= {o["key"] for o in chosen}
         mine.offers = [o for o in live if o not in chosen]
 
+    def skip_questions(self, slot: str, listing_id) -> None:
+        """The person's own tap past what their agent still asks first (schema.ASK_FIRST): its questions come off their
+        draft, so they can always reach Start matching themselves, also while their agent can't answer (today's
+        allowance used, _paused) and with no model at all. Only their draft changes (nothing reaches anyone else, the
+        presenter's log or the Warden), and their chat says so in a short line. Refused while their agent is replying,
+        whose save would replace it."""
+        st = self._signed_up(slot)
+        mine = st.listing(listing_id)
+        if mine.agent_busy:
+            raise DemoError("Your agent is still replying. Try again once it has.")
+        if not agent.asks_first(mine.draft):
+            return
+        mine.draft = {k: v for k, v in mine.draft.items() if k != ASK_FIRST}
+        mine.chat.append({"from": "change", "text": agent.SKIPPED_LINE})
+
     def _free_text_problems(self, mine: _Listing, fields: list, intent: str) -> list:
         """The Warden's specific-person rules for a draft's description and other free text, read with the fields the
         Warden reads at entry: the draft's city and country as it shows them, and the places on the Warden's last
@@ -7825,9 +7840,11 @@ class DemoSession:
         title = state["title"] or "your draft"
         if state["listed"] and not state["unsaved"]:
             raise DemoError(f"{title} is already matching.")
-        if not state["ready"]:
-            raise DemoError("It isn't ready yet: it still needs " + ", ".join(map(str, state["needs"] or ["more"])) +
-                            ".")
+        # The phone's own rule for its button (agent.save_needs): a draft needs all of it, a live listing's Save changes
+        # only someone to meet on dating.
+        held = agent.save_needs(state["needs"], state["listed"])
+        if held or not (state["ready"] or state["listed"]):
+            raise DemoError("It isn't ready yet: it still needs " + ", ".join(map(str, held or ["more"])) + ".")
         button = "Save changes" if state["listed"] else "Start matching"
         opened.append({"kind": "listing", "id": mine.id})
         done.append(f"Here's {title}: tap {button} when you're ready.")

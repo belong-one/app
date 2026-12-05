@@ -81,7 +81,7 @@ from . import places, usage
 from .matching.intent import ages_text, default_age_range, parse_intent
 from .schema import (ABOUTS, AGE_MAX, AGE_MIN, ASK_FIRST, ASK_FIRST_MAX, COMPARES, FIELD_REGISTRY, FREE_TEXT_MAX, GENDERS, HEADLINE_MAX, HIDDEN,
                      LIST_CAPS, LIST_LONG_RUN, LIST_LONG_RUN_CHARS, LIST_PHRASE_KEYS, LIST_PHRASE_WORDS, LIST_PREFIX,
-                     LIST_TEXT_MAX, LIST_UNSPACED_CHARS, NEED_PLACE, STRICT_EXACTNESS,
+                     LIST_TEXT_MAX, LIST_UNSPACED_CHARS, NEED_ANSWERS, NEED_PLACE, STRICT_EXACTNESS,
                      LIST_UNSPACED_SCRIPTS, LIST_VALUE_WORDS, PRIVATE_FIELDS, PRIVATE_VALUE_MAX, SENSITIVE_FIELD, SHOWN,
                      STEPS_MAX, STEPS_MIN, Field, age_span_choice, canonical, detail_problems, display_form,
                      is_detail_key, meeting_format, name_problems, sensitive_categories, shown_claim_problems, split_key,
@@ -485,7 +485,8 @@ usually needs a question or two first, about what matters most for this request:
 the level, the budget, the condition, when. Put each question you still need answered in ask_first, on every save, \
 and ask them in your reply to that same save (one or two at a time): while ask_first isn't empty, Start matching \
 isn't offered and their profile isn't on their screen. Empty it once they've answered, or once they say it doesn't \
-matter, anyone or anything is fine, or to start anyway: they can always start. Leave it empty when what they said \
+matter, anyone or anything is fine, or to start anyway: they can always start (their phone also lets them skip your \
+questions, which empties it). Leave it empty when what they said \
 is already enough: "a bridge club in Leeds for a strong player, Tuesday evenings" needs nothing more, while "a \
 used telescope in Ghent" may need what kind and their budget, and "an accordion teacher" may need their level, when, \
 and online or in person. Never ask what they've already told you.
@@ -1446,7 +1447,10 @@ def build_draft(args: dict, first_name: str, age_band: str, current=None, in_use
         # A built-in wish (who they'd like to meet, those people's ages) only when they said it: never one their agent
         # filled in while it still asks, which would make the draft look ready and pick whom it looks for.
         quotes = args.get("wish_words") if isinstance(args.get("wish_words"), dict) else {}
-        draft["fields"], unsaid = ground_built_in_wishes(draft["fields"], words, quotes, was,
+        # The draft the turn began from, and the one an earlier save of this turn left (its values grounded then, so a
+        # later save that leaves one out or restates it unquoted keeps it).
+        kept = list(was or []) + list((current or {}).get("fields") or [])
+        draft["fields"], unsaid = ground_built_in_wishes(draft["fields"], words, quotes, kept,
                                                           wishes_read(texts, age_band))
         notes += [BUILT_IN_UNSAID.format(name=_named(key), key=key) for key in unsaid]
         # At exactness 0.8 or more every wish shuts out who doesn't show it, "ideally" ones too: held to the same rules,
@@ -1836,6 +1840,8 @@ PROVIDER_REFUSED_SAVED = "I've saved what I could to your listing, but I can't h
 SAVED_READY = "I've drafted your listing."
 SAVED_NOT_READY = ("I've saved that. Tell me a bit more about what you're looking for and where, and I'll put your "
                    "profile together.")
+# A turn that saved with its agent's questions (ask_first) the only thing left: the reply asks them, as the save said to.
+SAVED_ASKS = "I've saved that. Before I start matching: {questions}"
 NOTHING_SAID = "Sorry, could you say that another way?"
 # A turn in which every save was refused by the full-name floor and the model wrote nothing: the person is told which
 # words stopped it (the pairs it found in what the agent wrote, refused_pairs) and that what they wrote stays (it is in
@@ -1866,7 +1872,12 @@ def quiet_reply(draft, edit=False, problems=()) -> str:
         if pairs:
             return NOT_SAVED_NAME.format(pairs="”, “".join(pairs))
         return NOTHING_SAID
-    return SAVED_READY if ready(draft) else SAVED_NOT_READY
+    if ready(draft):
+        return SAVED_READY
+    asks = asks_first(draft)
+    if asks and still_needs(draft) == [NEED_ANSWERS]:
+        return SAVED_ASKS.format(questions=" ".join(asks))
+    return SAVED_NOT_READY + (" " + " ".join(asks) if asks else "")
 
 
 def request_key(args) -> str:
@@ -2151,7 +2162,8 @@ def _summary(draft: dict) -> str:
     # Whether matching can start, and why not (agent.still_needs, the rule behind Start matching on every path).
     needs, asks = still_needs(draft), asks_first(draft)
     if needs:
-        out += " Start matching can't open yet. Still needed: " + "; ".join(needs) + "."
+        out += (" Start matching can't open yet. Still needed: " + "; ".join(needs) + ". (On a listing already live, "
+                "Save changes still works, unless it's dating with nobody they'd like to meet.)")
     if asks:
         out += (" You said you still need to ask them: " + " ".join(asks) + " Ask these in this reply (one or two at a "
                 "time). Once they've answered, or said it doesn't matter, anyone or anything is fine, or to start "

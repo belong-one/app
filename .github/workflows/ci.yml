@@ -102,7 +102,7 @@ jobs:
       - uses: actions/checkout@v5
       - name: Send main to the VM
         # The deploy key can only run belong-update on the VM (deploy/allow-deploys.sh): it
-        # replaces the app's code and restarts it. Keys and the demo password stay on the VM.
+        # replaces the app's code and restarts it. Keys stay on the VM.
         env:
           SSH_KEY: ${{ secrets.VM_SSH_KEY }}
           KNOWN_HOSTS: ${{ vars.VM_KNOWN_HOSTS }}

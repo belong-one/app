@@ -46,7 +46,7 @@ class Site(unittest.TestCase):
                         mock.patch.object(server, "SIGNIN_LIMITS", signin.SigninLimits()),
                         mock.patch.object(server, "LIMITS", accounts.Limits()),
                         mock.patch.dict(os.environ, {"BELONG_HOSTS": "",
-                                                     "BELONG_BEHIND_PROXY": "", "BELONG_REQUIRE_PASSWORD": "",
+                                                     "BELONG_BEHIND_PROXY": "", "BELONG_HOSTED": "", "BELONG_REQUIRE_PASSWORD": "",
                                                      "BELONG_SITE_ORIGIN": ""})]
         for p in self.patches:
             p.start()

@@ -415,6 +415,15 @@ AUTH_BODY_MAX = 8 * 1024
 NOT_HERE = "Not found."
 
 
+def hosted(environ=None) -> bool:
+    """Is this the hosted server (BELONG_HOSTED; deploy/belong.service and the Dockerfile set it)? Then cookies are Secure
+    on every name but loopback, the server refuses to start without BELONG_ACCOUNT_KEY, and it warns about a database under
+    out/. BELONG_REQUIRE_PASSWORD, its name while the demo had a password, still counts for one release, so a VM whose
+    service file still sets the old name never starts as if it weren't hosted (remove it after that release)."""
+    env = os.environ if environ is None else environ
+    return bool(env.get("BELONG_HOSTED") or env.get("BELONG_REQUIRE_PASSWORD"))
+
+
 def _env_list(name: str) -> list:
     return [h.strip().lower() for h in os.environ.get(name, "").split(",") if h.strip()]
 
@@ -1488,11 +1497,11 @@ class _Handler(BaseHTTPRequestHandler):
         return self._behind_proxy() and self.headers.get("X-Forwarded-Proto", "") == "https"
 
     def _secure(self) -> bool:
-        """Cookies Secure (and __Host- named): over https, and always on the hosted demo except to a loopback host."""
+        """Cookies Secure (and __Host- named): over https, and always on the hosted server except to a loopback host."""
         if self._https():
             return True
         host = host_name(self.headers.get("Host", "")) or ""
-        return bool(os.environ.get("BELONG_REQUIRE_PASSWORD")) and host not in ("localhost", "127.0.0.1", "[::1]")
+        return hosted() and host not in ("localhost", "127.0.0.1", "[::1]")
 
     def _peer(self) -> str:
         """The connection's address, for the caps on new accounts and on an AI's registrations and token requests
@@ -3090,14 +3099,14 @@ def setup_stripe(session: DemoSession, environ=None, http=None) -> None:
 def open_accounts(session: DemoSession, environ=None, out: Path = None) -> AccountStore:
     """The kept accounts' database, opened by serve() alone (importing this module opens nothing; tests pass a store of
     their own): BELONG_DB, else out/belong.db, with the account key from BELONG_ACCOUNT_KEY (the hosted server's comes
-    from a root-only environment file), else out/account.key for a local server. The hosted demo
-    (BELONG_REQUIRE_PASSWORD) refuses to start without BELONG_ACCOUNT_KEY, and any server with a key that doesn't
+    from a root-only environment file), else out/account.key for a local server. The hosted server
+    (hosted(): BELONG_HOSTED) refuses to start without BELONG_ACCOUNT_KEY, and any server with a key that doesn't
     match the database stops with exit code 78 (the service file doesn't restart it then). Says which database it
     opened. Each server has its own database, never shared: a local one keeps test accounts only."""
     environ = os.environ if environ is None else environ
     out = ROOT / "out" if out is None else Path(out)
-    if environ.get("BELONG_REQUIRE_PASSWORD") and not environ.get("BELONG_ACCOUNT_KEY"):
-        print("BELONG_ACCOUNT_KEY isn't set. The hosted demo keeps its account key apart from the database (README, "
+    if hosted(environ) and not environ.get("BELONG_ACCOUNT_KEY"):
+        print("BELONG_ACCOUNT_KEY isn't set. The hosted server keeps its account key apart from the database (README, "
               "\"Run it online\").", file=sys.stderr, flush=True)
         raise SystemExit(78)
     try:
@@ -3120,7 +3129,7 @@ def open_accounts(session: DemoSession, environ=None, out: Path = None) -> Accou
     session.oauth.fetch = cimd.Fetcher()
     session.hosts = allowed_hosts
     print(f"Accounts: {path} ({store.count()} accounts)", flush=True)
-    if environ.get("BELONG_REQUIRE_PASSWORD") and out.resolve() in path.parents:
+    if hosted(environ) and out.resolve() in path.parents:
         print("Warning: the accounts' database is under out/, which a deploy may delete. Set BELONG_DB.", flush=True)
     return store
 

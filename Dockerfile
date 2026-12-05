@@ -1,9 +1,9 @@
 # The hosted server (README, "Run it online"). Pure standard library: nothing to install.
-# Keys and the demo password come from the host's secret store at run time, never from this image.
+# Keys come from the host's secret store at run time, never from this image.
 FROM python:3.13-slim
 WORKDIR /app
 COPY belong ./belong
 COPY README.md SPEC.md TRUST.md ./
-ENV PYTHONUNBUFFERED=1 BELONG_HOST=0.0.0.0 BELONG_REQUIRE_PASSWORD=1
+ENV PYTHONUNBUFFERED=1 BELONG_HOST=0.0.0.0 BELONG_HOSTED=1
 # Cloud Run says which port to use in $PORT.
 CMD ["python3", "-m", "belong", "serve"]

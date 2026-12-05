@@ -70,7 +70,7 @@ class Served(unittest.TestCase):
         self.session.run_inline = True
         self.patches = [mock.patch.object(server, "APP", self.session),
                         mock.patch.dict(os.environ, {"BELONG_HOSTS": "",
-                                                     "BELONG_BEHIND_PROXY": "", "BELONG_REQUIRE_PASSWORD": ""}),
+                                                     "BELONG_BEHIND_PROXY": "", "BELONG_HOSTED": "", "BELONG_REQUIRE_PASSWORD": ""}),
                         mock.patch.object(server, "LIMITS", accounts.Limits()),
                         mock.patch.object(server, "AI_LIMITS", accounts.Limits())]
         for p in self.patches:

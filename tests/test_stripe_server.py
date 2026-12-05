@@ -31,7 +31,7 @@ class Served(unittest.TestCase):
         self.session.payments = payments.Payments(client, self.session.store, self.session)
         self.patches = [mock.patch.object(server, "APP", self.session),
                         mock.patch.dict(os.environ, {"BELONG_HOSTS": "",
-                                                     "BELONG_BEHIND_PROXY": "", "BELONG_REQUIRE_PASSWORD": ""}),
+                                                     "BELONG_BEHIND_PROXY": "", "BELONG_HOSTED": "", "BELONG_REQUIRE_PASSWORD": ""}),
                         mock.patch.object(server, "LIMITS", accounts.Limits()),
                         mock.patch.object(server, "sweep_soon", lambda session: None)]
         for p in self.patches:

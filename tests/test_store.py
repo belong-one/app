@@ -310,10 +310,14 @@ class OnDisk(unittest.TestCase):
                                  {**env, "BELONG_ACCOUNT_KEY": secrets.token_bytes(32).hex()}, out)
         self.assertEqual(stop.exception.code, 78)
         self.assertIn("doesn't match this database", err.getvalue())
-        with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as stop:
-            server.open_accounts(DemoSession(seed=7, agent=None), {"BELONG_REQUIRE_PASSWORD": "1",
-                                                                   "BELONG_DB": str(self.path)}, out)
-        self.assertEqual(stop.exception.code, 78)  # the hosted demo never makes up a key
+        # The hosted server never makes up a key: BELONG_HOSTED, or for one release its old name.
+        for name in ("BELONG_HOSTED", "BELONG_REQUIRE_PASSWORD"):
+            with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as stop:
+                server.open_accounts(DemoSession(seed=7, agent=None), {name: "1", "BELONG_DB": str(self.path)}, out)
+            self.assertEqual(stop.exception.code, 78, name)
+        self.assertFalse(server.hosted({}))
+        self.assertTrue(server.hosted({"BELONG_HOSTED": "1"}))
+        self.assertTrue(server.hosted({"BELONG_REQUIRE_PASSWORD": "1"}))  # the old name, for one release
 
     def test_server_prints_its_database(self):
         out = Path(self.tmp.name) / "out"

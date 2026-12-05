@@ -410,7 +410,7 @@ class Served(unittest.TestCase):
         self.patches = [mock.patch.object(server, "APP", self.session),
                         mock.patch.object(server, "STAFF", admin_people.Staff()),
                         mock.patch.dict(os.environ, {"BELONG_HOSTS": "",
-                                                     "BELONG_BEHIND_PROXY": "", "BELONG_REQUIRE_PASSWORD": ""}),
+                                                     "BELONG_BEHIND_PROXY": "", "BELONG_HOSTED": "", "BELONG_REQUIRE_PASSWORD": ""}),
                         mock.patch.object(server, "LIMITS", accounts.Limits())]
         for p in self.patches:
             p.start()

@@ -351,11 +351,15 @@ messages start again on a restart.
 ## Run it online
 
 Either way it runs the account site alone: there is no demo and no demo password any more (TRUST.md §5, limit 17).
-Each part has its own sign-in.
+Each part has its own sign-in. The hosted server runs with `BELONG_HOSTED=1` (set by [the service
+file](deploy/belong.service) and the [Dockerfile](Dockerfile)): its cookies are Secure on every name but loopback, and it
+won't start without `BELONG_ACCOUNT_KEY`. Until this release that setting was called `BELONG_REQUIRE_PASSWORD`; the
+server still honors the old name for one release, so a VM whose service file still sets it never starts as if it weren't
+hosted.
 
 ### On a VM (Debian 12 or Ubuntu 24.04, e.g. Google Compute Engine)
 
-The demo keeps listening only on the VM itself; [Caddy](deploy/Caddyfile) is the way in, over HTTPS
+The server keeps listening only on the VM itself; [Caddy](deploy/Caddyfile) is the way in, over HTTPS
 with an automatic certificate, and [systemd](deploy/belong.service) keeps it running.
 
 1. Let web traffic reach the VM: on Google Cloud, edit the VM and tick *Allow HTTP traffic* and
@@ -364,13 +368,13 @@ with an automatic certificate, and [systemd](deploy/belong.service) keeps it run
    then upload it (the browser SSH window has *Upload file*) and `mkdir belong && tar -xzf belong.tar.gz -C belong && cd belong`.
 3. `sudo sh deploy/setup.sh ADDRESS`, where ADDRESS is a domain pointing at the VM, or, without one,
    its external IP with dashes plus `.sslip.io` (e.g. `34-1-2-3.sslip.io`).
-4. `sudo nano /opt/belong/.env`: put in `OPENAI_API_KEY=...` and `BELONG_PASSWORD=...`, then
-   `sudo systemctl restart belong`. Open `https://ADDRESS`.
+4. `sudo nano /opt/belong/.env`: put in `OPENAI_API_KEY=...`, then `sudo systemctl restart belong`. Open
+   `https://ADDRESS`.
 
 `sudo journalctl -u belong` shows the server's own output (startup and errors, never requests).
 
 **Passkeys** check their signatures with one package, installed once on the VM:
-`sudo apt install python3-cryptography` (setup.sh installs it too). Without it the demo still runs and says passkeys
+`sudo apt install python3-cryptography` (setup.sh installs it too). Without it the server still runs and says passkeys
 aren't available. Passkeys only work over https at the site's own name (or at `http://localhost:8000` on your own
 computer), never at an IP address, and a passkey made at one address can't sign in at another: changing the site's
 address loses every passkey.
@@ -382,6 +386,13 @@ deploy replaces. Their key, where the database is and the site's name are in `/e
 start which database it opened (`sudo journalctl -u belong`). If it stops with exit code 78, the key is missing or
 doesn't match the database: put the old key back, or delete both the database and `/etc/belong/env` and run setup.sh
 again to start with no accounts. Backups or disk snapshots of the VM hold copies of the database.
+
+**After merging the change that retires the demo's password** (the deploy replaces only the code, never the service
+file or `.env`): on the VM, in a folder where the new code is unpacked (step 2),
+`sudo cp deploy/belong.service /etc/systemd/system/` (or run step 3 again), then `sudo systemctl daemon-reload && sudo systemctl restart belong`, so the service
+sets `BELONG_HOSTED=1`; and take `BELONG_PASSWORD` and `BELONG_DEMO_HOSTS` out of `/opt/belong/.env` and
+`/etc/belong/env` (the server ignores them now). Until the service file is replaced, the old `BELONG_REQUIRE_PASSWORD=1`
+still makes it the hosted server.
 
 **Before merging the change that brings accounts**, on the VM (an update alone doesn't install the service file or
 the folders): upload the new code and run `sudo sh deploy/setup.sh ADDRESS` again (step 3). It installs

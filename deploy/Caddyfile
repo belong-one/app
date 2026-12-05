@@ -1,4 +1,4 @@
-# Caddy in front of the demo: HTTPS (a certificate from Let's Encrypt, renewed automatically) and
+# Caddy in front of the server: HTTPS (a certificate from Let's Encrypt, renewed automatically) and
 # nothing else. No access log is kept. deploy/setup.sh puts your address in place of BELONG_ADDRESS.
 # Requests are capped at 128 KB (the server's own limits are smaller), and Caddy doesn't name itself. The paths a
 # person's own AI calls (/mcp, /.well-known/*, /oauth/*) are never redirected: OAuth discovery doesn't follow redirects.

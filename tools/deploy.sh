@@ -1,5 +1,5 @@
 #!/bin/sh
-# Send main to the demo VM from this computer, the way CI's deploy job does (.github/workflows/ci.yml), for when
+# Send main to the VM from this computer, the way CI's deploy job does (.github/workflows/ci.yml), for when
 # GitHub Actions can't run. It sends origin/main as it is on GitHub, never this folder's own changes, so merge first.
 # Needs the deploy key (~/.ssh/belong_deploy, or BELONG_DEPLOY_KEY) and gh signed in to belong-one. The key can only
 # run belong-update on the VM (deploy/allow-deploys.sh): it replaces the app's code and restarts it.

@@ -1914,7 +1914,7 @@ def badge_applications_problems(rows) -> list:
             return ["where a badge's proof comes from isn't a list that passes the Warden's check"]
         miss = r["missing"]
         if miss is not None and not (r["again"] == "not_shown" and isinstance(items, list) and isinstance(miss, list)
-                                     and miss and len(set(miss)) == len(miss) and all(m in items for m in miss)):
+                                     and miss and all(m in items for m in miss) and len(set(miss)) == len(miss)):
             return ["what a proof didn't show, other than its badge's own checklist items, after a proof that didn't "
                     "show it"]
         sh = r["short"]
@@ -2155,7 +2155,9 @@ def setup_questions_problems(questions) -> list:
     lo, hi = SETUP_QUESTIONS_MOST
     if not (isinstance(questions, list) and lo <= len(questions) <= hi):
         return [f"a badge's questions are {lo} to {hi}"]
-    if len({q.casefold() if isinstance(q, str) else q for q in questions}) != len(questions):
+    if not all(isinstance(q, str) for q in questions):  # before the set: a list or a dict in it can't go in one
+        return ["a badge's question doesn't pass the Warden's check"]
+    if len({q.casefold() for q in questions}) != len(questions):
         return ["a badge's question twice"]
     for q in questions:
         if setup_text_problems(q, "question"):
@@ -2169,7 +2171,9 @@ def setup_checklist_problems(items, kinds) -> list:
     lo, hi = SETUP_CHECKLIST_MOST
     if not (isinstance(items, list) and lo <= len(items) <= hi):
         return [f"a badge's checklist is {lo} to {hi} items"]
-    if len({i.casefold() if isinstance(i, str) else i for i in items}) != len(items):
+    if not all(isinstance(i, str) for i in items):  # before the set: a list or a dict in it can't go in one
+        return ["a badge's checklist item doesn't pass the Warden's check"]
+    if len({i.casefold() for i in items}) != len(items):
         return ["a badge's checklist item twice"]
     if any(setup_text_problems(i, "item", kinds) for i in items):
         return ["a badge's checklist item doesn't pass the Warden's check"]
@@ -2195,7 +2199,8 @@ def setup_where_problems(where, kinds) -> list:
     lo, hi = SETUP_WHERE_MOST
     if not (isinstance(where, list) and lo <= len(where) <= hi):
         return [f"where a badge's proof comes from is {lo} to {hi} countries"]
-    if len({e.get("country") if isinstance(e, dict) else repr(e) for e in where}) != len(where):
+    if len({e["country"] if isinstance(e, dict) and isinstance(e.get("country"), str) else repr(e)
+            for e in where}) != len(where):
         return ["a country twice in where a badge's proof comes from"]
     if not all(setup_where_entry_ok(e, kinds) for e in where):
         return ["a country of where a badge's proof comes from doesn't pass the Warden's check"]
@@ -2391,7 +2396,9 @@ def badge_choices_problems(names) -> list:
     above. Empty list = fine."""
     if not (isinstance(names, list) and 1 <= len(names) <= BADGE_CHOICES_MOST):
         return [f"narrower badges are 1 to {BADGE_CHOICES_MOST} names"]
-    if len({n.casefold() if isinstance(n, str) else n for n in names}) != len(names):
+    if not all(isinstance(n, str) for n in names):  # before the set: a list or a dict in it can't go in one
+        return ["a narrower badge isn't a short plain name"]
+    if len({n.casefold() for n in names}) != len(names):
         return ["a narrower badge twice"]
     for n in names:
         if not _badge_text_ok(n, "name") or not n.strip() or n != n.strip() or not _CHOICE_NAME.fullmatch(n) \
@@ -2753,7 +2760,7 @@ def ai_consent_problems(view) -> list:
     if view["this_computer"] is not True and view["this_computer"] is not False:
         out.append("this_computer")
     can = view["can"]
-    if not (isinstance(can, list) and can and len(set(can)) == len(can) and all(c in AI_CONSENT_LINES for c in can)):
+    if not (isinstance(can, list) and can and all(c in AI_CONSENT_LINES for c in can) and len(set(can)) == len(can)):
         out.append("can")
     return out
 
@@ -3423,8 +3430,8 @@ AI_ERROR_TEMPLATES = (
 def ai_needs_ok(part) -> bool:
     """A list of what a draft still needs: schema.START_NEEDS's phrases only, each once, joined by "; "."""
     needs = part.split("; ") if isinstance(part, str) else part
-    return isinstance(needs, list) and 0 < len(needs) == len(set(needs)) and \
-        all(isinstance(n, str) and n in START_NEEDS for n in needs)
+    return isinstance(needs, list) and all(isinstance(n, str) and n in START_NEEDS for n in needs) and \
+        0 < len(needs) == len(set(needs))
 
 
 def _ai_still_needed_ok(x) -> bool:
@@ -4226,7 +4233,8 @@ class Warden:
             # person saw on their profile, and no listing can ask for anyone under 18.
             elif f.key == "kind" and f.value not in MATCH_KINDS:
                 out.append(f"'kind' must be one of: {', '.join(MATCH_KINDS)}")
-            elif f.key == "wants_gender" and not (f.value and set(f.value) <= set(GENDERS)
+            elif f.key == "wants_gender" and not (f.value and all(isinstance(g, str) for g in f.value)
+                                                  and set(f.value) <= set(GENDERS)
                                                   and len(set(f.value)) == len(f.value)):
                 out.append(f"'wants_gender' must be one or more of: {', '.join(GENDERS)}")
             elif f.key == "wants_age" and age_span(f.value) is None:

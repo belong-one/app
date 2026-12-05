@@ -3557,6 +3557,21 @@ class SensitiveFieldsNameDocuments(unittest.TestCase):
         self.assertNotIn("faith", said)
         self.assertNotIn("Ridge", said)
 
+
+class ModelOutputOfAnyShape(unittest.TestCase):
+    def test_lists_of_anything_are_refused_not_raised(self):
+        """What a model wrote is read by type before it is counted once each: a list or a dict where text belongs is a
+        refusal with its fixed words, never an error that stops the Warden."""
+        from belong import warden as w
+        odd = [{}, []]
+        self.assertEqual(w.setup_checklist_problems(odd, ["photo"]),
+                         ["a badge's checklist item doesn't pass the Warden's check"])
+        self.assertEqual(w.setup_questions_problems(odd), ["a badge's question doesn't pass the Warden's check"])
+        self.assertEqual(w.badge_choices_problems(odd), ["a narrower badge isn't a short plain name"])
+        self.assertTrue(w.setup_where_problems([{"country": [], "proof": "x"}, {"country": [], "proof": "y"}],
+                                               ["photo"]))
+        self.assertFalse(w.ai_needs_ok([[]]))
+
 if __name__ == "__main__":
     unittest.main()
 

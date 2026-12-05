@@ -75,13 +75,13 @@ from .agent import (_BY_KIND, _COMMON, _KIND_NAMES, CLEARED, COUNTRY_ANSWERED, C
                     asked_about,
                     carries, carry_over, city_country, detail_field, detail_row, field_options, fill_account_gender,
                     fill_gaps,
-                    ground_exactness, ground_wishes, keep_edit, mentions_sensitive, part_value, ready, said_words,
+                    ground_exactness, ground_wishes, keep_edit, mentions_sensitive, part_value, ready, said_words, still_needs,
                     wants_text)
 from . import places, usage
 from .matching.intent import ages_text, default_age_range, parse_intent
 from .schema import (ABOUTS, AGE_MAX, AGE_MIN, COMPARES, FIELD_REGISTRY, FREE_TEXT_MAX, GENDERS, HEADLINE_MAX, HIDDEN,
                      LIST_CAPS, LIST_LONG_RUN, LIST_LONG_RUN_CHARS, LIST_PHRASE_KEYS, LIST_PHRASE_WORDS, LIST_PREFIX,
-                     LIST_TEXT_MAX, LIST_UNSPACED_CHARS, STRICT_EXACTNESS,
+                     LIST_TEXT_MAX, LIST_UNSPACED_CHARS, NEED_PLACE, STRICT_EXACTNESS,
                      LIST_UNSPACED_SCRIPTS, LIST_VALUE_WORDS, PRIVATE_FIELDS, PRIVATE_VALUE_MAX, SENSITIVE_FIELD, SHOWN,
                      STEPS_MAX, STEPS_MIN, Field, age_span_choice, canonical, detail_problems, display_form,
                      is_detail_key, meeting_format, name_problems, sensitive_categories, shown_claim_problems, split_key,
@@ -1602,7 +1602,9 @@ def build_draft(args: dict, first_name: str, age_band: str, current=None, in_use
     # can't. Dating is always in person. Without a format, the description decides (as in matching).
     fmt = meeting_format(merged.get("format"))
     online = kind != "dating" and (fmt in ("Online", "In person or online") or (fmt is None and parsed.remote_ok))
-    if not online and "country" not in merged:
+    # Where they are is read as ready reads it too (agent.still_needs: shown values only, as matching reads place and
+    # format): a hidden country or format never tells the agent nothing is missing while Start matching isn't offered.
+    if (not online and "country" not in merged) or NEED_PLACE in still_needs(draft):
         missing.append("where they are: country, and city if they have one")
 
     where = merged.get("city") or merged.get("country")

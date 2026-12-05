@@ -1449,3 +1449,22 @@ class ToolCallsReadStrictly(unittest.TestCase):
         _, draft = OpenAIAgent(api_key="test", post=post).respond([], "climbing", "Yuki", "25-29")
         self.assertIn(FIELDS_SHAPE, post.requests[1]["messages"][-1]["content"])
         self.assertEqual(draft["intent_text"], CLIMBER["intent_text"])
+
+    def test_a_hidden_place_still_leaves_where_they_are_missing_as_ready_reads_it(self):
+        """A country kept hidden (or a hidden online format) is never a place matching can read, so the agent is told
+        where they are is still missing, as the phone's Start matching (agent.still_needs, ready) reads it."""
+        from belong.agent import still_needs
+        from belong.schema import NEED_PLACE
+        for country in ("hidden", "shown"):
+            args = {"kind": "other", "intent_text": "Looking for a chess partner.", "exactness": 0.6, "same_role": True,
+                    "details": [], "fields": [
+                        {"key": "country", "values": ["Belgium"], "visibility": HIDDEN if country == "hidden" else SHOWN},
+                        {"key": "seeking", "values": ["a chess partner"], "visibility": SHOWN},
+                        {"key": "offering", "values": ["a chess partner"], "visibility": SHOWN},
+                        {"key": "headline", "values": ["Looking for a chess partner"], "visibility": SHOWN}]}
+            draft, problems, _ = build_draft(args, "Yuki", "25-29")
+            self.assertEqual(problems, [])
+            place_missing = any(m.startswith("where they are") for m in draft["missing"])
+            self.assertEqual(place_missing, NEED_PLACE in still_needs(draft), country)
+            self.assertEqual(draft["complete"], agent.ready(draft), country)
+            self.assertEqual(place_missing, country == "hidden")

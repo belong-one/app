@@ -3357,9 +3357,20 @@ def _channel_problems(channel: dict, board, introductions: list, followups: list
         local, _, d = str(a).partition("@")
         return d == domain and _BELONG_LOCAL.fullmatch(local) is not None
 
-    def knows(intro, lid) -> bool:
+    passed = channel.get("passed")
+
+    def knows(intro, lid, change) -> bool:
+        """Did this listing know of the match at that board change: not a close match, its own close match, or one its
+        recipient had said yes to by then (when it was passed on: a later yes never excuses an earlier message)."""
         to = intro.get("one_way_to") or ""
-        return not to or to == lid or (intro["intro_id"], to) in yes
+        if not to or to == lid:
+            return True
+        if (intro["intro_id"], to) not in yes:
+            return False
+        if not isinstance(passed, dict):
+            return True  # a record that keeps no times (only the yes)
+        at = passed.get(intro["intro_id"])
+        return isinstance(at, int) and not isinstance(at, bool) and isinstance(change, int) and at <= change
 
     def holder(a, n):
         """Who held the address when message n went (its links' own record), or None."""
@@ -3408,7 +3419,7 @@ def _channel_problems(channel: dict, board, introductions: list, followups: list
             met = set()
             for intro in intros.values():
                 for side, other in ((intro["person_a"], intro["person_b"]), (intro["person_b"], intro["person_a"])):
-                    if side in mine and knows(intro, side) and other in latest:
+                    if side in mine and knows(intro, side, m.get("board_change", 0)) and other in latest:
                         met.add(other)
                         allowed |= {s for f in latest[other].fields if f.visibility == SHOWN for s in _said(f)}
             # A question to one of their listings may quote what an opted-in listing shows (R5 checks where from).
@@ -3417,7 +3428,7 @@ def _channel_problems(channel: dict, board, introductions: list, followups: list
         if kind in _CHANNEL_ABOUT_MATCH:
             intro = intros.get(m.get("intro_id"))
             side = next((x for x in (intro["person_a"], intro["person_b"]) if x in mine), None) if intro else None
-            if side is None or not knows(intro, side):
+            if side is None or not knows(intro, side, m.get("board_change", 0)):
                 problems.append(f"{where} is about a match its recipient doesn't know of")
                 continue
             if re.search(r"close match", text, re.I) and intro.get("one_way_to") != side:

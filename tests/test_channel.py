@@ -543,6 +543,27 @@ class TheAuditReadsEveryMessage(unittest.TestCase):
                                                                          body="hi")))
         self.assertTrue(any("doesn't know of" in f for f in self.findings(kind="intro", intro_id="i9999")))
 
+    def test_a_later_yes_never_excuses_an_earlier_message_about_a_close_match(self):
+        """A close match reaches its other person only at its recipient's yes: a message to them about it before that
+        yes is found, though the yes came later (A13 reads each yes at the board change it was passed on at)."""
+        s, iid = self.s, self.intro.intro_id
+        mine = s.slots[self.slot].listings[0].id
+        other = self.intro.person_b if self.intro.person_a == mine else self.intro.person_a
+        good = next(m for m in s.channel.audit_input()["messages"] if m["kind"] == "intro" and m.get("intro_id") == iid)
+
+        def found(passed_at):
+            data = s.channel.audit_input()
+            data["yes"] = [[iid, other]]
+            data["passed"] = {iid: passed_at}
+            data["messages"].append({**good, "n": 999, "board_change": s.board.changes})
+            intros = [{**i.to_dict(), "one_way_to": other} if i.intro_id == iid else i.to_dict()
+                      for i in s.intros.values()]
+            report = leak_report(s.board, intros, [], [], [], s.connections, K_CROWD, 15,
+                                 details_lists=s.outputs["details_in_use"], channel=data)
+            return [f["detail"] for f in report["findings"] if f["audit"] == "A13" and "doesn't know of" in f["detail"]]
+        self.assertEqual(found(s.board.changes), [])  # passed on before the message went
+        self.assertTrue(found(s.board.changes + 1))  # the yes came after it
+
     def test_an_intro_message_s_badge_is_the_warden_s_and_never_missing(self):
         s, iid = self.s, self.intro.intro_id
         good = next(m for m in s.channel.audit_input()["messages"] if m["kind"] == "intro" and m.get("intro_id") == iid)

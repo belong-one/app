@@ -405,8 +405,7 @@ def listing_item(l: dict) -> dict:
     item = _pick(l, {"listing_id": "id", "title": "title", "kind": "kind", "live": "listed", "active": "active",
                      "can_start_matching": "ready", "entry": "entry", "options": "prefs", "offers": "offers",
                      "waiting_for_your_tap": "show_requests", "made_in_app": "origin_app",
-                     "has_profile": "has_profile", "changes_not_live": "unsaved",
-                     "still_matching": "still_matching"})
+                     "has_profile": "has_profile", "changes_not_live": "unsaved"})
     if l.get("unsaved") is True:  # a live listing's changes matching doesn't see yet (the phone's own line)
         item["changes_note"] = AI_CHANGES_NOTE
     draft = l.get("draft")
@@ -445,7 +444,7 @@ def card_listing(l: dict) -> dict:
     details only, from which the card names it (never its title, which may be a hidden headline or the description;
     Warden.AI_REPLY_SHAPES holds every reply to that, whatever is here)."""
     draft = l.get("draft") if isinstance(l.get("draft"), dict) else {}
-    return {**_pick(l, {"listing_id": "id", "live": "listed", "active": "active", "still_matching": "still_matching"}),
+    return {**_pick(l, {"listing_id": "id", "live": "listed", "active": "active"}),
             "fields": [_pick(f, {"key": "key", "label": "label", "values": "value"}) for f in draft.get("fields") or []
                        if f.get("enabled", True) is not False and f.get("visibility") == "shown"
                        and f.get("value") not in (None, "", [])]}

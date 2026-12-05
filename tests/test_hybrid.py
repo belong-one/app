@@ -485,21 +485,21 @@ def circles(members=30):
 
 
 
-class StillMatchingIsYourOwn(unittest.TestCase):
-    """still_matching tells a listing's person only about their own listing's change (TRUST.md #173): it turns on only
-    for a listing new or changed by its person and not yet settled, and only for pairs that could bring it something;
-    once settled, nothing anyone else posts or edits turns it back on (LLMMatcher._still, _brings). And a judge with
-    takes_first is asked a new or changed listing's requests first (_judged's new). The examples (a language exchange
-    in Coimbra) are not the reported ones."""
+class NewListingsGoFirst(unittest.TestCase):
+    """A judge with takes_first is asked first each listing's question alone and the pair requests holding a listing
+    whose current version has had no pair request sent before (LLMMatcher._judged's fresh): new or changed, a fact
+    about that listing alone. Once a run has sent them, its later requests take their turn; a change by its person
+    makes it fresh again. Nothing a person sees depends on it (TRUST.md #173). The examples (a language exchange in
+    Coimbra) are not the reported ones."""
 
     def setUp(self):
         self.w, self.board = warden(), Marketboard()
-        self.hold = False
+        self.hold_pairs = False
         self.calls = []
 
         def judge(request, first=False):
-            self.calls.append((sorted(self.matcher.labels[-1].values()), bool(request["candidates"]), first))
-            if self.hold:
+            self.calls.append((tuple(sorted(self.matcher.labels[-1].values())), bool(request["candidates"]), first))
+            if self.hold_pairs and request["candidates"]:
                 raise JudgeWaiting()
             return verdicts("no", "no")(request)
         judge.takes_first = True
@@ -515,59 +515,52 @@ class StillMatchingIsYourOwn(unittest.TestCase):
                      "Portuguese conversation", "a Japanese speaker learning Portuguese", city="Coimbra", name="Aiko",
                      updated_at="2026-12-06T09:00:00Z")
 
-    def test_someone_elses_arrival_never_turns_a_settled_listing_on(self):
+    def firsts(self):
+        got = {(ids, with_candidates): first for ids, with_candidates, first in self.calls}
+        self.calls.clear()
+        return got
+
+    def test_a_new_listings_requests_are_asked_first_then_take_their_turn(self):
         admit(self.w, self.board, self.tomas())
-        self.matcher.match(self.board, focus={"lx1"})
-        self.assertEqual(self.matcher.still_matching, frozenset())  # nothing to wait on: settled
-        self.hold = True
-        admit(self.w, self.board, self.aiko())  # fits lx1; its pair now waits on the judge
+        admit(self.w, self.board, self.aiko())
+        self.hold_pairs = True
         self.matcher.match(self.board, focus={"lx1", "lx2"})
-        self.assertNotIn("lx1", self.matcher.still_matching)  # never news to Tomas that someone fitting came
-        self.assertIn("lx2", self.matcher.still_matching)  # the newcomer's own phone says so
+        got = self.firsts()
+        self.assertIs(got[(("lx1",), False)], True)  # each question alone: first
+        self.assertIs(got[(("lx2",), False)], True)
+        self.assertIs(got[(("lx1", "lx2"), True)], True)  # the pair's first request: first
         self.matcher.match(self.board, focus={"lx1", "lx2"})
-        self.assertNotIn("lx1", self.matcher.still_matching)
-        # Tomas changes his own listing: his own phone says so while his pair waits.
+        got = self.firsts()
+        self.assertEqual(got, {(("lx1", "lx2"), True): False})  # sent before: it takes its turn now
+        # Tomas changes his own listing: its requests go first again.
         changed = replace(self.board.listing("lx1"), intent_text="Native Portuguese speaker in Coimbra; a Japanese "
                           "exchange, evenings.", version=2, updated_at="2026-12-06T10:00:00Z")
         admit(self.w, self.board, changed)
         self.matcher.match(self.board, focus={"lx1", "lx2"})
-        self.assertIn("lx1", self.matcher.still_matching)
-        self.hold = False
-        self.matcher.match(self.board, focus={"lx1", "lx2"})
-        self.assertEqual(self.matcher.still_matching, frozenset())
+        got = self.firsts()
+        self.assertIs(got[(("lx1",), False)], True)
+        self.assertIs(got[(("lx1", "lx2"), True)], True)
 
-    def test_a_pair_that_could_only_be_the_others_close_match_never_counts(self):
-        class Run:
-            listings = {"a": replace(self.tomas(), notify_close=True), "b": replace(self.aiko(), notify_close=False)}
-        one_way = (False, True, True, False)  # a meets b exactly only through a's wide net
-        self.assertTrue(LLMMatcher._brings(Run, "a", ("a", "b"), one_way))
-        self.assertFalse(LLMMatcher._brings(Run, "b", ("a", "b"), one_way))
-        both = (True, True, True, True)
-        self.assertTrue(LLMMatcher._brings(Run, "b", ("a", "b"), both))
-
-    def test_a_new_listings_requests_are_asked_first(self):
+    def test_a_run_that_does_not_count_leaves_them_first(self):
         admit(self.w, self.board, self.tomas())
-        self.matcher.match(self.board, focus={"lx1"})
-        self.hold = True
-        self.calls.clear()
         admit(self.w, self.board, self.aiko())
-        self.matcher.match(self.board, focus={"lx1", "lx2"})
-        firsts = {(tuple(ids), with_candidates): first for ids, with_candidates, first in self.calls}
-        self.assertIs(firsts[(("lx1",), False)], False)  # the settled listing's own question alone: in line as before
-        self.assertIs(firsts[(("lx2",), False)], True)  # the newcomer's: first
-        # (its pair waits until both questions alone are answered, so no pair request yet)
-        self.hold = False
+        self.hold_pairs = True
+        self.matcher.match(self.board, focus={"lx1", "lx2"}, publish=False)
+        self.matcher.discard_staged()
         self.calls.clear()
         self.matcher.match(self.board, focus={"lx1", "lx2"})
-        pair = [first for ids, with_candidates, first in self.calls if with_candidates]
-        self.assertEqual(pair, [True])  # the pair holds the newcomer: first
+        self.assertIs(self.firsts()[(("lx1", "lx2"), True)], True)
+
+    def test_nothing_about_still_matching_is_kept_or_shown(self):
+        self.assertFalse(hasattr(LLMMatcher(), "still_matching"))
+
 
 class AVectorOnlyOrders(unittest.TestCase):
     """A vector only orders which pairs are judged first, never holds one back: with the embedder's answers still on
     their way (a cold start with a long line of other listings' entries ahead), a new listing's first pairs are judged
     in its first run in the order without vectors; its own entry is embedded first, in a request of its own asked at
     the front of the line; requests still on their way are sent again unchanged; and while pairs of its wait on the
-    Matchmaker AI it is still_matching (LLMMatcher._judged, _embed)."""
+    Matchmaker AI it isn't asked "include close matches?" (LLMMatcher._judged, _embed)."""
 
     def recorder(self, answer=False):
         calls = []
@@ -621,20 +614,15 @@ class AVectorOnlyOrders(unittest.TestCase):
         self.assertGreater(len(after), len(before))
         self.assertTrue(set(before) <= set(after), "a request on its way was rebuilt, so its answer would be lost")
 
-    def test_still_matching_while_pairs_wait_and_not_after(self):
+    def test_close_matches_wait_while_pairs_wait_and_not_after(self):
         w, board = circles(members=3)
 
         def on_its_way(request):
             raise JudgeWaiting()
-        matcher = LLMMatcher(judge=on_its_way, embedder=stub_embedder)
-        result = matcher.match(board, focus={"lx1"})
-        self.assertIn("lx1", matcher.still_matching)
+        result = LLMMatcher(judge=on_its_way, embedder=stub_embedder).match(board, focus={"lx1"})
         self.assertNotIn("lx1", broadened(result))
-        matcher = LLMMatcher(judge=verdicts("no", "no"), embedder=stub_embedder)
-        result = matcher.match(board, focus={"lx1"})
-        self.assertNotIn("lx1", matcher.still_matching)  # every pair judged: no match yet is known
-        self.assertIn("lx1", broadened(result))
-        self.assertEqual(LLMMatcher().still_matching, frozenset())
+        result = LLMMatcher(judge=verdicts("no", "no"), embedder=stub_embedder).match(board, focus={"lx1"})
+        self.assertIn("lx1", broadened(result))  # every pair judged: no match yet is known
 
 
 class TheJudgeNeverAddsWhatTheHardRulesRefuse(unittest.TestCase):

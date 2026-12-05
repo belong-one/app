@@ -2158,7 +2158,6 @@ _A20_LISTING = {"listing_id": ("=", "id"), "title": ("=", "title"), "kind": ("="
                 "notes": ("=", "draft/notes"), "offers": ("=", "offers"), "waiting_for_your_tap": ("=", "show_requests"),
                 "still_needed": ("=", "needs"), "made_in_app": ("=", "origin_app"),
                 "has_profile": ("=", "has_profile"), "changes_not_live": ("=", "unsaved"),
-                "still_matching": ("=", "still_matching"),
                 "changes_note": ("note_if", "unsaved",
                                  "These changes aren't live yet: matching still uses this listing as it was last "
                                  "started. Ask the person, then call start_matching to make them live.")}
@@ -2170,7 +2169,6 @@ _A20_MATCH = {"match_id": ("=", "intro_id"), "listing_id": ("=", "^/id"), "state
 # The person's own live listings as the match card heads them: ("shown", path, item) is ("each", ...) over only the
 # details of theirs that are on, shown and have a value.
 _A20_CARD_LISTINGS = ("each", "listings", {"listing_id": ("=", "id"), "live": ("=", "listed"), "active": ("=", "active"),
-                                           "still_matching": ("=", "still_matching"),
                                            "fields": ("shown", "draft/fields", {"key": ("=", "key"),
                                                                                "label": ("=", "label"),
                                                                                "values": ("=", "value")})})

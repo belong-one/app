@@ -68,11 +68,11 @@ every one.
      neither proposed nor refused, and its listings aren't asked "include close matches?" meanwhile (they may yet have a
      match). A later run asks again. The one exception is the cap alone: a listing whose pairs wait only on it, with at
      least one full request's worth of verdicts (its likeliest, judged first), is asked all the same
-     (_likeliest_judged). A listing not asked for that reason is still_matching (its own phone says so) only while its
-     own version, new or changed by its person, hasn't yet been through a run that left nothing of its own waiting, and
-     only for the pairs that could bring it something (a match, or a close match to it): once settled it stays so until
-     its person changes it, so nobody's phone ever turns because someone else posted or edited (_still). Requests
-     holding such a new or changed listing are asked first by a judge with takes_first (_judged's new).
+     (_likeliest_judged). Nothing a person sees says whether pairs of theirs wait: a live listing with no match reads
+     the same fixed words whatever the board holds. A judge with takes_first asks first each listing's question alone
+     (sent once per version, so only for a new or changed listing) and the pair requests holding a listing whose
+     current version hasn't had its pairs sent yet (_judged's is_new): new or changed, a fact about that listing alone,
+     never about what its candidates are or say.
 
 This file has no network: the judge and the embedder are whatever the caller passes in (outside this package, e.g. a
 model reached over an API).
@@ -677,12 +677,12 @@ class LLMMatcher:
     vectors_kept, from_judge (proposals), hunting, and dropped by DROPS) and decisions ({pair: how it was decided
     ("judge", "kept", "bounds" (refused by the structured bounds), or waiting: "no_judge", "cap", "failed",
     "waiting", "unanswered", "embedding"; or "hunting" (not asked: its focus listing seems to hunt one person)), the
-    judge's verdict, whether it was proposed, and to whom if a close match}), and still_matching (the listings, new or
-    changed by their own person and not yet settled, whose "no match yet" the last run couldn't know: a pair that could
-    bring them something still waits, beyond what _likeliest_judged allows; _still).
+    judge's verdict, whether it was proposed, and to whom if a close match}).
 
-    A judge with a true takes_first attribute is called with first=True for a request holding a listing new or changed
-    since it last settled (its question alone, or a pair of it), so it can ask that request before older ones."""
+    A judge with a true takes_first attribute is called with first=True for a listing's question alone (asked once per
+    version of it) and for a pair request holding a listing whose current version hasn't had pair requests sent before
+    (_judged's is_new): new or changed, which depends on that listing alone, never on what its candidates are or say; so
+    it can ask that request before older ones."""
 
     def __init__(self, judge=None, embedder=None, bounds: Bounds = None, max_pairs_per_run: int = MAX_PAIRS_PER_RUN,
                  max_per_request: int = MAX_PER_REQUEST, embed_batch: int = EMBED_BATCH,
@@ -710,12 +710,7 @@ class LLMMatcher:
         self._judged_for = {}  # pair -> the focus listing whose request it was last judged in (_judged)
         self._vectors = {} if vectors is None else vectors  # (id, entry) -> {part: unit vector} (embed_parts)
         self._embed_batches = []  # embedding requests still on their way: each a tuple of (id, (id, entry)) (_embed)
-        # The listings whose "no match yet" isn't known after the last run: a pair of theirs still waits on the
-        # Matchmaker AI (the complement of _likeliest_judged; their phone says "Still matching").
-        self.still_matching = frozenset()
-        # listing id -> the listing as it was when a run last left nothing of its own waiting: from then on it isn't
-        # still matching until its person changes it, whatever anyone else posts or edits (_match).
-        self._settled = {}
+        self._pairs_sent = {}  # listing id -> its (id, entry) when pair requests holding it were first sent (_judged)
         self._asked = {}  # listing id -> its (id, entry) when the judge was asked about it alone, and answered
         self._hunting = {}  # listing id -> its (id, entry) when the judge said it hunts one particular person
         self._secrets = None  # (board, its change, version, Redactor, ids, what the Redactor takes out)
@@ -823,8 +818,8 @@ class LLMMatcher:
     def _send(self, focus: str, cands: list, entries: dict, ids: frozenset, stats: Counter, dropped: Counter,
               first: bool = False):
         """One request: the focus listing and its candidates, or (no candidates) the focus listing alone, to ask
-        whether it seems to hunt one particular person. first: it holds a listing new or changed since it last settled
-        (_judged's new), so a judge with takes_first is called with first=True (the request itself is the same).
+        whether it seems to hunt one particular person. first: its question alone, or a pair request holding a listing
+        new or changed (_judged's is_new), so a judge with takes_first is called with first=True (the request itself is the same).
         Returns ({candidate id: (focus_wants, candidate_wants, fit)},
         {ids said to hunt one particular person}), None if the judge failed or answered nothing readable, or _WAITING
         if its answer isn't there yet."""
@@ -975,10 +970,10 @@ class LLMMatcher:
             self._keep_request(request, labels, change)
         for request, labels, change in staged["embeddings"]:
             self._keep_embedding(request, labels, change)
+        self._pairs_sent.update(staged["pairs_sent"])
         if staged["finished"]:
             self.decisions, self.last_run, self.run_payloads = staged["decisions"], staged["last_run"], \
                 staged["run_payloads"]
-            self.still_matching, self._settled = staged["still_matching"], staged["settled"]
 
     def discard_staged(self) -> None:
         """A run made with publish=False that is not to count (its board is gone, or it failed): its requests, counts
@@ -1042,7 +1037,7 @@ class LLMMatcher:
         "no"."""
         self._publish, saved = bool(publish), self.run_payloads
         if not publish:
-            self._staged = {"requests": [], "embeddings": [], "finished": False}
+            self._staged = {"requests": [], "embeddings": [], "pairs_sent": {}, "finished": False}
         try:
             return self._match(board, focus, load, known, seen)
         finally:
@@ -1063,9 +1058,8 @@ class LLMMatcher:
         stats["judgeable"] = len(possible)
         verdicts, source, hunting = {}, {}, set()
         if self.judge is not None and possible:
-            verdicts, source, hunting = self._judged(board, run, hard, possible, stats, dropped,
-                                                     self._unsettled_ids(run))
-        candidates, also_offer, decisions, waiting, own_waiting = [], {}, {}, set(), set()
+            verdicts, source, hunting = self._judged(board, run, hard, possible, stats, dropped)
+        candidates, also_offer, decisions, waiting = [], {}, {}, set()
         for pair in run.pairs:
             a, b = pair
             proposal, offers = None, []
@@ -1086,7 +1080,6 @@ class LLMMatcher:
                 how = source.get(pair, "waiting")
                 if how != "hunting":
                     waiting.update(pair)
-                    own_waiting.update(x for x in pair if self._brings(run, x, pair, hard[pair]))
             if hunting & {a, b}:
                 proposal, offers = None, []  # it seems to hunt one particular person: only ever dropped
             if proposal is not None:
@@ -1104,12 +1097,10 @@ class LLMMatcher:
         unsettled = frozenset()
         if self.judge is not None and waiting:
             unsettled = frozenset((waiting - self._likeliest_judged(waiting, verdicts, decisions)) & set(run.listings))
-        still, settled = self._still(board, run, unsettled & own_waiting)
         if self._publish:
-            self.decisions, self.last_run, self.still_matching, self._settled = decisions, last_run, still, settled
+            self.decisions, self.last_run = decisions, last_run
         else:
-            self._staged.update(decisions=decisions, last_run=last_run, still_matching=still, settled=settled,
-                                finished=True)
+            self._staged.update(decisions=decisions, last_run=last_run, finished=True)
         result = bounds.finish(board, run, candidates, also_offer, focus, load, matched, seen)
         if self.judge is None:  # matching can't run: "no match yet" is never known, so nobody is asked to widen
             result = MatchResult(proposals=result.proposals, followups=[
@@ -1119,35 +1110,6 @@ class LLMMatcher:
                 fu for fu in result.followups
                 if not (fu.question_id == "broaden" and fu.person_id in unsettled)])
         return result
-
-    @staticmethod
-    def _brings(run: Reading, x: str, pair: tuple, hard: tuple) -> bool:
-        """Could a verdict on this pair bring x something: a match both ways, or a close match to x itself (x opted in,
-        with a wide net)? A pair that could only be a close match to the other listing never counts for x: that is
-        never news to x (TRUST.md #27)."""
-        ea, eb, wa, wb = hard
-        if ea and eb:
-            return True
-        a, b = pair
-        return (wa and eb and run.listings[a].notify_close) if x == a else (wb and ea and run.listings[b].notify_close)
-
-    def _unsettled_ids(self, run: Reading) -> frozenset:
-        """The listings this run reads that are new or changed by their own person since a run last left nothing of
-        theirs waiting (_settled): their requests are asked first, by a judge with takes_first."""
-        return frozenset(x for x in run.listings if self._settled.get(x) != run.listings[x])
-
-    def _still(self, board: Marketboard, run: Reading, raw: frozenset) -> tuple:
-        """(still_matching, the new _settled) after a run. raw: the listings with a pair waiting on the Matchmaker AI
-        before their likeliest were judged, that could bring them something (_brings). A listing is still matching only
-        while its own version hasn't yet been through a run that left none of that: once one has, it is settled, and
-        stays so until its person changes it, so nothing anyone else posts or edits ever turns it back (its phone never
-        tells it a listing fitting its bounds just came). Without a judge nothing settles (no match yet isn't known)."""
-        if self.judge is None:
-            return frozenset(), self._settled
-        still = frozenset(x for x in raw if self._settled.get(x) != run.listings[x])
-        settled = {x: l for x, l in self._settled.items() if x in board and x not in run.lists}
-        settled.update((x, run.listings[x]) for x in run.lists if x in run.listings and x not in still)
-        return still, settled
 
     def _likeliest_judged(self, waiting: set, verdicts: dict, decisions: dict) -> set:
         """Of the listings with a pair still waiting, those whose likeliest candidates have been judged all the same, so
@@ -1169,11 +1131,14 @@ class LLMMatcher:
         return {x for x in waiting if x not in other and judged[x] >= self.max_per_request}
 
     def _judged(self, board: Marketboard, run: Reading, hard: dict, judgeable: set, stats: Counter,
-                dropped: Counter, new=frozenset()) -> tuple:
+                dropped: Counter) -> tuple:
         """The judge's verdicts for this run: ({pair: (a's wants, b's wants, fit, hard)}, {pair: how it was decided or
-        why it waits}, {ids that seem to hunt one particular person}). new: the listings new or changed since they
-        last settled (_unsettled_ids): each request holding one, its question alone or a pair of it, is asked first by
-        a judge with takes_first, so a new listing's requests never wait behind other listings' older ones."""
+        why it waits}, {ids that seem to hunt one particular person}). A judge with takes_first is asked first each
+        listing's question alone (once per version) and each pair request holding a listing this run matches whose
+        current version has had no pair requests sent before (is_new: new or changed, a fact about that listing alone,
+        never about what its candidates are or say), so a new listing's requests never wait behind other listings'
+        older ones. Once a run has sent pair requests holding it, its later ones take their turn (in a run off the
+        session lock, from publish())."""
         version, redactor, ids = self._redactor(board)
         entries, keys = {}, {}
 
@@ -1193,6 +1158,11 @@ class LLMMatcher:
 
         def pair_of(f, b):
             return (f, b) if f < b else (b, f)
+
+        def is_new(pid) -> bool:
+            """No pair request holding this version of it sent before this run: new or changed (its own entry alone)."""
+            entry_of(pid)
+            return self._pairs_sent.get(pid) != keys[pid]
 
         # One group per focus listing (the first listing, in board order, whose candidates hold the pair).
         groups, assigned = [], set()
@@ -1321,7 +1291,7 @@ class LLMMatcher:
             if self._asked.get(x) == keys[x]:
                 alone[x] = "asked"
                 continue
-            got = self._send(x, [], entries, ids, stats, dropped, first=x in new)
+            got = self._send(x, [], entries, ids, stats, dropped, first=True)
             if got is _WAITING:
                 alone[x] = "waiting"
             elif got is None:
@@ -1338,6 +1308,7 @@ class LLMMatcher:
             """Why a pair of x can't be sent yet: its own question alone is on its way or failed, else None."""
             return alone.get(x) if alone.get(x) in ("waiting", "failed") else None
 
+        sent_now = {}  # listing id -> its (id, entry), for each listing this run matches held by a pair request sent
         for f, parts in chosen.items():
             if self._hunting.get(f) == keys[f]:
                 for part in parts:  # it seems to hunt one particular person: its pairs go, so they aren't asked about
@@ -1355,7 +1326,9 @@ class LLMMatcher:
                 part = [b for b in part if b not in held]
                 if not part:
                     continue
-                got = self._send(f, part, entries, ids, stats, dropped, first=bool(new.intersection([f, *part])))
+                matched = [x for x in (f, *part) if x in run.lists]
+                got = self._send(f, part, entries, ids, stats, dropped, first=any(is_new(x) for x in matched))
+                sent_now.update((x, keys[x]) for x in matched)
                 if got is _WAITING:
                     for b in part:
                         source[pair_of(f, b)] = "waiting"
@@ -1402,6 +1375,7 @@ class LLMMatcher:
                 hunting.add(pid)
             else:
                 del self._hunting[pid]
+        (self._pairs_sent if self._publish else self._staged["pairs_sent"]).update(sent_now)
         return verdicts, source, hunting
 
     def sent_requests(self) -> list:

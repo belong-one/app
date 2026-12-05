@@ -456,7 +456,7 @@ console.log(JSON.stringify({ drawn, refresh: r.params, after: texts(root), conte
 """)
         self.assertIn("An alto for a chamber choir", got["drawn"])
         self.assertIn("Matching", got["drawn"])
-        self.assertIn("No matches yet.", got["drawn"])
+        self.assertIn("Still matching.", got["drawn"])  # live with none: the fixed words
         self.assertNotIn("Patershol", json.dumps(got["drawn"]))  # the hidden band is gone with the profile
         self.assertEqual(got["refresh"], {"name": "match_card_refresh", "arguments": {}})
         self.assertIn("Saar", got["after"])

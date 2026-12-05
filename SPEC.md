@@ -436,13 +436,12 @@ known, for every kind of listing, once enough of its candidates are judged with 
 full request's worth (`MAX_PER_REQUEST`) of its pairs have the Matchmaker AI's verdicts (only pairs judged in its own requests count, so
 these are its own likeliest: likeliest first, or in board order without vectors; a verdict from another listing's
 request never counts toward it) and every pair of its still waiting waits only on the run's cap, none sent and unanswered
-or failed (`LLMMatcher._likeliest_judged`); a listing with fewer candidates is asked once all are judged. Until then,
-if the listing is new or changed by its own person and no run has yet left nothing of its own waiting, and a pair that
-could bring it something (a match, or a close match to it) waits, it is "Still matching" on its own phone, in its main
-agent's answer and to its connected AI, never "No matches yet"; once settled it stays settled until its person changes
-it, so nothing anyone else posts or edits shows there (`LLMMatcher.still_matching`, `_still`, phone_state's
-`still_matching`, TRUST.md #173). Requests holding such a new or changed listing are asked before older ones by the
-demo's line to the Matchmaker AI (`_judged`'s new, `_OffLock`'s front line). The rest are
+or failed (`LLMMatcher._likeliest_judged`); a listing with fewer candidates is asked once all are judged. A live
+listing with no match reads "Still matching" on its own phone, in its main agent's answer, on the match card and the
+connector page, in fixed words read only from its own state and its own matches, whatever the board holds or the
+Matchmaker AI is doing (a paused listing and a draft keep their own words; TRUST.md #173). Each listing's question alone,
+and the pair requests holding a listing whose current version has had none sent before (new or changed), are asked
+before older ones by the demo's line to the Matchmaker AI (`_judged`'s `is_new`, `_OffLock`'s front line). The rest are
 judged on later runs through the same cap, so a full match found later still reaches it (and takes the question
 away), and after a yes its close matches come from the same verdicts, one per run, through the same Warden checks
 (TRUST.md #167). The one exception is the clearly marked simulated test people of a session of real accounts
@@ -1362,7 +1361,7 @@ name, kinds and a fixed severity; an answers request kept is always a finding; `
   then connections, then the rest (first name, the Warden's "Verified" or "Not verified" as the view carries it, "Close
   match" in a neutral caption, the reason in full, wrapping, after up to three shown details it doesn't already say, the
   rest of them under a native "More" toggle that stays open when the card draws again, age bands with an en dash, a
-  small Yes and No), or "No matches yet."; Belong's yes-or-no questions about a listing sit under it with a quiet Yes and No (`answer_question`
+  small Yes and No), or "Still matching." for a live listing with none ("No matches yet." for a paused one); Belong's yes-or-no questions about a listing sit under it with a quiet Yes and No (`answer_question`
   through the host, else the person's own message "Yes to Belong's question <id> on listing <id>."), other questions
   say "Ask your AI". A connected row has a small secondary "Get chat link", which sends the person's own message "Get me
   a chat link for match <id>." (`ui/message`): their AI gets the link with `chat_link` in the open, so the link never
@@ -1418,7 +1417,7 @@ name, kinds and a fixed severity; an answers request kept is always a finding; `
   nothing comes), it starts nothing, draws the listing as it now is ("Your profile changed. Check it, then start
   matching.") and waits for another click, and a listing Belong no longer has reads "This listing isn't on Belong
   anymore." with no button; otherwise it calls `start_matching` through the host (off while the calls are out); a card
-  of that one listing then becomes its matches card (the listing's block, "No matches yet.", refreshing as a matches
+  of that one listing then becomes its matches card (the listing's block, "Still matching.", refreshing as a matches
   card does), any other draws the whole profile again from `listings`; Belong refusing it shows "Matching didn't start.
   Ask your AI why." and the button stays, and the AI is told it was refused and to call `listings` to see why; a host
   that refuses the call gets "Start matching listing <id>." as the person's own message (`ui/message`). A profile card

@@ -3219,8 +3219,7 @@ _AI_LISTING = {"listing_id": _V("id"), "title": _V("title"), "kind": _V("kind"),
                "fields": _Each("draft.fields", _AI_FIELD), "notes": _V("draft.notes"), "offers": _V("offers"),
                "waiting_for_your_tap": _V("show_requests"), "still_needed": _V("needs"),
                "made_in_app": _V("origin_app"), "has_profile": _V("has_profile"),
-               "changes_not_live": _V("unsaved"), "changes_note": _NoteIf("unsaved", AI_CHANGES_NOTE),
-               "still_matching": _V("still_matching")}
+               "changes_not_live": _V("unsaved"), "changes_note": _NoteIf("unsaved", AI_CHANGES_NOTE)}
 _AI_MATCH = {"match_id": _V("intro_id"), "listing_id": _V("^.id"), "state": _V("status"), "close": _V("close"),
              "other_shown": _V("view.fields"), "reason": _V("view.reason"), "verified": _V("view.verified"),
              "held": _V("held")}
@@ -3236,7 +3235,6 @@ _AI_QUESTIONS = _Each("listings.*.followups", {"listing_id": _V("^.id"), "questi
 # never a hidden one (_EachShown), whatever builds the reply. No title: a listing's title may be a hidden headline or its
 # description, so the card names a listing from its shown details.
 _AI_CARD_LISTINGS = _Each("listings", {"listing_id": _V("id"), "live": _V("listed"), "active": _V("active"),
-                                       "still_matching": _V("still_matching"),
                                        "fields": _EachShown("draft.fields", {"key": _V("key"), "label": _V("label"),
                                                                             "values": _V("value")})})
 AI_REPLY_SHAPES = {

@@ -1,21 +1,25 @@
-"""While matching still runs for a listing, its person is told so (SPEC §3; TRUST.md #173): a live listing with a
-pair of its own still waiting on the Matchmaker AI (LLMMatcher.still_matching) is "Still matching" on its own phone
-(DemoSession._still_matching, phone_state's still_matching) and in its main agent's answer (main_agent.show_card),
-never "no matches yet", and only as a yes or no about that listing, turned on only by that listing's own change and
-never by anyone else's (LLMMatcher._still). And the demo's line to the embedder asks a focus
-listing's own entry first (_OffLock's front line, first=True), so a new listing never waits behind other listings'
-candidates. Stub judges and embedders, no network. The examples (a language exchange, a board game group) are new."""
+"""A live listing with no match reads "Still matching", in fixed words that say nothing about anyone (SPEC §3;
+TRUST.md #173): on its own phone (app.js summary, broadenHtml), in its main agent's answer (main_agent.show_card,
+_listing_lines), on the match card and the connector page. What the board holds, and whether pairs of it wait on the
+Matchmaker AI, never changes a word of it: a board with no candidates and one with many, waiting or judged, give the
+same phone state, agent words and connected-AI replies for the listing. And the demo's line to the judge and the
+embedder asks a request called with first=True first (_OffLock's front line), so a new listing never waits behind
+other listings' older requests. Stub judges and embedders, no network. The examples (a language exchange, a board game
+group) are new."""
 from __future__ import annotations
 
+import json
 import threading
 import time
 import unittest
 from pathlib import Path
 
-from belong import main_agent, probe, server
+from belong import connected, main_agent, probe, server
 from belong.demo import _OffLock
 from belong.matching.hybrid import JudgeWaiting
-from tests.test_offlock_matching import beat, beat_until, settle
+from tests.test_offlock_matching import beat
+
+ROOT = Path(__file__).resolve().parent.parent
 
 
 class TheFrontLine(unittest.TestCase):
@@ -73,146 +77,84 @@ class TheFrontLine(unittest.TestCase):
         self.assertEqual(line({"n": 1}, first=True), {"ok": True})  # inline: answered at once either way
 
 
-class HeldJudge:
-    """The agreeable stand-in on the judge's own thread, holding every request with candidates until go."""
-
-    def __init__(self):
-        self.go = threading.Event()
-
-    def __call__(self, request):
-        if request.get("candidates"):
-            assert self.go.wait(20)
-        return probe.agreeable_judge(request)
+def holding(request):
+    """Every pair request waits (its answer on its way); a question about one listing alone is answered."""
+    if request.get("candidates"):
+        raise JudgeWaiting()
+    return probe.agreeable_judge(request)
 
 
-def world(judge):
+def refusing(request):
+    """Every pair judged: no, both ways."""
+    return {"pairs": [{"candidate": c, "focus_wants": "no", "candidate_wants": "no", "fit": 0.1}
+                      for c in request.get("candidates", ())], "hunts_one_person": []}
+
+
+def outputs(judge, others: int) -> dict:
+    """Odile's live listing (close matches on, so "include close matches?" isn't in play) on a board with this many
+    other listings fitting it: everything about it her phone, her main agent and her connected AI are given."""
     s = probe._real_world(5, judge=judge, embedder=probe.stand_in_embedder)
     with s.lock:
-        a, b = probe._real_account(s, "Odile"), probe._real_account(s, "Bea")
+        a = probe._real_account(s, "Odile")
         la = probe._real_listing(s, a, "Odile", "a language exchange partner")
-        lb = probe._real_listing(s, b, "Bea", "a language exchange partner")
-    s.run_inline = False
+        s.set_prefs(a, la, {"notify_close": True})
+        for i in range(others):
+            b = probe._real_account(s, "Bea" + "abcdefgh"[i])
+            probe._real_listing(s, b, "Bea" + "abcdefgh"[i], "a language exchange partner")
     server._last_purge[id(s)] = float("inf")
-    return s, (a, la), (b, lb)
+    for _ in range(3):
+        beat(s)
+    with s.lock:
+        phone = s.phone_state(a)
+        mine = next(l for l in phone["listings"] if l["id"] == la)
+        phone = {**phone, "listings": [mine]}
+        out = {"listing": mine, "lines": main_agent._listing_lines(mine),
+               "matches": main_agent.show_card(phone, "matches", la)[1:],
+               "all_matches": main_agent.show_card(phone, "matches")[1:],
+               "item": connected.listing_item(mine), "card": connected.card_listing(mine),
+               "waiting": s.matcher.last_run.get("waiting", 0)}
+    return json.loads(json.dumps(out).replace(la, "LISTING"))
 
 
-def mine(s, slot, lid):
-    return next(l for l in s.phone_state(slot)["listings"] if l["id"] == lid)
+class TheWordsAreFixed(unittest.TestCase):
+    def test_the_same_whatever_the_board_holds(self):
+        empty = outputs(holding, 0)
+        waiting = outputs(holding, 6)
+        judged = outputs(refusing, 6)
+        self.assertEqual(empty.pop("waiting"), 0)
+        self.assertGreater(waiting.pop("waiting"), 0)  # pairs of hers wait on the Matchmaker AI
+        self.assertEqual(judged.pop("waiting"), 0)
+        self.assertEqual(empty, waiting)
+        self.assertEqual(empty, judged)
+        self.assertFalse(empty["listing"]["intros"])
+        self.assertEqual(empty["matches"][0], "Still matching for a language exchange partner.")
+        self.assertIn('say "Still matching"', "\n".join(empty["lines"]))
+        self.assertNotIn("still_matching", json.dumps(empty))
 
-
-class StillMatchingOnTheirPhone(unittest.TestCase):
-    def test_still_matching_while_its_pairs_wait_then_the_match(self):
-        judge = HeldJudge()
-        s, (a, la), (b, lb) = world(judge)
-        try:
-            def waiting():
-                return mine(s, a, la)["still_matching"]
-            for _ in range(10):
-                beat(s)
-                time.sleep(0.05)
-                with s.lock:
-                    if waiting():
-                        break
-            with s.lock:
-                state = mine(s, a, la)
-                self.assertTrue(state["still_matching"])
-                self.assertFalse(state["intros"])
-                phone = s.phone_state(a)
-                card, said, _ = main_agent.show_card(phone, "matches", la)
-                self.assertIsNone(card)
-                self.assertTrue(said.startswith(main_agent.STILL_MATCHING))
-                self.assertNotIn("no matches", said.lower())
-                self.assertIn("still matching", main_agent._listing_lines(state)[-1])
-                # Only this yes or no: the same keys as any listing's, and a plain bool.
-                self.assertIs(type(state["still_matching"]), bool)
-        finally:
-            judge.go.set()
-        settle(s)
-        self.assertTrue(beat_until(s, lambda: bool(mine(s, a, la)["intros"])))
-        with s.lock:
-            self.assertFalse(mine(s, a, la)["still_matching"])
-
-    def test_never_for_a_paused_listing_or_without_a_judge_waiting(self):
-        s, (a, la), (b, lb) = world(probe.agreeable_judge)
-        with s.lock:
-            s.matcher.still_matching = frozenset({la, lb})
-            self.assertTrue(mine(s, a, la)["still_matching"])
-            s.set_active(a, la, False)
-            self.assertFalse(mine(s, a, la)["still_matching"])
-            s.matcher.still_matching = frozenset()
-            self.assertFalse(mine(s, b, lb)["still_matching"])
-
-
-    def test_someone_elses_new_listing_never_shows_on_a_settled_phone(self):
-        judge = HeldJudge()
-        s = probe._real_world(5, judge=judge, embedder=probe.stand_in_embedder)
-        with s.lock:
-            b = probe._real_account(s, "Bea")
-            lb = probe._real_listing(s, b, "Bea", "a language exchange partner")
-        s.run_inline = False
-        server._last_purge[id(s)] = float("inf")
-        try:
-            self.assertTrue(beat_until(s, lambda: lb in s.matcher._settled))  # nothing of hers waits: settled
-            with s.lock:
-                self.assertFalse(mine(s, b, lb)["still_matching"])
-                a = probe._real_account(s, "Odile")
-                la = probe._real_listing(s, a, "Odile", "a language exchange partner")
-            seen = []
-            for _ in range(10):  # the judge holds their pair: Odile's phone says so, Bea's never changes
-                beat(s)
-                time.sleep(0.05)
-                with s.lock:
-                    seen.append((mine(s, b, lb)["still_matching"], mine(s, a, la)["still_matching"]))
-            self.assertFalse(any(bea for bea, _ in seen), seen)
-            self.assertTrue(any(odile for _, odile in seen), seen)
-            with s.lock:
-                phone = s.phone_state(b)
-                self.assertNotIn("still matching", "\n".join(main_agent._listing_lines(mine(s, b, lb))))
-                self.assertNotIn(main_agent.STILL_MATCHING, main_agent.show_card(phone, "matches", lb)[1])
-        finally:
-            judge.go.set()
-        settle(s)
-
-class TheMainAgentsWords(unittest.TestCase):
-    def test_no_matches_yet_only_when_nothing_waits(self):
-        listing = {"id": "l1", "title": "a board game group", "listed": True, "active": True, "intros": [],
-                   "still_matching": False}
+    def test_the_main_agents_words_by_the_listings_own_state(self):
+        listing = {"id": "l1", "title": "a board game group", "listed": True, "active": True, "intros": []}
         phone = {"listings": [listing]}
-        self.assertIn("no matches", main_agent.show_card(phone, "matches", "l1")[1])
-        listing["still_matching"] = True
-        said = main_agent.show_card(phone, "matches", "l1")[1]
-        self.assertEqual(said, "Still matching for a board game group.")
+        self.assertEqual(main_agent.show_card(phone, "matches", "l1")[1], "Still matching for a board game group.")
         self.assertEqual(main_agent.show_card(phone, "matches")[1], "Still matching for your listings.")
+        listing["active"] = False  # paused: its own words
+        self.assertEqual(main_agent.show_card(phone, "matches", "l1")[1], "There are no matches for a board game group yet.")
+        self.assertNotIn("Still matching", "\n".join(main_agent._listing_lines(listing)))
+        listing.update(active=True, listed=False)  # a draft: its own words
+        self.assertNotIn("Still matching", main_agent.show_card(phone, "matches", "l1")[1])
+        listing.update(listed=True, intros=[{"intro_id": "i1", "status": "pending"}])
+        self.assertNotIn("Still matching", "\n".join(main_agent._listing_lines(listing)))
 
+    def test_the_pages_read_only_the_listings_own_state(self):
+        web = ROOT / "belong" / "web"
+        app = (web / "app.js").read_text()
+        self.assertIn('if (!n) return statusOf(l) === "live" ? STILL_MATCHING : "No matches yet";', app)
+        self.assertIn('if (!q) return statusOf(l) === "live" ?', app)
+        self.assertIn('l.live && l.active ? STILL : NONE', (web / "match-card.html").read_text())
+        self.assertIn('some(l => l.live && l.active) ? "Still matching." : "No matches yet."',
+                      (web / "connector.html").read_text())
+        for path in [*(ROOT / "belong").rglob("*.py"), *web.rglob("*.js"), *web.rglob("*.html")]:
+            self.assertNotIn("still_matching", path.read_text(), path)  # no bit about waiting pairs, anywhere
 
-
-class TheirOwnAI(unittest.TestCase):
-    """The person's connected AI reads the same yes or no as their phone (still_matching on the listing and on the
-    match card's listing), through the Warden's reply table, and the independent audit (A20) sees it as the phone's
-    own value; the card and the connector page say "Still matching." then, not "No matches yet."."""
-
-    def test_the_connected_ai_gets_the_phones_own_bit(self):
-        from tests.mcp_helpers import Client, new_session
-        from tests.test_connected import kiln
-        s = new_session(people=0)
-        a = Client(s, "Odile", known=True)
-        lid = a.data("save_listing", kiln())["listing"]["listing_id"]
-        a.data("start_matching", {"listing_id": lid})
-        with s.lock:
-            s.matcher.still_matching = frozenset({lid})
-        listing = a.data("listings", {"listing_id": lid})["listings"][0]
-        self.assertIs(listing["still_matching"], True)
-        reply = a.data("matches")
-        self.assertEqual(reply["matches"], [])
-        self.assertIs(next(l for l in reply["listings"] if l["listing_id"] == lid)["still_matching"], True)
-        with s.lock:
-            s.matcher.still_matching = frozenset()
-        self.assertIs(a.data("listings", {"listing_id": lid})["listings"][0]["still_matching"], False)
-        with s.lock:
-            self.assertEqual([f for f in s._leak_report()["findings"] if f["audit"] == "A20"], [])
-        root = Path(__file__).resolve().parent.parent / "belong" / "web"
-        self.assertIn("l.still_matching ? STILL : NONE", (root / "match-card.html").read_text())
-        self.assertIn("some(l => l.still_matching)", (root / "connector.html").read_text())
 
 if __name__ == "__main__":
     unittest.main()

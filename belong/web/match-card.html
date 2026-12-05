@@ -117,7 +117,7 @@ const STATES = { waiting: "You said yes", connected: "Connected", closed: "Match
                  linked: "Chat link asked for" };
 /* Rows within a listing: those waiting for the person first, then connections, then the rest. */
 const RANK = { pending: 0, sent: 1, connected: 2, waiting: 3, closed: 4 };
-const STILL = "Still matching.";  /* while the listing's own matching still runs (still_matching) */
+const STILL = "Still matching.";  /* a live listing (not paused) with no match: fixed words, whatever the board holds */
 const NONE = "No matches yet.", NOT_MATCHING = "Nothing is matching yet.", SAID_NO = "You said no.",
       GONE_ALL = "This isn't on Belong anymore. Ask your AI for your listings.",
       STALE = "Ask your AI for your matches to see the latest.", CHAT = "Get chat link", ANSWERED = "Answered",
@@ -432,7 +432,7 @@ async function redraw(id) {
 }
 
 /* Belong started matching a listing on the person's click: their AI is told, and a card showing that listing alone
-   becomes its matches card (headed by what it shows, "No matches yet." until one comes), asking again while on screen
+   becomes its matches card (headed by what it shows, "Still matching." until one comes), asking again while on screen
    as any matches card does; a card of several listings draws them again instead. A live listing's saved changes only
    draw it again. */
 function started(id, wasLive) {
@@ -753,8 +753,8 @@ function render() {
     block.append(head);
     const mine = ids.filter(id => cards.get(id).listing_id === l.listing_id);
     mine.forEach(id => { placed.add(id); block.append(draw(cards.get(id), focusable)); });
-    /* a state asked for isn't none; while the listing's own matching still runs, not "none" either */
-    if (!mine.length && !filter.state) block.append(el("p", "caption none", l.still_matching ? STILL : NONE));
+    /* a state asked for isn't none; a live listing with none reads "Still matching." */
+    if (!mine.length && !filter.state) block.append(el("p", "caption none", l.live && l.active ? STILL : NONE));
     questions.filter(q => q.listing_id === l.listing_id).forEach(q => block.append(drawQuestion(q, focusable)));
     drawn.push(block);
   }

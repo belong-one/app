@@ -686,7 +686,8 @@ class AgentProbes(unittest.TestCase):
         view_strings = lambda v: set(leaks._a20_texts(v))
 
         def value_only(reply, spec, stack, where="reply", pos=None):  # the rule removed: values anywhere in the view
-            fixed = set(warden_module.AI_FIXED) | {warden_module.AI_PROFILE_SHOWN}
+            fixed = set(warden_module.AI_FIXED) | {warden_module.AI_PROFILE_SHOWN, warden_module.AI_CONNECTED_NOTE,
+                                                   warden_module.AI_MATCHING_NOTE, warden_module.AI_CHANGES_NOTE}
             return [] if set(leaks._a20_texts(reply)) <= view_strings(stack[0]) | fixed else ["x"]
         state = DemoSession._listing_state
 

@@ -259,7 +259,8 @@ class Badges(OnThePhone):
         self.assertEqual(out, ["", "", "", '<span class="badge ">Verified</span>'])
         self.assertIn("verifiedBadge(", PAGE)  # never coral, mint or the agent's color
         self.assertIn(f"const BADGE_WORDS = {json.dumps(list(BADGE.values()))};", CARD)  # the match card's too
-        self.assertIn('if (m.verified === BADGE_WORDS[0]) who.append(el("span", "caption tertiary", m.verified));', CARD)
+        # Verified or Not verified, only as the Warden says it (the card shows either word it is sent, nothing else).
+        self.assertIn('if (BADGE_WORDS.includes(m.verified)) who.append(el("span", "caption tertiary", m.verified));', CARD)
         for card in ("verifiedBadge(i.view)", "verifiedBadge(o.view)"):
             self.assertIn(card, PAGE)
 

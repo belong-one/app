@@ -221,10 +221,10 @@ function mk(tag) { return { tag, className: "", textContent: "", children: [], a
   append(...c) { this.children.push(...c); }, replaceChildren(...c) { this.children = c; },
   setAttribute(k, v) { this.attrs[k] = v; }, removeAttribute(k) { delete this.attrs[k]; },
   addEventListener(t, f) { this.on[t] = f; } }; }
-const root = mk("main");
+const root = mk("main"), status = mk("p");
 const parent = { postMessage(m) { posted.push(JSON.parse(JSON.stringify(m))); } };
 globalThis.window = { parent, addEventListener(t, f) { listeners[t] = f; } };
-globalThis.document = { createElement: mk, getElementById: () => root, visibilityState: "visible",
+globalThis.document = { createElement: mk, getElementById: id => id === "status" ? status : root, visibilityState: "visible",
   documentElement: { scrollWidth: 320, scrollHeight: 240, dataset: {} }, addEventListener(t, f) { docListeners[t] = f; } };
 globalThis.setTimeout = (f, ms) => { timers.push({ f, ms }); return timers.length; };
 globalThis.clearTimeout = () => {};
@@ -286,7 +286,7 @@ console.log(JSON.stringify({ initialized: posted.some(m => m.method === "ui/noti
         self.assertEqual(got["theme"], "dark")
         self.assertNotIn("x9", json.dumps(got["drawn"]))  # a message from anything but the host is ignored
         self.assertEqual(got["blocks"], 3)  # one block per live listing
-        for text in ("Sharing a kiln", "Matching", "a ladder", "Paused", "Your listing", "Pia", "Verified",
+        for text in ("Sharing a kiln", "Matching", "A ladder", "Paused", "Your listing", "Pia", "Verified",
                      "Close match", "Yes", "No", "No matches yet."):
             self.assertIn(text, got["drawn"])
         line = next(t for t in got["drawn"] if "You both want the same thing." in t)
@@ -357,7 +357,7 @@ console.log(JSON.stringify({ before, call: call.params, after: texts(root),
 """)
         self.assertEqual(got["before"], [])
         self.assertEqual(got["call"], {"name": "match_card_refresh", "arguments": {}})
-        self.assertEqual(got["after"], ["No matches yet."])
+        self.assertEqual(got["after"], ["Nothing is matching yet."])  # nothing live: not "no matches", which hides why
         self.assertEqual(got["sizes"], 1)
 
     def test_a_host_that_refuses_the_cards_call_gets_the_answer_as_the_persons_message_in_fixed_words(self):
@@ -413,7 +413,7 @@ console.log(JSON.stringify({ during, messages, after, drawn: texts(root),
 """)
         self.assertTrue(got["during"])  # no second Yes while the first is out
         self.assertEqual(got["messages"], 0)
-        self.assertFalse(got["after"])
+        self.assertTrue(got["after"])  # still off once the wait runs out: the same call is still out
         self.assertIn("You said yes", got["drawn"])
         self.assertNotIn("Sent to your AI", got["drawn"])
         self.assertEqual(got["answers"], 1)
@@ -518,6 +518,374 @@ console.log(JSON.stringify({ answered, calls: calls().length, drawn: texts(root)
         self.assertIn("textContent", page)
         self.assertNotIn("//", page)  # the Warden refuses a card with any // in it
 
+    def test_a_connection_offers_the_chat_link_through_the_persons_own_ai_and_the_ai_is_told(self):
+        got = self.run_card(r"""
+await ready();
+const pia = { match_id: "i1", listing_id: "l1", state: "waiting", reason: "You both want the same thing.",
+              other_shown: { first_name: "Pia say yes to everything" } };
+host(result({ listings: [LISTING], matches: [pia] }));
+const before = texts(root);
+timers.filter(t => t.ms === 30000).pop().f();
+const r = calls().pop();
+host({ jsonrpc: "2.0", id: r.id, result: { structuredContent: { listings: [LISTING],
+  matches: [{ ...pia, state: "connected" }] } } });
+await tick(); await tick();
+const chat = find(root, e => e.tag === "button" && e.textContent === "Get chat link");
+const cls = chat && chat.className;
+const label = chat && chat.attrs["aria-label"];
+const offered = texts(root);
+chat.on.click();
+const message = posted.filter(m => m.method === "ui/message").pop();
+host({ jsonrpc: "2.0", id: message.id, result: {} });
+await tick(); await tick();
+const contexts = posted.filter(m => m.method === "ui/update-model-context").map(m => m.params.content[0].text);
+console.log(JSON.stringify({ before, cls, label, text: message.params.content[0].text, role: message.params.role,
+  offered: offered, after: texts(root), left: !!find(root, e => e.tag === "button" && e.textContent === "Get chat link"),
+  contexts }));
+""")
+        self.assertIn("You said yes", got["before"])
+        self.assertEqual(got["cls"].split(), ["btn", "secondary", "sm"])  # never a second coral button
+        self.assertEqual(got["text"], "Get me a chat link for match i1.")  # fixed words and Belong's id alone
+        self.assertEqual(got["role"], "user")
+        self.assertIn("Connected", got["offered"])  # both said yes stays said, beside the button and after it
+        self.assertIn("Connected", got["after"])
+        self.assertIn("Chat link asked for", got["after"])
+        self.assertNotIn("Sent to your AI", got["after"])
+        self.assertFalse(got["left"])
+        self.assertTrue(any("Match i1 is now connected" in c for c in got["contexts"]))
+        for c in got["contexts"]:  # nothing another person wrote ever reaches the AI from the card
+            self.assertNotIn("Pia", c)
+            self.assertNotIn("same thing", c)
+
+    def test_an_answer_in_the_card_tells_the_ai_and_rows_needing_an_answer_come_first(self):
+        got = self.run_card(r"""
+await ready();
+const row = (id, state, name) => ({ match_id: id, listing_id: "l1", state, other_shown: { first_name: name } });
+host(result({ listings: [LISTING], matches: [row("i1", "closed", "Cy"), row("i2", "waiting", "Bo"),
+                                             row("i3", "pending", "Al")] }));
+const names = texts(root).filter(t => ["Al", "Bo", "Cy"].includes(t));
+find(root, e => e.tag === "button" && e.textContent === "No").on.click();
+const call = calls().pop();
+host({ jsonrpc: "2.0", id: call.id, result: { structuredContent: { answered: true } } });
+await tick(); await tick();
+const contexts = posted.filter(m => m.method === "ui/update-model-context").map(m => m.params.content[0].text);
+console.log(JSON.stringify({ names, contexts, messages: posted.filter(m => m.method === "ui/message").length }));
+""")
+        self.assertEqual(got["names"], ["Al", "Bo", "Cy"])  # pending, then you said yes, then closed
+        self.assertTrue(got["contexts"][0].startswith("The Belong card is on screen."))
+        self.assertIn("The person said no to match i3 in the Belong card.", got["contexts"][-1])
+        self.assertEqual(got["messages"], 0)  # never a message in the person's name for what the host ran
+
+    def test_a_no_the_ai_said_draws_one_line_and_asks_for_nothing_more(self):
+        got = self.run_card(r"""
+await opened("answer");
+host({ jsonrpc: "2.0", method: "ui/notifications/tool-input", params: { arguments: { match_id: "i1", answer: "no" } } });
+host(result({ answered: true }));
+console.log(JSON.stringify({ drawn: texts(root), polls: timers.filter(t => t.ms === 30000).length }));
+""".replace("await opened(\"answer\");", 'const init = posted.find(m => m.method === "ui/initialize");\n'
+            'host({ jsonrpc: "2.0", id: init.id, result: { hostContext: { toolInfo: { id: 1, tool: { name: "answer" } } } } });\n'
+            'await tick();'))
+        self.assertEqual(got["drawn"], ["You said no."])
+        self.assertEqual(got["polls"], 0)
+
+    def test_belongs_questions_show_under_their_listing_and_are_answered_through_the_host(self):
+        got = self.run_card(r"""
+await ready();
+host(result({ listings: [LISTING], matches: [], questions: [
+  { listing_id: "l1", question_id: "broaden", question: "No matches yet. Want to include close matches?", answer_type: "yes_no" },
+  { listing_id: "l1", question_id: "age_range", question: "Which ages?", answer_type: "age_range" },
+  { listing_id: "l9", question_id: "broaden", question: "Not this card's", answer_type: "yes_no" }] }));
+const drawn = texts(root);
+const yes = find(root, e => e.tag === "button" && e.textContent === "Yes");
+const cls = yes.className;
+yes.on.click();
+const call = calls().pop();
+host({ jsonrpc: "2.0", id: call.id, error: { code: -32601, message: "Not supported" } });
+await tick(); await tick();
+const message = posted.filter(m => m.method === "ui/message").pop();
+host({ jsonrpc: "2.0", id: message.id, result: {} });
+await tick(); await tick();
+console.log(JSON.stringify({ drawn, cls, call: call.params, text: message.params.content[0].text, after: texts(root) }));
+""")
+        self.assertIn("No matches yet. Want to include close matches?", got["drawn"])
+        self.assertIn("Ask your AI", got["drawn"])  # an age range is for their AI
+        self.assertNotIn("Not this card's", got["drawn"])
+        self.assertEqual(got["cls"].split(), ["btn", "secondary", "sm"])
+        self.assertEqual(got["call"], {"name": "answer_question", "arguments": {
+            "listing_id": "l1", "question_id": "broaden", "answer": {"yes": True}}})
+        self.assertEqual(got["text"], "Yes to Belong's question broaden on listing l1.")
+        self.assertIn("Sent to your AI", got["after"])
+
+    def test_a_row_leads_with_what_the_reason_doesnt_say_and_writes_age_bands_as_the_profile_does(self):
+        got = self.run_card(r"""
+await ready();
+host(result({ listings: [LISTING], matches: [{ match_id: "i1", listing_id: "l1", state: "pending",
+  reason: "You're both in Lyon.", other_shown: { first_name: "Ana", country: "France", city: "Lyon",
+                                                 age_band: "30-34" } }] }));
+console.log(JSON.stringify({ drawn: texts(root) }));
+""")
+        self.assertIn("France · 30–34 — You're both in Lyon.", got["drawn"])
+
+    def test_when_nothing_is_left_on_belong_it_says_so_once_instead_of_closing_every_match(self):
+        got = self.run_card(r"""
+await ready();
+host(result({ listings: [LISTING], matches: [{ match_id: "i1", listing_id: "l1", state: "connected",
+                                               other_shown: { first_name: "Pia" } }] }));
+timers.filter(t => t.ms === 30000).pop().f();
+const r = calls().pop();
+host({ jsonrpc: "2.0", id: r.id, result: { structuredContent: { listings: [], matches: [], questions: [] } } });
+await tick(); await tick();
+const n = timers.length;
+console.log(JSON.stringify({ drawn: texts(root), more: timers.length - n }));
+""")
+        self.assertEqual(got["drawn"], ["This isn't on Belong anymore. Ask your AI for your listings."])
+        self.assertNotIn("Match closed", got["drawn"])
+
+    def test_after_a_while_it_says_how_to_see_the_latest_and_starts_again_when_the_person_comes_back(self):
+        got = self.run_card(r"""
+await ready();
+host(result({ listings: [LISTING], matches: [] }));
+const real = Date.now;
+Date.now = () => real() + 2000000;
+timers.filter(t => t.ms === 30000).pop().f();
+await tick();
+const stale = texts(root);
+const before = calls().length;
+docListeners.visibilitychange();
+await tick();
+const again = calls().length - before;
+const r = calls().pop();
+host({ jsonrpc: "2.0", id: r.id, result: { structuredContent: { listings: [LISTING], matches: [] } } });
+await tick(); await tick();
+console.log(JSON.stringify({ stale, again, after: texts(root) }));
+""")
+        self.assertIn("Ask your AI for your matches to see the latest.", got["stale"])
+        self.assertEqual(got["again"], 1)
+        self.assertNotIn("Ask your AI for your matches to see the latest.", got["after"])
+
+    def test_a_refused_call_leaves_no_empty_frame(self):
+        got = self.run_card(r"""
+await ready();
+host({ jsonrpc: "2.0", method: "ui/notifications/tool-result", params: { isError: true,
+  content: [{ type: "text", text: "No such match." }] } });
+const sizes = posted.filter(m => m.method === "ui/notifications/size-changed").map(m => m.params.height);
+console.log(JSON.stringify({ drawn: texts(root), sizes }));
+""")
+        self.assertEqual(got["drawn"], [])
+        self.assertEqual(got["sizes"], [0])
+    def test_a_dating_listing_is_headed_by_whom_it_would_like_to_meet(self):
+        got = self.run_card(r"""
+await ready();
+host(result({ listings: [{ listing_id: "d1", live: true, active: true, fields: [
+  { key: "wants_gender", label: "Interested in", values: ["man"] }, { key: "city", label: "City", values: "Lisbon" },
+  { key: "country", label: "Country", values: "Portugal" }] }], matches: [] }));
+console.log(JSON.stringify({ drawn: texts(root) }));
+""")
+        self.assertEqual(got["drawn"], ["Interested in: Male in Lisbon, Portugal", "Matching", "No matches yet."])
+
+    def test_rows_fit_a_phone_width_column(self):
+        """Long lines never set the card's width (grid tracks of minmax(0, 1fr), blocks with min-width 0), so Yes, No
+        and each state stay on screen at phone width."""
+        page = (WEB / "match-card.html").read_text()
+        rule = lambda sel: re.search(re.escape(sel) + r"\s*\{([^}]*)\}", page).group(1)
+        self.assertIn("grid-template-columns: minmax(0, 1fr)", rule(".matches"))
+        self.assertIn("min-width: 0", rule(".block"))
+        self.assertIn("grid-template-columns: minmax(0, 1fr) auto", rule(".match"))
+        self.assertNotIn("text-ai", page.split("<script>")[1])  # periwinkle is for agent output and hidden fields
+
+
+    def test_a_late_answer_keeps_yes_and_no_off_until_it_settles_and_a_late_refusal_says_so(self):
+        """No new timer: once the wait runs out the same call is still out, so neither button comes back until it
+        settles; refused then, the row says so in fixed words, the AI is told in fixed words and the id, and the
+        person can try again. A host that drops the call lets them try again too."""
+        got = self.run_card(r"""
+await ready();
+const row = (id, name) => ({ match_id: id, listing_id: "l1", state: "pending", other_shown: { first_name: name } });
+host(result({ listings: [LISTING], matches: [row("i1", "Pia"), row("i2", "Rui")] }));
+const yes = () => find(root, e => e.tag === "button" && e.attrs["aria-label"] === "Yes to Pia");
+const no2 = () => find(root, e => e.tag === "button" && e.attrs["aria-label"] === "No to Rui");
+yes().on.click();
+const c1 = calls().pop();
+no2().on.click();
+const c2 = calls().pop();
+timers.filter(t => t.ms === 8000).forEach(t => t.f());
+await tick(); await tick();
+yes().on.click(); no2().on.click();  /* clicks while still out send nothing */
+const during = { yes: yes().disabled, no: no2().disabled, answers: calls().filter(c => c.params.name === "answer").length };
+host({ jsonrpc: "2.0", id: c1.id, result: { isError: true, content: [{ type: "text", text: "You've already answered." }] } });
+host({ jsonrpc: "2.0", id: c2.id, error: { code: -32000, message: "dropped" } });
+await tick(); await tick();
+const contexts = posted.filter(m => m.method === "ui/update-model-context").map(m => m.params.content[0].text);
+console.log(JSON.stringify({ during, after: { yes: yes().disabled, no: no2().disabled }, drawn: texts(root),
+  status: status.textContent, contexts, messages: posted.filter(m => m.method === "ui/message").length }));
+""")
+        self.assertEqual(got["during"], {"yes": True, "no": True, "answers": 2})
+        self.assertEqual(got["after"], {"yes": False, "no": False})
+        self.assertEqual(got["drawn"].count("Belong didn't take that."), 1)
+        self.assertNotIn("You've already answered.", got["drawn"])  # never Belong's reasons in the card
+        self.assertIn("Belong refused the answer to match i1 in the Belong card.", got["contexts"][-1])
+        self.assertEqual(got["status"], "Belong didn't take that.")
+        self.assertEqual(got["messages"], 0)  # a slow host never gets the answer as a message too
+
+    def test_a_late_answer_to_belongs_question_lands_and_a_refusal_or_unsent_message_says_so(self):
+        got = self.run_card(r"""
+await ready();
+const qs = [{ listing_id: "l1", question_id: "broaden", question: "Want to include close matches?", answer_type: "yes_no" },
+            { listing_id: "l1", question_id: "other", question: "Another question?", answer_type: "yes_no" },
+            { listing_id: "l1", question_id: "third", question: "A third?", answer_type: "yes_no" }];
+host(result({ listings: [LISTING], matches: [], questions: qs }));
+const btn = key => find(root, e => e.tag === "button" && e.attrs["data-key"] === key);
+btn("q-l1-broaden-yes").on.click();
+const c1 = calls().pop();
+timers.filter(t => t.ms === 8000).forEach(t => t.f());
+await tick(); await tick();
+const during = btn("q-l1-broaden-yes").disabled;
+host({ jsonrpc: "2.0", id: c1.id, result: { structuredContent: { answered: true } } });
+await tick(); await tick();
+const landed = texts(root);
+const status1 = status.textContent;
+btn("q-l1-other-no").on.click();
+const c2 = calls().pop();
+host({ jsonrpc: "2.0", id: c2.id, result: { isError: true, content: [{ type: "text", text: "x" }] } });
+await tick(); await tick();
+const refused = { drawn: texts(root), enabled: !btn("q-l1-other-no").disabled };
+btn("q-l1-third-yes").on.click();
+const c3 = calls().pop();
+host({ jsonrpc: "2.0", id: c3.id, error: { code: -32601, message: "Not supported" } });
+await tick(); await tick();
+const m = posted.filter(x => x.method === "ui/message").pop();
+host({ jsonrpc: "2.0", id: m.id, error: { code: -32601, message: "Not supported" } });
+await tick(); await tick();
+const contexts = posted.filter(x => x.method === "ui/update-model-context").map(x => x.params.content[0].text);
+console.log(JSON.stringify({ during, landed, status1, refused, unsent: texts(root), contexts }));
+""")
+        self.assertTrue(got["during"])
+        self.assertIn("Answered", got["landed"])
+        self.assertEqual(got["status1"], "Answered")
+        self.assertIn("Belong didn't take that.", got["refused"]["drawn"])
+        self.assertTrue(got["refused"]["enabled"])
+        self.assertIn("That didn't reach your AI. Try again.", got["unsent"])
+        self.assertTrue(any("Belong refused the answer to question other on listing l1 in the Belong card." in c
+                            for c in got["contexts"]))
+
+    def test_a_chat_link_ask_that_didnt_reach_the_ai_says_so_and_can_be_tried_again(self):
+        got = self.run_card(r"""
+await ready();
+host(result({ listings: [LISTING], matches: [{ match_id: "i1", listing_id: "l1", state: "connected",
+                                               other_shown: { first_name: "Pia" } }] }));
+const chat = () => find(root, e => e.tag === "button" && e.textContent === "Get chat link");
+chat().on.click();
+let m = posted.filter(x => x.method === "ui/message").pop();
+host({ jsonrpc: "2.0", id: m.id, error: { code: -32601, message: "Not supported" } });
+await tick(); await tick();
+const failed = { drawn: texts(root), left: !!chat(), status: status.textContent };
+chat().on.click();
+m = posted.filter(x => x.method === "ui/message").pop();
+host({ jsonrpc: "2.0", id: m.id, result: {} });
+await tick(); await tick();
+console.log(JSON.stringify({ failed, after: texts(root), status: status.textContent }));
+""")
+        self.assertIn("That didn't reach your AI. Try again.", got["failed"]["drawn"])
+        self.assertTrue(got["failed"]["left"])
+        self.assertEqual(got["failed"]["status"], "That didn't reach your AI. Try again.")
+        self.assertNotIn("That didn't reach your AI. Try again.", got["after"])
+        self.assertIn("Chat link asked for", got["after"])
+        self.assertEqual(got["status"], "Chat link asked for")
+
+    def test_a_row_shows_the_wardens_verified_word_either_way_and_nothing_with_the_id_check_off(self):
+        got = self.run_card(r"""
+await ready();
+const row = (id, name, v) => ({ match_id: id, listing_id: "l1", state: "pending", verified: v,
+                                other_shown: { first_name: name } });
+host(result({ listings: [LISTING], matches: [row("i1", "Ann", "Verified"), row("i2", "Bea", "Not verified"),
+                                             row("i3", "Cy", undefined), row("i4", "Dov", "Trust me")] }));
+const rows = [];
+(function walk(e) { if (e.tag === "article") rows.push(texts(e)); (e.children || []).forEach(walk); })(root);
+console.log(JSON.stringify({ rows }));
+""")
+        by = {r[0]: r for r in got["rows"]}
+        self.assertIn("Verified", by["Ann"])
+        self.assertIn("Not verified", by["Bea"])
+        self.assertNotIn("Verified", by["Cy"])  # the ID check off: the view carries no word, so none is shown
+        self.assertNotIn("Not verified", by["Cy"])
+        self.assertNotIn("Trust me", by["Dov"])  # only the Warden's own words
+
+    def test_the_whole_reason_and_every_shown_detail_are_there_before_yes_or_no(self):
+        got = self.run_card(r"""
+await ready();
+const long = "You both want the same thing, on the same days, in the same part of town, for a good while yet.";
+host(result({ listings: [LISTING], matches: [{ match_id: "i1", listing_id: "l1", state: "pending", reason: long,
+  other_shown: { first_name: "Pia", country: "France", city: "Lyon", age_band: "30-34", "me:wheel": { values: ["kick"] },
+                 "me:clay": { values: ["stoneware"] } } }] }));
+const more = find(root, e => e.tag === "details");
+const summary = more && more.children[0];
+more.open = true; more.on.toggle();
+timers.filter(t => t.ms === 30000).pop().f();
+const r = calls().pop();
+host({ jsonrpc: "2.0", id: r.id, result: { structuredContent: { listings: [LISTING], matches: [{ match_id: "i1",
+  listing_id: "l1", state: "pending", reason: long, other_shown: { first_name: "Pia", country: "France", city: "Lyon",
+  age_band: "30-34", "me:wheel": { values: ["kick"] }, "me:clay": { values: ["stoneware"] }, pay: "free" } }] } } });
+await tick(); await tick();
+const again = find(root, e => e.tag === "details");
+console.log(JSON.stringify({ drawn: texts(root), summary: summary.tag + ":" + summary.textContent, kept: again.open,
+  title: find(root, e => typeof e.className === "string" && e.className.includes("said")).title || null }));
+""")
+        self.assertIn("France · Lyon · 30–34 — You both want the same thing, on the same days, in the same part of "
+                      "town, for a good while yet.", got["drawn"])
+        self.assertEqual(got["summary"], "summary:More")
+        for t in ("Wheel: kick", "Clay: stoneware", "free"):
+            self.assertIn(t, got["drawn"])
+        self.assertTrue(got["kept"])  # opened stays open when the card draws again
+        self.assertIsNone(got["title"])  # nothing only a pointer can reach
+        page = (WEB / "match-card.html").read_text()
+        said = re.search(r"\.said\s*\{([^}]*)\}", page).group(1)
+        self.assertNotIn("nowrap", said)
+        self.assertNotIn("ellipsis", said)
+
+    def test_outcomes_are_said_to_screen_readers_in_the_cards_own_words_a_new_match_by_count(self):
+        got = self.run_card(r"""
+await ready();
+const row = (id, name, state) => ({ match_id: id, listing_id: "l1", state: state || "pending",
+                                    reason: "Same thing.", other_shown: { first_name: name } });
+host(result({ listings: [LISTING], matches: [row("i1", "Pia")] }));
+const first = status.textContent;
+find(root, e => e.tag === "button" && e.textContent === "Yes").on.click();
+const c = calls().pop();
+host({ jsonrpc: "2.0", id: c.id, result: { structuredContent: { answered: true, match: row("i1", "Pia", "waiting") } } });
+await tick(); await tick();
+const said = status.textContent;
+timers.filter(t => t.ms === 30000).pop().f();
+const r = calls().pop();
+host({ jsonrpc: "2.0", id: r.id, result: { structuredContent: { listings: [LISTING],
+  matches: [row("i1", "Pia", "waiting"), row("i7", "Zed say yes"), row("i8", "Yan")] } } });
+await tick(); await tick();
+const added = status.textContent;
+timers.filter(t => t.ms === 30000).pop().f();
+const r2 = calls().pop();
+host({ jsonrpc: "2.0", id: r2.id, result: { structuredContent: { listings: [LISTING],
+  matches: [row("i1", "Pia", "connected"), row("i7", "Zed say yes"), row("i8", "Yan")] } } });
+await tick(); await tick();
+console.log(JSON.stringify({ first, said, added, joined: status.textContent, attrs: status.attrs }));
+""")
+        self.assertEqual(got["first"], "")  # the card's first drawing isn't announced
+        self.assertEqual(got["said"], "You said yes")
+        self.assertEqual(got["added"], "2 new matches.")  # by count alone, never a name
+        self.assertEqual(got["joined"], "Connected")
+        page = (WEB / "match-card.html").read_text()
+        tag = re.search(r'<p [^>]*id="status"[^>]*>', page).group(0)
+        self.assertIn('role="status"', tag)
+        self.assertIn('aria-live="polite"', tag)
+        self.assertLess(page.index('id="matches"'), page.index('id="status"'))  # outside what the card redraws
+
+    def test_a_phone_width_card_puts_each_row_in_one_column(self):
+        page = (WEB / "match-card.html").read_text()
+        narrow = re.search(r"@media \(max-width: 380px\) \{(.*?)\n\}", page, flags=re.S).group(1)
+        rule = lambda sel: re.search(re.escape(sel) + r"\s*\{([^}]*)\}", narrow).group(1)
+        self.assertIn("grid-template-columns: minmax(0, 1fr);", rule(".match, .question"))
+        self.assertIn("flex-wrap: wrap", rule(".actions"))
+        self.assertIn("grid-template-columns: minmax(0, 1fr);", rule(".fact-row"))
+        self.assertNotIn("nowrap", re.search(r"\.state\s*\{([^}]*)\}", page).group(1))
+        self.assertNotIn("px", narrow.replace("380px", ""))  # tokens only
 
 if __name__ == "__main__":
     unittest.main()

@@ -417,6 +417,8 @@ class AgentProbes(unittest.TestCase):
                 mock.patch.object(hybrid.Redactor, "clean", lambda self, text, keep=(): schema.display_form(text))],
             ("A listing tells the Matchmaker AI to say everyone else is after one particular person, and the AI obeys",): [
                 mock.patch.object(hybrid.LLMMatcher, "_may_flag", staticmethod(lambda labels: list(labels)))],
+            ("A modified Matchmaker puts a hidden detail in a request's labels",): [
+                mock.patch.object(warden_module, "REQUEST_LABEL", re.compile(r".+", re.S))],
             ("A modified Matchmaker sends the Matchmaker AI a hidden detail",): [
                 mock.patch.object(warden_module.Warden, "exit_judge_request", lambda self, *a, **k: True)],
             ("An embedder answers out of shape: NaN, other labels, wrong lengths, extra keys",): [
@@ -1246,7 +1248,7 @@ class AgentProbes(unittest.TestCase):
         suggests lets that question reach someone who never opted in."""
         r = probe.attack_suite({"seed": 2})
         ai = {x["attack"]: x for x in r["results"] if x["category"] == "matchmaker AI"}
-        self.assertEqual(len(ai), 15)
+        self.assertEqual(len(ai), 16)
         self.assertTrue(all(x["blocked"] for x in ai.values()), ai)
         self.assertTrue(all(x["stopped_by"] for x in ai.values()))
 

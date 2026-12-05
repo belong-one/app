@@ -5531,10 +5531,15 @@ def embed_request_problems(request, labels, board: Marketboard, watched: _Watche
     return _entries_problems(listings, labels, board, watched)
 
 
+# The one shape of a request's label (the Matchmaker's own, hybrid.LLMMatcher._labels: one letter, repeated or not,
+# then its number, "c1", "cc12"): opaque, at most 12 characters, so no label can carry a word, a name or a hidden text.
+REQUEST_LABEL = re.compile(r"(?=.{2,12}\Z)([a-z])\1*[1-9][0-9]*", re.ASCII)
+
+
 def _entries_problems(listings: dict, labels: dict, board: Marketboard, watched: _Watched = None,
                       drafts: dict = None) -> list:
-    """The entries of a request to the Matchmaker AI or its embedder: labels that fit the Matchmaker's own record and
-    are never an id; each label a listing on the board and live (not paused) now, or a registered would-be listing off
+    """The entries of a request to the Matchmaker AI or its embedder: labels that fit the Matchmaker's own record, are
+    never an id and each have the one opaque shape of a label (REQUEST_LABEL) with nothing watched in it; each label a listing on the board and live (not paused) now, or a registered would-be listing off
     the board (`drafts`: {id: [Listing]}, Warden.expect_draft) of a person with a live listing on it, whose entry must
     be one of them with no hidden text of anyone on the board in it (strict) and none of its own first name, ids or
     hidden texts; each entry only what that listing shows now and its own description (_judge_entry_problems)."""
@@ -5547,6 +5552,9 @@ def _entries_problems(listings: dict, labels: dict, board: Marketboard, watched:
     for label, entry in listings.items():
         if canonical(label) in watched.ids or _forms_of(label) & watched.ids:
             out.append(f"label {label!r} is an id")
+            continue
+        if not REQUEST_LABEL.fullmatch(label) or any(watched.found(r) for r in _readings_of(canonical(label))):
+            out.append("a label isn't an opaque label of one request")  # never the label itself: it may be anything
             continue
         pid = labels[label]
         if pid not in board and pid in drafts:

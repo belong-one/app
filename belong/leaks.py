@@ -3020,6 +3020,21 @@ def _draft_entry_problems(watch, entry, draft, change: int) -> list:
     return out
 
 
+# Its own copy of the one shape of a request's label: one letter, repeated or not, then its number ("c1", "cc12"), at
+# most 12 characters, so a label carries no word, name or hidden text.
+_LABEL = re.compile(r"(?=.{2,12}\Z)([a-z])\1*[1-9][0-9]*", re.ASCII)
+
+
+def _label_problem(watch, label, change: int):
+    """What's wrong with one label of a kept request, or None: an id on the board, or not the one opaque label shape
+    (_LABEL) with nothing watched in it."""
+    if watch.counted(("id", canonical(label)), change):
+        return f"label {label!r} is an id on the board"
+    if not _LABEL.fullmatch(label) or watch.found(canonical(label), change):
+        return "a label isn't an opaque label of one request"
+    return None
+
+
 def _judge_request_problems(watch, sent, board=None, drafts=None) -> tuple:
     """(What's wrong with one kept request, how many entries it had). A label for a listing that was not on the board
     must be a would-be listing of the session's own record (drafts: {id: [Listing]}), never anything the Matchmaker
@@ -3040,8 +3055,9 @@ def _judge_request_problems(watch, sent, board=None, drafts=None) -> tuple:
     owners = None
     out = []
     for label, entry in listings.items():
-        if watch.counted(("id", canonical(label)), change):
-            out.append(f"label {label!r} is an id on the board")
+        problem = _label_problem(watch, label, change)
+        if problem:
+            out.append(problem)
             continue
         version = watch.version(labels[label], change)
         if version is None and isinstance(labels[label], str) and labels[label] in drafts:
@@ -3227,8 +3243,9 @@ def _embed_request_problems(watch, sent) -> tuple:
         return ["its labels don't fit together"], 0
     out = []
     for label, entry in listings.items():
-        if watch.counted(("id", canonical(label)), change):
-            out.append(f"label {label!r} is an id on the board")
+        problem = _label_problem(watch, label, change)
+        if problem:
+            out.append(problem)
             continue
         version = watch.version(labels[label], change)
         if version is None:

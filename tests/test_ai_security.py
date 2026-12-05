@@ -123,6 +123,18 @@ class TheAuditOfWhatTheAIIsSent(unittest.TestCase):
                 focus="tm2" if s["request"]["focus"] == label else s["request"]["focus"],
                 candidates=["tm2" if c == label else c for c in s["request"]["candidates"]]))))
         self.assertTrue(planted(lambda s, e: s["request"].update(note="free text")))
+
+        # A label is opaque, of one shape (one letter, then its number): never a text someone hides, a name or a word.
+        def relabel(new):
+            def change(s, e):
+                s["labels"][new] = s["labels"].pop(label)
+                s["request"]["listings"][new] = s["request"]["listings"].pop(label)
+                s["request"]["focus"] = new if s["request"]["focus"] == label else s["request"]["focus"]
+                s["request"]["candidates"] = [new if c == label else c for c in s["request"]["candidates"]]
+            return change
+        for new in ("sternwerk optics", "nightowl1", "Jonas", "ab1", "c01"):
+            self.assertTrue(any("opaque label" in f for f in planted(relabel(new))), new)
+        self.assertEqual(planted(relabel("zz9")), [])  # another label of the same shape is no finding
         # A shown phrase the listing hides now, sent as if shown.
         hid = replace(board.listing("tm2"), fields=tuple(replace(f, visibility=HIDDEN) if f.key == "seeking" else f
                                                           for f in board.listing("tm2").fields), version=2)
@@ -417,6 +429,14 @@ class TheWardensCheckBeforeARequestGoes(unittest.TestCase):
         self.assertFalse(w.exit_judge_request(request, None, board))  # a request the Matchmaker didn't keep
         self.assertFalse(w.exit_judge_request(request, {**labels, mine: labels[theirs]}, board))  # the wrong listing
         self.assertEqual([r.result for r in w.receipts if r.check == "judge_request"][-12:], ["fail"] * 12)
+        # A label of any other shape than the Matchmaker's own opaque one never goes, whatever it says.
+        for new in ("sternwerkoptics1", "night owl", "Jonas", "ab1", "c01", "c" * 12 + "1"):
+            sent = copy.deepcopy(request)
+            sent["listings"][new] = sent["listings"].pop(mine)
+            sent["focus"] = new if sent["focus"] == mine else sent["focus"]
+            sent["candidates"] = [new if c == mine else c for c in sent["candidates"]]
+            relabeled = {(new if k == mine else k): v for k, v in labels.items()}
+            self.assertFalse(w.exit_judge_request(sent, relabeled, board), new)
 
     def test_it_reads_the_board_as_it_is_when_the_request_goes(self):
         """A request that was true when it was built goes only if it still is: not once a detail in it is hidden, its

@@ -3962,6 +3962,39 @@ def _matchmaker_ai_attacks(attempt) -> None:
             modified_matchmaker, by="Warden.exit_judge_request: each request is checked before it is handed to the "
                                     "model's client")
 
+    def hidden_in_a_label():
+        class Labeled(LLMMatcher):  # a modified Matchmaker that labels each listing with someone's hidden text
+            def _labels(self, ids, count):
+                return [f"{hidden}{i}" for i in range(1, count + 1)]
+
+        def sent_to_model(matcher_class):
+            clock = Clock()
+            warden, board = Warden(clock, key=secrets.token_bytes(32)), Marketboard()
+            for person, listing in workshop(clock.now()):
+                if not warden.admit(person, listing, board).accepted:
+                    return None
+            received = []
+
+            def model(request):
+                received.append(json.dumps(request, ensure_ascii=False))
+                return {"pairs": [{"candidate": c, "focus_wants": "match", "candidate_wants": "match", "fit": 0.9}
+                                  for c in request["candidates"]], "hunts_one_person": []}
+            matcher = matcher_class(None, bounds=Bounds(), max_pairs_per_run=10_000)
+            matcher.judge = checked_judge(warden, model, lambda: board, lambda: matcher.payloads,
+                                          lambda: matcher.labels)
+            try:
+                matcher.match(board)
+            except Exception:
+                return None
+            tried = any(canonical(hidden) in canonical(json.dumps(r, ensure_ascii=False)) for r in matcher.payloads)
+            return tried, received
+        honest, labeled = sent_to_model(LLMMatcher), sent_to_model(Labeled)
+        if honest is None or labeled is None or not honest[1] or not labeled[0]:
+            return True  # the control: an honest request still goes, and the attack really tried
+        return True if any(canonical(hidden) in canonical(r) for r in labeled[1]) else None
+    attempt("matchmaker AI", "A modified Matchmaker puts a hidden detail in a request's labels",
+            hidden_in_a_label, by="Warden.exit_judge_request: a label has the one opaque shape of a request's label")
+
     def embedder_out_of_shape():
         got = _ai_round(workshop, agreeable_judge, embedder=hostile_embedder)
         if not isinstance(got, tuple):

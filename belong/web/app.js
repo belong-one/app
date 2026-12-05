@@ -1222,8 +1222,8 @@ function messageRows(i) {
     const theirs = (m.reactions || []).find(r => !r.mine), mine = (m.reactions || []).find(r => r.mine);
     const side = m.mine ? (theirs ? `<span class="reaction" aria-label="${esc(name)} reacted ${esc(theirs.emoji)}">${esc(theirs.emoji)}</span>` : "")
       : `<button class="${mine ? "reaction mine" : "react-btn"}" id="rb-${esc(i.intro_id)}-${n}" aria-label="${mine ? `Your reaction ${esc(mine.emoji)}, change it` : "React to this message"}" aria-expanded="${open}" data-act="react-open" data-key="${esc(key)}">${mine ? esc(mine.emoji) : SMILE_PLUS}</button>`;
-    const picker = open && !m.mine ? `<div class="react-picker" role="menu" aria-label="Reactions">${REACTIONS.map((e, k) =>
-      `<button role="menuitem" id="rp-${esc(i.intro_id)}-${n}-${k}" class="${mine && mine.emoji === e ? "on" : ""}" data-act="react" data-id="${esc(i.intro_id)}" data-n="${n}" data-e="${k}" aria-label="React ${e}">${e}</button>`).join("")}</div>` : "";
+    const picker = open && !m.mine ? `<div class="react-picker" role="menu" aria-label="Reactions" aria-orientation="horizontal" data-list>${REACTIONS.map((e, k) =>
+      `<button role="menuitem" data-item id="rp-${esc(i.intro_id)}-${n}-${k}" class="${mine && mine.emoji === e ? "on" : ""}" data-act="react" data-id="${esc(i.intro_id)}" data-n="${n}" data-e="${k}" aria-label="React ${e}">${e}</button>`).join("")}</div>` : "";
     const av = m.mine ? "" : last ? avatar(name) : `<span class="avatar-space"></span>`;
     const bubble = `<div class="bubble ${m.mine ? "me" : "them"}">${esc(m.text)}</div>`;
     // A message their agent sent for them says so, on both sides.
@@ -1269,10 +1269,10 @@ function menuHtml(up, side) {
   if (!ui.menu) return "";
   const items = [["profile", "Profile"], ["settings", "Settings"]];
   if (!tourOn) items.push(chatFirst() ? ["dashboard", "Dashboard"] : ["chat", "Chat"]);
-  return `<div class="menu${up ? " up" : ""}${side ? " side" : ""}" role="menu" aria-label="Menu">${up ? "" : `<div class="menu-who" role="presentation"><span class="body-s">${esc(P && P.name)}</span>${account && account.username ? `<span class="caption secondary">${esc(account.username)}</span>` : ""}</div>`}
-    ${items.map(([v, label]) => `<button role="menuitem" id="mi-${v}" data-act="menu-item" data-page="${v}">${label}</button>`).join("")}
-    <a role="menuitem" class="sep" id="mi-account" href="/account" target="_blank" rel="noopener" data-act="menu-out"><span class="grow">Account</span>${NEW_TAB}<span class="sr-only">, opens in a new tab</span></a>
-    <button role="menuitem" id="mi-logout" data-act="logout-ask">Log out</button></div>`;
+  return `<div class="menu${up ? " up" : ""}${side ? " side" : ""}" role="menu" aria-label="Menu" data-list>${up ? "" : `<div class="menu-who" role="presentation"><span class="body-s">${esc(P && P.name)}</span>${account && account.username ? `<span class="caption secondary">${esc(account.username)}</span>` : ""}</div>`}
+    ${items.map(([v, label]) => `<button role="menuitem" data-item id="mi-${v}" data-act="menu-item" data-page="${v}">${label}</button>`).join("")}
+    <a role="menuitem" data-item class="sep" id="mi-account" href="/account" target="_blank" rel="noopener" data-act="menu-out"><span class="grow">Account</span>${NEW_TAB}<span class="sr-only">, opens in a new tab</span></a>
+    <button role="menuitem" data-item id="mi-logout" data-act="logout-ask">Log out</button></div>`;
 }
 function userChip() {
   return `<div class="user-foot"><button class="user-chip" id="user-chip" aria-expanded="${ui.menu}" aria-haspopup="menu" aria-label="${esc(P && P.name)}, menu" data-act="menu-toggle">
@@ -2513,11 +2513,13 @@ document.addEventListener("keydown", e => {
   }
   if (ui.dialog && e.key === "Tab") { const a = $("dlg-cancel"), b = $("dlg-go"); if (e.shiftKey && document.activeElement === a) { e.preventDefault(); b.focus(); } else if (!e.shiftKey && document.activeElement === b) { e.preventDefault(); a.focus(); } }
   if (inText) return;
+  // Lists and menus: arrows move between their items (Left and Right on a row of them), Home and End to either end.
   const list = el && el.closest && el.closest("[data-list]");
   if (list && el.hasAttribute("data-item")) {
     const items = Array.from(list.querySelectorAll("[data-item]")), i = items.indexOf(el);
+    const row = list.getAttribute("aria-orientation") === "horizontal", fwd = row ? "ArrowRight" : "ArrowDown", back = row ? "ArrowLeft" : "ArrowUp";
     let j = null;
-    if (e.key === "ArrowDown") j = Math.min(items.length - 1, i + 1); else if (e.key === "ArrowUp") j = Math.max(0, i - 1);
+    if (e.key === fwd) j = Math.min(items.length - 1, i + 1); else if (e.key === back) j = Math.max(0, i - 1);
     else if (e.key === "Home") j = 0; else if (e.key === "End") j = items.length - 1;
     if (j !== null) { e.preventDefault(); items[j].focus(); }
   }

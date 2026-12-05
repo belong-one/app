@@ -329,6 +329,27 @@ env.ctx.ResizeObserver = class { constructor(f) {} observe(el) { env.ctx.__watch
         self.assertIn("Try again in a moment.", out["toast"])
         self.assertEqual(out["done"], ["/bye"])
 
+    def test_the_menu_and_the_reactions_move_with_the_arrow_keys(self):
+        view = json.loads(json.dumps(self.connected))
+        for l in view["listings"]:
+            for i in l["intros"]:
+                if i["intro_id"] == self.iid:
+                    i["thread"] = [{"mine": False, "text": "Ahoy", "at": "2026-12-01T10:00:00Z", "reactions": []}]
+        out = self.run_page(f"""const at = () => env.ctx.document.activeElement.id;
+  env.click("menu-btn"); await env.advance(10);
+  env.el("mi-profile").focus(); env.key("mi-profile", "ArrowDown"); out.down = at();
+  env.key(at(), "End"); out.end = at(); env.key(at(), "ArrowUp"); out.up = at(); env.key(at(), "Home"); out.home = at();
+  env.key(at(), "Escape"); await env.advance(10);
+  {self.DASH}
+  env.click("nav-found"); await env.advance(10); env.click("frow-{self.iid}"); await env.advance(10);
+  const rb = env.ctx.document.querySelector('[data-act="react-open"]'); out.rb = !!rb;
+  if (rb) {{ rb.click(); await env.advance(10);
+    const first = env.ctx.document.querySelector('.react-picker [role="menuitem"]'); first.focus();
+    env.key(first.id, "ArrowRight"); out.right = at(); out.second = env.ctx.document.querySelectorAll('.react-picker [role="menuitem"]')[1].id; }}""", view)
+        self.assertEqual((out["down"], out["end"], out["up"], out["home"]), ("mi-settings", "mi-logout", "mi-account", "mi-profile"))
+        self.assertTrue(out["rb"])
+        self.assertEqual(out["right"], out["second"])
+
 
 if __name__ == "__main__":
     unittest.main()

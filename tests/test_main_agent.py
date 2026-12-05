@@ -524,12 +524,17 @@ class NewTools(unittest.TestCase):
         mine = s.slots["A"].listings[0]
         vis = lambda: {f["key"]: f["visibility"] for f in mine.draft["fields"]}
         shown_key = next(k for k, v in vis().items() if v == SHOWN and k not in ("first_name", "age_band", "seeking"))
-        stub = turn(s, [("set_visibility", {"listing_id": mine.id, "details": [{"key": shown_key, "shown": False}]})])
+        stub = turn(s, [("set_visibility", {"listing_id": mine.id, "details": [{"key": shown_key, "shown": False}]})],
+                    words="")  # no words of its own: what was done is said in fixed words
         self.assertTrue(stub.results[0][0])
         self.assertEqual(vis()[shown_key], HIDDEN)
         # The listing is live: matching sees it once they tap Save changes, so its card is on screen.
         self.assertEqual(last(s)["cards"], [{"kind": "listing", "id": mine.id}])
         self.assertIn("once they tap Save changes", stub.results[0][1])
+        # Said as a change to the draft, in one sentence: the live listing still shows it until then.
+        self.assertRegex(last(s)["text"], r"In your draft of .+, .+ is now hidden; matching sees it once you tap Save "
+                                          r"changes\.")
+        self.assertNotIn("Matching sees it", last(s)["text"])
         receipts = len(s.slots["A"].receipts)
         turn(s, [("set_visibility", {"listing_id": mine.id, "details": [{"key": shown_key, "shown": True}]})])
         self.assertEqual(vis()[shown_key], SHOWN)

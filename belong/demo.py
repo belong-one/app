@@ -7793,8 +7793,11 @@ class DemoSession:
         for vis in (SHOWN, HIDDEN):
             keys = [k for k in made if asked[k] == vis]
             if keys:
-                done.append(f"In {title}, {', '.join(label(k) for k in keys)} {'is' if len(keys) == 1 else 'are'} now "
-                            f"{vis}.")
+                said = f"{', '.join(label(k) for k in keys)} {'is' if len(keys) == 1 else 'are'} now {vis}"
+                # A live listing with changes not saved yet: the change is on its draft, and the live listing shows
+                # what it did until they tap Save changes, said in the same sentence.
+                done.append(f"In {'your draft' if title == 'your draft' else 'your draft of ' + title}, {said}; "
+                            "matching sees it once you tap Save changes." if unsaved else f"In {title}, {said}.")
                 told.append(f"Now {vis}: {', '.join(keys)}.")
         if waiting:
             opened.append({"kind": "listing", "id": mine.id})
@@ -7805,7 +7808,6 @@ class DemoSession:
                 "Its Show it waits on that listing for their own tap."))
         if unsaved and made:
             opened.append({"kind": "listing", "id": mine.id})
-            done.append("Matching sees it once you tap Save changes.")
             told.append("The listing is live: matching sees this once they tap Save changes" +
                         (", on screen under your reply." if cards else ", on that listing."))
         refused += [(f"change {label(k)!r} that way", "That detail stays as it is.") for k in stuck]

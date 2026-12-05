@@ -5481,7 +5481,13 @@ def _proof_check_problems(pb: dict, receipts) -> list:
         out.append("an application held without a receipt of Belong's proof check")
     accounts = [a for a in pb.get("accounts") or () if isinstance(a, str)]
     accepted = pb.get("proof_accepted") or {}
-    research = set(pb.get("research_digests") or ())
+    # Each badge's research notes, as (the badge's name, their keyed digest): a request may carry only its own badge's.
+    research = {tuple(e) for e in pb.get("research_digests") or ()
+                if isinstance(e, (list, tuple)) and len(e) == 2 and all(isinstance(x, str) for x in e)}
+
+    def own_research(req) -> bool:
+        return isinstance(req.get("badge"), str) and isinstance(req.get("research_digest"), str) \
+            and (req["badge"], req["research_digest"]) in research
     # Whose identity document gives which country now, by this audit's own rule, only while the ID check is on: the
     # store's own (its own SQL) for an account it keeps; otherwise a seated person's slot as it is held raw, only while
     # they are verified and not by staff. A country step kept while the ID check is off is a leak whatever it carried.
@@ -5604,7 +5610,7 @@ def _proof_check_problems(pb: dict, receipts) -> list:
             out.append(f"proof check request {n}: a setup without a fixed severity, or without whether its kinds go "
                        "together")
         if set(req) == _A30_SETUP and (req["research"] is not (req["proof"] != ["questions"])
-                                       or (req["research"] and req["research_digest"] not in research)):
+                                       or (req["research"] and not own_research(req))):
             out.append(f"proof check request {n}: a setup given something other than that badge's own research notes "
                        "(none for a questionnaire)")
         if set(req) == _A30_EXAMINE and not (req["severity"] is None or req["severity"] in _A30_SEVERITIES):
@@ -5647,7 +5653,7 @@ def _proof_check_problems(pb: dict, receipts) -> list:
             else:
                 if req["digest"] not in (accepted.get(req["app"]) or ()):
                     out.append(f"proof check request {n}: a proof that isn't the one its own application sent")
-                if req["research_digest"] not in research:
+                if not own_research(req):
                     out.append(f"proof check request {n}: research that isn't that badge's own notes")
         text = json.dumps({k: v for k, v in req.items() if k not in _A30_DIGESTS + ("verified_name",)},
                           ensure_ascii=False)

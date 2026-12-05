@@ -1100,6 +1100,11 @@ class Applying(unittest.TestCase):
         self.assertNotIn("RW-4471", repr(s.proof_requests))
         self.assertNotIn(examine["photo"].split(",", 1)[1][:20], repr(s.proof_requests))
         self.assertEqual([f for f in s._leak_report()["findings"] if f.get("audit") in ("A29", "A30")], [])
+        # The research notes are that badge's own: the same notes kept as another badge's are a finding (A30).
+        badge, notes = s.research_digests[-1]
+        s.research_digests[-1] = ["Kiln club", notes]
+        self.assertTrue([f for f in s._leak_report()["findings"] if f.get("audit") == "A30"
+                         and "badge's own notes" in f["detail"]])
 
     def test_the_research_is_asked_once_for_a_badge(self):
         ck = Checker()

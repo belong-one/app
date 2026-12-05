@@ -7129,8 +7129,8 @@ class DemoSession:
                 raise proof_check.ProofCheckUnavailable("no research")
             with self.lock:
                 self._proof_research[rkey] = notes
-                self.research_digests.append(proof_check.digest(
-                    self._proof_audit_key, "research", notes[:proof_check.RESEARCH_MAX]))
+                self.research_digests.append([str(name), proof_check.digest(
+                    self._proof_audit_key, "research", notes[:proof_check.RESEARCH_MAX])])  # whose notes they are
                 del self.research_digests[:-500]
         return notes
 

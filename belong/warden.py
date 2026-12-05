@@ -1512,12 +1512,13 @@ def could_meet(x: Listing, y: Listing) -> bool:
 def could_pair(x: Listing, x_person, y: Listing, y_person) -> bool:
     """The Warden's own fixed rule for whether matching could ever pair these two listings, from what both show and
     their people's records on the board, stricter than matching's and never looser: they could meet (could_meet), and
-    both ways, verified people only is met, every wish the listing shows (a them: or both: detail that says something)
+    both ways, holders only is met (holders_only_met: a listing that asks for a badge its other person doesn't hold
+    never counts toward a crowd), verified people only is met, every wish the listing shows (a them: or both: detail that says something)
     is met exactly by the other's own shown value, and for dating the other's shown gender is one it shows it wants and
     the other's shown age band lies wholly inside the ages it shows it wants (a dating listing that doesn't show both
     pairs with no one here). Whether what one looks for is what the other offers is the Matchmaker AI's and isn't
     read here: this rule only counts a crowd, and counting fewer people than could be reached is the safe side."""
-    if not could_meet(x, y):
+    if not could_meet(x, y) or not holders_only_met(x, x_person, y, y_person):
         return False
     for a, b, b_person in ((x, y, y_person), (y, x, x_person)):
         if a.verified_only and not (isinstance(b_person, Person) and b_person.verified is True):
@@ -1549,7 +1550,7 @@ def held_crowd(listing: Listing, pair: tuple, board: Marketboard, today: str, k_
     """The holder floor of a holders-only listing (SPEC §5): it meets someone new only while at least k_crowd other
     people, besides the two being paired (pair: their person ids), each hold its badge and have since at least
     LIST_MIN_AGE_DAYS before today, and each have an active listing matching could pair with it (could_pair: place,
-    verified people only, its wishes and dating's who and ages, both ways). Counted in people, from the board alone. So
+    holders only, verified people only, its wishes and dating's who and ages, both ways). Counted in people, from the board alone. So
     a badge of a few holders, one holder in a town, or one holder who alone fits the listing's other rules, is never a
     way to reach one member. A k_crowd of 0 (a sandbox) sets no floor."""
     token = listing.holders_only

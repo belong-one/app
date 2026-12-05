@@ -2528,10 +2528,11 @@ def _might_meet(x, y) -> bool:
 
 def _might_pair(x, x_person, y, y_person) -> bool:
     """Its own copy of the rule for whether matching could ever pair two listings, never looser than matching's: they
-    might meet (_might_meet), and both ways verified people only holds, every shown wish that says something is met
+    might meet (_might_meet), and both ways holders only holds (_holders_allowed, each person's badges from their own
+    record), verified people only holds, every shown wish that says something is met
     exactly by the other's own shown detail of that name, and for dating the other's shown gender is wanted (or every
     gender is) and their shown age band lies wholly inside the shown wanted ages (both must be shown)."""
-    if not _might_meet(x, y):
+    if not _might_meet(x, y) or not _holders_allowed(x, _tokens_of(x_person), y, _tokens_of(y_person)):
         return False
     for a, b, other in ((x, y, y_person), (y, x, x_person)):
         if getattr(a, "verified_only", False) and getattr(other, "verified", None) is not True:
@@ -2558,6 +2559,14 @@ def _might_pair(x, x_person, y, y_person) -> bool:
             if lo < span[0] or hi > span[1]:
                 return False
     return True
+
+
+def _tokens_of(person) -> frozenset:
+    """The badge tokens on a person's record (Person.held), or none for anything that isn't one."""
+    held = getattr(person, "held", ())
+    if not isinstance(held, tuple):
+        return frozenset()
+    return frozenset(e[0] for e in held if isinstance(e, tuple) and len(e) == 2 and isinstance(e[0], str))
 
 
 def _person_then(board, listing_id: str, change):

@@ -383,6 +383,29 @@ class Matching(unittest.TestCase):
                              held_pairs={forced.intro_id: [T]})
         self.assertIn("A15", {f["audit"] for f in report["findings"]}, report)
 
+    def test_the_crowd_never_counts_holders_whose_own_badge_requirement_rules_the_listing_out(self):
+        """K_CROWD settled holders of T, each of whose listings asks for a second badge U that "a" doesn't hold: none of
+        them could ever be paired with "a", so they never make up its floor, at the Warden or in the audit (A15)."""
+        def mixed():
+            w2, board2 = Warden(Clock(), key=b"test-key"), Marketboard()
+            assert w2.admit(holder("a", (T, SETTLED)), studio("a", "Ana", only=T), board2).accepted
+            assert w2.admit(holder("b", (T, SETTLED)), studio("b", "Bo"), board2).accepted
+            for i in range(K_CROWD):
+                assert w2.admit(holder(f"h{i}", (T, SETTLED), (U, SETTLED)), studio(f"h{i}", "Sam", only=U), board2,
+                                history=True).accepted
+            return w2, board2
+        w2, board2 = mixed()
+        self.assertFalse(could_pair(board2.listing("a"), board2.person("a"), board2.listing("h0"), board2.person("h0")))
+        self.assertIsNone(w2.exit_introduction(P("a", "b"), board2))
+        self.assertEqual((w2.receipts[-1].check, w2.receipts[-1].result), ("holders_only_met", "fail"))
+        w2, board2 = mixed()
+        with mock.patch("belong.warden.held_crowd", lambda *a: True):
+            forced = w2.exit_introduction(P("a", "b"), board2)
+        self.assertIsNotNone(forced)
+        report = leak_report(board2, [forced.to_dict()], [], [], [], set(), K_CROWD, 15,
+                             held_pairs={forced.intro_id: [T]})
+        self.assertIn("A15", {f["audit"] for f in report["findings"]}, report)
+
     def test_requiring_a_badge_needs_holding_it(self):
         w, board = world()
         refused = w.admit(person("c"), replace(board.listing("c"), version=2, holders_only=T), board)

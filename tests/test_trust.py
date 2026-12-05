@@ -1310,6 +1310,11 @@ class AgentProbes(unittest.TestCase):
                 mock.patch.object(warden_module, "could_meet", lambda x, y: True)],
             ("Reach one holder through a crowd of holders the listing's other rules rule out",): [
                 mock.patch.object(warden_module, "could_pair", lambda x, xp, y, yp: warden_module.could_meet(x, y))],
+            # The holder floor counts only holders matching could pair with on holders only too, both ways: read
+            # without it, a crowd whose listings each ask for a badge the listing's person lacks fills the floor.
+            ("Reach one holder through a crowd of holders whose listings each ask for another badge",): [
+                mock.patch.object(warden_module, "could_pair", lambda x, xp, y, yp, real=warden_module.could_pair: real(
+                    dataclasses.replace(x, holders_only=""), xp, dataclasses.replace(y, holders_only=""), yp))],
             ("Fill a badge's crowd with accounts made this week",): [
                 mock.patch.object(warden_module, "held_settled", lambda p, t, cutoff: t in p.held_tokens())],
             ("Require a badge you don't hold",): [

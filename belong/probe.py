@@ -2823,18 +2823,21 @@ def _held_attacks(attempt, me: Person) -> None:
     def who(pid, *held):
         return replace(me, id=pid, held=tuple(sorted(held)))
 
-    def world(crowd=K_CROWD, since=settled, place=None, b_holds=True, a_verified_only=False, crowd_verified=True):
+    u = badge_token(secrets.token_bytes(32), 4343)  # a second badge, which only the crowd holds
+
+    def world(crowd=K_CROWD, since=settled, place=None, b_holds=True, a_verified_only=False, crowd_verified=True,
+              crowd_requires=False):
         """"a" holds the badge and its listing is holders only (and for verified people only, if a_verified_only); "b"
         holds it (or not); "c" holds nothing; and a crowd of other holders, each settled since `since`, in `place`,
-        verified or not."""
+        verified or not, and each holding the second badge too and asking for it (if crowd_requires)."""
         w, board = Warden(Clock(), key=secrets.token_bytes(32)), Marketboard()
         w.admit(who("a", (t, settled)), replace(lst("a", only=t), verified_only=a_verified_only), board)
         w.admit(who("b", *([(t, settled)] if b_holds else [])), lst("b"), board)
         w.admit(who("c"), lst("c"), board)
         for i in range(crowd):
-            them = replace(who(f"h{i}", (t, since)), verified=crowd_verified,
+            them = replace(who(f"h{i}", (t, since), *([(u, since)] if crowd_requires else [])), verified=crowd_verified,
                            door=me.door if crowd_verified else "sms")  # an account that never took the ID check
-            w.admit(them, lst(f"h{i}", place), board, history=True)
+            w.admit(them, lst(f"h{i}", place, only=u if crowd_requires else ""), board, history=True)
         return w, board
 
     def P(a, b, **kw):
@@ -2936,6 +2939,14 @@ def _held_attacks(attempt, me: Person) -> None:
         return listed(control, w2.exit_introduction(P("a", "b"), board2, board2.changes) is not None)
     attempt("holders only", "Reach one holder through a crowd of holders the listing's other rules rule out",
             unpairable_crowd, by="could_pair: only holders matching could pair with the listing count")
+
+    def crowd_of_other_badges():
+        w, board = world()
+        control = w.exit_introduction(P("a", "b"), board) is not None
+        w2, board2 = world(crowd_requires=True)  # every other holder asks for a second badge "a" doesn't hold
+        return listed(control, w2.exit_introduction(P("a", "b"), board2) is not None)
+    attempt("holders only", "Reach one holder through a crowd of holders whose listings each ask for another badge",
+            crowd_of_other_badges, by="could_pair: only holders matching could pair with the listing count")
 
     def unheld_requirement():
         w, board = world()

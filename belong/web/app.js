@@ -148,7 +148,7 @@ function checklist(c, l) {
   const lf = lookingFor(c, l);
   const essentials = d && d.kind === "dating"
     ? [{ done: lf.genders.length > 0, label: "Interested in", ask: "I'm interested in ", need: true }, where,
-       { done: !!lf.ages, label: "Their age", ask: "Ideally aged ", need: true }]
+       { done: !!lf.ages, label: "Their age", ask: "Ideally aged ", optional: true }]   // (else the listing's default ages: agent.still_needs)
     : [looking, where];
   if (d && Array.isArray(d.suggestions)) return [...essentials.map(i => ({ ...i, quiet: true })),
                                                  ...d.suggestions.map(x => ({ done: false, label: x.label, ask: x.ask }))];

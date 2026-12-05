@@ -180,6 +180,23 @@ class OutOfOrder(_Page, unittest.TestCase):
         self.assertEqual(out["tap"], 1)
         self.assertGreaterEqual(out["on"], 3)
 
+    # ---- what a draft still needs ----
+    def test_a_dating_draft_ready_to_start_says_so_without_their_ages(self):
+        # Start matching needs who and where (agent.still_needs, canSave); ages fall back to the listing's default, so
+        # the checklist never counts them as needed while Start matching is on.
+        view = json.loads(json.dumps(self.ada))
+        l = view["listings"][0]
+        l.update(listed=False, active=False, intros=[], followups=[])
+        l["draft"]["kind"] = "dating"
+        l["draft"]["fields"].append({"key": "wants_gender", "label": "Interested in", "value": ["woman"], "enabled": True,
+                                     "visibility": "shown"})
+        l["wants"] = {"default": [30, 40]}
+        out = self.run_page(f"""{self.DASH}
+  const row = env.ctx.document.querySelector(".progress-row"); out.progress = row ? row.textContent.trim() : null;
+  const go = env.ctx.document.querySelector('[data-act="submit"]'); out.start = !!go && !go.disabled;""", view)
+        self.assertEqual(out["progress"], "Ready to start matching")
+        self.assertTrue(out["start"])
+
 
 if __name__ == "__main__":
     unittest.main()

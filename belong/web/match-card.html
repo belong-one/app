@@ -20,9 +20,16 @@ body { background: transparent; background-image: none; padding: 0; }
   padding: var(--space-2) 0; border-top: 1px solid var(--border-subtle); }
 .block > .match:first-child { border-top: 0; }
 .who { display: flex; align-items: baseline; gap: var(--space-2); flex-wrap: wrap; }
-.said { margin: 0; color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.said { margin: 0; color: var(--text-secondary); overflow-wrap: anywhere; }
+.more { margin: var(--space-1) 0 0; color: var(--text-secondary); }
+.more summary { cursor: pointer; width: fit-content; }
+.more p { margin: var(--space-1) 0 0; overflow-wrap: anywhere; }
+.row-note { margin: var(--space-1) 0 0; color: var(--text-error); }
 .actions { display: flex; align-items: center; gap: var(--space-2); }
-.state { color: var(--text-secondary); white-space: nowrap; }
+.state { color: var(--text-secondary); }
+/* Announced to screen readers, never drawn. */
+.status { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden;
+  clip-path: inset(50%); white-space: nowrap; border: 0; }
 .none { margin: 0; padding: var(--space-2) 0 var(--space-3); color: var(--text-tertiary); }
 .head + .none { border-top: 1px solid var(--border-subtle); }
 /* A listing's profile, as the phone draws it: the hello, the shown details in the person's own words, the rest as
@@ -55,10 +62,17 @@ body { background: transparent; background-image: none; padding: 0; }
   padding: var(--space-2) 0; border-top: 1px solid var(--border-subtle); }
 .question p { margin: 0; overflow-wrap: anywhere; }
 .stale { margin: 0; padding: var(--space-1) var(--space-2); color: var(--text-tertiary); }
+/* A phone-width card: each row one column, its buttons under what it says, a fact's label above its value. */
+@media (max-width: 380px) {
+  .match, .question { grid-template-columns: minmax(0, 1fr); gap: var(--space-2); }
+  .actions { flex-wrap: wrap; }
+  .fact-row { grid-template-columns: minmax(0, 1fr); gap: 0; }
+}
 </style>
 </head>
 <body>
 <main class="matches" id="matches"></main>
+<p class="status" id="status" role="status" aria-live="polite"></p>
 <script>
 "use strict";
 /* The card a host that supports MCP Apps draws (TRUST.md #119, #171). It fetches nothing and reaches no network: what it
@@ -78,21 +92,24 @@ body { background: transparent; background-image: none; padding: 0; }
    card of that one listing becomes its matches card; otherwise a profile card asks for nothing again.
 
    A matches result heads each of the person's live listings (named from what it shows, and whether it is matching)
-   with that listing's matches under it, those waiting for an answer first, one row each: first name, Verified, Close
-   match, up to three shown details the reason doesn't already say and the reason on one line, and a small Yes and No;
+   with that listing's matches under it, those waiting for an answer first, one row each: first name, the Warden's
+   Verified or Not verified, Close match, the reason in full and every shown detail it doesn't already say (three beside
+   it, the rest under "More"), and a small Yes and No;
    a connection gets a small "Get chat link", which asks the person's AI for the link as their own message, in fixed
    words and the match's id alone, so the link never passes through the card. Belong's questions about a listing sit
    under it, a yes or no answered here (answer_question). Yes and No call the answer tool through the host; a host that
    refuses to run it gets the answer as the person's own message to their AI instead (ui/message), in fixed words and
-   the match's id alone, never anything another person wrote. A host that is only slow gets nothing more: its answer
-   still lands when it comes. While it is on screen the card asks the host for the person's matches and live listings
+   the match's id alone, never anything another person wrote. A host that is only slow gets nothing more: the buttons
+   stay off until that same call settles, and its answer lands when it comes. Belong refusing an answer, or a message
+   that didn't reach their AI, shows one fixed line on the row (never Belong's reasons), and the person can try again. While it is on screen the card asks the host for the person's matches and live listings
    again (match_card_refresh), from every 30 seconds, slower while nothing changes, and stops after a while, saying how
    to see the latest, and starting again when the person comes back to it. It keeps to what it began with: one match, or
    the listing and state its matches call asked for.
 
    What the person does in the card, and a connection it sees, is told to their AI (ui/update-model-context) in fixed
-   words and Belong's ids alone, never anything another person wrote, so the AI's next turn knows. A refused call draws
-   nothing and asks the host for no height. */
+   words and Belong's ids alone, never anything another person wrote, so the AI's next turn knows. Each outcome is also
+   said to screen readers (a status line that is never drawn), in the card's same fixed words, a new match by count
+   alone. A refused call draws nothing and asks the host for no height. */
 const SKIP = ["first_name", "seeking", "offering", "headline", "kind", "wants_gender", "wants_age"];
 const BADGE_WORDS = ["Verified", "Not verified"];
 const STATES = { waiting: "You said yes", connected: "Connected", closed: "Match closed", sent: "Sent to your AI",
@@ -101,7 +118,9 @@ const STATES = { waiting: "You said yes", connected: "Connected", closed: "Match
 const RANK = { pending: 0, sent: 1, connected: 2, waiting: 3, closed: 4 };
 const NONE = "No matches yet.", NOT_MATCHING = "Nothing is matching yet.", SAID_NO = "You said no.",
       GONE_ALL = "This isn't on Belong anymore. Ask your AI for your listings.",
-      STALE = "Ask your AI for your matches to see the latest.", CHAT = "Get chat link";
+      STALE = "Ask your AI for your matches to see the latest.", CHAT = "Get chat link", ANSWERED = "Answered",
+      MORE = "More", NOT_TAKEN = "Belong didn't take that. Ask your AI why.",
+      NOT_SENT = "That didn't reach your AI. Try again.";
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
 const FIRST_WAIT = 30000, LONGEST_WAIT = 300000, STOP_AFTER = 900000, FIRST_LOOK = 2000, ANSWER_WAIT = 8000,
       REFRESH_WAIT = 15000;
@@ -116,7 +135,9 @@ const told = [];  /* what the card last told the model, in fixed words and Belon
 const pending = new Map();
 const cards = new Map();
 const order = [];
-const answering = new Map();  /* match id -> "yes" or "no", while its answer call is out */
+const answering = new Map();  /* match id -> "yes" or "no", while its answer call is out, however long it takes */
+const rowNote = new Map();  /* match id or question key -> NOT_TAKEN or NOT_SENT, until the person tries again */
+const moreOpen = new Set();  /* rows whose "More" the person opened, kept open when the card draws again */
 /* The profile screen: the tools whose result is a listing's profile, the input keys only their calls carry (for a host
    that doesn't say which tool opened the card), and the listings drawn, in the result's order. */
 const PROFILE_TOOLS = ["listings", "save_listing", "set_visibility", "offers"];
@@ -160,6 +181,13 @@ function tellModel(text) {
     .catch(() => {});
 }
 
+/* One outcome for screen readers (the visually hidden status line): the card's own fixed words, a new match only by
+   count. Nothing is drawn for it. */
+function announce(text) {
+  const s = document.getElementById("status");
+  if (s && text) s.textContent = text;
+}
+
 function el(tag, cls, text) {
   const e = document.createElement(tag);
   if (cls) e.className = cls;
@@ -173,8 +201,8 @@ const plain = v => Array.isArray(v) ? v.map(String).join(", ") : String(v);
 const firstName = shown => typeof shown.first_name === "string" && shown.first_name ? shown.first_name : "";
 const word = v => typeof v === "string" && v ? v : undefined;
 
-/* What the other person shows about themselves (never what they'd like in someone), up to three, leaving out what the
-   reason already says. */
+/* What the other person shows about themselves (never what they'd like in someone), every one, leaving out what the
+   reason already says. A row shows three and the rest under "More". */
 function facts(shown, reason) {
   const out = [];
   const said = typeof reason === "string" ? reason.toLowerCase() : "";
@@ -186,7 +214,7 @@ function facts(shown, reason) {
     else if (d.about !== "them") text = cap(d.name) + ": " + [].concat(v.values || []).map(String).join(", ");
     if (text && !(said && said.includes(text.toLowerCase()))) out.push(text);
   }
-  return out.slice(0, 3);
+  return out;
 }
 
 /* A listing's name from what it shows: its headline, else who it's looking for, else whom a dating listing would like
@@ -348,6 +376,7 @@ function drawProfile(l, focusable, primary) {
   const state = starting.get(l.listing_id);
   const foot = el("div", "foot");
   const where = state === "gone" ? LISTING_GONE : state === "sent" ? STATES.sent : state === "failed" ? START_FAILED :
+                state === "unsent" ? NOT_SENT :
                 state === "changed" && canStart(l) ? START_CHANGED : standing(l);
   foot.append(el("span", "caption where", where));
   if (canStart(l) && state !== "sent" && state !== "gone") {
@@ -410,6 +439,7 @@ async function redraw(id) {
    as any matches card does; a card of several listings draws them again instead. A live listing's saved changes only
    draw it again. */
 function started(id, wasLive) {
+  announce("Matching");
   tellModel(wasLive ? "The person made the changes to listing " + id + " live in the Belong card."
                     : "The person started matching listing " + id + " in the Belong card.");
   const l = profiles.get(id);
@@ -447,13 +477,14 @@ async function startMatching(id) {
   if (!refused && (!isDetail(now) || !drawn || drawnOf(now) !== drawnOf(drawn))) {
     if (isDetail(now)) profiles.set(id, now);
     starting.set(id, isDetail(now) ? "changed" : now === GONE ? "gone" : "failed");
+    announce(isDetail(now) ? START_CHANGED : now === GONE ? LISTING_GONE : START_FAILED);
     focusAfter = "start:" + id;
     render();
     return;
   }
   /* Belong refusing it: their AI is told, in fixed words and the id alone, so it can say why when asked. */
-  const refusedNote = () => tellModel("Start matching listing " + id + " was refused in the Belong card: call listings " +
-                                      "for this listing to see what it still needs.");
+  const refusedNote = () => tellModel("Start matching listing " + id + " was refused in the Belong card: ask Belong " +
+                                      "again with start_matching or listings to see why.");
   if (!refused) {
     starting.set(id, "out");
     const call = request("tools/call", { name: "start_matching", arguments: { listing_id: id } });
@@ -461,11 +492,15 @@ async function startMatching(id) {
       state = settleStart(id, await within(call, ANSWER_WAIT, false));
       if (state) refusedNote(); else took = true;
     } catch (e) {
-      if (e === LATE) call.then(r => { const s = settleStart(id, r);
-                                       if (s) { starting.set(id, s); refusedNote(); render(); }
-                                       else { starting.delete(id); render(); started(id, wasLive); } },
-                                () => {});  /* slow, not refused */
-      else refused = e;
+      if (e !== LATE) refused = e;
+      else {
+        /* Only slow: the button stays off until this same call settles, so no second start goes out meanwhile. */
+        call.then(r => { const s = settleStart(id, r);
+                         if (s) { starting.set(id, s); refusedNote(); announce(START_FAILED); render(); }
+                         else { starting.delete(id); render(); started(id, wasLive); } },
+                  () => { starting.delete(id); render(); });
+        return;
+      }
     }
   }
   if (refused && ID.test(id)) {
@@ -475,9 +510,10 @@ async function startMatching(id) {
       await within(request("ui/message", { role: "user", content: [{ type: "text", text: "Start matching listing " + id + "." }] }),
                    ANSWER_WAIT, true);
       state = "sent";
-    } catch (e2) { /* nothing sent: the person can try again */ }
+    } catch (e2) { state = "unsent"; }  /* nothing sent: the person can try again */
   }
   if (state) starting.set(id, state); else starting.delete(id);
+  announce(state === "failed" ? START_FAILED : state === "sent" ? STATES.sent : state === "unsent" ? NOT_SENT : null);
   focusAfter = "start:" + id;
   render();
   if (took) started(id, wasLive);
@@ -519,11 +555,23 @@ function draw(m, focusable) {
   const main = el("div");
   const who = el("div", "who");
   who.append(el("span", "label", name));
-  if (m.verified === BADGE_WORDS[0]) who.append(el("span", "caption tertiary", m.verified));  /* the Warden's word alone */
+  if (BADGE_WORDS.includes(m.verified)) who.append(el("span", "caption tertiary", m.verified));  /* the Warden's word alone */
   if (m.close) who.append(el("span", "caption tertiary", "Close match"));
   main.append(who);
-  const said = [facts(shown, m.reason).join(" · "), typeof m.reason === "string" ? m.reason : ""].filter(Boolean).join(" — ");
-  if (said) { const p = el("p", "caption said", said); p.title = said; main.append(p); }
+  /* The whole reason, wrapping, and every shown detail: three beside it, the rest under "More" (keyboard-reachable), so
+     everything is there to read before Yes or No. */
+  const all = facts(shown, m.reason);
+  const said = [all.slice(0, 3).join(" · "), typeof m.reason === "string" ? m.reason : ""].filter(Boolean).join(" — ");
+  if (said) main.append(el("p", "caption said", said));
+  if (all.length > 3) {
+    const more = el("details", "caption more");
+    more.append(el("summary", null, MORE));
+    all.slice(3).forEach(t => more.append(el("p", null, t)));
+    if (moreOpen.has(m.match_id)) more.open = true;
+    more.addEventListener("toggle", () => { if (more.open) moreOpen.add(m.match_id); else moreOpen.delete(m.match_id); });
+    main.append(more);
+  }
+  if (rowNote.has(m.match_id)) main.append(el("p", "caption row-note", rowNote.get(m.match_id)));
   row.append(main);
   if (m.state === "pending") {
     const actions = el("div", "actions");
@@ -566,10 +614,13 @@ function draw(m, focusable) {
 function drawQuestion(q, focusable) {
   const key = "q-" + q.listing_id + "-" + q.question_id;
   const row = el("div", "question");
-  row.append(el("p", "body-s", typeof q.question === "string" ? q.question : ""));
+  const text = el("div");
+  text.append(el("p", "body-s", typeof q.question === "string" ? q.question : ""));
+  if (rowNote.has(key)) text.append(el("p", "caption row-note", rowNote.get(key)));
+  row.append(text);
   const state = questionState.get(key);
   if (state === "done" || state === "sent") {
-    row.append(el("span", "caption state", state === "done" ? "Answered" : STATES.sent));
+    row.append(el("span", "caption state", state === "done" ? ANSWERED : STATES.sent));
   } else if (q.answer_type === "yes_no") {
     const actions = el("div", "actions");
     for (const [yes, label, cls] of [[true, "Yes", "btn secondary sm"], [false, "No", "btn ghost sm"]]) {
@@ -591,28 +642,44 @@ async function answerQuestion(q, yes) {
   const key = "q-" + q.listing_id + "-" + q.question_id;
   if (questionState.get(key) === "out" || !ID.test(q.listing_id) || !ID.test(q.question_id)) return;
   questionState.set(key, "out");
+  rowNote.delete(key);
   focusAfter = key + (yes ? "-yes" : "-no");
   render();
   const call = request("tools/call", { name: "answer_question",
                                        arguments: { listing_id: q.listing_id, question_id: q.question_id, answer: { yes } } });
-  let state = null;
-  try {
-    const r = await within(call, ANSWER_WAIT, false);
+  /* Belong's answer, whenever it comes: answered, or refused (one fixed line, and their AI told in fixed words). */
+  const settled = r => {
     if (r && !r.isError) {
-      state = "done";
+      questionState.set(key, "done");
       tellModel("The person answered " + (yes ? "yes" : "no") + " to Belong's question " + q.question_id +
                 " on listing " + q.listing_id + " in the Belong card.");
+      announce(ANSWERED);
+    } else {
+      questionState.delete(key);
+      rowNote.set(key, NOT_TAKEN);
+      tellModel("Belong refused the answer to question " + q.question_id + " on listing " + q.listing_id +
+                " in the Belong card.");
+      announce(NOT_TAKEN);
     }
+  };
+  try {
+    settled(await within(call, ANSWER_WAIT, false));
   } catch (e) {
-    if (e !== LATE) {
-      const text = (yes ? "Yes" : "No") + " to Belong's question " + q.question_id + " on listing " + q.listing_id + ".";
-      try {
-        await within(request("ui/message", { role: "user", content: [{ type: "text", text }] }), ANSWER_WAIT, true);
-        state = "sent";
-      } catch (e2) { /* nothing sent: the person can try again */ }
+    if (e === LATE) {  /* only slow: the buttons stay off until this same call settles */
+      call.then(r => { settled(r); render(); }, () => { questionState.delete(key); render(); });
+      return;
+    }
+    const text = (yes ? "Yes" : "No") + " to Belong's question " + q.question_id + " on listing " + q.listing_id + ".";
+    try {
+      await within(request("ui/message", { role: "user", content: [{ type: "text", text }] }), ANSWER_WAIT, true);
+      questionState.set(key, "sent");
+      announce(STATES.sent);
+    } catch (e2) {  /* nothing sent: the person can try again */
+      questionState.delete(key);
+      rowNote.set(key, NOT_SENT);
+      announce(NOT_SENT);
     }
   }
-  if (state) questionState.set(key, state); else questionState.delete(key);
   render();
 }
 
@@ -620,11 +687,16 @@ async function answerQuestion(q, yes) {
    Belong's id alone, so their AI gets the link (chat_link) in the open and hands it to them. */
 async function askChat(id) {
   if (!ID.test(id) || chatAsked.has(id)) return;
+  rowNote.delete(id);
   try {
     await within(request("ui/message", { role: "user", content: [{ type: "text", text: "Get me a chat link for match " + id + "." }] }),
                  ANSWER_WAIT, true);
     chatAsked.add(id);
-  } catch (e) { /* nothing sent: the person can try again */ }
+    announce(STATES.linked);
+  } catch (e) {  /* nothing sent: the person can try again */
+    rowNote.set(id, NOT_SENT);
+    announce(NOT_SENT);
+  }
   focusAfter = id;
   render();
 }
@@ -732,6 +804,7 @@ function take(result, fromRefresh) {
   }
   if (screen !== "matches" || mode === "profile") return false;
   mode = "matches";
+  const drawnBefore = listed || cards.size > 0;  /* a first look announces nothing: it is the card's first drawing */
   const all = Array.isArray(data.matches);
   if (all && !fromRefresh) whole = true;
   let changed = false;
@@ -747,34 +820,47 @@ function take(result, fromRefresh) {
                                              (!filter.listing_id || q.listing_id === filter.listing_id));
     if (JSON.stringify(next) !== JSON.stringify(questions)) { questions.splice(0, questions.length, ...next); changed = true; }
   }
+  let added = 0, joined = false;
   for (const m of all ? data.matches : data.match ? [data.match] : []) {
     if (!m || typeof m.match_id !== "string" || !ours(m, fromRefresh)) continue;
     const before = cards.get(m.match_id);
-    if (!before) order.push(m.match_id);
+    if (!before) { order.push(m.match_id); added++; }
     if (JSON.stringify(before) !== JSON.stringify(m)) changed = true;
     /* A match the card saw become connected: the person's AI is told, so it can offer the chat link. */
     if (before && before.state !== "connected" && m.state === "connected" && ID.test(m.match_id)) {
       tellModel("Match " + m.match_id + " is now connected: both said yes.");
+      joined = true;
     }
     cards.set(m.match_id, m);
   }
+  /* What a refresh brought, for screen readers: new matches by count alone, and a connection. */
+  if (fromRefresh && added && drawnBefore) announce(added === 1 ? "1 new match." : added + " new matches.");
+  else if (joined) announce(STATES.connected);
   return changed;
 }
 
-/* An answer call's result: Belong took it (true) or refused it (false, so the person can try again). */
+/* An answer call's result: Belong took it (true) or refused it (false: one fixed line on the row, their AI told in fixed
+   words and the id alone, and the person can try again). */
 function settle(id, said, result) {
-  if (!result || result.isError) return false;
+  if (!result || result.isError) {
+    rowNote.set(id, NOT_TAKEN);
+    tellModel("Belong refused the answer to match " + id + " in the Belong card.");
+    announce(NOT_TAKEN);
+    return false;
+  }
   if (!take(result, false) && said === "no") cards.set(id, { ...cards.get(id), state: "closed" });
   const now = cards.get(id);
   if (!(now && now.state === "connected" && said === "yes")) {  /* a connection says so itself (take) */
     tellModel("The person said " + said + " to match " + id + " in the Belong card.");
   }
+  announce(now && now.state === "connected" ? STATES.connected : said === "yes" ? STATES.waiting : SAID_NO);
   return true;
 }
 
 async function answer(id, said) {
   if (answering.has(id)) return;
   answering.set(id, said);
+  rowNote.delete(id);
   focusAfter = id + ":" + said;
   render();
   const call = request("tools/call", { name: "answer", arguments: { match_id: id, answer: said } });
@@ -782,17 +868,26 @@ async function answer(id, said) {
   try {
     settle(id, said, await within(call, ANSWER_WAIT, false));
   } catch (e) {
-    if (e === LATE) call.then(r => { if (settle(id, said, r)) render(); }, () => {});  /* slow, not refused */
-    else refused = e;
+    if (e === LATE) {
+      /* Only slow: Yes and No stay off until this same call settles, so no second or contrary answer goes out. */
+      call.then(r => { answering.delete(id); settle(id, said, r); render(); },
+                () => { answering.delete(id); render(); });
+      return;
+    }
+    refused = e;
   }
-  if (refused && /^[A-Za-z0-9_-]{1,64}$/.test(id)) {
+  if (refused && ID.test(id)) {
     /* The host refused to run the card's call: the answer goes as the person's own message, for their AI to send. Fixed
        words and Belong's id for the match only: what another person wrote never reaches the AI as the person's words. */
     const text = (said === "yes" ? "Yes to match " : "No to match ") + id + ".";
     try {
       await within(request("ui/message", { role: "user", content: [{ type: "text", text }] }), ANSWER_WAIT, true);
       cards.set(id, { ...cards.get(id), state: "sent" });
-    } catch (e2) { /* nothing sent: the person can try again */ }
+      announce(STATES.sent);
+    } catch (e2) {  /* nothing sent: the person can try again */
+      rowNote.set(id, NOT_SENT);
+      announce(NOT_SENT);
+    }
   }
   answering.delete(id);
   focusAfter = id + ":" + said;
@@ -824,6 +919,7 @@ async function refresh() {
       /* Nothing the card showed is on Belong anymore (a reset, or every listing withdrawn): one line says so, rather
          than marking each match closed as if the other person had closed it. */
       line = GONE_ALL;
+      announce(GONE_ALL);
       stop();
       render();
     } else if (data) {

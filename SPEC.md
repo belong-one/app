@@ -1335,23 +1335,31 @@ name, kinds and a fixed severity; an answers request kept is always a finding; `
   says one short line instead of repeating them. A host that supports the extension draws the card with the tool's
   result: one block per live listing (named in sentence case by its shown headline, else seeking, else, for dating,
   whom it would like to meet; "Matching" or "Paused"), each with its matches as rows, those waiting for an answer first,
-  then connections, then the rest (first name, "Verified", "Close match" in a neutral caption, up to three shown details
-  the reason doesn't already say, age bands with an en dash, and the reason on one line, a small Yes and No), or "No
-  matches yet."; Belong's yes-or-no questions about a listing sit under it with a quiet Yes and No (`answer_question`
+  then connections, then the rest (first name, the Warden's "Verified" or "Not verified" as the view carries it, "Close
+  match" in a neutral caption, the reason in full, wrapping, after up to three shown details it doesn't already say, the
+  rest of them under a native "More" toggle that stays open when the card draws again, age bands with an en dash, a
+  small Yes and No), or "No matches yet."; Belong's yes-or-no questions about a listing sit under it with a quiet Yes and No (`answer_question`
   through the host, else the person's own message "Yes to Belong's question <id> on listing <id>."), other questions
   say "Ask your AI". A connected row has a small secondary "Get chat link", which sends the person's own message "Get me
   a chat link for match <id>." (`ui/message`): their AI gets the link with `chat_link` in the open, so the link never
   passes through the card. A result with no live listing draws "Nothing is matching yet." alone; an answer the AI gave
   that names no match (a no) draws "You said no." and asks for nothing more; a refused call draws nothing and asks the
   host for no height (`size-changed` with height 0). The grid's tracks are `minmax(0, 1fr)`, so long lines never push Yes,
-  No or a state off a phone-width card. If the host hands it no result within 2 seconds of loading, the card asks for
+  No or a state off a phone-width card; at 380px wide or less each row is one column, its buttons wrapping under what it
+  says. Each outcome is also written to a visually hidden `role="status"` line outside the redrawn rows, in the card's
+  same fixed words, a new match by count alone. If the host hands it no result within 2 seconds of loading, the card asks for
   its matches itself. What the person does in the card (an answer, a start), a refusal of its start, and a connection it
   sees are told to their AI with `ui/update-model-context` in fixed words and Belong's ids alone (with "The Belong card is
   on screen."), never anything another person wrote; nothing is sent in the person's name for it. Yes and No call `answer` through the host, waiting up to 8
   seconds; if the host refuses to run it (an error), the card sends the person's own message instead (`ui/message`,
   "Yes to match <id>.", fixed words and Belong's id alone, never anything the other person wrote) for their AI to act
   on, and the row says "Sent to your AI"; a host that is only slow gets no message, its late result still lands, and
-  the row's buttons stay off while the answer is out; a refusal from Belong sends nothing.
+  the row's buttons (a question's, Start matching) stay off until that same call settles, with no timer of its own; a
+  refusal from Belong sends nothing, shows one fixed line on the row ("Belong didn't take that. Ask your AI why."), and
+  tells the AI "Belong refused the answer to match <id> in the Belong card."; a person's own message the host wouldn't
+  take says "That didn't reach your AI. Try again." `answer_question` takes only an answer of its question's shape
+  (exactly `{"yes": true|false}`, or an age range's whole-number `min` and `max`); anything else is refused and the
+  question stays.
   While on screen it calls `match_card_refresh` (marked `visibility: ["app"]`, so hosts keep it from the model; no
   arguments; all the person's own matches and live listings; 20 calls a minute), at once when it becomes visible, then
   after 30 seconds, doubling while nothing changes up to 5 minutes, and stops 15 minutes after it was shown (then it says

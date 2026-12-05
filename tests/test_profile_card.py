@@ -472,5 +472,56 @@ console.log(JSON.stringify({ gone, contexts }));
         self.assertIn("Start matching listing L2 was refused in the Belong card", got["contexts"][-1])
 
 
+    def test_a_slow_start_keeps_the_button_off_until_that_call_settles(self):
+        """No new timer and no second start: once the wait runs out the same start_matching call is still out, so the
+        button stays off; when it lands the card goes on as if it had come in time, and a refusal then says so."""
+        for late_ok in (True, False):
+            got = self.card(r"""
+await opened("save_listing");
+host(result({ listing: CHOIR }));
+button("Start matching").on.click();
+await now(CHOIR);
+const call = calls().pop();
+timers.filter(t => t.ms === 8000).forEach(t => t.f());
+await tick(); await tick();
+button("Start matching").on.click();
+await tick();
+const during = { off: button("Start matching").disabled, starts: calls().filter(c => c.params.name === "start_matching").length,
+                 asks: calls().filter(c => c.params.name === "listings").length };
+host({ jsonrpc: "2.0", id: call.id, result: LATE_OK ? { structuredContent: { listing:
+  { listing_id: "L1", live: true, active: true, entry: { accepted: true } } } } : { isError: true, content: [] } });
+await tick(); await tick();
+const contexts = posted.filter(m => m.method === "ui/update-model-context").map(m => m.params.content[0].text);
+console.log(JSON.stringify({ during, after: texts(root), status: status.textContent, contexts,
+  messages: posted.filter(m => m.method === "ui/message").length }));
+""".replace("LATE_OK", "true" if late_ok else "false"))
+            self.assertEqual(got["during"], {"off": True, "starts": 1, "asks": 1})
+            self.assertEqual(got["messages"], 0)
+            if late_ok:
+                self.assertIn("The person started matching listing L1 in the Belong card.", got["contexts"][-1])
+                self.assertEqual(got["status"], "Matching")
+            else:
+                self.assertIn("Matching didn't start. Ask your AI why.", got["after"])
+                self.assertIn("Start matching listing L1 was refused in the Belong card: ask Belong again with "
+                              "start_matching or listings to see why.", got["contexts"][-1])
+                self.assertNotIn("still needs", got["contexts"][-1])  # a refusal isn't assumed to be a missing detail
+
+    def test_an_ask_that_didnt_reach_the_ai_says_so_and_leaves_the_button(self):
+        got = self.card(r"""
+await opened("listings");
+host(result({ listings: [CHOIR] }));
+button("Start matching").on.click();
+const ask = calls().pop();
+host({ jsonrpc: "2.0", id: ask.id, error: { code: -32601, message: "Not supported" } });
+await tick(); await tick();
+const m = posted.filter(x => x.method === "ui/message").pop();
+host({ jsonrpc: "2.0", id: m.id, error: { code: -32601, message: "Not supported" } });
+await tick(); await tick();
+console.log(JSON.stringify({ drawn: texts(root), enabled: !button("Start matching").disabled, status: status.textContent }));
+""")
+        self.assertIn("That didn't reach your AI. Try again.", got["drawn"])
+        self.assertTrue(got["enabled"])
+        self.assertEqual(got["status"], "That didn't reach your AI. Try again.")
+
 if __name__ == "__main__":
     unittest.main()

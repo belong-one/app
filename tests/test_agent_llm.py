@@ -647,6 +647,45 @@ class InTheDemo(unittest.TestCase):
         self.assertEqual(by["me:free time"]["value"], ["weekends"])  # one it can write: written again
         self.assertEqual(by["seeking"]["value"], "a climbing partner")
 
+    def test_an_unexpected_failure_never_leaves_the_listing_busy(self):
+        """Any failure of the model's turn, not only an unreachable one: the offline agent replies, nothing half done
+        stays in the conversation, and the listing takes the next message."""
+        class Breaks:
+            def respond(self, conversation, *a, **kw):
+                conversation.append({"role": "user", "content": "x"})
+                raise ValueError("bad answer")
+        s = DemoSession(seed=7, agent=Breaks())
+        s.verify("A", "Yuki", born(27), "woman")
+        s.agent_message("A", "Looking for a climbing partner in Osaka on weekends.")
+        mine = s.slots["A"].listing()
+        self.assertFalse(mine.agent_busy)
+        self.assertEqual(mine.agent_conversation, [])
+        self.assertIsNotNone(mine.draft)
+        s.agent_message("A", "Weekends only.")  # not refused as still replying
+
+    def test_a_turn_writes_nothing_to_a_listing_deleted_meanwhile(self):
+        """The listing was deleted while its agent was replying: its save lands nowhere, and no separate listing is
+        started from it."""
+        class DeletesMeanwhile:
+            def __init__(self, s, mine, draft):
+                self.s, self.mine, self.draft = s, mine, draft
+
+            def respond(self, conversation, text_, name, band, current, **kw):
+                self.s.delete_listing("A", self.mine.id)
+                return "Saved.", copy.deepcopy(self.draft)
+        for separate in (True, False):
+            with self.subTest(separate=separate):
+                s = DemoSession(seed=7, agent=None)
+                s.verify("A", "Yuki", born(27), "woman")
+                s.agent_message("A", "Looking for a climbing partner in Osaka on weekends.")
+                mine = s.slots["A"].listing()
+                draft = {**copy.deepcopy(mine.draft), "headline": "changed", "separate": separate}
+                s.llm = DeletesMeanwhile(s, mine, draft)
+                s.agent_message("A", "Also bouldering.", listing_id=mine.id)
+                self.assertEqual(s.slots["A"].listings, [])
+                self.assertFalse(mine.agent_busy)
+                self.assertNotEqual(mine.draft.get("headline"), "changed")
+
 
 if __name__ == "__main__":
     unittest.main()

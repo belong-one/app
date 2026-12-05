@@ -3988,6 +3988,7 @@ class DemoSession:
                     "answers": self._answers(listing)}
             knows = llm is not None and "said" in inspect.signature(llm.respond).parameters
             gender = self._gender_kw(llm, st)
+            start = len(conversation)
 
         reply = draft = None
         with usage.metering() as meter:  # what the model's calls use, for their plan's allowance
@@ -4002,11 +4003,18 @@ class DemoSession:
                     with self.lock:
                         if self.llm is llm and not self.real:  # real accounts: this turn only (TRUST.md #132)
                             self.llm, self.agent_status = None, f"Rule-based agent: {e}"
+                except Exception:  # any other failure: the offline agent replies below, and the listing is never left busy
+                    reply = draft = None
+                    del conversation[start:]  # nor anything half done in the conversation
 
         with self.lock:
             if st.deleted or generation != self.generation:
                 return  # the demo was reset while the agent was thinking
             listing.agent_busy = False
+            if listing not in st.listings:  # deleted or replaced while it was replying: nothing is written to it, and no
+                self._used_today(st)  # separate listing is started from it; its turn still counts on their allowance
+                st.used += meter.tokens
+                return
             if reply is None:
                 # The offline agent reads only what the person typed, never a model's words.
                 shown = len(listing.chat)
@@ -5395,6 +5403,7 @@ class DemoSession:
             in_use = self.details_in_use()
             said = self._said(mine)  # what they typed, never this turn: the app writes it
             gender = self._gender_kw(llm, st)  # known, like their name and age band (agent_llm.who_line)
+            start = len(conversation)
         ask = (f'Belong asked me: "{question_text}" and I said yes. Update my listing so its headline and '
                "description describe what I agreed to now. Keep everything else as it is, and keep "
                "separate_listing false.")
@@ -5408,6 +5417,9 @@ class DemoSession:
                     _, draft = self._agent_call(st, llm.respond, conversation, ask, name, band, current, in_use=in_use, **gender)
             except AgentUnavailable:
                 pass
+            except Exception:  # any other failure: the update goes on without new wording, never leaving them waiting
+                draft = None
+                del conversation[start:]  # nor anything half done in the conversation
         with self.lock:
             self._used_today(st)
             st.used += meter.tokens  # its notice, if any, follows the answer's own line below

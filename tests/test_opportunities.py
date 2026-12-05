@@ -160,6 +160,56 @@ class WhatTheRequestShares(unittest.TestCase):
         self.assertEqual([f.key for f in your_info.missing_wishes(other, cooks)], ["both:subject"])
 
 
+    def test_a_shared_detail_carries_only_the_values_their_info_shows(self):
+        """A "both" detail of several values, one of which their info shows: the would-be listing (and so the draft
+        made from it) shares that one only, never a value the person never gave."""
+        other = Listing(person_id="o1", intent_text="Looking for a study partner.", exactness=0.5, owner_id="o1",
+                        updated_at="2026-10-01T00:00:00Z", fields=(
+            Field("city", "Oslo", SHOWN, False), Field("country", "Norway", SHOWN, False),
+            Field("seeking", "a study partner", SHOWN, False), Field("offering", "a study partner", SHOWN, False),
+            Field("both:subject", ("geology", "astronomy"), SHOWN, False, "same", (), True)))
+        info = [{"key": "me:about me", "label": "About me", "values": ["Astronomy"], "sensitive": False, "vis": {}}]
+        cand, rows = your_info.candidate(other, info, "me1", "Ines", "30-34", "c1", "2026-10-20T09:00:00Z")
+        self.assertEqual([list(f.strings()) for f in cand.fields if f.key == "both:subject"], [["astronomy"]])
+        draft = your_info.draft_of(cand, rows, "Ines", "30-34")
+        self.assertEqual([f["value"] for f in draft["fields"] if f["key"] == "both:subject"], [["astronomy"]])
+
+
+class TheirPlaceForACard(unittest.TestCase):
+    def _other(self, city, country, seeking="a tile setter"):
+        return Listing(person_id="o1", intent_text="Looking for someone.", exactness=0.5, owner_id="o1",
+                       updated_at="2026-10-01T00:00:00Z", fields=(
+            Field("city", city, SHOWN, False), Field("country", country, SHOWN, False),
+            Field("kind", "other", SHOWN, False), Field("seeking", seeking, SHOWN, False),
+            Field("offering", "a homeowner", SHOWN, False)))
+
+    def test_the_would_be_listing_takes_the_place_of_theirs_that_is_near(self):
+        """With several places in their info, the would-be listing takes the one the other listing is near (the rule
+        looks admits it by), not simply the first: a listing near their second city is tried from that city."""
+        info = [{"key": "city", "label": "City", "values": ["Lyon", "Paris"], "sensitive": False, "vis": {}},
+                {"key": "country", "label": "Country", "values": ["France"], "sensitive": False, "vis": {}}]
+        cand, _ = your_info.candidate(self._other("Versailles", "France"), info, "me1", "Ines", "30-34", "c1",
+                                      "2026-10-20T09:00:00Z")
+        self.assertEqual(cand.shown()["city"], "Paris")
+        self.assertEqual(cand.shown()["country"], "France")
+
+    def test_the_persons_scope_is_read_before_the_cut(self):
+        """looks reads the person's own scope (keep) before it cuts to OPPORTUNITY_LOOKS, so listings their scope
+        leaves out never take the places of ones it keeps."""
+        from belong.matching.marketboard import Marketboard
+        board = Marketboard()
+        n = your_info.OPPORTUNITY_LOOKS
+        for i in range(n + 3):
+            pid = f"o{i}"
+            seeking = "a tile setter" if i < n else "a bookbinder"
+            board.put(Person(id=pid, verified=True, age_band="30-34", created_at="2026-09-01T00:00:00Z"),
+                      replace(self._other("Ghent", "Belgium", seeking), person_id=pid, owner_id=pid))
+        info = [{"key": "city", "label": "City", "values": ["Ghent"], "sensitive": False, "vis": {}},
+                {"key": "country", "label": "Country", "values": ["Belgium"], "sensitive": False, "vis": {}}]
+        keep = lambda shown: shown.get("seeking") == "a bookbinder"
+        self.assertEqual(sorted(your_info.looks(board, "me1", info, keep=keep)), ["o30", "o31", "o32"])
+
+
 class TheListingAgentStartsFromIt(unittest.TestCase):
     def test_a_new_listings_agent_is_told_to_start_from_their_info(self):
         """Their own info (their main profile) goes to their own listing's agent to start the listing from: each item

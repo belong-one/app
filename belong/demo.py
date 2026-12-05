@@ -8195,12 +8195,11 @@ class DemoSession:
                 st.opportunity_cache = (tag, {})
             tested = st.opportunity_cache[1]
             skip = taken | {l.id for l in st.listings}
-            for pid in your_info.looks(self.board, st.person_id, st.info, offering, skip, self._looks_order(st)):
+            # Their own scope first, strictly, from what each listing shows alone (preferences.keeps), read by looks
+            # before its cut: a listing it leaves out is never tested, so it is never shown and never counted.
+            for pid in your_info.looks(self.board, st.person_id, st.info, offering, skip, self._looks_order(st),
+                                       lambda shown: preferences.keeps(st.scope, shown, places)):
                 other = self.board.listing(pid)
-                # Their own scope first, strictly, from what that listing shows alone (preferences.keeps): a listing
-                # it leaves out is never tested, so it is never shown and never counted.
-                if not preferences.keeps(st.scope, other.shown(), places):
-                    continue
                 was = tested.get(pid)
                 if was is None or was[0] is not other or was[1] is None:
                     tested[pid] = was = (other, self._opportunity(st, other))

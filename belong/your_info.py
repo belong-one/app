@@ -544,12 +544,19 @@ def candidate(other: Listing, info: list, owner: str, first_name: str, age_band:
             {"key": "kind", "value": "other", "visibility": SHOWN},
             {"key": "seeking", "value": seeking, "visibility": SHOWN},
             {"key": "offering", "value": offering, "visibility": SHOWN}]
+    # Their city and country as one of their own places (city, country) that the other listing shows it is near
+    # (near_place, the rule looks admits it by), the same city first: never a city of one place with the country of
+    # another. With none near (a listing that meets online), each as below.
+    near = [p for p in places(info) if near_place(p, other.shown())]
+    place = next((p for p in near if canonical(p[0]) == canonical(_shown(other, "city") or "")), near[0] if near else None)
     for key in ("city", "country", "travel"):
         item = find(info, key)
         if item is None:
             continue
         theirs = _shown(other, key)
         value = next((v for v in item["values"] if theirs and canonical(v) == canonical(theirs)), item["values"][0])
+        if place is not None and key != "travel":
+            value = place[0] if key == "city" else place[1]
         rows.append({"key": key, "value": value, "visibility": visibility_of(item, value)})
     for f in other.fields:
         about, name = split_key(f.key)
@@ -561,10 +568,13 @@ def candidate(other: Listing, info: list, owner: str, first_name: str, age_band:
             values = values_at(item, vis)
             values = values[:1] if f.compare == "steps" else values  # their own value on a scale is one step
             rows.append(agent.detail_row("me", name, f.compare, f.steps, values, vis))
+    mine = {canonical(v) for v in fitted_values(info)}
     for f in other.fields:  # what the request shares, when their info says it: always shown, as a shared detail is
         about, name = split_key(f.key)
         if about == "both" and f.visibility == SHOWN and not says_nothing(f) and _shares(f, info):
-            rows.append(agent.detail_row("both", name, f.compare, f.steps, list(f.strings()), SHOWN))
+            # Only the values their info shows (_shares' own reading), never one of the other listing's they never gave
+            rows.append(agent.detail_row("both", name, f.compare, f.steps,
+                                         [v for v in f.strings() if canonical(v) in mine], SHOWN))
     for f in assume:
         about, name = split_key(f.key)
         rows.append(agent.detail_row("both" if about == "both" else "me", name, f.compare, f.steps,
@@ -627,12 +637,14 @@ def has_live_listing(board, person_id: str) -> bool:
     return any(l.owner == person_id and l.active for l in board.listings())
 
 
-def looks(board, person_id: str, info: list, offering=(), skip=frozenset(), order=None) -> list:
+def looks(board, person_id: str, info: list, offering=(), skip=frozenset(), order=None, keep=None) -> list:
     """The listings worth trying for this person, by structured rules only: active, not dating, by someone else, not
     skipped (their own, dismissed, taken or introduced), showing what it looks for, not exactly what a listing of theirs
     already offers, and near one of their places (near_place) or meeting online. order(listing id) -> a sort key (the
     Matchmaker AI's embedding similarity to their own listings, embedding_order), else board order. Whether they could
-    give what it looks for is the Matchmaker AI's (ai_pair), never read here. At most OPPORTUNITY_LOOKS ids."""
+    give what it looks for is the Matchmaker AI's (ai_pair), never read here. keep(shown fields): the person's own scope
+    (preferences.keeps), read here with the rest, before the cut, so a listing it leaves out never takes the place of
+    one it keeps. At most OPPORTUNITY_LOOKS ids."""
     places_ = places(info)
     own = {canonical(o) for o in offering if isinstance(o, str)}
     found = []
@@ -644,6 +656,8 @@ def looks(board, person_id: str, info: list, offering=(), skip=frozenset(), orde
                 or canonical(shown["seeking"]) in own:
             continue
         if shown.get("format") != "Online" and not any(near_place(p, shown) for p in places_):
+            continue
+        if keep is not None and not keep(shown):
             continue
         found.append(((order(other.person_id) if order is not None else 0), n, other.person_id))
     return [pid for *_, pid in sorted(found)[:OPPORTUNITY_LOOKS]]
@@ -787,10 +801,8 @@ def opportunity_ask(warden, board, person, first_name: str, info: list, offering
     if not places_:
         return None
     category, place, backing = None, None, []
-    for pid in looks(board, person.id, info, offering, skip, order):
+    for pid in looks(board, person.id, info, offering, skip, order, keep):
         other = board.listing(pid)
-        if keep is not None and not keep(other.shown()):
-            continue
         # Wording only: a miss never drops a listing the Matchmaker AI would approve (it is asked about as ASK_ANY).
         word = fitting_value(other.shown()["seeking"], info, topics_of(other.shown())) or ASK_ANY
         if canonical(word) in asked or (category and canonical(word) != canonical(category)):

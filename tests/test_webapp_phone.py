@@ -548,3 +548,29 @@ class ShownOrHiddenOnTheWebApp(_World, _Page, unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LogOutOnTheWebApp(_World, _Page, unittest.TestCase):
+    """test_signin_page's log out on app.js (TRUST.md #76, #98, #130): Log out asks first, never says the account goes
+    (logging out never deletes one), Cancel sends nothing, and Log out ends this browser's session where the server says;
+    the menu shows the account's own username, from its own GET /me/state."""
+
+    def test_log_out_asks_first_and_never_deletes(self):
+        out = self.run_page("""env.click("user-chip"); await env.advance(10);
+  out.who = env.el("user-chip").innerHTML;
+  env.click("mi-logout"); await env.advance(10);
+  out.ask = env.page(); out.focus = env.ctx.document.activeElement.id;
+  env.click("dlg-cancel"); await env.advance(10);
+  out.after_cancel = env.calls.filter(c => c.url === "/me/logout").length; out.gone = !env.el("dlg-go");
+  env.click("user-chip"); await env.advance(10); env.click("mi-logout"); await env.advance(10);
+  env.click("dlg-go"); await env.advance(50);
+  out.sent = env.calls.filter(c => c.url === "/me/logout").map(c => [c.method, c.body]); out.replaced = env.replaced;""", self.ada)
+        self.assertIn("ada.test", out["who"])  # the stand-in's GET /me/state: this account's own username
+        dialog = out["ask"][out["ask"].index('role="alertdialog"'):]
+        self.assertIn("Log out of Belong?", dialog)
+        self.assertNotIn("delete", dialog.lower())
+        self.assertEqual(PRIMARY.findall(dialog), [])
+        self.assertEqual(out["focus"], "dlg-cancel")
+        self.assertEqual((out["after_cancel"], out["gone"]), (0, True))
+        self.assertEqual(out["sent"], [["POST", {}]])
+        self.assertEqual(out["replaced"], ["https://belong.one/signin.html"])

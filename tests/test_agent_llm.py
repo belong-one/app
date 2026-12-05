@@ -413,7 +413,7 @@ class Drafting(unittest.TestCase):
     def test_a_format_in_other_words_is_put_into_a_fixed_choice_the_warden_accepts(self):
         """The Warden takes a format only from the fixed choices, so the agent's wording is read into one
         first (a negated online word means in person), and the reviewed draft passes the entry check."""
-        from tests.test_demo import fill
+        from tests.helpers import fill
         for wording, fixed in (("online only", "Online"), ("not online", "In person"),
                                ("in-person or remote", "In person or online"), ("only in person", "In person")):
             args = {**CLIMBER, "fields": CLIMBER["fields"] + [{"key": "format", "values": [wording], "visibility": SHOWN}]}

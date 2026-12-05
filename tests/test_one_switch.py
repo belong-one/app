@@ -13,7 +13,7 @@ from pathlib import Path
 from belong import connected, main_agent
 from belong.demo import DemoSession
 from belong.server import ACTIONS
-from tests.test_demo import lonely
+from tests.helpers import lonely
 from tests.helpers import born
 
 WEB = Path(__file__).resolve().parent.parent / "belong" / "web"

@@ -399,7 +399,7 @@ class FairRanking(unittest.TestCase):
 
     def test_the_demo_ranks_with_its_own_introductions_today(self):
         from belong.demo import DemoSession
-        from tests.test_demo import climbers
+        from tests.helpers import climbers
         s = DemoSession(seed=7, agent=None)
         climbers(s)
         s.run_matchmaker()

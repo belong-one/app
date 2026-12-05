@@ -23,7 +23,7 @@ from belong.schema import HIDDEN, SHOWN, Field, Listing, Person
 from belong.sim import run
 from belong.synth import generate
 from tests.helpers import gender_on, detail, warden
-from tests.test_demo import fill
+from tests.helpers import fill
 from tests.helpers import born, js_part
 
 

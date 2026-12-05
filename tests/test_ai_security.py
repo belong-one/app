@@ -26,7 +26,7 @@ from belong.matchmaker_openai import OpenAIJudge
 from belong.schema import HIDDEN, canonical
 from belong.warden import checked_judge
 from tests.helpers import detail, fld, listing, person, warden
-from tests.test_demo import climbers
+from tests.helpers import climbers
 from tests.test_hybrid import synthetic_board
 
 

@@ -403,7 +403,7 @@ class AfterOneListingIsDeleted(unittest.TestCase):
         self.assertIn("R6", {f["audit"] for f in report(board, [new])["findings"]})
 
     def test_the_demo_stores_the_reissue(self):
-        from tests.test_demo import climbers, fill
+        from tests.helpers import climbers, fill
         for leaves, stays in (("A", "B"), ("B", "A")):
             s = DemoSession(seed=7, agent=None)
             climbers(s)
@@ -436,7 +436,7 @@ class OnThePhone(unittest.TestCase):
         return None
 
     def run_case(self, reduced: bool):
-        from tests.test_demo import climbers, fill
+        from tests.helpers import climbers, fill
         s = DemoSession(seed=7, agent=None)
         climbers(s)
         s.run_matchmaker()

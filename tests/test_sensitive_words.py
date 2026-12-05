@@ -17,7 +17,7 @@ from belong.demo import DemoSession
 from belong.matching.marketboard import Marketboard
 from belong.schema import HIDDEN, SHOWN, canonical
 from tests.helpers import detail, fld, listing, person, warden
-from tests.test_demo import fill
+from tests.helpers import fill
 from tests.helpers import born
 
 # (message, the sensitive word in it, the hidden built-in it is recorded under, if any)

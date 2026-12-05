@@ -12,6 +12,9 @@
   document.querySelector(".account").classList.add("ready");
   const $ = id => document.getElementById(id);
   let state = null;
+  // The values a change opens in place (data-edit) are held here: while one is open its value is out of the page, and
+  // the reply's render still writes to it, so Save closes the change on the new value.
+  const shown = { name: $("v-name"), username: $("v-username"), password: $("v-password") };
 
   const b64u = buf => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
   const unb64u = s => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((s.length + 3) % 4)), c => c.charCodeAt(0));
@@ -52,10 +55,10 @@
   function render(a) {
     state = a;
     $("who").textContent = "Signed in as " + a.first_name;
-    $("v-name").textContent = a.first_name;
-    $("v-username").textContent = a.username || "";
+    shown.name.textContent = a.first_name;
+    shown.username.textContent = a.username || "";
     $("v-email").textContent = a.login_email || "";
-    $("v-password").textContent = a.password_set ? (a.password_on ? "Changed " + day(a.password_on) : "Set") : "None";
+    shown.password.textContent = a.password_set ? (a.password_on ? "Changed " + day(a.password_on) : "Set") : "None";
     $("google-row").hidden = !a.google;
     const needs = !a.password_set && !a.google;
     // No password yet: a small "Add" on the Password row opens the form in place.

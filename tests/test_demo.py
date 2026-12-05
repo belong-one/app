@@ -609,7 +609,7 @@ class ProposalsAreAuditedAgainstTheirBoard(unittest.TestCase):
     it, raises no false alarm before the next run, and a bad proposal is still caught after the board moves."""
 
     def hide_a_reason(self, s):
-        from tests.test_demo import climbers
+        from tests.helpers import climbers
         climbers(s)
         s.run_matchmaker()
         pair = next(p for p in s.last_proposals if {p.person_a, p.person_b} == {"demoA-1", "demoB-1"})
@@ -632,7 +632,7 @@ class ProposalsAreAuditedAgainstTheirBoard(unittest.TestCase):
     def test_a_bad_proposal_is_still_caught_after_the_board_moves(self):
         from dataclasses import replace
         s = DemoSession(seed=7, agent=None)
-        from tests.test_demo import climbers
+        from tests.helpers import climbers
         climbers(s)
         s.run_matchmaker()
         good = next(p for p in s.last_proposals if {p.person_a, p.person_b} == {"demoA-1", "demoB-1"})

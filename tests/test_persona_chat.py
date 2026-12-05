@@ -8,7 +8,7 @@ import unittest
 from belong.demo import PERSONA_REPLIES, REACTIONS, DemoSession
 from belong.persona_chat import context
 from belong.schema import HIDDEN, SHOWN
-from tests.test_demo import fill
+from tests.helpers import fill
 from tests.helpers import born
 
 

@@ -223,7 +223,7 @@ class TheBandMovesOn(unittest.TestCase):
         doesn't change on the birthday, only on 1 January, the day every band moves, so its timing gives no month and
         day away."""
         import re
-        from tests.test_demo import fill
+        from tests.helpers import fill
         wall = Clock("2026-12-29T09:00:00")
         s = DemoSession(seed=7, agent=None, wall=wall)
         s.run_inline = True

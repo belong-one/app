@@ -29,7 +29,8 @@ from belong.agent_openai import OpenAIAgent
 from belong.demo import DemoSession
 from belong.schema import HIDDEN, SHOWN, STRICT_EXACTNESS, Field, is_detail_key, split_key
 from tests.test_agent_llm import ScriptedClient, ScriptedPost, det, oa_text, oa_tool, reply, text, tool
-from tests.test_demo import _Node, box_people, fill
+from tests.test_demo import _Node
+from tests.helpers import box_people, fill
 from tests.test_kept_changes import args, kept
 from tests.helpers import Node, born
 

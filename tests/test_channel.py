@@ -24,7 +24,7 @@ from belong.demo import DemoError, DemoSession
 from belong.leaks import leak_report
 from belong.schema import BADGE, HIDDEN, K_CROWD, SHOWN
 from tests.helpers import gender_of, nearly_for
-from tests.test_demo import fill, repair_people
+from tests.helpers import fill, repair_people
 from tests.test_main_agent import MainStub
 from tests.helpers import born
 

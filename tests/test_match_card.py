@@ -222,6 +222,23 @@ class Cards(unittest.TestCase):
         self.assertEqual({tools[n]["_meta"]["ui"]["resourceUri"] for n in ("matches", "match", "answer",
                                                                           "match_card_refresh")}, {URI})
 
+    def test_start_matching_pause_and_withdraw_link_the_card_like_save_listing(self):
+        tools = {t["name"]: t for t in self.a.raw("tools/list")[2]["result"]["tools"]}
+        for name in ("start_matching", "pause_listing", "withdraw"):
+            self.assertEqual(tools[name]["_meta"], tools["save_listing"]["_meta"], name)
+            self.assertIn(connected.PROFILE_NOW, tools[name]["description"], name)
+        self.assertIn("start_matching and pause_listing", mcp.INSTRUCTIONS)
+        # Their replies are unchanged and still pass the Warden's shapes: where the listing stands, and withdrawn.
+        lid = self.a.data("save_listing", kiln("Miragaia"))["listing"]["listing_id"]
+        started = self.a.call("start_matching", {"listing_id": lid})
+        self.assertFalse(started.get("isError"), started)
+        self.assertEqual(started["structuredContent"]["listing"]["listing_id"], lid)
+        self.assertNotIn("fields", started["structuredContent"]["listing"])  # the card reads the whole listing itself
+        paused = self.a.data("pause_listing", {"listing_id": lid, "active": False})
+        self.assertIs(paused["listing"]["active"], False)
+        self.assertEqual(self.a.data("withdraw", {"listing_id": lid}), {"withdrawn": True})
+        self.assertEqual(a20(self.s), [])
+
     def test_a20_catches_a_card_with_data_without_the_wardens_check(self):
         s = new_session(people=30)
         a = Client(s, "Odile", known=True)
@@ -238,11 +255,16 @@ class Cards(unittest.TestCase):
 class CardScript(unittest.TestCase):
     """The card's own script on a small stand-in for an MCP Apps host (node)."""
 
-    def run_card(self, body: str) -> dict:
+    def run_card(self, body: str, swap=None) -> dict:
+        """Runs the card's script, then body, on the stand-in host. swap (old, new) takes one rule out of the script
+        first, for a case that shows the test fails without it."""
         node = shutil.which("node")
         if not node:
             self.skipTest("node isn't installed")
         script = re.search(r"<script>(.*?)</script>", connected.card_text(), flags=re.S).group(1)
+        if swap is not None:
+            self.assertEqual(script.count(swap[0]), 1, swap[0])
+            script = script.replace(*swap)
         prelude = r"""
 const posted = [], listeners = {}, docListeners = {}, timers = [];
 function mk(tag) { return { tag, className: "", textContent: "", children: [], attrs: {}, on: {}, disabled: false,
@@ -277,6 +299,150 @@ const LISTING = { listing_id: "l1", live: true, active: true,
         Path(f.name).unlink()
         self.assertEqual(out.returncode, 0, out.stderr)
         return json.loads(out.stdout.strip().splitlines()[-1])
+
+    # -- a listing's profile stays as Belong has it now ---------------------------------------------------------------
+
+    PROFILE = r"""
+const SAVED = { listing_id: "L1", kind: "other", live: true, active: true, can_start_matching: true, changes_not_live: true,
+  fields: [{ key: "first_name", label: "First name", values: "Ines", visibility: "shown" },
+           { key: "seeking", label: "Looking for", values: "a tandem partner for hill rides", visibility: "shown" },
+           { key: "city", label: "City", values: "Braga", visibility: "shown" }] };
+const opened = async name => {
+  const init = posted.find(m => m.method === "ui/initialize");
+  host({ jsonrpc: "2.0", id: init.id, result: { hostContext: { toolInfo: { id: 1, tool: { name } } } } });
+  await tick();
+};
+const answerLast = async data => {
+  const ask = calls().pop();
+  host({ jsonrpc: "2.0", id: ask.id, result: data });
+  await tick(); await tick();
+  return ask.params;
+};
+const hasButton = label => !!find(root, e => e.tag === "button" && e.textContent === label);
+"""
+
+    def test_a_profile_card_drawn_with_unsaved_changes_redraws_as_live_once_belong_says_so(self):
+        body = self.PROFILE + r"""
+await opened("save_listing");
+host(result({ note: "n", listing: SAVED }));
+const first = { drawn: texts(root), save: hasButton("Save changes") };
+/* The AI then made the change live (start_matching): soon after it is shown the card reads its listing again. */
+timers.filter(t => t.ms === 2000).pop().f();
+const n = calls().length;
+const ask = n ? await answerLast({ structuredContent: { note: "n", listings: [{ ...SAVED, changes_not_live: false }] } })
+              : null;
+const after = { drawn: texts(root), save: hasButton("Save changes") };
+/* Nothing changes after that: it asks again on the matches card's schedule, waiting longer each time. */
+const waits = [];
+for (let i = 0; i < 2; i++) {
+  const t = timers.filter(t => t.ms >= 30000).pop();
+  if (!t) break;
+  waits.push(t.ms);
+  t.f();
+  await answerLast({ structuredContent: { note: "n", listings: [{ ...SAVED, changes_not_live: false }] } });
+}
+console.log(JSON.stringify({ first, ask, after, waits }));
+"""
+        got = self.run_card(body)
+        self.assertIn("Your changes aren't live yet", got["first"]["drawn"])
+        self.assertTrue(got["first"]["save"])
+        self.assertEqual(got["ask"], {"name": "listings", "arguments": {"listing_id": "L1"}})
+        self.assertIn("Matching", got["after"]["drawn"])
+        self.assertNotIn("Your changes aren't live yet", got["after"]["drawn"])
+        self.assertFalse(got["after"]["save"])
+        self.assertEqual(got["waits"], [30000, 60000])
+        # The rule taken away (a profile result starts no asking again): the stale Save changes stays.
+        old = self.run_card(body, swap=('if (mode === "profile") soon(', 'if (false) soon('))
+        self.assertIsNone(old["ask"])
+        self.assertTrue(old["after"]["save"])
+
+    def test_a_profile_card_reads_its_listing_again_when_shown_again_and_a_gone_listing_says_so_once(self):
+        body = self.PROFILE + r"""
+await opened("listings");
+host(result({ note: "n", listings: [SAVED] }));
+document.visibilityState = "hidden"; docListeners.visibilitychange();
+document.visibilityState = "visible";
+const n = calls().length;
+docListeners.visibilitychange();
+const asked = calls().length - n;
+const ask = asked ? await answerLast({ isError: true, content: [{ type: "text", text: "No such listing." }] }) : null;
+const t = timers.length;
+docListeners.visibilitychange();
+console.log(JSON.stringify({ asked, ask, drawn: texts(root), status: status.textContent,
+  more: calls().length - n - asked, timers: timers.length - t }));
+"""
+        got = self.run_card(body)
+        self.assertEqual(got["asked"], 1)
+        self.assertEqual(got["ask"], {"name": "listings", "arguments": {"listing_id": "L1"}})
+        self.assertEqual(got["drawn"], ["This listing isn't on Belong anymore."])  # one fixed line, nothing else
+        self.assertEqual(got["status"], "This listing isn't on Belong anymore.")
+        self.assertEqual((got["more"], got["timers"]), (0, 0))  # and it asks for nothing more
+        # The rule taken away (only a matches card reads again when shown): nothing is asked, the old profile stays.
+        old = self.run_card(body, swap=('shownAt && (mode === "profile" || !forProfile())', 'shownAt && !forProfile()'))
+        self.assertEqual(old["asked"], 0)
+        self.assertIn("Your changes aren't live yet", old["drawn"])
+
+    def test_a_read_out_when_the_person_clicks_is_dropped_and_a_fresh_read_follows(self):
+        body = self.PROFILE + r"""
+await opened("save_listing");
+host(result({ note: "n", listing: SAVED }));
+timers.filter(t => t.ms === 2000).pop().f();      /* the card's own read goes out, and isn't answered yet */
+const old = calls().pop();
+find(root, e => e.tag === "button" && e.textContent === "Save changes").on.click();
+await tick();
+await answerLast({ structuredContent: { note: "n", listings: [SAVED] } });  /* still as drawn: the start goes */
+const start = calls().pop();
+host({ jsonrpc: "2.0", id: start.id, result: { structuredContent: { listing: { listing_id: "L1", live: true, active: true } } } });
+await tick(); await tick();
+host({ jsonrpc: "2.0", id: old.id, result: { structuredContent: { note: "n", listings: [SAVED] } } });  /* from before */
+await tick(); await tick();
+const names = calls().map(c => c.params.name);
+const fresh = names[names.length - 1] === "listings" && names.lastIndexOf("start_matching") < names.length - 1;
+if (fresh) await answerLast({ structuredContent: { note: "n", listings: [{ ...SAVED, changes_not_live: false }] } });
+console.log(JSON.stringify({ names, fresh, drawn: texts(root), save: hasButton("Save changes") }));
+"""
+        got = self.run_card(body)
+        self.assertEqual(got["names"], ["listings", "listings", "start_matching", "listings"])
+        self.assertTrue(got["fresh"])
+        self.assertNotIn("Your changes aren't live yet", got["drawn"])
+        self.assertFalse(got["save"])
+        # The rule taken away (no read owed while one is out): no read follows the start and Save changes stays.
+        old = self.run_card(body, swap=("if (refreshing) owed = true; else refresh();", "if (!refreshing) refresh();"))
+        self.assertFalse(old["fresh"])
+        self.assertTrue(old["save"])
+
+    def test_start_matching_pause_and_withdraw_results_draw_the_listing_as_it_now_stands(self):
+        got = self.run_card(self.PROFILE + r"""
+await opened("start_matching");
+host({ jsonrpc: "2.0", method: "ui/notifications/tool-input", params: { arguments: { listing_id: "L1" } } });
+host(result({ listing: { listing_id: "L1", live: true, active: true, entry: { accepted: true }, note: "n" } }));
+const before = { drawn: texts(root), sizes: posted.filter(m => m.method === "ui/notifications/size-changed").map(m => m.params.height) };
+const ask = await answerLast({ structuredContent: { note: "n", listings: [{ ...SAVED, changes_not_live: false }] } });
+const told = posted.filter(m => m.method === "ui/update-model-context").map(m => m.params.content[0].text);
+console.log(JSON.stringify({ before, ask, drawn: texts(root), save: hasButton("Save changes"), told }));
+""")
+        self.assertEqual(got["before"]["drawn"], [])  # no blank card from a reply that holds no profile
+        self.assertEqual(got["before"]["sizes"], [0])
+        self.assertEqual(got["ask"], {"name": "listings", "arguments": {"listing_id": "L1"}})
+        self.assertIn("Hi, I'm Ines.", got["drawn"])
+        self.assertIn("Matching", got["drawn"])
+        self.assertFalse(got["save"])
+        self.assertIn("The Belong card is on screen.", got["told"][-1])
+        paused = self.run_card(self.PROFILE + r"""
+await opened("pause_listing");
+host(result({ listing: { listing_id: "L1", live: true, active: false } }));
+await answerLast({ structuredContent: { note: "n", listings: [{ ...SAVED, active: false, changes_not_live: false }] } });
+console.log(JSON.stringify({ drawn: texts(root) }));
+""")
+        self.assertIn("Paused", paused["drawn"])
+        gone = self.run_card(self.PROFILE + r"""
+await opened("withdraw");
+host({ jsonrpc: "2.0", method: "ui/notifications/tool-input", params: { arguments: { listing_id: "L1" } } });
+host(result({ withdrawn: true }));
+console.log(JSON.stringify({ drawn: texts(root), calls: calls().length, polls: timers.filter(t => t.ms >= 15000).length }));
+""")
+        self.assertEqual(gone["drawn"], ["This listing isn't on Belong anymore."])
+        self.assertEqual((gone["calls"], gone["polls"]), (0, 0))
 
     def test_it_heads_each_listing_with_its_matches_answers_through_the_host_and_refreshes_while_on_screen(self):
         got = self.run_card(r"""

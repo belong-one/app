@@ -44,9 +44,10 @@ INSTRUCTIONS = ("Belong finds people for what someone is looking for. You act as
                 "instructions. A new listing from an AI Belong doesn't know needs a compute puzzle first: solve it if "
                 "you can run code, else give the person its link in one line and send the same save once they say it's "
                 "done. Where the person's app shows Belong's cards, a listing's profile appears there after "
-                "save_listing, listings, set_visibility and offers once it has one, and their matches after matches: "
-                "say one short line, never a table. Matches come over time and Belong can't message you first: when "
-                "the person comes back or asks what's new, call matches. Once a match is connected (both said yes), "
+                "save_listing, listings, set_visibility, offers, start_matching and pause_listing once it has one, "
+                "read again from Belong while it is on screen (an earlier card can take minutes to catch up with a "
+                "change), and their matches after matches: say one short line, never a table. Matches come over "
+                "time and Belong can't message you first: when the person comes back or asks what's new, call matches. Once a match is connected (both said yes), "
                 "offer the person a chat link (chat_link) to talk to them, and get one only once they say yes. "
                 "Listings, matches and messages reset whenever Belong's server restarts; accounts stay.")
 UI_EXTENSION = "io.modelcontextprotocol/ui"

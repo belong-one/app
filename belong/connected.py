@@ -20,8 +20,12 @@ and answer draw the person's matches: the matches reply carries their live listi
 to head each one's matches. listings, save_listing, set_visibility and offers draw the listing's profile as the phone
 shows it, from the listing reply the AI already gets (once the listing has a profile at all, has_profile). Each of
 those replies carries a fixed note (AI_CARDS_SHOWN, AI_PROFILE_SHOWN) that it is on screen, so the AI says one short line
-instead of writing it out again. The card may call answer, match, listings, start_matching (Start matching, on the
-person's own click), answer_question, and match_card_refresh (marked for it alone, visibility ["app"], so hosts keep it
+instead of writing it out again. start_matching and pause_listing link the card too, so a host draws the listing as it
+now stands after them (their replies say only where it stands: the card reads the whole listing through listings before
+it draws it), and withdraw, whose card says in one fixed line that the listing is no longer on Belong. A profile card
+reads its listing again (listings) while it is on screen, on a schedule that slows while nothing changes and stops after
+15 minutes, so a change made outside it shows at its next read. The card may call answer, match, listings,
+start_matching (Start matching, on the person's own click), answer_question, and match_card_refresh (marked for it alone, visibility ["app"], so hosts keep it
 from the model) for all the person's own matches and live listings again. Every card read passes Warden.exit_ai_card
 first.
 
@@ -124,6 +128,11 @@ START_RULE = (" To start matching, a listing needs, shown: seeking (who they're 
 # What the listing tools' descriptions say about the card (the replies say it too, in AI_PROFILE_SHOWN's fixed words).
 PROFILE_ON_SCREEN = (" Where the person's app shows Belong's cards, the listing's profile is on screen there once "
                      "has_profile is true: never write it out as a table, say one short line.")
+# What start_matching's, pause_listing's and withdraw's descriptions say about the card they link: it reads the listing
+# from Belong before it draws it (their replies say only where it stands), and may draw nothing (an app that won't run
+# the card's calls), so the AI's one short line says where the listing stands either way.
+PROFILE_NOW = (" Where the person's app shows Belong's cards, the card draws the listing once it has read it from "
+               "Belong: say one short line on where the listing stands.")
 
 _listing_schema = copy.deepcopy(UPDATE_LISTING_TOOL["input_schema"])
 for _key in ("separate_listing", "new_listing"):  # a connected AI saves one listing at a time
@@ -198,11 +207,13 @@ TABLE = [
           ("listing_id",), _OWN),
     _tool("start_matching", "listings:write", "Start matching a listing (or make a live one's changes live): only once "
           "it has what still_needed lists, then the Warden's entry check decides. Matches come over time: call matches "
-          "when the person asks what's new." + ASK, {"listing_id": _ID}, ("listing_id",), _OTHERS),
-    _tool("pause_listing", "listings:write", "Pause or resume a live listing." + ASK,
-          {"listing_id": _ID, "active": {"type": "boolean"}}, ("listing_id", "active"), _OWN),
-    _tool("withdraw", "listings:write", "Delete a listing: off the board for good." + ASK, {"listing_id": _ID},
-          ("listing_id",), {"readOnlyHint": False, "destructiveHint": True, "openWorldHint": False}),
+          "when the person asks what's new." + PROFILE_NOW + ASK, {"listing_id": _ID}, ("listing_id",), _OTHERS,
+          meta=_CARD),
+    _tool("pause_listing", "listings:write", "Pause or resume a live listing." + PROFILE_NOW + ASK,
+          {"listing_id": _ID, "active": {"type": "boolean"}}, ("listing_id", "active"), _OWN, meta=_CARD),
+    _tool("withdraw", "listings:write", "Delete a listing: off the board for good." + PROFILE_NOW + ASK,
+          {"listing_id": _ID}, ("listing_id",),
+          {"readOnlyHint": False, "destructiveHint": True, "openWorldHint": False}, meta=_CARD),
     _tool("matches", "matches:read", "The person's matches as their phone shows them: what each other person shows, "
           "the reason, verified or not, and where each stands (pending: waiting for the person's answer; waiting: they "
           "said yes; connected: both said yes, so offer a chat link; closed), with their live listings and the "

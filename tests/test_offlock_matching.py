@@ -474,7 +474,7 @@ class HeldRequests(unittest.TestCase):
                 t, out = in_thread(beat, s)
                 self.assertTrue(gate.entered.wait(10))
                 with s.lock:
-                    staged = [key for key, _ in s._judge._staged]
+                    staged = [key for key, *_ in s._judge._staged]
                     refused = s._judge.refused
                     if staged:
                         resubmit(s, a, la, "Odile", "a chess partner", text=other)  # true of none of them now

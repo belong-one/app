@@ -2831,6 +2831,11 @@ class OwnWords(unittest.TestCase):
         said = [m["text"] for m in s.slots["A"].main_chat if m.get("from") == "agent"]
         self.assertTrue(any(f"It didn't show: {CHECKLIST[0]}; {CHECKLIST[2]}." in t for t in said), said)
         self.assertEqual(a29_a30(s), [])
+        # Kept as anything but item numbers (a list inside, which can't be counted once each), it is a finding, never
+        # an audit that stops.
+        for kept in ("[[]]", '[{"a": 1}]', '["1"]'):
+            s.badges._tx(lambda db: db.execute("UPDATE public_badge_apps SET missing = ?", (kept,)))
+            self.assertTrue(any("item numbers" in f["detail"] for f in a29_a30(s)), kept)
         # numbers it has no item for, or words of its own, name nothing: the refusal stands, with no items
         for missing in ([7], ["The holder is Jane Doe"], [1, 1]):
             s2 = opened(Checker({"decision": "refuse", "part": "all", "reason": "not_shown", "lapses": None, "missing": missing}))

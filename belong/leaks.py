@@ -5445,8 +5445,8 @@ def _proof_check_problems(pb: dict, receipts) -> list:
         except ValueError:
             nums = None
         if state != "proof" or again != "not_shown" or not (
-                isinstance(nums, list) and 1 <= len(nums) <= 5 and len(set(nums)) == len(nums)
-                and all(type(i) is int and 1 <= i <= 5 for i in nums)):
+                isinstance(nums, list) and 1 <= len(nums) <= 5 and all(type(i) is int and 1 <= i <= 5 for i in nums)
+                and len(set(nums)) == len(nums)):  # the type first: a list or a dict inside can't go in a set
             out.append(f"application of {ref}: what a proof didn't show kept as other than item numbers, or not after a "
                        "proof that didn't show it")
     # How a holding was proven, recorded when it was granted: only the fixed kinds (questions only ever alone) and a

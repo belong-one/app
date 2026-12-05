@@ -1,0 +1,550 @@
+"""The phone's own rules on the web app (belong/web/app.js; SPEC §2 "The web app", §6.1 the Belong tab), proving on
+the web app the promises the phone page's tests prove on demo.html (test_settings, test_opportunities,
+test_kept_changes, test_main_agent, test_your_agent, test_said_wishes and test_understood's OnThePhone): close matches
+and questions off until turned on, one switch for both (TRUST.md #24); a listing's delete asks first; opportunities
+not on screen until the person says yes (#47, #52); a change on the profile kept and told to the agent, one at a time
+(#34); the main agent's chat (#50, #51); display preferences change only this person's layout (#54); their own
+opportunity limits in Your info (#53); a wish kept as ideally reads as ideally (limit 28); and a shown or hidden
+choice goes to Belong as soon as it is made (#34). Run with node on the web app's stand-in browser
+(tests/webapp_dom.js), fed real views from GET /me/phone's exit check. No network."""
+from __future__ import annotations
+
+import copy
+import json
+import re
+import unittest
+
+from belong import agent, main_agent, preferences
+from belong.schema import HIDDEN, SHOWN
+from tests.helpers import Node, web_text
+from tests.test_webapp_page import PRIMARY, _Page, app_view, world
+
+DASHBOARD = 'if (env.el("chat-main")) { env.click("menu-btn"); await env.advance(10); env.click("mi-dashboard"); await env.advance(10); }'
+SETTINGS = 'env.click("user-chip"); await env.advance(10); env.click("mi-settings"); await env.advance(10);'
+PROFILE = 'env.click("user-chip"); await env.advance(10); env.click("mi-profile"); await env.advance(10);'
+
+
+class _World:
+    OPENING = DASHBOARD
+
+    @classmethod
+    def setUpClass(cls):
+        cls.s, cls.slots, cls.canary, cls.lids = world()
+        cls.ada = app_view(cls.s, cls.slots["Ada"])
+        cls.lid = cls.lids["Ada"]
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.s.store.close()
+
+    def view(self, **changes):
+        """Ada's view, her listing changed by `changes`."""
+        v = copy.deepcopy(self.ada)
+        self.mine(v).update(changes)
+        return v
+
+    def mine(self, view):
+        return next(l for l in view["listings"] if l["id"] == self.lid)
+
+
+class SettingsOnTheWebApp(_World, _Page, unittest.TestCase):
+    """test_settings OnThePhone on app.js: the Settings page's switches (off by default), the gear's one "Close
+    matches" switch for both flags (TRUST.md #24), and its delete confirmation (asks first, Cancel first and focused, a
+    draft's or a paused listing's note never says it is being matched)."""
+
+    GEAR = 'env.click("row-{lid}"); await env.advance(50); env.click("gear-btn"); await env.advance(10);'
+
+    def gear(self, view, then: str, answer: str = "({})"):
+        return self.run_page(f"""env.onAct = (what, body) => {answer};
+  {self.GEAR.format(lid=self.lid)}
+  {then}
+  out.posts = env.calls.filter(c => c.method === "POST" && c.url !== "/me/do/app_opened").map(c => [c.url, c.body]);""", view)
+
+    @staticmethod
+    def pop(html: str) -> str:
+        i = html.index('class="gear-pop')
+        return html[i:html.index("</div>", html.index("pop-", i + 20)) + 6] if "confirm" in html[i:i + 30] else html[i:]
+
+    def test_the_gear_has_active_close_matches_and_delete(self):
+        out = self.gear(self.ada, "out.html = env.app(); out.focus = env.ctx.document.activeElement.id;")
+        pop = out["html"][out["html"].index('class="gear-pop'):]
+        self.assertEqual(re.findall(r'<span class="pop-label">([^<]*)</span>', pop)[:2], ["Active", "Close matches"])
+        self.assertIn("People who almost fit, both ways", pop)
+        self.assertIn('id="gear-del"', pop)
+        self.assertIn("Delete listing", pop)
+        self.assertNotIn(">Questions<", pop)
+        self.assertNotIn("Always allow questions", out["html"])
+        # Live, close matches off: only Active is on.
+        self.assertEqual(len(re.findall(r'class="switch" id="gear-\w+" checked', pop)), 1)
+        self.assertIn('id="gear-active" checked', pop)
+        self.assertEqual(out["focus"], "gear-active")  # opening the menu puts focus on its first switch
+        self.assertEqual(out["posts"], [])
+
+    def test_the_close_matches_switch_keeps_each_tap(self):
+        """One switch: each tap sends close matches on or off for the listing (the server sets questions with it), and a
+        second tap before the first is answered sends its own new value, never the older one (which would undo the
+        first tap, an opt-out turned back on)."""
+        out = self.gear(self.ada, """
+  env.change("gear-close", true); await env.advance(10); env.change("gear-close", false); await env.advance(10);
+  out.shown = env.el("gear-close").checked;""", answer="({ delay: 5000 })")
+        self.assertEqual(out["posts"], [["/me/do/set_prefs", {"listing_id": self.lid, "close": True}],
+                                        ["/me/do/set_prefs", {"listing_id": self.lid, "close": False}]])
+        self.assertFalse(out["shown"])  # while they're on their way, the switch shows what was tapped last
+
+    def test_delete_asks_first_with_cancel_focused(self):
+        out = self.gear(self.ada, 'env.click("gear-del"); await env.advance(10); out.html = env.app(); '
+                                  'out.focus = env.ctx.document.activeElement.id;')
+        ask = out["html"][out["html"].index('class="gear-pop'):]
+        self.assertIn('role="alertdialog"', ask)
+        self.assertIn("Delete this listing?", ask)
+        self.assertIn("This can't be undone.", ask)
+        self.assertLess(ask.index(">Cancel<"), ask.index(">Delete<"))  # the safe choice first
+        self.assertEqual(out["focus"], "del-cancel")
+        self.assertEqual(out["posts"], [])  # nothing deleted by asking
+
+    def test_cancel_goes_back_to_the_menu_and_deletes_nothing(self):
+        out = self.gear(self.ada, 'env.click("gear-del"); await env.advance(10); env.click("del-cancel"); await env.advance(10);'
+                                  'out.html = env.app(); out.focus = env.ctx.document.activeElement.id;')
+        pop = out["html"][out["html"].index('class="gear-pop'):]
+        self.assertNotIn("Delete this listing?", pop)
+        self.assertIn('role="dialog"', pop)
+        self.assertIn("Delete listing", pop)
+        self.assertEqual(out["focus"], "gear-del")
+        self.assertEqual(out["posts"], [])
+
+    def test_confirming_deletes_it_and_the_card_goes(self):
+        gone = copy.deepcopy(self.ada)
+        gone["listings"] = [l for l in gone["listings"] if l["id"] != self.lid]
+        out = self.gear(self.ada, f"""env.click("gear-del"); await env.advance(10);
+  env.onAct = () => {{ env.view = () => ({{ phone: {json.dumps(gone)}, version: "v2" }}); return {{ body: env.view() }}; }};
+  env.click("del-go"); await env.advance(50); out.html = env.app();""")
+        self.assertEqual(out["posts"], [["/me/do/delete_listing", {"listing_id": self.lid}]])
+        self.assertNotIn(f'id="row-{self.lid}"', out["html"])
+        self.assertNotIn("gear-pop", out["html"])
+
+    def test_one_tap_deletes_and_a_second_sends_nothing(self):
+        """The confirmation goes at once on the first tap, so a quick second tap never sends another delete (which the
+        server would answer with an error, after a delete that worked)."""
+        out = self.gear(self.ada, """env.click("gear-del"); await env.advance(10);
+  env.onAct = () => ({ delay: 5000 });
+  env.click("del-go"); await env.advance(10); out.again = !!env.el("del-go"); if (out.again) env.click("del-go");
+  await env.advance(10);""")
+        self.assertFalse(out["again"])
+        self.assertEqual(out["posts"], [["/me/do/delete_listing", {"listing_id": self.lid}]])
+
+    def test_a_drafts_and_a_paused_listings_note_never_say_it_is_being_matched(self):
+        notes = {}
+        for state, changes in (("live", {}), ("draft", {"listed": False, "active": False}),
+                               ("paused", {"listed": True, "active": False})):
+            out = self.gear(self.view(**changes), 'env.click("gear-del"); await env.advance(10); out.html = env.app();')
+            notes[state] = re.search(r'<p class="pop-note" id="del-n">(.*?)</p>', out["html"], re.S).group(1)
+        self.assertIn("It stops being matched", notes["live"])
+        self.assertEqual(notes["draft"], "The draft goes. This can't be undone.")
+        self.assertNotRegex(notes["draft"].lower(), r"match")
+        self.assertEqual(notes["paused"], "Its matches and chats go. This can't be undone.")
+        self.assertNotIn("being matched", notes["paused"])
+
+    def test_escape_steps_back_and_focus_returns_where_it_was(self):
+        """Escape on the confirmation goes back to the menu with focus on its Delete listing row; Escape on the menu
+        closes it with focus on its gear."""
+        out = self.gear(self.ada, """env.click("gear-del"); await env.advance(10);
+  env.key("del-cancel", "Escape"); await env.advance(10); out.back = env.app(); out.f1 = env.ctx.document.activeElement.id;
+  env.key("gear-del", "Escape"); await env.advance(10); out.closed = env.app(); out.f2 = env.ctx.document.activeElement.id;""")
+        self.assertIn("Delete listing", out["back"])
+        self.assertNotIn("Delete this listing?", out["back"])
+        self.assertEqual(out["f1"], "gear-del")
+        self.assertNotIn("gear-pop", out["closed"])
+        self.assertEqual(out["f2"], "gear-btn")
+        self.assertEqual(out["posts"], [])
+
+    def test_the_settings_page_has_one_switch_for_close_matches_off_by_default(self):
+        out = self.run_page(f"{SETTINGS} out.html = env.app();", self.ada)
+        page = out["html"]
+        labels = re.findall(r'<span class="pop-label">([^<]*)</span>', page)
+        self.assertIn("Always include close matches", labels)
+        self.assertIn("New listings start with them on", page)
+        self.assertNotIn("Always allow questions", page)
+        self.assertNotIn(">Questions<", page)
+        self.assertNotRegex(page, r'id="set-close" checked')
+        self.assertNotRegex(page, r'id="set-opps" checked')  # opportunities too, until turned on (TRUST.md #47)
+        self.assertNotIn("atchmaker", page)  # never which Matchmaker runs
+        on = copy.deepcopy(self.ada)
+        on["settings"] = {**on.get("settings", {}), "always_close": True, "always_questions": True}
+        self.assertRegex(self.run_page(f"{SETTINGS} out.html = env.app();", on)["html"], r'id="set-close" checked')
+
+    def test_two_settings_tapped_quickly_both_keep_their_tap(self):
+        """A second switch tapped before the first is answered never sends the first one's older value back (an
+        opportunities turned off would come back on)."""
+        on = copy.deepcopy(self.ada)
+        on["tab"] = {**on["tab"], "opportunities": True, "suggestions": True}
+        out = self.run_page(f"""{SETTINGS}
+  env.onAct = () => ({{ delay: 5000 }});
+  env.change("set-opps", false); await env.advance(10); env.change("set-suggest", false); await env.advance(10);
+  out.sent = env.calls.filter(c => c.url === "/me/do/tab_settings").map(c => c.body.settings);""", on)
+        self.assertEqual(len(out["sent"]), 2)
+        self.assertEqual(out["sent"][0].get("opportunities"), False)
+        self.assertNotEqual(out["sent"][1].get("opportunities"), True)
+        self.assertEqual(out["sent"][1]["suggestions"], False)
+
+    def test_the_web_apps_profile_page_draws_their_own_profile_icon(self):
+        """TRUST.md #138: their chosen style on their own profile page, once; one Belong doesn't keep draws the default."""
+        for style, drawn in (("mint", "mint"), ("neon", "coral")):
+            phone = {**copy.deepcopy(self.ada), "avatar": style}
+            page = self.run_page(f"{PROFILE} out.html = env.el('app').querySelector('.main-profile').innerHTML;", phone)["html"]
+            self.assertIn(f'class="monogram lg av-{drawn}"', page, style)
+            self.assertEqual(page.count("av-"), 1, style)
+
+    def test_the_question_promises_close_matches_only_one_way(self):
+        view = self.view(intros=[], followups=[{"question_id": "broaden",
+                                               "question_text": "No matches yet. Want to include close matches?"}])
+        out = self.run_page(f'env.click("row-{self.lid}"); await env.advance(50); out.html = env.app();', view)
+        self.assertIn("No matches yet. Want to include close matches?", out["html"])
+        self.assertIn("It's one-way: they aren't told about you.", out["html"])
+        self.assertNotIn("short question", out["html"])
+
+
+class SettingsInTheChat(_World, _Page, unittest.TestCase):
+    """The same listing settings in a listing's card in the chat."""
+
+    OPENING = ""
+
+    def test_one_tap_deletes_and_a_second_sends_nothing(self):
+        lid = self.lid
+        view = copy.deepcopy(self.ada)
+        view["main_chat"].append({"from": "agent", "text": "Here's your listing.", "cards": [{"kind": "listing", "id": lid}]})
+        view["chat_seq"]["main"].append(max(view["chat_seq"]["main"] + [0]) + 10 ** 9)
+        out = self.run_page(f"""env.onAct = () => ({{ delay: 5000 }});
+  env.click("cl-open-{lid}"); await env.advance(10);
+  env.click("cl-del-{lid}"); await env.advance(10);
+  env.click("cl-del-go-{lid}"); await env.advance(10);
+  out.again = !!env.el("cl-del-go-{lid}"); if (out.again) env.click("cl-del-go-{lid}"); await env.advance(10);
+  out.posts = env.calls.filter(c => c.url === "/me/do/delete_listing").map(c => c.body);""", view)
+        self.assertEqual(out["posts"], [{"listing_id": lid}])
+
+
+# Your info as Belong sends it (DemoSession._info_rows): a shown item, a hidden one.
+INFO = [{"key": "city", "label": "City", "values": ["Bergen"], "visibility": SHOWN, "sensitive": False},
+        {"key": "me:craft", "label": "Craft", "values": ["bookbinding"], "visibility": SHOWN, "sensitive": False},
+        {"key": "employer", "label": "Employer", "values": ["Acme Bindery"], "visibility": HIDDEN, "sensitive": False}]
+CARD = {"id": "op1", "category": "a word", "missing": [],
+        "view": {"fields": {"first_name": "Cy", "seeking": "a night porter"}, "reason": "You both show Bergen."}}
+
+
+class OpportunitiesOnTheWebApp(_World, _Page, unittest.TestCase):
+    """test_opportunities OnThePhone on app.js: nothing of opportunities on screen until the person says yes (TRUST.md
+    #47, CLAUDE.md), no coral on a card, and Your info (from the menu, with or without a listing) shows each row to
+    change and hidden ones in the red band."""
+
+    OPENING = ""
+
+    def test_nothing_of_opportunities_until_they_say_yes(self):
+        """Off, even cards in the view draw nothing: no card, no notification, no "Opportunities" on the dashboard or in
+        the chat."""
+        off = copy.deepcopy(self.ada)
+        off["tab"] = {**off["tab"], "opportunities": False}
+        off["opportunities"] = [CARD]
+        for opening in ("", DASHBOARD):
+            out = self.run_page(f"{opening} out.html = env.app();", off)
+            self.assertNotIn("opp-take-op1", out["html"], opening)
+            self.assertNotIn("Cy", out["html"], opening)
+            self.assertNotIn("pportunit", out["html"], opening)
+        on = copy.deepcopy(off)
+        on["tab"]["opportunities"] = True
+        self.assertIn("opp-take-op1", self.run_page("out.html = env.app();", on)["html"])
+
+    def test_a_card_has_no_coral_and_says_nothing_hidden(self):
+        on = copy.deepcopy(self.ada)
+        on["tab"] = {**on["tab"], "opportunities": True}
+        on["opportunities"] = [CARD]
+        html = self.run_page("out.html = env.app();", on)["html"]
+        card = html[html.index('class="card sm intro opp-card"'):]
+        card = card[:card.index('id="opp-no-op1"') + 200]
+        self.assertEqual(PRIMARY.findall(card), [])  # every button on it secondary or ghost
+        self.assertIn(">Interested</button>", card)
+        self.assertIn("You both show Bergen.", card)
+        self.assertNotIn(self.canary["Bea"], html)  # another person's hidden detail, never
+
+    def test_your_info_is_there_before_any_listing(self):
+        none = copy.deepcopy(self.ada)
+        none["listings"], none["info"] = [], copy.deepcopy(INFO)
+        out = self.run_page(f"{DASHBOARD} {PROFILE} out.html = env.app();", none)
+        self.assertIn('class="card md main-profile"', out["html"])
+        self.assertIn("bookbinding", out["html"])
+
+    def test_your_info_shows_hidden_items_in_the_red_band_and_each_row_opens_its_editor(self):
+        view = copy.deepcopy(self.ada)
+        view["info"] = copy.deepcopy(INFO)
+        out = self.run_page(f"""{DASHBOARD} {PROFILE}
+  out.html = env.el("app").querySelector(".main-profile").innerHTML;
+  env.click("fact-me-me:craft|shown"); await env.advance(10); out.edit = env.app();""", view)
+        band = out["html"][out["html"].index('class="hidden-band"'):]
+        self.assertIn("Acme Bindery", band)
+        self.assertIn("Used for matching, never shown", band)
+        self.assertIn(">Hidden<", band)
+        self.assertNotIn("Acme Bindery", out["html"][:out["html"].index('class="hidden-band"')])
+        self.assertIn('value="bookbinding"', out["edit"])
+        for part in ('id="vis-shown"', 'id="vis-hidden"', 'id="edit-done"', "Remove"):
+            self.assertIn(part, out["edit"])
+        css = web_text("app.css")
+        self.assertRegex(css, r"\.hidden-band \{[^}]*background: linear-gradient\(var\(--accent-error-muted\), var\(--accent-error-muted\)\), var\(--surface-card\)")
+
+
+class KeptChangesOnTheWebApp(_World, _Page, unittest.TestCase):
+    """test_kept_changes OnThePhone on app.js (TRUST.md #34): a change on the profile is kept on the draft (only what
+    they changed), the agent's work shows as "Updating your profile" (announced), a change made meanwhile waits and goes
+    next on top of the agent's draft, Start matching and Save changes wait for the agent, the change line is in the
+    agent's color, and the offers take one tap each or all, never coral."""
+
+    def edit_city(self, then: str, view=None, answer: str = "({})"):
+        return self.run_page(f"""env.onAct = (what, body) => {answer};
+  env.click("row-{self.lid}"); await env.advance(50);
+  env.click("w-{self.lid}-city"); await env.advance(10);
+  {then}
+  out.posts = env.calls.filter(c => c.method === "POST" && !/app_opened/.test(c.url)).map(c => [c.url, c.body]);""",
+                             view or self.ada)
+
+    def test_closing_the_editor_with_a_change_keeps_only_that_change(self):
+        out = self.edit_city('env.type("edit-input", "Oslo"); env.click("edit-done"); await env.advance(50);')
+        self.assertEqual([u for u, _ in out["posts"]], ["/me/do/save_draft"])
+        sent = {f["key"]: f["value"] for f in out["posts"][0][1]["draft"]["fields"]}
+        before = {f["key"]: f["value"] for f in self.mine(self.ada)["draft"]["fields"]}
+        self.assertEqual(sent["city"], "Oslo")
+        self.assertEqual({k: v for k, v in sent.items() if k != "city"}, {k: v for k, v in before.items() if k != "city"})
+
+    def test_closing_the_editor_without_a_change_sends_nothing(self):
+        out = self.edit_city('env.click("edit-done"); await env.advance(50); env.click("w-' + self.lid
+                             + '-city"); await env.advance(10); env.click("edit-cancel"); await env.advance(50);')
+        self.assertEqual(out["posts"], [])
+
+    def test_while_the_agent_updates_the_profile_it_says_so_and_a_change_waits_then_goes_on_its_draft(self):
+        busy = self.view(agent_busy=True)
+        done = self.view(agent_busy=False)
+        for f in self.mine(done)["draft"]["fields"]:
+            if f["key"] == "seeking":
+                f["value"] = "a sculling partner"  # the agent's own update
+        out = self.edit_city(f"""out.peek = env.app();
+  env.type("edit-input", "Oslo"); env.click("edit-done"); await env.advance(50);
+  out.waiting = env.calls.filter(c => c.url === "/me/do/save_draft").length; out.toast = env.el("toast").textContent;
+  env.view = () => ({{ phone: {json.dumps(done)}, version: "v2" }}); env.fire("focus"); await env.advance(6000);""", busy)
+        self.assertIn('<div class="bubble agent working" role="status">', out["peek"])
+        self.assertIn("Updating your profile", out["peek"])
+        self.assertEqual(out["waiting"], 0)
+        self.assertIn("once your agent has finished", out["toast"])
+        saves = [b for u, b in out["posts"] if u == "/me/do/save_draft"]
+        self.assertEqual(len(saves), 1)  # once the agent is done, the change that waited goes
+        sent = {f["key"]: f["value"] for f in saves[0]["draft"]["fields"]}
+        self.assertEqual(sent["city"], "Oslo")  # theirs, on top of the agent's draft
+        self.assertEqual(sent["seeking"], "a sculling partner")  # the agent's update stays
+
+    def test_once_kept_it_says_the_agent_is_updating_the_profile(self):
+        busy = self.view(agent_busy=True)
+        out = self.edit_city(f"""out.before = env.app();
+  env.onAct = () => ({{ body: {{ phone: {json.dumps(busy)}, version: "v2" }} }});
+  env.type("edit-input", "Oslo"); env.click("edit-done"); await env.advance(50); out.after = env.app();""")
+        self.assertNotIn("Updating your profile", out["before"])
+        self.assertIn('<div class="bubble agent working" role="status">', out["after"])
+        self.assertIn("Updating your profile", out["after"])
+        self.assertIn(f'id="w-{self.lid}-city"', out["after"])  # the profile stays in front of them, to keep editing
+
+    def test_start_matching_and_save_changes_wait_for_the_agent(self):
+        btn = """const btn = id => { const h = env.app(), i = h.indexOf('id="' + id + '"'); return i < 0 ? null : h.slice(h.lastIndexOf("<button", i), h.indexOf(">", i) + 1); };"""
+        for changes, button in (({"listed": False, "active": False}, "start"), ({"unsaved": True}, "save")):
+            for busy in (True, False):
+                out = self.run_page(f"""{btn} env.click("row-{self.lid}"); await env.advance(50); out.b = btn("{button}-{self.lid}");""",
+                                    self.view(agent_busy=busy, **changes))
+                self.assertIsNotNone(out["b"], button)
+                self.assertEqual("disabled" in out["b"], busy, (button, busy))
+
+    def test_start_matching_is_busy_until_belong_answers_and_more_taps_send_nothing(self):
+        out = self.run_page(f"""env.onAct = () => ({{ delay: 4000 }});
+  env.click("row-{self.lid}"); await env.advance(50);
+  for (let i = 0; i < 3; i++) {{ if (env.el("start-{self.lid}")) env.click("start-{self.lid}"); await env.advance(10); }}
+  const h = env.app(), i = h.indexOf('id="start-{self.lid}"'); out.b = h.slice(h.lastIndexOf("<button", i), h.indexOf(">", i) + 1);
+  out.html = h; out.sent = env.calls.filter(c => c.url === "/me/do/submit").length;""",
+                            self.view(listed=False, active=False))
+        self.assertEqual(out["sent"], 1)
+        self.assertIn("disabled", out["b"])
+        self.assertIn('aria-busy="true"', out["b"])
+        self.assertIn('role="status">Starting matching<', out["html"])
+
+    def test_a_live_listing_offers_save_changes_only_with_something_to_save(self):
+        for unsaved in (False, True):
+            out = self.run_page(f'env.click("row-{self.lid}"); await env.advance(50); out.html = env.app();',
+                                self.view(unsaved=unsaved))
+            self.assertEqual(f'id="save-{self.lid}"' in out["html"], unsaved)
+            self.assertEqual("Save changes" in out["html"], unsaved)
+
+    def test_the_change_line_is_in_the_agents_color(self):
+        view = copy.deepcopy(self.ada)
+        view["main_chat"].append({"from": "change", "text": "You changed your city on your profile."})
+        view["chat_seq"]["main"].append(max(view["chat_seq"]["main"] + [0]) + 10 ** 9)
+        out = self.run_page("out.html = env.app();", view)
+        self.assertIn('<p class="change-line">You changed your city on your profile.', out["html"])
+        self.assertRegex(web_text("app.css"), r"\.change-line \{[^}]*color: var\(--text-ai\)")
+
+    def test_offers_take_one_tap_each_or_all_and_are_never_coral(self):
+        offers = [{"key": "seeking", "label": "Looking for", "after": "a sculling partner"},
+                  {"key": "intent_text", "label": "Description", "after": "Looking for a sculling partner."}]
+        out = self.run_page(f"""env.click("row-{self.lid}"); await env.advance(50);
+  const h = env.app(), i = h.indexOf('class="offers-band"'); out.band = h.slice(i, h.indexOf("Leave as is", i) + 20);
+  const tap = sel => env.ctx.document.querySelector(sel).click();
+  tap('[data-act="offers"][data-keys="seeking"]'); await env.advance(10);
+  tap('[data-act="offers"][data-keys="*"]'); await env.advance(10);
+  tap('[data-act="offers"][data-keys=""]'); await env.advance(10);
+  out.sent = env.calls.filter(c => c.url === "/me/do/offers").map(c => c.body.keys);""", self.view(offers=offers))
+        self.assertIn("Change these too?", out["band"])
+        self.assertIn("a sculling partner", out["band"])
+        self.assertIn("Change all", out["band"])
+        self.assertIn("Leave as is", out["band"])
+        self.assertEqual(PRIMARY.findall(out["band"]), [])  # never coral
+        self.assertEqual(out["sent"], [["seeking"], ["seeking", "intent_text"], []])
+
+
+class MainAgentOnTheWebApp(_World, _Page, unittest.TestCase):
+    """test_main_agent and test_your_agent OnThePhone on app.js: the page opens on the main agent's chat, full screen,
+    on its greeting (TRUST.md #51), Send its one primary; what is sent shows at once with the agent replying, and once
+    however the log comes back; the question about opportunities has two quiet buttons (#52); display preferences
+    change only this person's layout (#54)."""
+
+    OPENING = ""
+
+    def test_the_page_opens_on_the_agent_on_its_greeting_with_send_the_one_primary(self):
+        out = self.run_page("out.html = env.app(); out.main = !!env.el('chat-main');", self.ada, width=375)
+        self.assertTrue(out["main"])
+        html = out["html"]
+        greeting = main_agent.greeting("Ada").replace("'", "&#39;")
+        self.assertIn(greeting[:60], html)
+        self.assertIn("as much or as little as you want to share", html)
+        self.assertIn('id="send-main"', html)
+        self.assertLessEqual(len(PRIMARY.findall(html)), 1)
+        self.assertNotIn(" room", html.lower())
+
+    def with_new_agent_line(self):
+        view = copy.deepcopy(self.ada)
+        view["main_chat"].append({"from": "agent", "text": "Your listing has a new match."})
+        view["chat_seq"]["main"].append(max(view["chat_seq"]["main"] + [0]) + 10 ** 9)
+        return view
+
+    def test_the_chat_icon_shows_the_red_dot_until_its_chat_is_seen(self):
+        """On the phone's own screens (TRUST.md #51): the agent's icon carries the red dot once a message arrives that
+        the person hasn't seen, and not once they've opened its chat."""
+        later = self.with_new_agent_line()
+        out = self.run_page(f"""{DASHBOARD}
+  const icon = () => {{ const b = env.el("agent-btn"); return b ? b.outerHTML : null; }};
+  out.before = icon();
+  env.view = () => ({{ phone: {json.dumps(later)}, version: "v9" }}); env.fire("focus"); await env.advance(6000);
+  out.dotted = icon();
+  env.click("agent-btn"); await env.advance(10); out.inChat = !!env.el("comp-main");
+  env.click("back-btn"); await env.advance(10); out.after = icon();""", self.ada, width=375)
+        dot = '<span class="dot" aria-label="new message"></span>'
+        self.assertIsNotNone(out["before"])
+        self.assertNotIn(dot, out["before"])
+        self.assertIn(dot, out["dotted"])
+        self.assertTrue(out["inChat"])
+        self.assertIsNotNone(out["after"])
+        self.assertNotIn(dot, out["after"])
+        self.assertRegex(web_text("app.css"), r"\.home-btn \.dot \{[^}]*background: var\(--notify\)")
+
+    def test_the_chat_icon_is_on_every_screen_but_its_own(self):
+        """The phone's top bar carries the agent's icon on the Belong and Found tabs and a listing's profile, beside
+        the menu (where Your info is), and not on the agent's own chat."""
+        out = self.run_page(f"""{DASHBOARD}
+  const top = () => {{ const t = env.ctx.document.querySelector(".ptop"); return t ? t.innerHTML : ""; }};
+  out.belong = top();
+  env.click("tab-found"); await env.advance(10); out.found = top();
+  env.click("tab-belong"); await env.advance(10); env.click("lc-{self.lid}"); await env.advance(50); out.listing = top();
+  env.click("agent-btn"); await env.advance(10); out.own = env.app();""", self.ada, width=375)
+        for screen in ("belong", "found", "listing"):
+            self.assertIn('id="agent-btn"', out[screen], screen)
+            self.assertLess(out[screen].index('id="agent-btn"'), out[screen].index('id="menu-btn"'), screen)
+        self.assertIn('id="comp-main"', out["own"])
+        self.assertNotIn('id="agent-btn"', out["own"])
+
+    def test_sending_shows_it_at_once_with_the_agent_replying(self):
+        out = self.run_page("""env.onAct = () => ({ delay: 5000 });
+  env.type("comp-main", "Pause my listing"); env.click("send-main"); await env.advance(10);
+  out.html = env.app(); out.disabled = env.el("send-main").disabled;""", self.ada)
+        self.assertEqual(out["html"].count('<div class="bubble me">Pause my listing</div>'), 1)
+        self.assertIn('aria-label="Your agent is writing"', out["html"])
+        self.assertTrue(out["disabled"])
+
+    def test_a_check_in_while_it_replies_shows_the_message_once(self):
+        busy = copy.deepcopy(self.ada)
+        busy["main_busy"] = True
+        busy["main_chat"].append({"from": "me", "text": "Pause my listing"})
+        busy["chat_seq"]["main"].append(max(busy["chat_seq"]["main"] + [0]) + 10 ** 9)
+        out = self.run_page(f"""env.onAct = () => ({{ delay: 20000 }});
+  env.type("comp-main", "Pause my listing"); env.click("send-main"); await env.advance(10);
+  env.view = () => ({{ phone: {json.dumps(busy)}, version: "v2" }}); env.fire("focus"); await env.advance(3000);
+  out.html = env.app();""", self.ada)
+        self.assertEqual(out["html"].count(">Pause my listing</div>"), 1)
+
+    def test_the_question_about_opportunities_has_two_quiet_buttons_and_nothing_else_of_them(self):
+        view = copy.deepcopy(self.ada)
+        view["main_chat"].append({"from": "agent", "text": "We noticed bookbinding in your info.", "ask": True})
+        view["chat_seq"]["main"].append(max(view["chat_seq"]["main"] + [0]) + 10 ** 9)
+        view["asking"] = "bookbinding"
+        view["opportunities"] = [CARD]  # off: none of them drawn, whatever the view holds
+        html = self.run_page("out.html = env.app();", view)["html"]
+        self.assertIn('<button class="btn secondary sm" id="ask-yes" data-act="opp-ask" data-yes="1">Yes, show me</button>', html)
+        self.assertIn('<button class="btn ghost sm" id="ask-no" data-act="opp-ask" data-yes="0">No thanks</button>', html)
+        self.assertNotIn("opp-take-op1", html)
+        self.assertLessEqual(len(PRIMARY.findall(html)), 1)
+
+    def test_display_preferences_change_only_this_persons_layout(self):
+        """Hidden close matches leave the list and its count; hidden opportunities leave the chat unless asked for; and
+        a layout sends nothing (TRUST.md #54)."""
+        view = copy.deepcopy(self.ada)
+        mine = self.mine(view)
+        mine["intros"].append({**copy.deepcopy(mine["intros"][0]), "intro_id": "x1", "close": True,
+                               "view": {"fields": {"first_name": "Noor"}, "reason": ""}})
+        view["tab"] = {**view["tab"], "opportunities": True}
+        view["opportunities"] = [CARD]
+        look = f"""{DASHBOARD} env.click("row-{self.lid}"); await env.advance(50); out.dash = env.app();
+  env.click("logo-home"); await env.advance(10); out.chat = env.app();
+  out.posts = env.calls.filter(c => c.method === "POST" && !/app_opened/.test(c.url)).length;"""
+        usual = self.run_page(look, view)
+        self.assertIn("Noor", usual["dash"])
+        self.assertIn('aria-label="2 waiting on you"', usual["dash"])
+        self.assertIn("opp-take-op1", usual["chat"])
+        hidden = copy.deepcopy(view)
+        hidden["view"] = {**preferences.default_view(), "hide": ["close_matches", "opportunities"]}
+        out = self.run_page(look, hidden)
+        self.assertNotIn("Noor", out["dash"])
+        self.assertIn('aria-label="1 waiting on you"', out["dash"])
+        self.assertIn("Bea", out["dash"])
+        self.assertNotIn("opp-take-op1", out["chat"])
+        self.assertEqual((usual["posts"], out["posts"]), (0, 0))
+
+
+class ShownOrHiddenOnTheWebApp(_World, _Page, unittest.TestCase):
+    """test_understood's pushVisibility rules on app.js (TRUST.md #34): a shown or hidden choice goes to Belong as soon
+    as it is made (the editor's Done), first and on its own, with a sensitive detail's confirmation, before anything
+    the person then says to their agent."""
+
+    def test_a_shown_or_hidden_choice_goes_at_once_and_before_a_message(self):
+        out = self.run_page(f"""
+  env.click("row-{self.lid}"); await env.advance(50);
+  env.click("w-{self.lid}-city"); await env.advance(10); env.click("vis-hidden"); await env.advance(10);
+  out.early = env.calls.filter(c => c.url === "/me/do/visibility").length;
+  env.click("edit-done"); await env.advance(50);
+  env.type("comp-main", "Make it Thursdays"); env.click("send-main"); await env.advance(50);
+  out.posts = env.calls.filter(c => c.method === "POST" && !/app_opened/.test(c.url)).map(c => [c.url, c.body]);""", self.ada)
+        self.assertEqual(out["early"], 0)  # Cancel would undo it: the choice is made on Done
+        self.assertEqual([u for u, _ in out["posts"]], ["/me/do/visibility", "/me/do/main_message"])
+        self.assertEqual(out["posts"][0][1], {"listing_id": self.lid, "visibility": {"city": HIDDEN}, "confirmed": []})
+
+    def test_showing_a_sensitive_detail_carries_its_confirmation(self):
+        view = copy.deepcopy(self.ada)
+        self.mine(view)["draft"]["fields"].append({"key": "religion", "label": "Religion", "value": "Quaker",
+                                                    "visibility": HIDDEN, "enabled": True, "sensitive": True})
+        out = self.run_page(f"""env.ctx.window.confirm = () => true;
+  env.click("row-{self.lid}"); await env.advance(50);
+  env.click("fact-{self.lid}-religion"); await env.advance(10); env.click("vis-shown"); await env.advance(10);
+  env.click("edit-done"); await env.advance(50);
+  out.sent = env.calls.filter(c => c.url === "/me/do/visibility").map(c => c.body);""", view)
+        self.assertEqual(out["sent"], [{"listing_id": self.lid, "visibility": {"religion": SHOWN}, "confirmed": ["religion"]}])
+
+
+if __name__ == "__main__":
+    unittest.main()

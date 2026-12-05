@@ -2320,8 +2320,10 @@ const CHANGES = {
   "set-close": el => { ui.focusNext = el.id; act("set_prefs", { listing_id: el.dataset.lid, close: el.checked }); },
   // set_settings replaces every setting from what it is sent: the others go as they are.
   "set-always-close": el => { ui.focusNext = "set-close"; act("settings", { settings: Object.assign({}, (P && P.settings) || {}, { always_close: el.checked, always_questions: el.checked }) }); },
-  "set-suggestions": el => { ui.focusNext = "set-suggest"; act("tab_settings", { settings: { ...((P && P.tab) || {}), suggestions: el.checked } }); },
-  "set-opportunities": el => { ui.focusNext = "set-opps"; act("tab_settings", { settings: { ...((P && P.tab) || {}), opportunities: el.checked } }); },
+  // Only the switch tapped: Belong keeps a key not sent as it was, so a second tap before the first is answered never
+  // sends the first one's older value back (an opportunities turned off coming back on).
+  "set-suggestions": el => { ui.focusNext = "set-suggest"; act("tab_settings", { settings: { suggestions: el.checked } }); },
+  "set-opportunities": el => { ui.focusNext = "set-opps"; act("tab_settings", { settings: { opportunities: el.checked } }); },
 };
 const KEYS = {
   "comp-key": (el, e) => { if (e.key === "Enter" && !e.shiftKey && !composing(e)) { e.preventDefault(); el.dataset.id === "main" ? sendConcierge() : sendThread(el.dataset.id); } },

@@ -241,7 +241,7 @@ const ui = {
   nav: "belong", selected: null, filter: "all", sort: "needs", menu: false, csOpen: false, csShut: false, page: null, editing: null, gear: false, gearConfirm: false,
   focusPane: "listings", search: "", thread: null, reactOpen: null, drafts: {}, heldMain: null, filledPrompt: null, openMatches: {}, dialog: null, focusNext: null, caretEnd: false,
   resetScroll: null, justShown: null, drafting: null, parked: null, greets: [], deciding: {}, cRelevant: false, cSending: null, tSending: {}, cSeen: null, seen: {}, oppSeen: {}, notesRead: notesReadLoad(), phone: { screen: "belong" },
-  concierge: { pinned: true, open: true, x: null, y: null, h: null, fw: null, fh: null }, held: null,
+  concierge: { pinned: true, open: true, x: null, y: null, h: null, fw: null, fh: null }, held: [],
   // The chat's own cards: which listing cards are open in place, which one asks before it deletes, the matches said yes
   // to on this visit (their card stays to show how it goes), and an opportunity card's picks.
   chatOpen: {}, chatDel: null, chatKept: {}, oppPicks: {}, chatPicked: {},
@@ -2078,10 +2078,22 @@ async function doneEdit() {
   ui.editing = null; render();
   const change = { lid: l.id, key: f.key, value: valChanged ? value : undefined, vis: visChanged ? vis : undefined, sensitive: f.sensitive };
   if (!valChanged && !visChanged) return;
-  if (l.agent_busy) { ui.held = change; toast("Your change goes in once your agent has finished."); return; }
+  // Changes go one at a time, in the order made, each on the draft as the one before left it: one made while the agent
+  // is busy, or while another of this page's requests is on its way, waits its turn (ui.held, a queue).
+  if (l.agent_busy || pending || keeping || ui.held.length) {
+    ui.held.push(change);
+    if (l.agent_busy) toast("Your change goes in once your agent has finished.");
+    return;
+  }
   await keepChange(change);
 }
+let keeping = false;
 async function keepChange(ch) {
+  keeping = true;
+  try { await keepOne(ch); } finally { keeping = false; }
+  flushHeld();
+}
+async function keepOne(ch) {
   if (ch.vis) {
     if (!await act("visibility", { listing_id: ch.lid, visibility: { [ch.key]: ch.vis }, confirmed: ch.vis === "shown" && ch.sensitive ? [ch.key] : [] })) return;
   }
@@ -2094,11 +2106,10 @@ async function keepChange(ch) {
   }
 }
 function flushHeld() {
-  const h = ui.held; if (!h) return;
-  const l = L(h.lid);
-  if (!l) { ui.held = null; return; }
-  if (l.agent_busy || pending) return;
-  ui.held = null; keepChange(h);
+  while (ui.held.length && !L(ui.held[0].lid)) ui.held.shift();   // (its listing gone meanwhile)
+  const h = ui.held[0]; if (!h) return;
+  if (L(h.lid).agent_busy || pending || keeping) return;
+  ui.held.shift(); keepChange(h);
 }
 async function doneInfoEdit(e) {
   const i = e.info, values = String(e.value).split(",").map(s => s.trim()).filter(Boolean);
@@ -2527,7 +2538,7 @@ window.addEventListener("pageshow", e => { if (e.persisted && !tourOn) { P = nul
 async function startReal(opened = true, first = null) {
   tourOn = false; transport = realTransport; newEpoch();
   // (greets too: a greeting belongs to the chat it was offered in, and the tour's sample chat isn't this account's)
-  P = null; version = null; Object.assign(ui, { deciding: {}, nav: "belong", selected: null, page: null, editing: null, drafting: null, parked: null, cSending: null, tSending: {}, drafts: {}, thread: null, seen: {}, oppSeen: {}, notesRead: notesReadLoad(), cSeen: null, greets: [], phone: { screen: "belong" }, mode: "chat", side: { pick: null, closed: false, known: {}, held: false, from: null } });
+  P = null; version = null; Object.assign(ui, { deciding: {}, held: [], nav: "belong", selected: null, page: null, editing: null, drafting: null, parked: null, cSending: null, tSending: {}, drafts: {}, thread: null, seen: {}, oppSeen: {}, notesRead: notesReadLoad(), cSeen: null, greets: [], phone: { screen: "belong" }, mode: "chat", side: { pick: null, closed: false, known: {}, held: false, from: null } });
   closeAll(); render();
   try { take(first || await realTransport.get(false)); lastPoll = now(); } catch (e) { toast("Belong couldn't be reached. Try again."); }
   ui.lastAgentLines = agentLines();
@@ -2587,13 +2598,13 @@ window.BelongApp = {
   isDesk, assembling,
   get busy() { return pending > 0 || !!ui.cSending || assembling() || Object.keys(ui.deciding).length > 0; },   // (a match decision still playing out counts)
   snapshot() { return clone({ nav: ui.nav, selected: ui.selected, page: ui.page, drafting: ui.drafting && { lid: ui.drafting.lid }, thread: ui.thread, phone: ui.phone, filter: ui.filter, sort: ui.sort, seen: ui.seen, cSeen: ui.cSeen, search: ui.search, greets: ui.greets.map(g => ({ mine: g.mine, t: -1e9 })) }); },
-  restore(s, view) { if (view) P = view; closeAll(); Object.assign(ui, clone(s), { editing: null, dialog: null, cSending: null, tSending: {}, drafts: {}, held: null, parked: null, deciding: {} }); ui.lastAgentLines = agentLines(); render(); },
+  restore(s, view) { if (view) P = view; closeAll(); Object.assign(ui, clone(s), { editing: null, dialog: null, cSending: null, tSending: {}, drafts: {}, held: [], parked: null, deciding: {} }); ui.lastAgentLines = agentLines(); render(); },
   // Whether the screen is already what restore(s) would draw: the same places, and nothing restore closes left open (a
   // menu, a sheet, a dialog, words typed but not sent, a change waiting, a profile being put together).
   rests(s) {
     if (JSON.stringify(this.snapshot()) !== JSON.stringify(s)) return false;
     if (ui.menu || ui.gear || ui.gearConfirm || ui.reactOpen != null || ui.editing != null || ui.dialog != null) return false;
-    if (ui.cSending || ui.held != null || ui.parked != null || Object.keys(ui.tSending).length) return false;
+    if (ui.cSending || ui.held.length || ui.parked != null || Object.keys(ui.tSending).length) return false;
     if (Object.values(ui.drafts).some(Boolean)) return false;
     return !(ui.drafting && Object.keys(ui.drafting).some(k => k !== "lid"));
   },

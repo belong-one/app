@@ -3014,7 +3014,7 @@ AI_APP_NOTE = "This person also uses Belong's Concierge in the app."
 CHAT_LINK_NOTE = ("A chat link for the person to open themselves: give it to them as it is, and to no one else. It opens "
                   "once, in one browser, without signing in, and works while that window stays open.")
 # The next step once two people are connected (TRUST.md #171): the answer, match, matches and connections replies carry
-# it, in these fixed words, only while one of the person's own matches is connected (_NoteWhen). The AI still asks first.
+# it, in these fixed words, only while a match the reply itself carries is connected (_NoteWhen). The AI still asks first.
 AI_CONNECTED_NOTE = ("The person is connected with someone here (state connected), so they can talk now: offer them a "
                      "chat link (chat_link), and get one only once they say yes.")
 # What a start_matching reply says once the listing is live (TRUST.md #171): matches come later, and only when asked.
@@ -3080,12 +3080,18 @@ class _NoteIf:
 
 
 class _NoteWhen:
-    """Exactly this fixed text, and only while some value the view holds at this path ("*" reads every item of a list)
-    is this value."""
-    __slots__ = ("path", "value", "text")
+    """Exactly this fixed text, and only while some item the reply itself carries under this key (one object or a list
+    of them) has this field at this value: a note about the matches a reply carries rides only with them, never because
+    of one elsewhere in the view. The items themselves are held to the view by their own shape."""
+    __slots__ = ("key", "field", "value", "text")
 
-    def __init__(self, path: str, value, text: str):
-        self.path, self.value, self.text = tuple(p for p in path.split(".") if p), value, text
+    def __init__(self, key: str, field: str, value, text: str):
+        self.key, self.field, self.value, self.text = key, field, value, text
+
+    def held(self, reply: dict) -> bool:
+        items = reply.get(self.key)
+        items = [items] if isinstance(items, dict) else items if isinstance(items, list) else []
+        return any(isinstance(x, dict) and _ai_same(x.get(self.field), self.value) for x in items)
 
 
 class _Fixed:
@@ -3112,8 +3118,8 @@ _AI_MATCH = {"match_id": _V("intro_id"), "listing_id": _V("^.id"), "state": _V("
 _AI_THREAD = {"match_id": _V("intro_id"),
               "thread": _Each("thread", {"index": _Pos(), "from_me": _V("mine"), "text": _V("text"), "at": _V("at"),
                                          "reactions": _V("reactions")})}
-_AI_CONNECTED = _NoteWhen("listings.*.intros.*.status", "connected", AI_CONNECTED_NOTE)
-_AI_ANSWERED = {"answered": _Const(True), "match": _One("listings.*.intros", _AI_MATCH), "connected_note": _AI_CONNECTED}
+_AI_ANSWERED = {"answered": _Const(True), "match": _One("listings.*.intros", _AI_MATCH),
+                "connected_note": _NoteWhen("match", "state", "connected", AI_CONNECTED_NOTE)}
 # Belong's questions about the person's own listings, as their phone shows them (the questions tool's shape).
 _AI_QUESTIONS = _Each("listings.*.followups", {"listing_id": _V("^.id"), "question_id": _V("question_id"),
                                                "question": _V("question_text"), "answer_type": _V("answer.type")})
@@ -3141,16 +3147,19 @@ AI_REPLY_SHAPES = {
                                                    "active": _V("active")})},
     "withdraw": {"withdrawn": _Const(True)},
     "matches": {"note": _Fixed(), "matches": _Each("listings.*.intros", _AI_MATCH), "listings": _AI_CARD_LISTINGS,
-                "questions": _AI_QUESTIONS, "connected_note": _AI_CONNECTED},
-    "match": {"match": _One("listings.*.intros", _AI_MATCH), "connected_note": _AI_CONNECTED},
+                "questions": _AI_QUESTIONS,
+                "connected_note": _NoteWhen("matches", "state", "connected", AI_CONNECTED_NOTE)},
+    "match": {"match": _One("listings.*.intros", _AI_MATCH),
+              "connected_note": _NoteWhen("match", "state", "connected", AI_CONNECTED_NOTE)},
     "match_card_refresh": {"matches": _Each("listings.*.intros", _AI_MATCH), "listings": _AI_CARD_LISTINGS,
                            "questions": _AI_QUESTIONS},
     "answer": _AI_ANSWERED,
     "questions": {"questions": _AI_QUESTIONS},
     "answer_question": {"answered": _Const(True)},
     "connections": {"connections": _Each("listings.*.intros", {"match_id": _V("intro_id"), "listing_id": _V("^.id"),
+                                                               "state": _V("status"),
                                                                "other_shown": _V("view.fields")}),
-                    "connected_note": _AI_CONNECTED},
+                    "connected_note": _NoteWhen("connections", "state", "connected", AI_CONNECTED_NOTE)},
     "thread": {"match": _One("listings.*.intros", _AI_THREAD)},
     "send_message": {"match": _One("listings.*.intros", _AI_THREAD)},
     "react_to_message": {"match": _One("listings.*.intros", _AI_THREAD)},
@@ -3205,6 +3214,10 @@ def ai_shape_problems(reply, spec, stack: tuple, where: str = "reply", pos=None)
             return [f"{where}: not an object"]
         out = []
         for k, v in reply.items():
+            if isinstance(spec.get(k), _NoteWhen):  # read against the reply's own items, not the whole view
+                out += [] if spec[k].held(reply) and v == spec[k].text else \
+                    [f"{where}.{k}: not its fixed text, or not one that applies to what this reply carries"]
+                continue
             out += [f"{where}.{k}: not in its shape"] if k not in spec else \
                 ai_shape_problems(v, spec[k], stack, f"{where}.{k}", pos)
         return out
@@ -3219,9 +3232,8 @@ def ai_shape_problems(reply, spec, stack: tuple, where: str = "reply", pos=None)
         found = _ai_walk(stack, spec.path)
         held = len(found) == 1 and found[0][-1] is True
         return [] if held and reply == spec.text else [f"{where}: not its fixed text, or not one that applies"]
-    if isinstance(spec, _NoteWhen):
-        held = any(_ai_same(st[-1], spec.value) for st in _ai_walk(stack, spec.path))
-        return [] if held and reply == spec.text else [f"{where}: not its fixed text, or not one that applies"]
+    if isinstance(spec, _NoteWhen):  # only ever read with the reply it sits in (above)
+        return [f"{where}: a note read without the reply it sits in"]
     if isinstance(spec, _Pos):
         return [] if type(reply) is int and reply == pos else [f"{where}: not its position"]
     if isinstance(spec, _One):
@@ -3312,7 +3324,8 @@ AI_ERROR_FIXED = frozenset({
     AI_BLOCKED, "Belong couldn't send that safely.", "No such listing.", "No such match.", "No such question.",
     "No such message.", "Sign up first.", "unknown phone", "Nothing to change.",
     "The person confirms this in the Belong app within 30 minutes; until then it stays hidden.",
-    "Some of those details aren't on this listing, or are wishes, which are always shown.",
+    "Some of those weren't set on the listing as asked: a detail it doesn't have yet (the choice may be kept for "
+    "when it does), a wish, which is always shown, or the age band, which is fixed.",
     "Too many requests for now. Try again in an hour.",
     "That includes something you keep hidden. Make it shown first, or send it from Belong yourself.",
     "Too many requests. Try again in a minute.", "Belong has opened as many new listings for this AI as it can today.",

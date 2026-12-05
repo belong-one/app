@@ -21,7 +21,7 @@ body { background: transparent; background-image: none; padding: 0; }
 .block > .match:first-child { border-top: 0; }
 .who { display: flex; align-items: baseline; gap: var(--space-2); flex-wrap: wrap; }
 .said { margin: 0; color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.actions { display: flex; gap: var(--space-2); }
+.actions { display: flex; align-items: center; gap: var(--space-2); }
 .state { color: var(--text-secondary); white-space: nowrap; }
 .none { margin: 0; padding: var(--space-2) 0 var(--space-3); color: var(--text-tertiary); }
 .head + .none { border-top: 1px solid var(--border-subtle); }
@@ -95,7 +95,8 @@ body { background: transparent; background-image: none; padding: 0; }
    nothing and asks the host for no height. */
 const SKIP = ["first_name", "seeking", "offering", "headline", "kind", "wants_gender", "wants_age"];
 const BADGE_WORDS = ["Verified", "Not verified"];
-const STATES = { waiting: "You said yes", connected: "Connected", closed: "Match closed", sent: "Sent to your AI" };
+const STATES = { waiting: "You said yes", connected: "Connected", closed: "Match closed", sent: "Sent to your AI",
+                 linked: "Chat link asked for" };
 /* Rows within a listing: those waiting for the person first, then connections, then the rest. */
 const RANK = { pending: 0, sent: 1, connected: 2, waiting: 3, closed: 4 };
 const NONE = "No matches yet.", NOT_MATCHING = "Nothing is matching yet.", SAID_NO = "You said no.",
@@ -547,10 +548,12 @@ function draw(m, focusable) {
     b.addEventListener("click", () => askChat(m.match_id));
     focusable.set(m.match_id + ":chat", b);
     const actions = el("div", "actions");
-    actions.append(b);
+    actions.append(el("span", "caption state", STATES.connected), b);  /* both said yes stays said beside the button */
     row.append(actions);
   } else if (m.state === "connected") {
-    row.append(el("span", "caption state", STATES.sent));
+    const actions = el("div", "actions");
+    actions.append(el("span", "caption state", STATES.connected), el("span", "caption state", STATES.linked));
+    row.append(actions);
   } else if (STATES[m.state]) {
     row.append(el("span", "caption state", STATES[m.state]));
   }

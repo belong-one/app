@@ -60,7 +60,8 @@ BAD_ARGS = "Belong couldn't do that."
 NOT_SAFE = "Belong couldn't send that safely."
 CONFIRM = "The person confirms this in the Belong app within 30 minutes; until then it stays hidden."
 # set_visibility asked for details it couldn't set: ones the listing doesn't have, or a wish to be hidden.
-NOT_ALL = "Some of those details aren't on this listing, or are wishes, which are always shown."
+NOT_ALL = ("Some of those weren't set on the listing as asked: a detail it doesn't have yet (the choice may be "
+           "kept for when it does), a wish, which is always shown, or the age band, which is fixed.")
 HIDDEN_IN_TEXT = "That includes something you keep hidden. Make it shown first, or send it from Belong yourself."
 
 
@@ -274,7 +275,7 @@ def args_ok(tool: dict, args) -> bool:
 class Limits:
     """Per account, per listing and per connection (TRUST.md #117), in memory. Plans' allowances never apply here."""
     WINDOWS = {"any": (120, 60), "write": (30, 60), "save": (60, 3600), "answer": (60, 3600), "send": (30, 60),
-               "start": (6, 3600), "pause": (6, 3600), "live_save": (12, 3600), "withdraw": (6, 3600),
+               "start": (6, 3600), "pause": (6, 3600), "withdraw": (6, 3600),
                "new": (10, 86400), "refresh": (20, 60)}
 
     def __init__(self, clock=time.monotonic):
@@ -433,10 +434,11 @@ def _questions(listings) -> list:
              "answer_type": q["answer"]["type"]} for l in listings for q in l.get("followups") or []]
 
 
-def _connected_note(view: dict) -> dict:
+def _connected_note(items: list) -> dict:
     """The fixed next step once two people are connected (AI_CONNECTED_NOTE: offer a chat link, asking first), only while
-    one of the person's own matches is (TRUST.md #171)."""
-    on = any(i.get("status") == "connected" for l in view.get("listings") or [] for i in l.get("intros") or [])
+    a match this reply itself carries is (TRUST.md #171): never because of a connection elsewhere, so the AI always has
+    the connected match_id to pass to chat_link."""
+    on = any(m.get("state") == "connected" for m in items)
     return {"connected_note": AI_CONNECTED_NOTE} if on else {}
 
 
@@ -472,11 +474,11 @@ def project(tool: str, view: dict, args: dict) -> dict:
         return {"withdrawn": True}
     if tool == "matches":
         mine = [l for l in listings if args.get("listing_id") in (None, l.get("id"))]
-        return {"note": AI_CARDS_SHOWN,
-                "matches": [match_item(l, i) for l in mine for i in l.get("intros") or []
-                            if args.get("state") in (None, i.get("status"))],
+        found = [match_item(l, i) for l in mine for i in l.get("intros") or []
+                 if args.get("state") in (None, i.get("status"))]
+        return {"note": AI_CARDS_SHOWN, "matches": found,
                 "listings": [card_listing(l) for l in mine if l.get("listed")],
-                "questions": _questions(mine), **_connected_note(view)}
+                "questions": _questions(mine), **_connected_note(found)}
     if tool == "match_card_refresh":  # everything the card heads and lists, so a new match shows in an open card
         return {"matches": [match_item(l, i) for l in listings for i in l.get("intros") or []],
                 "listings": [card_listing(l) for l in listings if l.get("listed")],
@@ -485,15 +487,16 @@ def project(tool: str, view: dict, args: dict) -> dict:
         listing, i = _intro(view, args["match_id"])
         out = {"answered": True} if tool == "answer" else {}
         out = {**out, "match": match_item(listing, i)} if i is not None else out
-        return {**out, **_connected_note(view)}
+        return {**out, **_connected_note([out["match"]] if "match" in out else [])}
     if tool == "questions":
         return {"questions": _questions([l for l in listings if args.get("listing_id") in (None, l.get("id"))])}
     if tool == "answer_question":
         return {"answered": True}
     if tool == "connections":
-        return {"connections": [{"match_id": i["intro_id"], "listing_id": l["id"], "other_shown": i["view"]["fields"]}
-                                for l in listings for i in l.get("intros") or [] if i.get("status") == "connected"],
-                **_connected_note(view)}
+        found = [{"match_id": i["intro_id"], "listing_id": l["id"], "state": i["status"],
+                  "other_shown": i["view"]["fields"]}
+                 for l in listings for i in l.get("intros") or [] if i.get("status") == "connected"]
+        return {"connections": found, **_connected_note(found)}
     if tool in ("thread", "send_message", "react_to_message"):
         _, i = _intro(view, args["match_id"])
         return {"match": thread_item(i, args.get("last", 20 if tool != "thread" else 50))}
@@ -690,10 +693,6 @@ class Tools:
             needs = self._start_needs(listing)
             if needs:
                 return self._refused(account_id, tool, not_ready(needs), view, args)
-            if listing.get("listed"):
-                full = self.limits.full([("live_save", args["listing_id"])])
-                if full is not None:
-                    return self._refused(account_id, tool, too_many(full), view, args)
             saved = act["submit"](s, {**body, "listing_id": args["listing_id"], "listing": listing.get("draft") or {}})
             if saved == "unchanged":
                 return UNCHANGED  # exactly what is live: nothing happened, so the Matchmaker has nothing new to look at
@@ -731,7 +730,7 @@ class Tools:
         unless the connection is a known AI's (oauth.known_grant: its company signed for it), and counts against the
         connection's new listings today."""
         s = self.session
-        listing_id = args.get("listing_id")  # a live listing's save changes only its draft: start_matching counts live_save
+        listing_id = args.get("listing_id")  # a live listing's save changes only its draft; start_matching makes it live
         puzzle = args.get("puzzle")
         if listing_id is None and not self._known(grant) and not isinstance(puzzle, str):
             return self._puzzle(account_id, grant["id"])

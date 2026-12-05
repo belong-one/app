@@ -57,7 +57,7 @@ class Connected(unittest.TestCase):
 
     def test_the_note_is_held_to_connected_matches_and_a20_sees_it_without_the_wardens_rule(self):
         honest = connected._connected_note
-        always = lambda view: {"connected_note": warden_module.AI_CONNECTED_NOTE}
+        always = lambda items: {"connected_note": warden_module.AI_CONNECTED_NOTE}
         with mock.patch.object(connected, "_connected_note", always):
             out = self.a.call("matches")  # nobody is connected yet: the Warden holds it back
         self.assertTrue(out["isError"])
@@ -69,7 +69,40 @@ class Connected(unittest.TestCase):
         self.assertFalse(out.get("isError"))
         self.assertTrue(a20(self.s))
         self.assertIs(connected._connected_note, honest)
-        self.assertEqual(leaks._A20_CONNECTED[3], warden_module.AI_CONNECTED_NOTE)
+        self.assertEqual(leaks._A20_CONNECTED_TEXT, warden_module.AI_CONNECTED_NOTE)
+
+    def test_the_note_rides_only_with_a_connected_match_the_reply_carries(self):
+        self.a.data("answer", {"match_id": self.ma, "answer": "yes"})
+        self.b.data("answer", {"match_id": self.mb, "answer": "yes"})  # connected on Odile's first listing
+        c = Client(self.s, "Quinn", known=True)
+        lc = c.data("save_listing", kiln(city="Braga"))["listing"]["listing_id"]
+        la2 = self.a.data("save_listing", kiln(city="Braga"))["listing"]["listing_id"]
+        c.data("start_matching", {"listing_id": lc})
+        self.a.data("start_matching", {"listing_id": la2})
+        with self.s.lock:
+            self.s.run_matchmaker()
+        other = next(m for m in self.a.data("matches", {"listing_id": la2})["matches"])
+        self.assertNotEqual(other["state"], "connected")
+        for tool, args in (("matches", {"listing_id": la2}), ("matches", {"state": other["state"]}),
+                           ("match", {"match_id": other["match_id"]}),
+                           ("answer", {"match_id": other["match_id"], "answer": "no"})):
+            self.assertNotIn("connected_note", self.a.data(tool, args), (tool, args))
+        for tool, args in (("matches", {}), ("matches", {"listing_id": self.la}), ("match", {"match_id": self.ma}),
+                           ("connections", {})):
+            got = self.a.data(tool, args)
+            self.assertEqual(got["connected_note"], warden_module.AI_CONNECTED_NOTE, (tool, args))
+        self.assertEqual([m["state"] for m in self.a.data("connections")["connections"]], ["connected"])
+        # The Warden reads the note against the reply's own matches: one that carries none connected is held back.
+        always = lambda items: {"connected_note": warden_module.AI_CONNECTED_NOTE}
+        with mock.patch.object(connected, "_connected_note", always):
+            out = self.a.call("matches", {"listing_id": la2})
+        self.assertTrue(out["isError"])
+        self.assertEqual(a20(self.s), [])
+        with mock.patch.object(connected, "_connected_note", always), \
+                mock.patch.object(warden_module, "ai_shape_problems", lambda *x, **k: []):
+            out = self.a.call("matches", {"listing_id": la2})  # the Warden's rule taken away: A20's own copy sees it
+        self.assertFalse(out.get("isError"))
+        self.assertTrue(a20(self.s))
 
     def test_starting_matching_says_matches_come_later_and_only_when_asked(self):
         self.assertEqual(self.started["listing"]["note"], warden_module.AI_MATCHING_NOTE)

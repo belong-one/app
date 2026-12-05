@@ -1960,11 +1960,18 @@ _A20_PROFILE_NOTE = ("Where the person's app draws Belong's cards, a listing wit
                      "screen there: say one short line, never a table. Before has_profile is true the card says only "
                      "that the profile is coming: keep talking with the person about what they're looking for and "
                      "where. Where the app draws no cards, give a short summary.")
-# Its own copies of the next steps: once connected (("note_when", path, value, text): only while some value at that path
-# is that value), and once a listing is matching.
-_A20_CONNECTED = ("note_when", "listings/*/intros/*/status", "connected",
-                  "The person is connected with someone here (state connected), so they can talk now: offer them a "
-                  "chat link (chat_link), and get one only once they say yes.")
+# Its own copies of the next steps: once connected (("note_with", key, field, value, text): only while some item the
+# reply itself carries under that key has that field at that value, never because of something elsewhere in the view),
+# and once a listing is matching.
+_A20_CONNECTED_TEXT = ("The person is connected with someone here (state connected), so they can talk now: offer them a "
+                       "chat link (chat_link), and get one only once they say yes.")
+
+
+def _a20_connected(key: str) -> tuple:
+    return ("note_with", key, "state", "connected", _A20_CONNECTED_TEXT)
+
+
+
 _A20_MATCHING_NOTE = ("This listing is matching. Matches come over time, and Belong can't message this AI first: when "
                       "the person comes back or asks what's new, call matches.")
 _A20_QUESTIONS = ("each", "listings/*/followups", {
@@ -1991,18 +1998,20 @@ _A20_SHAPES = {
                                                       "active": ("=", "active")})},
     "withdraw": {"withdrawn": ("is", True)},
     "matches": {"note": ("is", _A20_CARDS_NOTE), "matches": ("each", "listings/*/intros", _A20_MATCH),
-                "listings": _A20_CARD_LISTINGS, "questions": _A20_QUESTIONS, "connected_note": _A20_CONNECTED},
-    "match": {"match": ("one", "listings/*/intros", _A20_MATCH), "connected_note": _A20_CONNECTED},
+                "listings": _A20_CARD_LISTINGS, "questions": _A20_QUESTIONS,
+                "connected_note": _a20_connected("matches")},
+    "match": {"match": ("one", "listings/*/intros", _A20_MATCH), "connected_note": _a20_connected("match")},
     "match_card_refresh": {"matches": ("each", "listings/*/intros", _A20_MATCH), "listings": _A20_CARD_LISTINGS,
                            "questions": _A20_QUESTIONS},
     "answer": {"answered": ("is", True), "match": ("one", "listings/*/intros", _A20_MATCH),
-               "connected_note": _A20_CONNECTED},
+               "connected_note": _a20_connected("match")},
     "questions": {"questions": _A20_QUESTIONS},
     "answer_question": {"answered": ("is", True)},
     "connections": {"connections": ("each", "listings/*/intros", {"match_id": ("=", "intro_id"),
                                                                   "listing_id": ("=", "^/id"),
+                                                                  "state": ("=", "status"),
                                                                   "other_shown": ("=", "view/fields")}),
-                    "connected_note": _A20_CONNECTED},
+                    "connected_note": _a20_connected("connections")},
     "thread": {"match": ("one", "listings/*/intros", _A20_THREAD)},
     "send_message": {"match": ("one", "listings/*/intros", _A20_THREAD)},
     "react_to_message": {"match": ("one", "listings/*/intros", _A20_THREAD)},
@@ -2032,7 +2041,8 @@ _A20_FIXED = {
     "Belong couldn't do that.", "Belong couldn't send that safely.", "No such listing.", "No such match.",
     "No such question.", "No such message.", "Sign up first.", "unknown phone", "Nothing to change.",
     "The person confirms this in the Belong app within 30 minutes; until then it stays hidden.",
-    "Some of those details aren't on this listing, or are wishes, which are always shown.",
+    "Some of those weren't set on the listing as asked: a detail it doesn't have yet (the choice may be kept for "
+    "when it does), a wish, which is always shown, or the age band, which is fixed.",
     "Too many requests for now. Try again in an hour.",
     "That includes something you keep hidden. Make it shown first, or send it from Belong "
     "yourself.", "Too many requests. Try again in a minute.",
@@ -2111,7 +2121,9 @@ def _a20_same(a, b) -> bool:
 def _a20_fits(reply, shape, trail: list, pos=None) -> bool:
     """Is every value of the reply the view's own at the place its shape maps it to (position and value)?"""
     if isinstance(shape, dict):
-        return isinstance(reply, dict) and all(k in shape and _a20_fits(v, shape[k], trail, pos)
+        return isinstance(reply, dict) and all(k in shape and (_a20_note_with(reply, v, shape[k])
+                                                               if shape[k][0:1] == ("note_with",)
+                                                               else _a20_fits(v, shape[k], trail, pos))
                                                for k, v in reply.items())
     kind = shape[0]
     if kind == "=":
@@ -2124,8 +2136,6 @@ def _a20_fits(reply, shape, trail: list, pos=None) -> bool:
     if kind == "note_if":
         found = _a20_reach(trail, shape[1])
         return len(found) == 1 and found[0][-1] is True and reply == shape[2]
-    if kind == "note_when":
-        return any(_a20_same(t[-1], shape[2]) for t in _a20_reach(trail, shape[1])) and reply == shape[3]
     if kind == "pos":
         return type(reply) is int and reply == pos
     items = [(i, t + [x]) for t in _a20_reach(trail, shape[1]) if isinstance(t[-1], list)
@@ -2146,6 +2156,14 @@ def _a20_fits(reply, shape, trail: list, pos=None) -> bool:
             at += 1
         return True
     return False
+
+
+def _a20_note_with(whole: dict, note, shape: tuple) -> bool:
+    """A note that rides only with what the reply itself carries: some item under its key (one object or a list) has
+    its field at its value, and the note is exactly its text."""
+    items = whole.get(shape[1])
+    items = [items] if isinstance(items, dict) else items if isinstance(items, list) else []
+    return note == shape[4] and any(isinstance(x, dict) and _a20_same(x.get(shape[2]), shape[3]) for x in items)
 
 
 def _a20_shown(f) -> bool:

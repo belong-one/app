@@ -533,19 +533,24 @@ await tick(); await tick();
 const chat = find(root, e => e.tag === "button" && e.textContent === "Get chat link");
 const cls = chat && chat.className;
 const label = chat && chat.attrs["aria-label"];
+const offered = texts(root);
 chat.on.click();
 const message = posted.filter(m => m.method === "ui/message").pop();
 host({ jsonrpc: "2.0", id: message.id, result: {} });
 await tick(); await tick();
 const contexts = posted.filter(m => m.method === "ui/update-model-context").map(m => m.params.content[0].text);
 console.log(JSON.stringify({ before, cls, label, text: message.params.content[0].text, role: message.params.role,
-  after: texts(root), left: !!find(root, e => e.tag === "button" && e.textContent === "Get chat link"), contexts }));
+  offered: offered, after: texts(root), left: !!find(root, e => e.tag === "button" && e.textContent === "Get chat link"),
+  contexts }));
 """)
         self.assertIn("You said yes", got["before"])
         self.assertEqual(got["cls"].split(), ["btn", "secondary", "sm"])  # never a second coral button
         self.assertEqual(got["text"], "Get me a chat link for match i1.")  # fixed words and Belong's id alone
         self.assertEqual(got["role"], "user")
-        self.assertIn("Sent to your AI", got["after"])
+        self.assertIn("Connected", got["offered"])  # both said yes stays said, beside the button and after it
+        self.assertIn("Connected", got["after"])
+        self.assertIn("Chat link asked for", got["after"])
+        self.assertNotIn("Sent to your AI", got["after"])
         self.assertFalse(got["left"])
         self.assertTrue(any("Match i1 is now connected" in c for c in got["contexts"]))
         for c in got["contexts"]:  # nothing another person wrote ever reaches the AI from the card

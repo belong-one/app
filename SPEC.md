@@ -1298,11 +1298,13 @@ name, kinds and a fixed severity; an answers request kept is always a finding; `
   listing as last started. A sensitive detail is never shown by the AI: it waits on the person's phone (a cream panel,
   "Show it" or "Not now", 30 minutes) and only their tap shows it (`confirm_shown`); a `set_visibility` or `save_listing`
   that leaves one newly waiting adds the fixed line that the person confirms it in the Belong app within 30 minutes, and
-  a `set_visibility` that couldn't set some of what it asked (not on the listing, or a wish, always shown) says so.
+  a `set_visibility` that couldn't set some of what it asked (a detail not on the listing yet, a wish, always shown, or
+  the age band, fixed) says so.
 - **Next steps in the replies (TRUST.md #171).** Fixed words the Warden holds (`AI_REPLY_SHAPES`; leaks A20 keeps its
   own copies) tell the AI what comes next: `answer`, `match`, `matches` and `connections` carry `connected_note`
-  (`AI_CONNECTED_NOTE`: offer a chat link, get one only once the person says yes) only while one of the person's own
-  matches is connected; a `start_matching` reply whose listing is live carries `AI_MATCHING_NOTE` (matches come over time,
+  (`AI_CONNECTED_NOTE`: offer a chat link, get one only once the person says yes) only while a match that reply itself
+  carries is connected (so a filtered `matches`, or an answer about someone else, never carries it for a connection
+  elsewhere; `connections` items carry their `state`); a `start_matching` reply whose listing is live carries `AI_MATCHING_NOTE` (matches come over time,
   and Belong can't message the AI first: call `matches` when the person asks what's new); `matches` and
   `match_card_refresh` carry Belong's questions about the listings (the `questions` tool's shape); and listing replies
   carry `has_profile` (the phone's own rule, `DemoSession._has_profile`). The server's instructions say the same, and
@@ -1319,8 +1321,8 @@ name, kinds and a fixed severity; an answers request kept is always a finding; `
   with the answer, and what the AI tells a person who solves it in their browser.
 - **Limits.** Plans' allowances never apply to the person's own AI (it isn't Belong's model). Per account: 120 calls a
   minute, 30 writes a minute, 60 saves and 60 answers an hour, 30 messages a minute, 6 withdrawals an hour; per listing:
-  6 starts and 6 pauses an hour, 12 starts an hour that make a live listing's changes live (a draft save counts only as
-  a save); per connection: 10 new listings a day. A full window's refusal says when to try again: in a minute, or in an
+  6 starts and 6 pauses an hour (making a live listing's changes live is a start; a draft save counts only as a
+  save); per connection: 10 new listings a day. A full window's refusal says when to try again: in a minute, or in an
   hour.
 - **Resets.** Listings, matches and messages still reset when the server restarts; accounts and connections stay. The
   connector's own instructions and `account`'s note say so.

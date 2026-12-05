@@ -822,7 +822,7 @@ and places also drop every accent (`schema.plain_place`). Values are stored as w
   model agent saves through a `save_info` tool, each item held to the rules a listing is; the rule-based
   agent reads it as it reads a request). Never a wish. They can switch items shown or hidden and remove
   them. It goes only to their own phone: never on the Marketboard, never to the Matchmaker or the
-  Matchmaker AI; the presenter's panel shows a count.
+  Matchmaker AI.
 - **Suggested for Your info** (the owner's decision, 2026-12-05): what the person tells one listing's agent about
   themselves (its `about_me`, and `about_me_hidden` for what they asked to keep hidden) is never added to Your info by
   itself. It stays with that listing and shows on their own profile (the web app's and the phone's Your info) as a

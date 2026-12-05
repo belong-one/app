@@ -2070,6 +2070,8 @@ class _Handler(BaseHTTPRequestHandler):
             route = PRODUCT_FILES[path]
             return self._send(200, route[0].read_bytes(), route[1])
         if not here:
+            if path == "/" and demo_here(self._host()):  # a name only the trust page and the channel answer on
+                return self._redirect("/demo/trust")
             return self.send_error(404)
         if kind == "product":
             return self._product_get(path)
@@ -3533,11 +3535,7 @@ def _beat(session: DemoSession) -> None:
             _housekeeping(session, now)  # before the audit takes its lock: a failure here never leaves it held
             inputs = _audit_begin(session, now) if session.real else None
     if inputs is not None:
-        try:
-            _audit_end(session, session.audit_report(inputs))  # the session's lock released
-        finally:
-            session.audit_done(inputs)
-            session.audit_lock.release()
+        _audit_finish(session, inputs)  # the session's lock released
 
 
 def _nudge(session: DemoSession = None) -> None:
@@ -3576,23 +3574,6 @@ AUDIT_EVERY = 60  # seconds: the real accounts' independent audit, at most this 
 _last_audit: dict = {}  # id(session) -> {"at": when it last ran, "seen": what it had seen}
 
 
-def _audit_if_due(session: DemoSession, now: float) -> dict | None:
-    """The independent audit (leaks.leak_report, through DemoSession._leak_report: A23 to A25 among the rest) over the
-    real accounts' live outputs, as the demo's presenter view runs it over the demo's: at most every AUDIT_EVERY
-    seconds, and only once something changed since it last ran. Any finding is said on the server's error output as
-    counts by audit alone (never what was found: a finding can quote what leaked). Lock held. The report, or None when
-    it didn't run."""
-    if not session.audit_lock.acquire(blocking=False):
-        return None
-    try:
-        if not _audit_is_due(session, now):
-            return None
-        report = session._leak_report()
-    finally:
-        session.audit_lock.release()
-    return _audit_end(session, report)
-
-
 def _audit_is_due(session: DemoSession, now: float) -> bool:
     """Lock held: is the audit due (AUDIT_EVERY, and something changed since it last read)? If so, what it reads now is
     recorded as seen: anything sent after this is in the next audit, which reads the whole record again."""
@@ -3617,6 +3598,17 @@ def _audit_begin(session: DemoSession, now: float):
         raise
     session.audit_lock.release()
     return None
+
+
+def _audit_finish(session: DemoSession, inputs: dict) -> dict:
+    """Without the session's lock: the independent audit (leaks.leak_report, through DemoSession.audit_report: A23 to
+    A25 among the rest) of what _audit_begin copied from the real accounts' live outputs, its findings said as counts
+    (_audit_end), then the store copies closed and session.audit_lock let go however it ends. The report."""
+    try:
+        return _audit_end(session, session.audit_report(inputs))
+    finally:
+        session.audit_done(inputs)
+        session.audit_lock.release()
 
 
 def _audit_end(session: DemoSession, report: dict) -> dict:

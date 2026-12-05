@@ -17,7 +17,7 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 
-from belong import accounts, server
+from belong import accounts, server, usernames
 from belong.accounts import AccountStore
 from belong.demo import DemoError, DemoSession, _Slot
 from tests.helpers import born
@@ -212,6 +212,57 @@ class Channel(Served):
             with self.assertRaisesRegex(DemoError, "made-up number"):
                 self.session.sign_up(slot, "sms", "Bea", born(30), "woman", {"number": real, "code": "123456"})
         self.assertEqual(self.store.count(), 1)
+
+    def test_a_phone_link_alone_cannot_act_or_see_an_account(self):
+        """The channel page's reads (/api/state?phone=) and phone actions (/api/channel_*) act only for an account
+        phone this browser holds: another browser naming its seat, its label or anything else gets 404 "No such
+        phone.", and a label it holds itself is only its own title screen (401 to act); nothing of the account leaks
+        and nothing of it changes (TRUST.md #77, #82)."""
+        b = self.browser()
+        self.signup_by_email(b, "maud@example.com")
+        slot = next(iter(self.session.slots))
+        claims = dict(self.session.channel.claims)
+        other = self.browser()
+        status, out = other.get("/api/state?phone=A")
+        self.assertEqual((status, out["phones"]["A"]["account"]), (200, False))  # its own title screen
+        for label in (slot, "c1", "Z"):
+            self.assertEqual(other.get(f"/api/state?phone={label}")[0], 404, label)
+            for name, extra in (("channel_address", {"address": "eve@example.com"}), ("channel_confirm", {"code": "1"}),
+                                ("channel_settings", {"settings": {}})):
+                status, out = other.post(f"/api/{name}", {"slot": label, **extra})
+                self.assertEqual((status, out["error"]), (404, "No such phone."), (name, label))
+                self.assertNotIn("Maud", json.dumps(out))
+                status, out = other.post(f"/api/{name}?phone={label}", {"slot": label, **extra})
+                self.assertEqual(status, 404, (name, label))
+        self.assertEqual(other.post("/api/channel_address", {"slot": "A", "address": "eve@example.com"})[0], 401)
+        self.assertEqual(self.session.channel.claims, claims)  # Maud's address is still hers alone
+        self.assertEqual(other.get("/api/channel?address=eve@example.com")[1]["messages"], [])
+        for reply in (other.get("/api/state")[1], other.get("/api/state?phone=A")[1]):
+            self.assertNotIn("Maud", json.dumps(reply))
+            self.assertNotIn("maud@example.com", json.dumps(reply))
+        self.assertEqual(b.get("/api/state?phone=c1")[1]["phones"]["c1"]["name"], "Maud")  # her own browser still can
+
+    def test_the_username_check_needs_a_phone_and_is_rate_limited(self):
+        """/api/username/check (the channel's sign-up page): only for a phone this browser holds (A or B with no
+        account, or its own account's), a live sign-up link of this browser's, or the connector's sign-up; anything
+        else 404 (or 400 for a link), and within the limit per browser and address (TRUST.md #99)."""
+        b = self.browser()
+        self.signup_by_email(b, "maud@example.com")
+        slot = next(iter(self.session.slots))
+        other = self.browser()
+        for label in ("zz9", slot, "c1", None):
+            status, out = other.post("/api/username/check", {"slot": label, "username": "free_name"})
+            self.assertEqual((status, out), (404, {"error": "No such phone."}), label)
+        status, _ = other.post("/api/username/check", {"token": "0" * 32, "username": "free_name"})
+        self.assertEqual(status, 400)
+        self.assertEqual(b.post("/api/username/check", {"slot": "c1", "username": "free_name"}),
+                         (200, {"username": "available"}))
+        with mock.patch.object(server, "CHECKS", usernames.Checks()):
+            for _ in range(usernames.Checks.PER_BROWSER):
+                self.assertEqual(other.post("/api/username/check", {"slot": "A", "username": "free_name"})[0], 200)
+            status, out = other.post("/api/username/check", {"slot": "A", "username": "free_name"})
+            self.assertEqual((status, out["error"]), (429, usernames.Checks.REFUSED))
+            self.assertEqual(b.post("/api/username/check", {"slot": "c1", "username": "free_name"})[0], 200)
 
     def test_channel_phone_param_goes_through_resolve(self):
         b = self.browser()

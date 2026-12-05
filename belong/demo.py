@@ -23,7 +23,7 @@ carries it):
 shown to users.)
 
 Privacy rule for this module: `phone_state(slot)` must contain only what that person
-may know. Room internals go only into `room_state()`, the presenter's panel.
+may know. Room internals go only into `room_state()`, which only tests, the probe and simulation runs read.
 
 A change the person makes on their profile themselves (a detail's sheet closed, the editor done, Save draft) is kept
 on their draft and told to their agent, which may bring only the parts that still say what they replaced in line, and
@@ -55,11 +55,11 @@ built by the Warden and handed only to agents; phones never get it.
 The Matchmaker (SPEC §8.3; _make_matchmaker) is the Matchmaker AI for every session, real accounts and the demo alike
 (matching/hybrid.py; OpenAI's API, matchmaker_openai.py, when OPENAI_API_KEY is set): structured bounds in code, every
 pair's verdict the AI's, its embeddings ordering which candidates it reads first. Without it nothing is matched (pairs
-wait), and the presenter's and admin's panels say so; there is no rules fallback. Only the phones' listings are matched
+wait), and the admin panel says so; there is no rules fallback. Only the phones' listings are matched
 (run_matchmaker's focus), so only their pairs reach the AI. A model takes seconds to answer and the Matchmaker runs
 with the session lock held, so its requests go out on a thread of their own (_OffLock) and their pairs wait for a later
-run. Which Matchmaker runs, and what the AI did, is only for the presenter's panel (room_state) and the admin panel's
-one line (admin_state); phones show nothing of it but what their own agent runs on (phone_state's agent_kind, for
+run. Which Matchmaker runs, and what the AI did, is only for room_state (tests, the probe and simulation runs) and the
+admin panel's one line (admin_state); phones show nothing of it but what their own agent runs on (phone_state's agent_kind, for
 Settings). The leak report audits every request the AI and its embedder were sent (leaks.py, A8 and A32;
 _judge_sent, _embed_sent), and the models' own records of what went out.
 

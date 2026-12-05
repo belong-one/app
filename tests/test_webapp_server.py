@@ -119,6 +119,55 @@ class WebApp(Site):
         status, out = bea.post("/me/do/main_message", {"slot": self.slot_of("Ada"), "text": ""})
         self.assertEqual((status, list(out)), (400, ["error"]))
 
+    def listing(self, who, name, seeking, offering, hidden=None):
+        """A live listing on this account's phone, through the web app: its id."""
+        status, out = who.post("/me/do/new_listing", {})
+        self.assertEqual(status, 200, out)
+        lid = out["result"]
+        rows = [{"key": k, "value": v, "visibility": SHOWN} for k, v in
+                {"first_name": name, "country": "France", "city": "Lyon", "seeking": seeking,
+                 "offering": offering}.items()]
+        if hidden:
+            rows.append({"key": "employer", "value": hidden, "visibility": HIDDEN})
+        status, out = who.post("/me/do/submit", {"listing_id": lid, "listing": {
+            "intent_text": f"Looking for {seeking} in Lyon.", "exactness": 0.6, "fields": rows}})
+        self.assertEqual(status, 200, out)
+        return lid
+
+    def test_actions_refuse_another_accounts_ids(self):
+        """Every action the web app can call (APP_PHONE_ACTIONS), signed in as one account and naming another's listing
+        and introduction: the other's listing stays live and unchanged, and no reply carries its hidden value, its
+        name, its listing's id or its slot (TRUST.md #77)."""
+        secret = "Quillmoor Ltd"
+        ada, cy = self.me(), self.me(email="cy@example.org", name="Cyd")
+        mallory = self.me(email="mallory@example.org", name="Mallory")
+        lid = self.listing(ada, "Odile", "a kite repairer", "a kite owner", hidden=secret)
+        self.listing(cy, "Cyd", "a kite owner", "a kite repairer")
+        mine = self.listing(mallory, "Mallory", "a sailing crew", "a boat")
+        with self.app.lock:
+            self.app.run_matchmaker()
+        intro = next(i for i in ada.get("/me/phone")[1]["phone"]["intros"])["intro_id"]  # Ada and Cyd's, not hers
+        self.assertNotIn(intro, json.dumps(mallory.get("/me/phone")[1]))
+        a_slot = self.slot_of("Ada")
+        before = json.dumps(ada.get("/me/phone")[1]["phone"]["listings"])
+        body = {"listing_id": lid, "intro_id": intro, "id": lid, "question_id": "broaden",
+                "listing": {"intent_text": "x", "fields": []}, "draft": {}, "text": "hello", "yes": True,
+                "active": False, "close": False, "prefs": {"notify_close": True}, "keys": [], "visibility": SHOWN,
+                "settings": {}, "key": "seeking", "value": "x", "values": ["x"], "index": 0, "emoji": "x",
+                "confirmed": True, "answer": {}, "ref": lid}
+        with mock.patch.object(server.APP_LIMITS, "allow", lambda keys: True):
+            for name in sorted(server.APP_PHONE_ACTIONS):
+                status, out = mallory.post(f"/me/do/{name}", body)
+                self.assertNotEqual(status, 500, name)
+                text = json.dumps(out)
+                for word in (secret, "Odile", "Ada", lid, a_slot):
+                    self.assertNotIn(word, text, name)
+            self.assertEqual(json.dumps(ada.get("/me/phone")[1]["phone"]["listings"]), before)
+        self.assertIn(lid, self.app.board)
+        self.assertTrue(self.app.board.listing(lid).active)
+        self.assertIn(mine, self.app.board)
+        self.assertIn(intro, self.app.intros)
+
     def test_only_from_the_app_itself(self):
         me = self.me()
         for headers in ({"Origin": "https://evil.example", "Sec-Fetch-Site": "cross-site"},

@@ -356,7 +356,8 @@ class Routes(Site):
                 demo = Browser(self.port, host="demo.example.test")
                 self.assertEqual(demo.get("/demo/trust")[0], 200)
                 self.assertEqual(demo.get("/demo")[0], 404)  # the two-phone demo is gone everywhere
-                self.assertEqual(demo.get("/")[0], 404)
+                self.assertEqual(demo.get("/")[0], 303)  # its root goes to the page still served there
+                self.assertEqual(demo.last_headers["Location"], "/demo/trust")
                 self.assertEqual(demo.get("/me/state")[0], 404)  # the account site isn't on the demo's name
                 self.assertEqual(demo.post("/auth/signin", {})[0], 404)
                 self.assertEqual(app.get("/demo/trust")[0], 404)
@@ -596,18 +597,24 @@ class LiveAudit(Site):
             server.tick_app(self.app)  # the ticker's beat runs it, off the lock (_beat)
             last = server._last_audit.get(id(self.app))
             self.assertIsNotNone(last)
+            # The beat's own two steps (_beat): _audit_begin under the lock, _audit_finish off it.
             with self.app.lock:
-                self.assertIsNone(server._audit_if_due(self.app, last["at"] + 1))  # nothing changed
+                self.assertIsNone(server._audit_begin(self.app, last["at"] + 1))  # nothing changed
                 self.app.changes += 1
-                self.assertIsNone(server._audit_if_due(self.app, last["at"] + 1))  # changed, but too soon
-                report = server._audit_if_due(self.app, last["at"] + server.AUDIT_EVERY + 1)
+                self.assertIsNone(server._audit_begin(self.app, last["at"] + 1))  # changed, but too soon
+                inputs = server._audit_begin(self.app, last["at"] + server.AUDIT_EVERY + 1)
+            self.assertIsNotNone(inputs)
+            report = server._audit_finish(self.app, inputs)
             self.assertTrue(report["ok"], report["findings"])
+            self.assertTrue(self.app.audit_lock.acquire(blocking=False))  # let go after the audit
+            self.app.audit_lock.release()
             bad = {"ok": False, "findings": [{"audit": "A23", "detail": "ada@example.org shown"}] * 2, "checked": {}}
             err = io.StringIO()
-            with mock.patch.object(self.app, "_leak_report", lambda: bad), contextlib.redirect_stderr(err), \
-                    self.app.lock:
+            with self.app.lock:
                 self.app.changes += 1
-                server._audit_if_due(self.app, last["at"] + 3 * server.AUDIT_EVERY)
+                inputs = server._audit_begin(self.app, last["at"] + 3 * server.AUDIT_EVERY)
+            with mock.patch.object(self.app, "audit_report", lambda inputs: bad), contextlib.redirect_stderr(err):
+                server._audit_finish(self.app, inputs)
             self.assertIn("A23 x2", err.getvalue())
             self.assertNotIn("ada@", err.getvalue())
 

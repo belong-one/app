@@ -37,7 +37,7 @@ is no rules fallback. Each request goes to the judge or the embedder only once i
 (warden.exit_judge_request, warden.exit_embed_request, a receipt each), and the leak report then also audits every
 request either was sent (leaks.py, A8 and A32) and that every proposal was judged (R7).
 
-Returns one JSON-serialisable dict, written to out/run.json for the web inspector.
+Returns one JSON-serialisable dict, which `python3 -m belong run` writes to out/run.json as the run's record.
 """
 from __future__ import annotations
 

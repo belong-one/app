@@ -189,7 +189,7 @@ def main(argv=None) -> int:
             options = {"judge": hostile_judge, "embedder": hostile_embedder,
                        "max_pairs": 10 ** 9 if args.ai_pairs is None else max(0, args.ai_pairs)}
         hostile = args.matcher == "hostile"
-        # A hostile stand-in's week isn't the inspector's: it's printed, never written.
+        # A hostile stand-in's week isn't the run's record (out/run.json): it's printed, never written.
         result = (run if hostile else _run)(n=args.n, seed=args.seed, **options)
         dialects = run(n=args.n, seed=args.seed, dialects=DIALECT_SHARE, **options)
         # The same two weeks with invented wishes, with the rule, without it, and with it while the agent that made a

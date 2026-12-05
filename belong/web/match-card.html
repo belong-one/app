@@ -117,6 +117,7 @@ const STATES = { waiting: "You said yes", connected: "Connected", closed: "Match
                  linked: "Chat link asked for" };
 /* Rows within a listing: those waiting for the person first, then connections, then the rest. */
 const RANK = { pending: 0, sent: 1, connected: 2, waiting: 3, closed: 4 };
+const STILL = "Still matching.";  /* while the listing's own matching still runs (still_matching) */
 const NONE = "No matches yet.", NOT_MATCHING = "Nothing is matching yet.", SAID_NO = "You said no.",
       GONE_ALL = "This isn't on Belong anymore. Ask your AI for your listings.",
       STALE = "Ask your AI for your matches to see the latest.", CHAT = "Get chat link", ANSWERED = "Answered",
@@ -752,7 +753,8 @@ function render() {
     block.append(head);
     const mine = ids.filter(id => cards.get(id).listing_id === l.listing_id);
     mine.forEach(id => { placed.add(id); block.append(draw(cards.get(id), focusable)); });
-    if (!mine.length && !filter.state) block.append(el("p", "caption none", NONE));  /* a state asked for isn't none */
+    /* a state asked for isn't none; while the listing's own matching still runs, not "none" either */
+    if (!mine.length && !filter.state) block.append(el("p", "caption none", l.still_matching ? STILL : NONE));
     questions.filter(q => q.listing_id === l.listing_id).forEach(q => block.append(drawQuestion(q, focusable)));
     drawn.push(block);
   }

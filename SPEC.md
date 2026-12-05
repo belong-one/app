@@ -436,9 +436,13 @@ known, for every kind of listing, once enough of its candidates are judged with 
 full request's worth (`MAX_PER_REQUEST`) of its pairs have the Matchmaker AI's verdicts (only pairs judged in its own requests count, so
 these are its own likeliest: likeliest first, or in board order without vectors; a verdict from another listing's
 request never counts toward it) and every pair of its still waiting waits only on the run's cap, none sent and unanswered
-or failed (`LLMMatcher._likeliest_judged`); a listing with fewer candidates is asked once all are judged. Until then
-the listing is "Still matching" on its own phone and in its main agent's answer, never "No matches yet"
-(`LLMMatcher.still_matching`, phone_state's `still_matching`, TRUST.md #173). The rest are
+or failed (`LLMMatcher._likeliest_judged`); a listing with fewer candidates is asked once all are judged. Until then,
+if the listing is new or changed by its own person and no run has yet left nothing of its own waiting, and a pair that
+could bring it something (a match, or a close match to it) waits, it is "Still matching" on its own phone, in its main
+agent's answer and to its connected AI, never "No matches yet"; once settled it stays settled until its person changes
+it, so nothing anyone else posts or edits shows there (`LLMMatcher.still_matching`, `_still`, phone_state's
+`still_matching`, TRUST.md #173). Requests holding such a new or changed listing are asked before older ones by the
+demo's line to the Matchmaker AI (`_judged`'s new, `_OffLock`'s front line). The rest are
 judged on later runs through the same cap, so a full match found later still reaches it (and takes the question
 away), and after a yes its close matches come from the same verdicts, one per run, through the same Warden checks
 (TRUST.md #167). The one exception is the clearly marked simulated test people of a session of real accounts

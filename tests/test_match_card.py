@@ -145,7 +145,7 @@ class Cards(unittest.TestCase):
         got = self.a.data("matches")
         self.assertEqual(got["note"], warden_module.AI_CARDS_SHOWN)
         [listing] = got["listings"]
-        self.assertEqual({k for k in listing}, {"listing_id", "live", "active", "fields"})  # no title: it may be hidden
+        self.assertEqual({k for k in listing}, {"listing_id", "live", "active", "still_matching", "fields"})  # no title
         self.assertTrue(listing["live"])
         keys = {f["key"] for f in listing["fields"]}
         self.assertIn("seeking", keys)

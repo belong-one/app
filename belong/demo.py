@@ -343,10 +343,12 @@ class _OffLock:
     session lock held, once the Matchmaker's record holds it: LLMMatcher.publish) queues it for the screen and the
     thread as above, or discard() drops it (the run doesn't count). On hold a request is never answered inline.
 
-    A request called with first=True (the embedder's requests holding a focus listing's own entry: hybrid._embed) goes
-    in a line of its own that the thread asks before the rest, in the order they came, and is never the one let go
-    when the queue is full while another is there: a new listing's own vector is never behind other listings'
-    candidates. Called so again while it waits in the other line, it moves to the front line."""
+    A request called with first=True (the embedder's requests holding a focus listing's own entry: hybrid._embed; the
+    judge's requests holding a listing new or changed since it last settled, its question alone or a pair of it:
+    hybrid._judged's new) goes in a line of its own that the thread asks before the rest, in the order they came, and
+    is never the one let go when the queue is full while another is there: a new listing's own vector and verdicts are
+    never behind other listings' older requests. Called so again while it waits in the other line, it moves to the
+    front line."""
 
     # Requests waiting for the thread; when there are more, the oldest that isn't a question about one listing alone
     # goes first (a later run asks again): a pair's verdict counts only once its listings have been asked about alone,
@@ -354,7 +356,7 @@ class _OffLock:
     QUEUED = 512
     KEPT = 1024  # answers waiting for a run to read them (more than a run queues, so none is lost before it is read)
     FAILED_FOR = 60.0  # seconds a request the judge failed on waits before it is asked again
-    takes_first = True  # hybrid._embed may call it with first=True
+    takes_first = True  # hybrid._embed and hybrid._send may call it with first=True
 
     def __init__(self, judge, done, inline, screen=None, lock=None, board=None):
         self.judge, self._done, self._inline = judge, done, inline
@@ -8619,9 +8621,11 @@ class DemoSession:
                 # they no longer hold it (then it matches no one). Outside "prefs", which are switches.
                 "holders_only": mine.badge, "holders_only_lost": self._badge_lost(mine),
                 "ready": self._ready(mine.draft), "has_profile": self._has_profile(mine),
-                # Matching still running for it: a pair of its own still waits on the Matchmaker AI, so "no match yet"
-                # isn't known (_still_matching). Only this yes or no, never a count or anything about who.
-                "still_matching": self._still_matching(mine),
+                # Matching still running for it, new or changed by them and not yet settled: a pair that could bring it
+                # something still waits on the Matchmaker AI, so "no match yet" isn't known (_still_matching). Only
+                # while it has no match (the one time it changes what is said), only this yes or no, never a count or
+                # anything about who.
+                "still_matching": not intros and self._still_matching(mine),
                 "origin": mine.origin, "origin_app": mine.origin == "app",
                 # What Start matching still needs (agent.still_needs, the rule _ready is): fixed phrases, never words.
                 "needs": agent.still_needs(mine.draft),
@@ -8649,10 +8653,12 @@ class DemoSession:
         return agent.ready(draft)
 
     def _still_matching(self, mine: _Listing) -> bool:
-        """Is matching still running for this live listing of theirs: did the Matchmaker's last run leave a pair of it
-        waiting on the Matchmaker AI before its likeliest were judged (LLMMatcher.still_matching, the same fact that
-        holds back "include close matches?")? Then their phone and main agent say "Still matching" instead of "No
-        matches yet". A yes or no about their own listing alone: never a count, never anything about a candidate."""
+        """Is matching still running for this live listing of theirs: since they posted or last changed it, has no
+        Matchmaker run yet left nothing of it waiting, and did the last one leave a pair that could bring it something
+        waiting on the Matchmaker AI before its likeliest were judged (LLMMatcher.still_matching)? Then their phone and
+        main agent say "Still matching" instead of "No matches yet". It turns on only through their own listing's
+        change and off for good once settled, so nothing anyone else posts or edits ever shows here. A yes or no about
+        their own listing alone: never a count, never anything about a candidate."""
         if mine.id not in self.board or not self.board.listing(mine.id).active:
             return False
         return mine.id in (getattr(self.matcher, "still_matching", None) or ())

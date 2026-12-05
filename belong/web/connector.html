@@ -304,7 +304,8 @@ async function run(name, args) {
     return say("Belong couldn't start it yet.");
   }
   if (name === "matches") {
-    if (!(data.matches || []).length) return say("No matches yet.");
+    if (!(data.matches || []).length)
+      return say((data.listings || []).some(l => l.still_matching) ? "Still matching." : "No matches yet.");
     showCard(name, args, result);
     return pendingFrom(result);
   }

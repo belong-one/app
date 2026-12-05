@@ -483,6 +483,7 @@ function afterChange() {
   if (before !== undefined && ui.lastAgentLines > before) pingConcierge();
   checkDrafting();
   flushHeld();
+  forgetHandledNotes();
   render();
 }
 
@@ -1016,7 +1017,8 @@ function promptList() {
 // (answered, read, sent, seen). The most waiting first: matches and questions in the listings' own order of what waits
 // on them, then chats, newest first; at most NOTE_MAX. Dedupe with the suggestions is by the sent words.
 const NOTE_MAX = 5;
-function notifications() {
+// Every row there could be, before rows marked read or sending the same words are left out.
+function noteRows() {
   if (!P) return [];
   const out = [], named = l => !!l.own_title && nameable(l.title) && nameable(titleOf(l)), own = l => "l-" + idPart(l.id);
   const waiting = listings().filter(l => hasProfile(l) && needsYou(l))
@@ -1044,22 +1046,35 @@ function notifications() {
   if (proof) out.push(["badges", `${proof} badge application${proof > 1 ? "s" : ""} waiting on your proof`, "Show my badges", proof]);
   const newOpps = P.tab && P.tab.opportunities ? (P.opportunities || []).filter(o => !ui.oppSeen[o.id]) : [];
   if (newOpps.length) out.push(["opportunities", "New opportunities", "Any opportunities?", newOpps.map(o => o.id).join(",")]);
+  return out;
+}
+// A read mark whose row is gone (what it counted was handled) is forgotten with each new view, so the same count
+// coming back later shows again. (Not in the tour: its sample view isn't this account's.)
+function forgetHandledNotes() {
+  if (tourOn || !P) return;
+  const live = new Set(noteRows().map(r => r[0])), gone = Object.keys(ui.notesRead).filter(k => !live.has(k));
+  if (gone.length) { gone.forEach(k => delete ui.notesRead[k]); store.set(notesReadKey(), JSON.stringify(ui.notesRead)); }
+}
+// all: every row, not only the first NOTE_MAX on screen.
+function notifications(all) {
   // Two rows that send the same words are one (two connections sharing a name: one row for all of them).
   // One marked read stays away until what it counts changes (a new match, message or application): notesRead.
   const keys = new Set(), texts = new Set();
-  return out.filter(([k, , t, n]) => {
+  const rows = noteRows().filter(([k, , t, n]) => {
     if (keys.has(k) || texts.has(t.toLowerCase()) || ui.notesRead[k] === String(n)) return false;
     keys.add(k); texts.add(t.toLowerCase()); return true;
-  }).slice(0, NOTE_MAX);
+  });
+  return all ? rows : rows.slice(0, NOTE_MAX);
 }
 // Read marks on this browser (keys and counts only, never names or words), a function so the ui can load them early.
 function notesReadKey() { return "belong.notesRead"; }
 function notesReadLoad() {
   try { const o = JSON.parse(store.get(notesReadKey()) || "{}"); return o && typeof o === "object" && !Array.isArray(o) ? o : {}; } catch (e) { return {}; }
 }
-// Every notification shown now is marked read, with what it counts; it shows again only once that changes.
+// Every notification is marked read (those past the first few on screen too), with what it counts; it shows again
+// only once that changes.
 function markNotesRead() {
-  for (const [k, , , n] of notifications()) ui.notesRead[k] = String(n);
+  for (const [k, , , n] of notifications(true)) ui.notesRead[k] = String(n);
   store.set(notesReadKey(), JSON.stringify(ui.notesRead));
   render();
 }

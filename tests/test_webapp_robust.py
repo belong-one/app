@@ -245,6 +245,46 @@ env.ctx.ResizeObserver = class { constructor(f) {} observe(el) { env.ctx.__watch
         self.assertEqual(out["watched"], out["logs"])
         self.assertTrue(out["live"])
 
+    # ---- notifications marked read ----
+    def notes_view(self, listings):
+        """Ada's view with these listings: (id, title, intro statuses), each intro Bea's, renamed apart."""
+        v = json.loads(json.dumps(self.ada))
+        base = v["listings"][0]
+        out = []
+        for lid, title, statuses in listings:
+            l = json.loads(json.dumps(base))
+            made = []
+            for n, st in enumerate(statuses):
+                i = json.loads(json.dumps(base["intros"][0]))
+                i.update(intro_id=f"{lid}-i{n}", status=st, thread=[])
+                made.append(i)
+            l.update(id=lid, title=title, own_title=True, intros=made, followups=[], chat=[])
+            out.append(l)
+        v["listings"], v["chat_seq"]["listings"] = out, {}
+        return v
+
+    NOTES = """const notes = () => [...env.ctx.document.querySelectorAll("#chat-notes .note-btn")].map(b => b.id);
+  const next = (p) => { const v = { phone: JSON.parse(JSON.stringify(p)), version: "v" + Math.random() }; env.view = () => v; };"""
+
+    def test_a_notification_read_then_handled_shows_again_when_the_same_count_comes_back(self):
+        one = self.notes_view([("a1", "Rowing", ["pending"])])
+        none = self.notes_view([("a1", "Rowing", ["waiting"])])
+        again = self.notes_view([("a1", "Rowing", ["waiting", "pending"])])
+        out = self.run_page(f"""{self.NOTES}
+  out.first = notes(); env.click("notes-read"); await env.advance(10); out.read = notes();
+  next({json.dumps(none)}); await env.advance(6000); out.handled = notes();
+  next({json.dumps(again)}); await env.advance(6000); out.again = notes();""", one, width=1440)
+        self.assertEqual(out["first"], ["nt-l-a1-matches"])
+        self.assertEqual((out["read"], out["handled"]), ([], []))
+        self.assertEqual(out["again"], ["nt-l-a1-matches"])
+
+    def test_mark_all_read_marks_the_rows_past_the_first_few_too(self):
+        many = self.notes_view([(f"a{n}", f"Listing {n}", ["pending"]) for n in range(1, 8)])
+        out = self.run_page(f"""{self.NOTES}
+  out.first = notes().length; env.click("notes-read"); await env.advance(10); out.read = notes();""", many, width=1440)
+        self.assertEqual(out["first"], 5)
+        self.assertEqual(out["read"], [])
+
 
 if __name__ == "__main__":
     unittest.main()

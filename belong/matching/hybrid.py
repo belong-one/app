@@ -800,6 +800,12 @@ class LLMMatcher:
             return None
         verdicts, hunting, why = read
         dropped.update(why)
+        if not cands and type(answer.get("hunts_one_person")) is not list:
+            # The question alone has one answer, a list: without it the listing isn't cleared, and its pairs wait.
+            if "hunts_one_person" not in answer:
+                dropped["hunt"] += 1
+            stats["failed_requests"] += 1
+            return None
         return {to_id[label]: v for label, v in verdicts.items()}, {to_id[label] for label in hunting}
 
     def _embed(self, pids: list, entries: dict, keys: dict, ids: frozenset, stats: Counter, dropped: Counter) -> tuple:

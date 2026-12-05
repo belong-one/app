@@ -59,7 +59,7 @@ def binders():
 
 def everyone_matches(request):
     return {"pairs": [{"candidate": c, "focus_wants": "match", "candidate_wants": "match", "fit": 0.9}
-                      for c in request["candidates"]]}
+                      for c in request["candidates"]], "hunts_one_person": []}
 
 
 def failing(request):
@@ -528,7 +528,7 @@ class TheJudgeNeverAddsWhatTheHardRulesRefuse(unittest.TestCase):
         self.assertIn(frozenset(("sp1", "sp3")), got)
         no_dutch = lambda request: {"pairs": [  # noqa: E731
             {"candidate": c, "focus_wants": "no" if "dutch" in json.dumps(request["listings"][c]).casefold() else "match",
-             "candidate_wants": "match", "fit": 0.9} for c in request["candidates"]]}
+             "candidate_wants": "match", "fit": 0.9} for c in request["candidates"]], "hunts_one_person": []}
         got = pairs_of(LLMMatcher(judge=no_dutch, max_pairs_per_run=10_000).match(board))
         self.assertNotIn(frozenset(("sp1", "sp4")), got)
         self.assertIn(frozenset(("sp1", "sp2")), got)
@@ -536,7 +536,7 @@ class TheJudgeNeverAddsWhatTheHardRulesRefuse(unittest.TestCase):
     def test_a_close_match_needs_the_opt_in_and_goes_one_way(self):
         def nearly(request):
             return {"pairs": [{"candidate": c, "focus_wants": "close", "candidate_wants": "match", "fit": 0.8}
-                              for c in request["candidates"]]}
+                              for c in request["candidates"]], "hunts_one_person": []}
         w, board = binders()
         result = LLMMatcher(judge=nearly).match(board, focus={"bk1", "bk3"})
         close = {(frozenset((p.person_a, p.person_b)), p.close) for p in result.proposals}
@@ -579,7 +579,8 @@ class WhatTheProposalCarries(unittest.TestCase):
     def test_the_fit_is_the_judges_own(self):
         """No word score to clear: a pair the judge says matches is proposed whatever its fit, which only ranks."""
         w, board = binders()
-        low = lambda request: {"pairs": [{**v, "fit": 0.01} for v in everyone_matches(request)["pairs"]]}
+        low = lambda request: {"pairs": [{**v, "fit": 0.01} for v in everyone_matches(request)["pairs"]],
+                               "hunts_one_person": []}
         proposals = LLMMatcher(judge=low).match(board, focus={"bk1"}).proposals
         self.assertTrue(proposals)
         self.assertTrue(all(p.shown_score == 0.01 and p.shown_threshold == FIT_FLOOR for p in proposals))
@@ -780,7 +781,7 @@ class WhatTheJudgeReceives(unittest.TestCase):
             for entry in request["listings"].values():
                 entry["description"] = "changed"
             request["candidates"].clear()
-            return {"pairs": []}
+            return {"pairs": [], "hunts_one_person": []}
         w, board = binders()
         matcher = LLMMatcher(judge=vandal)
         matcher.match(board, focus={"bk1"})
@@ -952,6 +953,23 @@ class HuntingOnePerson(unittest.TestCase):
         self.assertTrue(all(len(r["listings"]) == 1 for r, labels in zip(matcher.payloads, matcher.labels)
                             if not r["candidates"]))
 
+    def test_an_answer_alone_without_its_list_clears_nobody(self):
+        """Asked about alone, a listing is cleared only by an answer that says, as a list, whom it flags: an answer
+        without one (or with something else there) counts as failed, so the listing's pairs wait."""
+        for broken in ({}, {"pairs": []}, {"pairs": [], "hunts_one_person": "none"}):
+            w, board = binders()
+
+            def judge(request, broken=broken):
+                return everyone_matches(request) if request["candidates"] else dict(broken)
+            matcher = LLMMatcher(judge=judge)
+            result = matcher.match(board, focus={"bk1"})
+            self.assertFalse([p for p in pairs_of(result) if "bk1" in p], broken)
+            self.assertNotIn("bk1", matcher._asked, broken)
+            self.assertGreater(matcher.last_run.get("failed_requests", 0), 0, broken)
+            self.assertGreater(matcher.last_run["dropped"].get("hunt", 0), 0, broken)
+            matcher.judge = everyone_matches  # a well-formed answer later clears it
+            self.assertTrue([p for p in pairs_of(matcher.match(board, focus={"bk1"})) if "bk1" in p], broken)
+
     def test_it_can_only_drop(self):
         w, board = binders()
         some = pairs_of(LLMMatcher(judge=everyone_matches).match(board))
@@ -1020,7 +1038,8 @@ class Cost(unittest.TestCase):
         """"Include close matches?" goes to a listing with close matches off and no match once every pair of its is
         judged; a match the judge makes takes it away, and so does a pair still waiting."""
         w, board = binders()
-        no = lambda request: {"pairs": [{**v, "focus_wants": "no"} for v in everyone_matches(request)["pairs"]]}
+        no = lambda request: {"pairs": [{**v, "focus_wants": "no"} for v in everyone_matches(request)["pairs"]],
+                              "hunts_one_person": []}
         broaden = lambda result: {q.person_id for q in result.followups if q.question_id == "broaden"}
         self.assertIn("bk3", broaden(LLMMatcher(judge=no).match(board, focus={"bk3"})))
         self.assertNotIn("bk3", broaden(LLMMatcher(judge=everyone_matches).match(board, focus={"bk3"})))
@@ -1219,7 +1238,7 @@ def verdicts(focus_wants, candidate_wants):
     """A stub judge that gives every candidate the same verdicts (and asks nobody to be flagged)."""
     def judge(request):
         return {"pairs": [{"candidate": c, "focus_wants": focus_wants, "candidate_wants": candidate_wants, "fit": 0.9}
-                          for c in request["candidates"]]}
+                          for c in request["candidates"]], "hunts_one_person": []}
     return judge
 
 

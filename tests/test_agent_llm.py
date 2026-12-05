@@ -1427,3 +1427,25 @@ class OpenAIRouting(unittest.TestCase):
             self.agent(missing).respond([], "hello", "Yuki", "25-29")
         self.assertIn("isn't available to this key", str(caught.exception))
         self.assertEqual([r["model"] for r in missing.requests], [luna])
+
+
+class ToolCallsReadStrictly(unittest.TestCase):
+    """What the model's update_listing calls say is read at the boundary: an odd shape is a refusal it can fix, the
+    notes it gets agree with what the phone offers, and its reply never confirms a save that was refused."""
+
+    def test_fields_that_arent_a_list_of_objects_are_refused_never_an_exception(self):
+        from belong.agent_llm import FIELDS_SHAPE
+        for bad in ([None], "x", [1, {"key": "city", "values": ["Osaka"], "visibility": SHOWN}]):
+            self.assertEqual(build_draft({"kind": "other", "intent_text": "x", "fields": bad}, "Yuki", "25-29")[:2],
+                             (None, [FIELDS_SHAPE]))
+        client = ScriptedClient(reply(tool({**CLIMBER, "fields": [None]}, "t1")), reply(tool(CLIMBER, "t2")),
+                                reply(text("Saved.")))
+        _, draft = ClaudeAgent(client=client).respond([], "climbing in Osaka", "Yuki", "25-29")
+        error = client.requests[1]["messages"][-1]["content"][0]
+        self.assertTrue(error["is_error"])
+        self.assertIn(FIELDS_SHAPE, error["content"])
+        self.assertEqual(draft["intent_text"], CLIMBER["intent_text"])
+        post = ScriptedPost(oa_tool({**CLIMBER, "fields": "x"}, "c1"), oa_tool(CLIMBER, "c2"), oa_text("Saved."))
+        _, draft = OpenAIAgent(api_key="test", post=post).respond([], "climbing", "Yuki", "25-29")
+        self.assertIn(FIELDS_SHAPE, post.requests[1]["messages"][-1]["content"])
+        self.assertEqual(draft["intent_text"], CLIMBER["intent_text"])

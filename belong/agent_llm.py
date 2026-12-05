@@ -1247,8 +1247,13 @@ def build_draft(args: dict, first_name: str, age_band: str, current=None, in_use
         problems.append(f"kind must be one of {', '.join(KINDS)}")
         return None, problems, notes
 
+    raw_fields = args.get("fields")
+    if raw_fields is not None and (not isinstance(raw_fields, list) or not all(isinstance(f, dict) for f in raw_fields)):
+        # An odd shape is a refusal the model can fix, never an exception that ends the turn.
+        problems.append(FIELDS_SHAPE)
+        return None, problems, notes
     fields_in = {}
-    for f in args.get("fields") or []:
+    for f in raw_fields or []:
         if f.get("key") in EDITABLE_KEYS:
             fields_in[f["key"]] = f
 
@@ -1616,6 +1621,9 @@ def build_draft(args: dict, first_name: str, age_band: str, current=None, in_use
     if ideally:
         draft[KEPT_IDEALLY] = ideally
     return draft, [], notes
+
+
+FIELDS_SHAPE = "fields must be a list of objects with key, values and visibility"
 
 
 def _edit_problem(key: str, why: str, saved) -> str:

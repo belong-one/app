@@ -327,8 +327,11 @@ class _OffLock:
     judge raises hybrid.JudgeWaiting: its pairs wait). When the answer comes, `done` is called (the session counts a
     change, so the Matchmaker runs again soon) and the next run that sends the same request gets it at once. A request
     the judge failed on gets its failure instead (its pairs wait) for FAILED_FOR seconds, and is asked again after
-    that. With inline() true (tests), or a judge marked answers_at_once (a stand-in with no model: probe.py's, the
-    tests'), the judge is called directly.
+    that. A request the Warden's screen refused (below) waits only while the board is as it was when it was refused
+    (board(): the session's generation and board change count): the same request made from a board changed since is
+    screened again, never refused for the older board's sake (a detail hidden and shown again, a text changed and
+    changed back). With inline() true (tests), or a judge marked answers_at_once (a stand-in with no model: probe.py's,
+    the tests'), the judge is called directly.
 
     Every request passes screen(request) (the Warden's check, warden.exit_judge_request, against the board as it is
     then) just before it is handed to the judge: with the session lock held, on the thread, so a request that waited
@@ -348,11 +351,11 @@ class _OffLock:
     KEPT = 1024  # answers waiting for a run to read them (more than a run queues, so none is lost before it is read)
     FAILED_FOR = 60.0  # seconds a request the judge failed on waits before it is asked again
 
-    def __init__(self, judge, done, inline, screen=None, lock=None):
+    def __init__(self, judge, done, inline, screen=None, lock=None, board=None):
         self.judge, self._done, self._inline = judge, done, inline
-        self.screen, self._session_lock = screen, lock
+        self.screen, self._session_lock, self._board = screen, lock, board
         self._lock = threading.Lock()
-        self._answers = {}  # request (as text) -> (when, the judge's answer or what it failed with)
+        self._answers = {}  # request (as text) -> (when, the judge's answer or what it failed with, board() if refused)
         self._queue = deque()  # (request as text, request) waiting for the thread
         self._busy = set()  # requests queued or being asked (or staged while on hold)
         self._holding = False  # on hold (hold): new requests are staged, not queued
@@ -430,11 +433,13 @@ class _OffLock:
         key = json.dumps(request, ensure_ascii=False, sort_keys=True)
         with self._lock:
             if key in self._answers:
-                when, got = self._answers[key]
+                when, got, refused_at = self._answers[key]
                 if not isinstance(got, BaseException):
                     del self._answers[key]  # read once: the matcher keeps the verdicts itself
                     return got
-                if time.monotonic() - when < self.FAILED_FOR:
+                if isinstance(got, RefusedByWarden) and self._board is not None and refused_at != self._board():
+                    del self._answers[key]  # refused for a board that has changed since: screened again, as new
+                elif time.monotonic() - when < self.FAILED_FOR:
                     raise JudgeUnavailable(str(got) or "no answer")  # these pairs wait meanwhile
                 del self._answers[key]
             if key not in self._busy and self._holding:
@@ -474,13 +479,15 @@ class _OffLock:
                         self._thread = None  # (in the same hold as the check, so no request is left unasked)
                         return
                     key, request = self._queue.popleft()
-                stop = None
+                stop = refused_at = None
                 try:
                     if self._session_lock is not None:
                         with self._session_lock:  # the board as it is now, not as it was when the request was made
                             allowed = self._screened(request)
+                            refused_at = None if allowed or self._board is None else self._board()
                     else:
                         allowed = self._screened(request)
+                        refused_at = None if allowed or self._board is None else self._board()
                     got = self._ask(request, self._locked_screen) if allowed else RefusedByWarden(
                         "refused by the Warden's check")
                 except Exception as e:  # its failure is the answer: those pairs wait
@@ -489,7 +496,7 @@ class _OffLock:
                     got = stop = e
                 with self._lock:
                     self._busy.discard(key)
-                    self._answers[key] = (time.monotonic(), got)
+                    self._answers[key] = (time.monotonic(), got, refused_at)
                     while len(self._answers) > self.KEPT:
                         del self._answers[next(iter(self._answers))]
                 try:
@@ -1155,7 +1162,12 @@ class DemoSession:
         """The judge or embedder as the demo calls it (off the session lock), behind the Warden's check (screen:
         _judge_screen for the judge, _embed_screen for the embedder)."""
         return _OffLock(fn, self._judge_answered, lambda: self.run_inline, screen=screen or self._judge_screen,
-                        lock=self.lock)
+                        lock=self.lock, board=self._board_now)
+
+    def _board_now(self) -> tuple:
+        """Which board a Warden refusal of a request to the Matchmaker AI was made against (_OffLock): the session's
+        generation and the board's change count. A plain read of two numbers: no listing, nothing of anyone's."""
+        return self.generation, self.board.changes
 
     def _judge_screen(self, request) -> bool:
         """The Warden's check on a request to the Matchmaker AI (warden.exit_judge_request), just before it is handed

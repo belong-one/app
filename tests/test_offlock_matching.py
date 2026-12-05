@@ -457,6 +457,37 @@ class HeldRequests(unittest.TestCase):
         self.assertTrue(embedder.calls)  # the same requests, staged again, went this time
 
 
+    def test_a_request_refused_for_a_board_changed_since_is_screened_again_when_made_again(self):
+        """A request the Warden refused because the board moved while it waited (a listing's text changed) is refused
+        only for that board: once the text is changed back, the same request, made again, is screened again and goes,
+        never held back for FAILED_FOR seconds as if the judge had failed on it."""
+        s, (a, la), (b, lb) = world()
+        first, other = "Looking for a chess partner in Lyon, evenings.", "Looking for a chess partner in Lyon, mornings."
+        with s.lock:
+            resubmit(s, a, la, "Odile", "a chess partner", text=first)
+        staged = []
+        for _ in range(15):  # runs until one stages a pair's request to the judge
+            with Gate(after=True).held() as gate:
+                t, out = in_thread(beat, s)
+                self.assertTrue(gate.entered.wait(10))
+                with s.lock:
+                    staged = [key for key, _ in s._judge._staged]
+                    refused = s._judge.refused
+                    if staged:
+                        resubmit(s, a, la, "Odile", "a chess partner", text=other)  # true of none of them now
+                gate.go.set()
+                t.join(20)
+            self.assertNotIn("error", out)
+            settle(s)
+            if staged:
+                break
+        self.assertTrue(staged)
+        with s.lock:
+            self.assertGreater(s._judge.refused, refused)  # refused against the board as it was then
+            self.assertFalse(s.intros)
+            resubmit(s, a, la, "Odile", "a chess partner", text=first)  # changed back: the same requests are true again
+        self.assertTrue(beat_until(s, lambda: bool(s.intros)))  # each run takes milliseconds: well within FAILED_FOR
+
 class ReceiptsUnderTheLock(unittest.TestCase):
     def test_every_receipt_is_written_by_the_thread_holding_the_lock(self):
         s, (a, la), (b, lb) = world()

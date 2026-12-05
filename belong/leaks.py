@@ -1354,8 +1354,11 @@ def _username_problems(usernames: dict, outputs: dict, excused: set) -> list:
 
 
 def _number(x) -> bool:
-    """A plain finite number (a score that isn't one never clears a threshold)."""
-    return type(x) in (int, float) and math.isfinite(x)
+    """A plain finite number (a score that isn't one never clears a threshold; an int too large for a float isn't one)."""
+    try:
+        return type(x) in (int, float) and math.isfinite(x)
+    except OverflowError:
+        return False
 
 
 def _own_shown(listing, name):

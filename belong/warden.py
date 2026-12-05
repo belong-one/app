@@ -5203,7 +5203,11 @@ def _well_formed(p) -> bool:
     """Is this Proposal the contract's shape, exactly (security review F08)? Ids and close as text, the intent flags
     plain booleans (a string "false" is truthy), the scores finite numbers that aren't booleans, and the reason and
     hidden keys tuples or lists. Its shape only: whether the pair suits each other is never the Warden's to judge."""
-    number = lambda x: isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
+    def number(x) -> bool:
+        try:
+            return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
+        except OverflowError:  # an int too large for a float: not a number a score can be
+            return False
     try:
         return (isinstance(p, Proposal) and all(isinstance(x, str) for x in (p.person_a, p.person_b, p.close))
                 and all(type(x) is bool for x in (p.a_intent_met, p.b_intent_met))

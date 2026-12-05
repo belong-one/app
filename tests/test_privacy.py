@@ -130,9 +130,13 @@ class WardenExitBlocksLeaks(unittest.TestCase):
         for bad in (replace(proposal(), a_intent_met="false"), replace(proposal(), b_intent_met=1),
                     replace(proposal(), score=nan), replace(proposal(), shown_score=float("inf")),
                     replace(proposal(), shown_threshold=True), replace(proposal(), reason_fields="city"),
-                    replace(proposal(), close=None)):
-            self.assertIsNone(w.exit_introduction(bad, board, board.changes), bad)
+                    replace(proposal(), close=None), replace(proposal(), score=10 ** 400),
+                    replace(proposal(), shown_threshold=-10 ** 400)):
+            self.assertIsNone(w.exit_introduction(bad, board, board.changes), bad)  # refused, never an error (an int past a float)
         self.assertIsNotNone(w.exit_introduction(proposal(), board, board.changes))  # the well-formed control still goes
+        # The audit reads such a score as no number too, and goes on (R1: a proposal that didn't clear its threshold).
+        report = leak_report(board, [], [], [], [replace(proposal(), shown_score=10 ** 400)], set(), 20, 15)
+        self.assertFalse(report["ok"])
 
     def test_hidden_values_stay_out_even_when_one_side_shows_the_same_key(self):
         """A hides diet=vegan, B shows diet=vegan. A sees B's diet (B chose to show it);

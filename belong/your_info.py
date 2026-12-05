@@ -289,6 +289,9 @@ _BUILT_IN_NAMES = {**{canonical(k): k for k in INFO_BUILT_INS}, "income": "incom
 # Their phone shows the age band and gender beside their info as account facts.
 FROM_ID_CHECK = {"first name": "first name", "age band": "age band", "gender": "gender"}
 ACCOUNT_FACT = "is an account fact, so Belong already knows it and it can't be changed here"
+UNNAMED = "an item with no name"  # how an entry with no name of its own is said as not done
+NO_NAME = "each item needs a name"
+NOT_IN_INFO = "your info doesn't have it"
 
 
 def info_so_far(info: list) -> str:
@@ -312,7 +315,8 @@ def items_from_model(raw, info=()) -> tuple:
     rows, refused = [], []
     items = raw.get("items") if isinstance(raw, dict) else None
     for it in items if isinstance(items, list) else []:
-        if not isinstance(it, dict) or not isinstance(it.get("name"), str):
+        if not isinstance(it, dict) or not isinstance(it.get("name"), str) or not it["name"].strip():
+            refused.append((UNNAMED, [NO_NAME]))  # said as not added, never dropped silently
             continue
         name = canonical(it["name"])
         if name in FROM_ID_CHECK:  # an account fact: known already, never kept as an item
@@ -341,23 +345,38 @@ def items_from_model(raw, info=()) -> tuple:
 
 def removals_from_model(raw, info: list) -> list:
     """The items a save_info call asks to take out, read strictly against their info as it is: (key, value or None for
-    the whole item), each naming an item their info has by its name or label, and a value it holds. Anything else is
-    ignored, never guessed."""
+    the whole item), each naming an item their info has by its name or label, and a value it holds, or an empty or
+    blank value for the whole item. Anything else (a missing or non-string value among them) is ignored, never guessed:
+    removals_each names each such entry."""
     out = []
     asked = raw.get("remove") if isinstance(raw, dict) else None
     for it in asked if isinstance(asked, list) else []:
-        if not isinstance(it, dict) or not isinstance(it.get("name"), str):
+        if not isinstance(it, dict) or not isinstance(it.get("name"), str) or not isinstance(it.get("value"), str):
             continue
         name = canonical(it["name"])
         item = next((i for i in info if canonical(i["label"]) == name or i["key"] == (_BUILT_IN_NAMES.get(name)
                                                                                      or f"me:{name}")), None)
         if item is None:
             continue
-        value = it.get("value") if isinstance(it.get("value"), str) and it.get("value").strip() else None
+        value = it["value"] if it["value"].strip() else None
         if value is not None and canonical(value) not in {canonical(v) for v in item["values"]}:
             continue
         out.append((item["key"], value))
     return out
+
+
+def removals_each(raw, info: list) -> tuple:
+    """A save_info call's removals read one at a time (removals_from_model): (what to take out, the name of each one
+    that takes out nothing), so a removal that matches nothing, or isn't one, is said as not done, never dropped."""
+    out, unmatched = [], []
+    asked = raw.get("remove") if isinstance(raw, dict) else None
+    for it in asked if isinstance(asked, list) else []:
+        found = removals_from_model({"remove": [it]}, info)
+        out += found
+        if not found:
+            name = it.get("name") if isinstance(it, dict) else None
+            unmatched.append(name if isinstance(name, str) and name.strip() else UNNAMED)
+    return out, unmatched
 
 
 def save_result(rows: list, refused: list, info=()) -> str:
@@ -381,11 +400,13 @@ def save_result(rows: list, refused: list, info=()) -> str:
     return " ".join(parts)
 
 
-def info_reply(model_reply, added: list, refused: list, removed=(), saved=False) -> str:
-    """What the info chat says after a turn: the model's own words only when everything it tried was done, and, if it
-    saved, its save changed something; otherwise (or with no model) what was added, taken out and refused, in fixed
-    words, so the reply never claims more than happened."""
-    if not refused and (added or removed or not saved) and isinstance(model_reply, str) and model_reply.strip():
+def info_reply(model_reply, added: list, refused: list, removed=(), saved=False, not_removed=()) -> str:
+    """What the info chat says after a turn: the model's own words only when everything it tried was done (nothing
+    refused, no removal that took out nothing: not_removed, by name), and, if it saved, its save changed something;
+    otherwise (or with no model) what was added, taken out, refused and not taken out, in fixed words, so the reply
+    never claims more than happened."""
+    if not refused and not not_removed and (added or removed or not saved) and isinstance(model_reply, str) \
+            and model_reply.strip():
         return " ".join(model_reply.split())[:1000]
     parts = []
     if added:
@@ -394,6 +415,8 @@ def info_reply(model_reply, added: list, refused: list, removed=(), saved=False)
         parts.append("Taken out of your info: " + ", ".join(removed) + ".")
     for name, problems in refused:
         parts.append(f"I couldn't add {name!r}: {problems[0]}.")
+    for name in not_removed:
+        parts.append(f"I couldn't take {name!r} out: {NOT_IN_INFO}.")
     return " ".join(parts) or NOTHING_ADDED
 
 

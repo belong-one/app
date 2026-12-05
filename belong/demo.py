@@ -5930,17 +5930,21 @@ class DemoSession:
             generation, llm = self.generation, self.llm
             name, band, conversation = st.name, st.person.age_band, st.info_conversation
             so_far = your_info.info_so_far(st.info)
-        added_rows, refused, reply, removals, saved = [], [], None, [], []
+        added_rows, refused, reply, removals, saved, unmatched = [], [], None, [], [], []
         info_now = [dict(i) for i in st.info]
         if llm is not None and hasattr(llm, "info_respond"):
             def save(args):
                 rows, no = your_info.items_from_model(args, info_now)
                 added_rows.extend(rows)
                 refused.extend(no)
-                out = your_info.removals_from_model(args, info_now)
+                # One at a time, as the main agent's update_info reads them: one that takes out nothing is named, to
+                # the model and in the reply, never dropped silently.
+                out, missed = your_info.removals_each(args, info_now)
                 removals.extend(out)
+                unmatched.extend(missed)
                 saved.append(True)
-                return your_info.save_result(rows, no, info_now) + (f" Taken out: {len(out)}." if out else "")
+                return your_info.save_result(rows, no, info_now) + (f" Taken out: {len(out)}." if out else "") + (
+                    f" Not in their info, so not taken out: {', '.join(map(repr, missed))}." if missed else "")
             with usage.metering() as meter:  # what the model's calls use, for their plan's allowance
                 try:
                     reply = self._agent_call(st, llm.info_respond, conversation, text, name, so_far, save)
@@ -5958,9 +5962,9 @@ class DemoSession:
             ruled = reply is None
             if ruled:  # the rule-based agent, or the model is unavailable
                 added_rows = your_info.items_from_rules(text, name, band, agent.words_in_use(self.details_in_use()))
-                refused = []
+                refused, unmatched = [], []
             added, gone = self._apply_info(st, added_rows, removals)
-            words = your_info.info_reply(reply, added, refused, gone, bool(saved))
+            words = your_info.info_reply(reply, added, refused, gone, bool(saved), unmatched)
             st.info_chat.append({"from": "agent", "text": words, "added": bool(added or gone)})
             # The rule-based agent's turn counts by estimate (usage.estimate), so the allowance works the same.
             self._charge(st, tokens + (usage.estimate(text, words) if ruled else 0), st.info_chat)

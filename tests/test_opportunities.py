@@ -202,6 +202,43 @@ class TheInfoChatTakesThingsOut(unittest.TestCase):
         self.assertIsNone(your_info.find(st.info, "me:craft"))  # not gathered back
 
 
+    def test_a_removal_without_a_string_value_takes_out_nothing_and_is_said_as_not_done(self):
+        """Only an empty or blank value means the whole item: a removal with no value, or one that isn't a string, is
+        never guessed as the whole item; it takes out nothing, and the reply says so in fixed words."""
+        s = session()
+        tell(s)
+        st = s.slots["A"]
+        info = [dict(i) for i in st.info]
+        for asked in ({"name": "craft"}, {"name": "craft", "value": None}, {"name": "craft", "value": 5}):
+            self.assertEqual(your_info.removals_from_model({"remove": [asked]}, info), [])
+            s.llm = InfoAgent([], words="Gone.", remove=[asked])
+            s.info_message("A", "take craft out")
+            self.assertEqual(your_info.find(st.info, "me:craft")["values"], ["bookbinding"])
+            self.assertEqual(st.info_chat[-1]["text"], "I couldn't take 'craft' out: your info doesn't have it.")
+        self.assertEqual(your_info.removals_from_model({"remove": [{"name": "craft", "value": " "}]}, info),
+                         [("me:craft", None)])
+
+    def test_what_it_couldnt_take_out_or_read_is_named_never_dropped(self):
+        """A removal that matches nothing, and an item with no name, are each said as not done, to the model and in the
+        reply, so the model's own "all done" never shows over them."""
+        s = session()
+        tell(s)
+        st = s.slots["A"]
+        s.llm = InfoAgent([{"name": "language", "values": ["Dutch"], "hidden": False}], words="Added Dutch, removed chess.",
+                          remove=[{"name": "chess", "value": ""}])
+        s.info_message("A", "I speak Dutch, and take chess out")
+        self.assertEqual(your_info.find(st.info, "me:language")["values"], ["Dutch"])
+        said = st.info_chat[-1]["text"]
+        self.assertNotIn("removed chess", said)
+        self.assertIn("I couldn't take 'chess' out: your info doesn't have it.", said)
+        self.assertIn("Not in their info, so not taken out: 'chess'.", s.llm.result)
+        s.llm = InfoAgent([{"values": ["x"], "hidden": False}, "odd"], words="All saved.")
+        s.info_message("A", "something")
+        self.assertNotEqual(st.info_chat[-1]["text"], "All saved.")
+        self.assertIn(f"{your_info.UNNAMED!r}: {your_info.NO_NAME}", st.info_chat[-1]["text"])
+        self.assertIn(f"Not added: {your_info.UNNAMED!r}", s.llm.result)
+
+
 class EditingAnItem(unittest.TestCase):
     def test_a_row_is_edited_as_a_whole_and_held_to_the_same_rules(self):
         """Editing one row of their info: its values become the new ones on the same side, held to the rules (no

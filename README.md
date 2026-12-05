@@ -387,12 +387,12 @@ start which database it opened (`sudo journalctl -u belong`). If it stops with e
 doesn't match the database: put the old key back, or delete both the database and `/etc/belong/env` and run setup.sh
 again to start with no accounts. Backups or disk snapshots of the VM hold copies of the database.
 
-**After merging the change that retires the demo's password** (the deploy replaces only the code, never the service
-file or `.env`): on the VM, in a folder where the new code is unpacked (step 2),
-`sudo cp deploy/belong.service /etc/systemd/system/` (or run step 3 again), then `sudo systemctl daemon-reload && sudo systemctl restart belong`, so the service
-sets `BELONG_HOSTED=1`; and take `BELONG_PASSWORD` and `BELONG_DEMO_HOSTS` out of `/opt/belong/.env` and
-`/etc/belong/env` (the server ignores them now). Until the service file is replaced, the old `BELONG_REQUIRE_PASSWORD=1`
-still makes it the hosted server.
+**After merging the change that retires the demo's password** (the deploy replaces only the code in `/opt/belong`, never
+the service file or `.env`, and it doesn't copy `deploy/`): on the VM, rename the setting in the installed service with
+`sudo sed -i 's/^Environment=BELONG_REQUIRE_PASSWORD=1$/Environment=BELONG_HOSTED=1/' /etc/systemd/system/belong.service`,
+then `sudo systemctl daemon-reload && sudo systemctl restart belong`; and take `BELONG_PASSWORD` and `BELONG_DEMO_HOSTS`
+out with `sudo sed -i '/^BELONG_PASSWORD=/d;/^BELONG_DEMO_HOSTS=/d' /opt/belong/.env /etc/belong/env` (the server
+ignores them now). Until the service is changed, the old `BELONG_REQUIRE_PASSWORD=1` still makes it the hosted server.
 
 **Before merging the change that brings accounts**, on the VM (an update alone doesn't install the service file or
 the folders): upload the new code and run `sudo sh deploy/setup.sh ADDRESS` again (step 3). It installs

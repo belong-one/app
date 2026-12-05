@@ -424,3 +424,139 @@ def nearly_for(*who):
 # The suite's stand-ins answer at once (no model): a session calls them directly, never on a thread (demo._OffLock).
 for _stand_in in (stub_judge, stub_embedder, asking_judge, both_close_judge):
     _stand_in.answers_at_once = True
+
+
+# -- People and drafts for DemoSession tests (moved here from tests/test_demo.py, which still re-exports them) ----------
+
+def fill(draft, values=None, hidden=None):
+    """Take the agent's draft, set some values, and choose visibilities like a person would."""
+    values, hidden = values or {}, hidden or {}
+    fields = []
+    for f in draft["fields"]:
+        f = dict(f)
+        if f["key"] in values:
+            f["value"] = values[f["key"]]
+        if f["key"] in hidden:
+            f["value"] = hidden[f["key"]]
+            f["visibility"] = HIDDEN
+            f["enabled"] = True
+        if f["value"] and f["enabled"]:
+            fields.append(f)
+    return {"intent_text": draft["intent_text"], "exactness": draft["exactness"], "fields": fields}
+
+
+def climbers(s):
+    """Two people looking for the same thing, in the words other people already use (the offline agent's only
+    vocabulary). Each hides a built-in detail and an open detail its agent wrote (their interests)."""
+    s.verify("A", "Yuki", born(27), "woman")
+    s.agent_message("A", "Looking for a climbing partner in Osaka. I'm free on weekends, I'm an intermediate "
+                         "climber and I'm into bouldering and ramen.")
+    s.submit("A", fill(s.slots["A"].draft, hidden={"religion": "Buddhist", "me:interests": ["bouldering", "ramen"]}))
+    s.verify("B", "Ren", born(29), "man")
+    s.agent_message("B", "Looking for a climbing partner in Osaka. I'm free weekends, I'm an intermediate climber "
+                         "and I also like jazz and ramen.")
+    s.submit("B", fill(s.slots["B"].draft, hidden={"religion": "Buddhist", "health": "ADHD", "me:interests": ["jazz", "ramen"]}))
+
+
+def repair_people(s, close=True, questions=True):
+    """A wants an AC technician; B is a repairman who wants repair customers."""
+    def person(slot, name, age, prefs, intent, fields):
+        s.verify(slot, name, born(age), gender_of(name))
+        lid = s.new_listing(slot)
+        s.set_prefs(slot, lid, prefs)
+        s.submit(slot, {"intent_text": intent, "exactness": 0.6,
+                        "fields": [{"key": k, "value": v, "visibility": SHOWN} for k, v in fields.items()]}, lid)
+        return lid
+    a = person("A", "Mia", 30, {"notify_close": close, "notify_questions": True},
+               "Need my air conditioner fixed in Tokyo this weekend.",
+               {"first_name": "Mia", "country": "Japan", "city": "Tokyo",
+                "seeking": "an air conditioner repair technician", "offering": "an air conditioner repair customer"})
+    b = person("B", "Ken", 42, {"notify_close": False, "notify_questions": questions},
+               "I'm a repairman in Tokyo looking for repair jobs.",
+               {"first_name": "Ken", "country": "Japan", "city": "Tokyo",
+                "seeking": "a repair customer", "offering": "a repairman"})
+    return a, b
+
+
+def lonely(s) -> str:
+    """Someone nobody on the board is looking for: no match, so they're asked about close matches."""
+    s.verify("A", "Mia", born(30), "woman")
+    lid = s.new_listing("A")
+    s.submit("A", {"intent_text": "Looking for a theremin teacher in Reykjavik.", "exactness": 0.6,
+                   "fields": [{"key": k, "value": v, "visibility": SHOWN} for k, v in
+                              {"first_name": "Mia", "country": "Iceland", "city": "Reykjavik",
+                               "seeking": "a theremin teacher", "offering": "a theremin student"}.items()]}, lid)
+    return lid
+
+
+def box_people(s):
+    """A seller of boxes and someone looking for free boxes, both opted in to everything."""
+    def person(slot, name, age, fields, intent):
+        s.verify(slot, name, born(age), gender_of(name))
+        lid = s.new_listing(slot)
+        s.set_prefs(slot, lid, {"notify_close": True, "notify_questions": True})
+        s.submit(slot, {"intent_text": intent, "exactness": 0.6,
+                        "fields": [{"key": k, "value": v, "visibility": SHOWN} for k, v in fields.items()]}, lid)
+        return lid
+    seller = person("A", "Kai", 31, {"first_name": "Kai", "country": "Japan", "city": "Nagoya", "headline": "Selling 100 cardboard boxes",
+                                     "seeking": "a cardboard box buyer", "offering": "a cardboard box seller", "pay": "$1 each",
+                                     "topics": ["cardboard boxes", "moving supplies"]}, "Selling 100 cardboard boxes in Nagoya.")
+    seeker = person("B", "Ren", 52, {"first_name": "Ren", "country": "Japan", "city": "Nagoya", "headline": "Looking for free cardboard boxes",
+                                     "seeking": "a free cardboard box giver", "offering": "a cardboard box recipient", "pay": "Free",
+                                     "topics": ["cardboard boxes", "moving"]}, "Looking for free cardboard boxes in Nagoya.")
+    return seller, seeker
+
+
+# -- A page's script, run in pieces with node ---------------------------------------------------------------------------
+
+from pathlib import Path as _Path  # noqa: E402
+
+WEB = _Path(__file__).resolve().parent.parent / "belong" / "web"
+
+
+def web_text(page: str) -> str:
+    """A page or script under belong/web, as text."""
+    return (WEB / page).read_text()
+
+
+def js_part(name: str, text: str) -> str:
+    """One top-level function or constant (named by how it starts: "function x", "const y") from a page's script, by
+    brackets."""
+    start = text.index(name)
+    i = text.index("{", start) if name.startswith("function") else start
+    depth, seen = 0, False
+    while True:
+        ch = text[i]
+        depth += ch in "{[(" and 1 or 0
+        depth -= ch in "}])" and 1 or 0
+        seen = seen or ch in "{[("
+        i += 1
+        if seen and depth == 0:
+            return text[start:text.find("\n", i) if not name.startswith("function") else i]
+
+
+def run_js_parts(names, body: str, page: str = "app.js"):
+    """Runs the named pieces of a page's script (the web app's, app.js, unless another is given) and then body with
+    node; returns what body printed, read as JSON. Raises SkipTest without node."""
+    import shutil
+    import subprocess
+    import tempfile
+    node = shutil.which("node")
+    if not node:
+        raise unittest.SkipTest("node isn't installed")
+    text = web_text(page)
+    with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False) as f:
+        f.write("\n".join(js_part(n, text) for n in names) + "\n" + body)
+    out = subprocess.run([node, f.name], capture_output=True, text=True)
+    if out.returncode:
+        raise AssertionError(out.stderr)
+    return _json.loads(out.stdout)
+
+
+class Node:
+    """Runs named functions from a page's script with node: the web app's (app.js) unless a test names another."""
+
+    PAGE = "app.js"
+
+    def run_js(self, names, body, page: str | None = None):
+        return run_js_parts(names, body, page or self.PAGE)

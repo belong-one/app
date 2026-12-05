@@ -11,36 +11,8 @@ from tests.helpers import both_close_judge, stub_judge, gender_on, gender_of
 from belong.demo import DemoError, DemoSession
 from belong.schema import HIDDEN, SHOWN
 from tests.helpers import born
-
-
-def fill(draft, values=None, hidden=None):
-    """Take the agent's draft, set some values, and choose visibilities like a person would."""
-    values, hidden = values or {}, hidden or {}
-    fields = []
-    for f in draft["fields"]:
-        f = dict(f)
-        if f["key"] in values:
-            f["value"] = values[f["key"]]
-        if f["key"] in hidden:
-            f["value"] = hidden[f["key"]]
-            f["visibility"] = HIDDEN
-            f["enabled"] = True
-        if f["value"] and f["enabled"]:
-            fields.append(f)
-    return {"intent_text": draft["intent_text"], "exactness": draft["exactness"], "fields": fields}
-
-
-def climbers(s: DemoSession):
-    """Two people looking for the same thing, in the words other people already use (the offline agent's only
-    vocabulary). Each hides a built-in detail and an open detail its agent wrote (their interests)."""
-    s.verify("A", "Yuki", born(27), "woman")
-    s.agent_message("A", "Looking for a climbing partner in Osaka. I'm free on weekends, I'm an intermediate "
-                         "climber and I'm into bouldering and ramen.")
-    s.submit("A", fill(s.slots["A"].draft, hidden={"religion": "Buddhist", "me:interests": ["bouldering", "ramen"]}))
-    s.verify("B", "Ren", born(29), "man")
-    s.agent_message("B", "Looking for a climbing partner in Osaka. I'm free weekends, I'm an intermediate climber "
-                         "and I also like jazz and ramen.")
-    s.submit("B", fill(s.slots["B"].draft, hidden={"religion": "Buddhist", "health": "ADHD", "me:interests": ["jazz", "ramen"]}))
+# Moved to tests/helpers.py; still importable from here.
+from tests.helpers import Node, box_people, climbers, fill, lonely, repair_people  # noqa: F401
 
 
 class Journey(unittest.TestCase):
@@ -300,55 +272,6 @@ class Reactions(unittest.TestCase):
         self.assertEqual(seen_by_a, [{"emoji": "👍", "mine": False}])
         s.react("B", intro, 0, "👍")  # the same again takes it back
         self.assertEqual(next(i for i in s.phone_state("A")["intros"] if i["intro_id"] == intro)["thread"][0]["reactions"], [])
-
-
-def repair_people(s: DemoSession, close=True, questions=True):
-    """A wants an AC technician; B is a repairman who wants repair customers."""
-    def person(slot, name, age, prefs, intent, fields):
-        s.verify(slot, name, born(age), gender_of(name))
-        lid = s.new_listing(slot)
-        s.set_prefs(slot, lid, prefs)
-        s.submit(slot, {"intent_text": intent, "exactness": 0.6,
-                        "fields": [{"key": k, "value": v, "visibility": SHOWN} for k, v in fields.items()]}, lid)
-        return lid
-    a = person("A", "Mia", 30, {"notify_close": close, "notify_questions": True},
-               "Need my air conditioner fixed in Tokyo this weekend.",
-               {"first_name": "Mia", "country": "Japan", "city": "Tokyo",
-                "seeking": "an air conditioner repair technician", "offering": "an air conditioner repair customer"})
-    b = person("B", "Ken", 42, {"notify_close": False, "notify_questions": questions},
-               "I'm a repairman in Tokyo looking for repair jobs.",
-               {"first_name": "Ken", "country": "Japan", "city": "Tokyo",
-                "seeking": "a repair customer", "offering": "a repairman"})
-    return a, b
-
-
-def lonely(s: DemoSession) -> str:
-    """Someone nobody on the board is looking for: no match, so they're asked about close matches."""
-    s.verify("A", "Mia", born(30), "woman")
-    lid = s.new_listing("A")
-    s.submit("A", {"intent_text": "Looking for a theremin teacher in Reykjavik.", "exactness": 0.6,
-                   "fields": [{"key": k, "value": v, "visibility": SHOWN} for k, v in
-                              {"first_name": "Mia", "country": "Iceland", "city": "Reykjavik",
-                               "seeking": "a theremin teacher", "offering": "a theremin student"}.items()]}, lid)
-    return lid
-
-
-def box_people(s: DemoSession):
-    """A seller of boxes and someone looking for free boxes, both opted in to everything."""
-    def person(slot, name, age, fields, intent):
-        s.verify(slot, name, born(age), gender_of(name))
-        lid = s.new_listing(slot)
-        s.set_prefs(slot, lid, {"notify_close": True, "notify_questions": True})
-        s.submit(slot, {"intent_text": intent, "exactness": 0.6,
-                        "fields": [{"key": k, "value": v, "visibility": SHOWN} for k, v in fields.items()]}, lid)
-        return lid
-    seller = person("A", "Kai", 31, {"first_name": "Kai", "country": "Japan", "city": "Nagoya", "headline": "Selling 100 cardboard boxes",
-                                     "seeking": "a cardboard box buyer", "offering": "a cardboard box seller", "pay": "$1 each",
-                                     "topics": ["cardboard boxes", "moving supplies"]}, "Selling 100 cardboard boxes in Nagoya.")
-    seeker = person("B", "Ren", 52, {"first_name": "Ren", "country": "Japan", "city": "Nagoya", "headline": "Looking for free cardboard boxes",
-                                     "seeking": "a free cardboard box giver", "offering": "a cardboard box recipient", "pay": "Free",
-                                     "topics": ["cardboard boxes", "moving"]}, "Looking for free cardboard boxes in Nagoya.")
-    return seller, seeker
 
 
 class OnePersonAtATime(unittest.TestCase):
@@ -1466,24 +1389,10 @@ class TheSharedList(unittest.TestCase):
         self.assertGreaterEqual(rows, 5)
 
 
-class _Node:
-    """Runs named functions from demo.html's script (or another page's) with node."""
+class _Node(Node):
+    """Runs named functions from demo.html's script (or another page's) with node (tests/helpers.Node)."""
 
-    def run_js(self, names, body, page: str = "demo.html"):
-        import shutil
-        import subprocess
-        import tempfile
-        from tests.test_dating import _js
-        node = shutil.which("node")
-        if not node:
-            self.skipTest("node isn't installed")
-        from pathlib import Path
-        text = (Path(__file__).resolve().parent.parent / "belong" / "web" / page).read_text()
-        with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False) as f:
-            f.write("\n".join(_js(n, text) for n in names) + "\n" + body)
-        out = subprocess.run([node, f.name], capture_output=True, text=True)
-        self.assertEqual(out.returncode, 0, out.stderr)
-        return json.loads(out.stdout)
+    PAGE = "demo.html"
 
 
 class PhoneCopy(_Node, unittest.TestCase):

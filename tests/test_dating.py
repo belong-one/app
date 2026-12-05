@@ -24,7 +24,7 @@ from belong.sim import run
 from belong.synth import generate
 from tests.helpers import gender_on, detail, warden
 from tests.test_demo import fill
-from tests.helpers import born
+from tests.helpers import born, js_part
 
 
 class DatingWording(unittest.TestCase):
@@ -482,19 +482,9 @@ PAGE = (Path(__file__).resolve().parent.parent / "belong" / "web" / "demo.html")
 
 
 def _js(name: str, page: str = None) -> str:
-    """One top-level function or constant from the phone page's script (or another page's, given), by brackets."""
-    PAGE = page if page is not None else globals()["PAGE"]
-    start = PAGE.index(name)
-    i = PAGE.index("{", start) if name.startswith("function") else start
-    depth, seen = 0, False
-    while True:
-        ch = PAGE[i]
-        depth += ch in "{[(" and 1 or 0
-        depth -= ch in "}])" and 1 or 0
-        seen = seen or ch in "{[("
-        i += 1
-        if seen and depth == 0:
-            return PAGE[start:PAGE.find("\n", i) if not name.startswith("function") else i]
+    """One top-level function or constant from the phone page's script (or another page's, given), by brackets
+    (tests/helpers.js_part)."""
+    return js_part(name, page if page is not None else PAGE)
 
 
 class Checklist(unittest.TestCase):
@@ -545,6 +535,42 @@ class Checklist(unittest.TestCase):
         by = {i["label"]: i for i in lists[4]}
         self.assertFalse(by["Interested in"]["done"])
         self.assertIn("Female, Male, Other, or Anyone", by["Interested in"]["why"])
+
+
+class ChecklistOnTheWebApp(Checklist):
+    """The same checklist on the web app's profile (app.js), run with node: dating needs who and what ages, "early 30s"
+    is understood, and the person's own gender is never asked for, shown or hidden (TRUST.md #55). The web app's
+    checklist carries no "why" lines and no hidden-gender item (its agent says that in the chat), so those two
+    phone-only assertions stay with Checklist."""
+
+    def run_checklist(self, cases):
+        from tests.helpers import run_js_parts
+        return run_js_parts(("const hasValue", "const spanOf", "const agesText", "const CLIENT_WORDS", "const FILLER",
+                             "const words", "function sides", "function draftValues", "function layoutFor",
+                             "function lookingFor", "function checklist"),
+                            f"console.log(JSON.stringify({json.dumps(cases)}.map(([c, l]) => checklist(c, l))));")
+
+    def test_dating_needs_who_you_want_and_their_age_and_says_why_and_never_asks_your_gender(self):
+        no_gender = self.case("Looking to meet a man in Osaka, who's into jazz.")
+        with_suggestions = self.case("Looking to meet a man in Osaka, who's into jazz.")
+        with_suggestions[0]["draft"]["suggestions"] = [{"label": "Your interests", "ask": "I'm into "}]
+        shown = self.case("Looking to meet a man in Osaka, early 30s. I'm a woman.")
+        hidden = self.case("Looking to meet a man in Osaka, early 30s.", gender=("woman", HIDDEN))
+        nobody = self.case("Looking for someone special in Osaka.")  # dating, but who isn't said
+        lists = self.run_checklist([no_gender, with_suggestions, shown, hidden, nobody])
+        for items in lists[:2]:  # with or without the agent's own suggestions
+            by = {i["label"]: i for i in items}
+            self.assertTrue(by["Interested in"]["done"])
+            self.assertTrue(by["Interested in"]["need"])
+            self.assertFalse(by["Their age"]["done"])
+            self.assertTrue(by["Their age"]["need"])
+        by = {i["label"]: i for i in lists[2]}
+        self.assertTrue(by["Their age"]["done"])  # "early 30s" is understood
+        by = {i["label"]: i for i in lists[4]}
+        self.assertFalse(by["Interested in"]["done"])
+        for items in lists:  # it comes from the ID check: never asked for, shown or hidden
+            self.assertNotIn("Your gender", {i["label"] for i in items})
+            self.assertFalse(any("gender" in str(i.get("ask", "")).lower() for i in items), items)
 
 
 class TheReportedCase(unittest.TestCase):

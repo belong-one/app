@@ -1,4 +1,4 @@
-"""The phone's profile in the person's own words (demo.html; SPEC §4 shown and hidden fields, open details, §6): every
+"""The phone's profile in the person's own words (demo.html, and the web app's app.js; SPEC §4 shown and hidden fields, open details, §6): every
 shown detail reads once, as a sentence or a labeled fact, and a hidden value never changes it (dating's who and ages
 follow what matching reads, lookingFor). Wording that depends on a side is used only when shown details say the side.
 An open detail reads as a sentence from its name and whose it is, whatever name its agent chose. Run with node."""
@@ -13,7 +13,7 @@ import unittest
 
 from belong import agent
 from belong.schema import HIDDEN
-from tests.test_dating import _js
+from tests.helpers import js_part, web_text
 
 FUNCTIONS = ("const hasValue", "const cap", "const val", "const KIND_LABELS", "const KIND_WORDS", "const UNDERSTOOD",
              "const detailParts", "const GENDER_LABELS", "const genderText", "const shownText",
@@ -21,24 +21,34 @@ FUNCTIONS = ("const hasValue", "const cap", "const val", "const KIND_LABELS", "c
              "function sides", "function draftValues", "function layoutFor", "function lookingFor", "function checklist",
              "function canSave", "function progressOf",
              "const IN_WORDS", "const andList", "const orList", "function detailSentence", "function profileWords")
+# The web app's own copy of the same rules (app.js): its profile lowercases with low() and keeps no KIND_WORDS.
+APP_FUNCTIONS = tuple(n for n in FUNCTIONS if n != "const KIND_WORDS") + ("const low",)
 # Shown in the lead sentence (who, what, where; dating's who and ages as matching reads them) or not on the
 # profile at all (name and age are in the greeting, the headline is the listing's title, and one side of a
 # one-way request mirrors the other).
 LEAD = {"first_name", "age_band", "city", "country", "seeking", "offering", "headline", "wants_gender", "wants_age"}
 
 
-def words_for(cases):
+def script(page: str = "demo.html", functions=None) -> str:
+    """The profile's functions from a page's script: the phone's (demo.html) or the web app's (app.js)."""
+    text = web_text(page)
+    return "\n".join(js_part(n, text) for n in (functions or (APP_FUNCTIONS if page == "app.js" else FUNCTIONS)))
+
+
+def run_node(code: str):
     node = shutil.which("node")
     if not node:
         raise unittest.SkipTest("node isn't installed")
-    code = "\n".join(_js(n) for n in FUNCTIONS)
-    code += f"\nconsole.log(JSON.stringify({json.dumps(cases)}.map(([c, l]) => profileWords(c, l))));"
     with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False) as f:
         f.write(code)
     out = subprocess.run([node, f.name], capture_output=True, text=True)
     if out.returncode:
         raise AssertionError(out.stderr)
     return json.loads(out.stdout)
+
+
+def words_for(cases, page: str = "demo.html"):
+    return run_node(script(page) + f"\nconsole.log(JSON.stringify({json.dumps(cases)}.map(([c, l]) => profileWords(c, l))));")
 
 
 def text(sentence):
@@ -90,6 +100,8 @@ def draft(message, hide=()):
 
 
 class InYourWords(unittest.TestCase):
+    PAGE = "demo.html"  # the phone's page; InYourWordsOnTheWebApp runs every test on app.js
+
     MESSAGES = [
         "I play bass and I'm looking for a band to join in Kyoto, weekday evenings.",
         "Need someone to fix my washing machine in Lisbon this week, can pay 60 euros.",
@@ -110,7 +122,7 @@ class InYourWords(unittest.TestCase):
                        details=[detail("me", "skill", "high", "steps", ("low", "middle", "high"), hidden=True),
                                 detail("them", "skill", ["low", "middle"], "steps", ("low", "middle", "high")),
                                 detail("both", "tools", "hand tools", hidden=True)])]
-        outs = words_for(cases + [without_hidden_values(c) for c in cases])
+        outs = self.words_for(cases + [without_hidden_values(c) for c in cases])
         for case, out, bare in zip(cases, outs, outs[len(cases):]):
             # The rule itself: with every hidden value taken out, the profile is exactly the same.
             self.assertEqual(out, bare, case[0]["draft"].get("intent_text"))
@@ -136,7 +148,7 @@ class InYourWords(unittest.TestCase):
         both = made("other", seeking="a drummer", offering="a bass player", pay="we split the costs", city="Oslo")
         for case in (unsaid, hidden):
             case[0]["draft"]["suggestions"] = []  # a model agent's draft: only what's known, no blanks
-        teacher, learner, unsaid, hidden, both = words_for([teacher, learner, unsaid, hidden, both])
+        teacher, learner, unsaid, hidden, both = self.words_for([teacher, learner, unsaid, hidden, both])
         said = lambda o: " ".join(text(s) for s in o["sentences"])
         facts = lambda o: {f["key"] for f in o["facts"]}
         self.assertTrue(said(teacher).startswith("I'm a violin teacher in Accra, Ghana"), said(teacher))
@@ -154,7 +166,7 @@ class InYourWords(unittest.TestCase):
     def test_what_is_needed_and_missing_is_a_blank_to_fill_with_the_agent(self):
         nowhere, nobody = draft("Looking for a climbing partner, I'm into chess."), draft("Looking for someone special in Lima.")
         hidden_city = draft("Looking for a climbing partner in Lisbon.", hide={"city", "country"})
-        outs = words_for([nowhere, nobody, hidden_city])
+        outs = self.words_for([nowhere, nobody, hidden_city])
         blanks = [[w["label"] for s in o["sentences"] for w in s if isinstance(w, dict) and w.get("blank")] for o in outs]
         self.assertIn("Where", blanks[0])
         self.assertIn("Interested in", blanks[1])  # dating, but who isn't said
@@ -172,7 +184,7 @@ class InYourWords(unittest.TestCase):
                  made("other", city="Kyoto")]
         cases[1][0]["draft"]["fields"] += [{"key": "seeking", "value": "a band to join", "visibility": "shown", "enabled": True},
                                            {"key": "kind", "value": "other", "visibility": "shown", "enabled": True}]
-        dating, band, unsaid = words_for(cases)
+        dating, band, unsaid = self.words_for(cases)
         self.assertEqual((dating["facts"][0]["key"], dating["facts"][0]["text"]), ("kind", "Dating"))
         self.assertEqual([w["key"] for w in band["sentences"][0] if isinstance(w, dict)][0], "seeking")
         for o in (band, unsaid):
@@ -190,7 +202,7 @@ class InYourWords(unittest.TestCase):
                       offering="a wedding photography client", city="Hobart")
         hidden = made("other", headline=("Selling my old hiking boots", HIDDEN), seeking="a hiking boots buyer",
                       offering="a hiking boots seller", city="Bergen")
-        said = [[text(s) for s in o["sentences"]] for o in words_for([boots, lessons, wanted, hidden])]
+        said = [[text(s) for s in o["sentences"]] for o in self.words_for([boots, lessons, wanted, hidden])]
         self.assertEqual(said[0][0], "I'm selling my old hiking boots")
         self.assertEqual(said[1][0], "I'm teaching beginner pottery")
         self.assertEqual(said[2][0], "Photographer wanted for a small wedding")
@@ -206,7 +218,7 @@ class InYourWords(unittest.TestCase):
         kayak = made("other", headline="Selling a sea kayak in Tromsø", city="Tromsø", country="Norway")
         room = made("other", headline="Renting out a room near the Tromsø harbour", city="Tromsø", country="Norway")
         nowhere = made("other", headline="Looking for a chess partner")
-        out = words_for([clauses, kayak, room, nowhere])
+        out = self.words_for([clauses, kayak, room, nowhere])
         said = [[text(s) for s in o["sentences"]] for o in out]
         self.assertEqual(said[0][:2], ["I'm building a treehouse this spring, could use a carpenter", "I'm based in Tartu, Estonia"])
         self.assertEqual(said[1][:2], ["I'm selling a sea kayak", "I'm based in Tromsø, Norway"])
@@ -228,7 +240,7 @@ class InYourWords(unittest.TestCase):
                      detail("them", "noise tolerance", ["lively", "loud"], "steps", scale),
                      detail("them", "genre", "any", required=False),
                      detail("both", "rehearsal day", ["Tuesday", "Thursday"])])]
-        said = [" ".join(text(s) for s in o["sentences"]) for o in words_for(cases)]
+        said = [" ".join(text(s) for s in o["sentences"]) for o in self.words_for(cases)]
         self.assertIn("My budget is negotiable", said[0])
         self.assertIn("I'd prefer to meet online", said[1])
         self.assertIn("I'm happy to meet in person or online", said[2])  # open to both: no preference stated
@@ -248,10 +260,7 @@ class InYourWords(unittest.TestCase):
         unknown[0]["draft"]["suggestions"] = [{"label": "Your instrument", "ask": "I play "}]
         known = made("other", seeking="a sailing teacher", offering="a sailing student", city="Split")
         known[0]["draft"]["suggestions"] = []
-        node = shutil.which("node")
-        if not node:
-            self.skipTest("node isn't installed")
-        code = "\n".join(_js(n) for n in FUNCTIONS)
+        code = script(self.PAGE)
         code += f"""
 const out = {json.dumps([unknown, known])}.map(([c, l]) => {{
   const w = profileWords(c, l), items = checklist(c, l);
@@ -259,11 +268,7 @@ const out = {json.dumps([unknown, known])}.map(([c, l]) => {{
            asks: items.filter(i => !i.done && !i.quiet).map(i => i.label), save: !!canSave(c, l) }};
 }});
 console.log(JSON.stringify(out));"""
-        with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False) as f:
-            f.write(code)
-        out = subprocess.run([node, f.name], capture_output=True, text=True)
-        self.assertEqual(out.returncode, 0, out.stderr)
-        unknown, known = json.loads(out.stdout)
+        unknown, known = run_node(code)
         self.assertEqual((unknown["blanks"], unknown["said"]), (0, []))  # nothing known: nothing to say yet
         self.assertEqual(unknown["asks"], ["Your instrument"])  # its suggestion, not a fixed "who" or "where"
         self.assertFalse(unknown["save"])  # matching still needs who
@@ -272,9 +277,6 @@ console.log(JSON.stringify(out));"""
 
     def test_progress_counts_only_what_matching_needs(self):
         """The agent's suggestions are optional: more of them never move the finish line."""
-        node = shutil.which("node")
-        if not node:
-            self.skipTest("node isn't installed")
         cases = []
         for n in (0, 2, 6):
             case = made("other", seeking="a kite-surfing instructor", offering="a kite-surfing student")
@@ -282,59 +284,52 @@ console.log(JSON.stringify(out));"""
             cases.append(case)
         # rule-based: no suggestions
         cases.append(made("other", seeking="a kite-surfing instructor", offering="a kite-surfing student", city="Tarifa"))
-        code = "\n".join(_js(n) for n in FUNCTIONS)
+        code = script(self.PAGE)
         code += f"\nconsole.log(JSON.stringify({json.dumps(cases)}.map(([c, l]) => progressOf(checklist(c, l)))));"
-        with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False) as f:
-            f.write(code)
-        out = subprocess.run([node, f.name], capture_output=True, text=True)
-        self.assertEqual(out.returncode, 0, out.stderr)
-        progress = json.loads(out.stdout)
+        progress = run_node(code)
         self.assertEqual(progress[:3], [{"done": 1, "total": 2}] * 3)  # what it's for, not yet where
         self.assertEqual(progress[3], {"done": 2, "total": 2})  # who and where: ready
 
     def test_a_place_is_needed_only_to_meet_in_person(self):
         """Anyone who can meet online is matched with others online wherever they live (as build_draft counts it)."""
-        node = shutil.which("node")
-        if not node:
-            self.skipTest("node isn't installed")
         cases = [made("other", seeking="a calligraphy teacher", offering="a calligraphy student", format=f)
                  for f in ("Online", "In person or online", "In person")]
-        code = "\n".join(_js(n) for n in FUNCTIONS)
+        code = script(self.PAGE)
         code += f"\nconsole.log(JSON.stringify({json.dumps(cases)}.map(([c, l]) => !!canSave(c, l))));"
-        with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False) as f:
-            f.write(code)
-        out = subprocess.run([node, f.name], capture_output=True, text=True)
-        self.assertEqual(out.returncode, 0, out.stderr)
-        self.assertEqual(json.loads(out.stdout), [True, True, False])
+        self.assertEqual(run_node(code), [True, True, False])
 
     def test_both_phrases_are_needed_and_the_missing_one_is_asked_for(self):
         """Matching compares who someone is looking for with what the other is to them, so a listing that isn't
         dating needs both: the checklist asks for the one that's missing, as the server counts it."""
-        node = shutil.which("node")
-        if not node:
-            self.skipTest("node isn't installed")
         cases = [made("other", seeking="a choir accompanist", city="Bergen"), made("other", offering="a pianist", city="Bergen"),
                  made("other", seeking="a choir accompanist", offering="a pianist", city="Bergen")]
-        code = "\n".join(_js(n) for n in FUNCTIONS)
+        code = script(self.PAGE)
         code += f"""
 console.log(JSON.stringify({json.dumps(cases)}.map(([c, l]) => [checklist(c, l)[0].label, checklist(c, l)[0].done, !!canSave(c, l)])));"""
-        with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False) as f:
-            f.write(code)
-        out = subprocess.run([node, f.name], capture_output=True, text=True)
-        self.assertEqual(out.returncode, 0, out.stderr)
-        self.assertEqual(json.loads(out.stdout), [["What you are to them", False, False],
-                                                  ["Who you're looking for", False, False],
-                                                  ["Who you're looking for", True, True]])
+        self.assertEqual(run_node(code), [["What you are to them", False, False],
+                                          ["Who you're looking for", False, False],
+                                          ["Who you're looking for", True, True]])
         from belong.demo import DemoSession
         self.assertEqual([DemoSession._ready(c["draft"]) for c, _ in cases], [False, False, True])
 
     def test_the_kinds_are_worded_as_the_agent_names_them(self):
-        node = shutil.which("node")
-        if not node:
-            self.skipTest("node isn't installed")
-        out = subprocess.run([node, "-e", _js("const KIND_WORDS") + "\nconsole.log(JSON.stringify(KIND_WORDS))"],
-                             capture_output=True, text=True)
-        self.assertEqual(json.loads(out.stdout), agent._KIND_NAMES)
+        self.assertEqual(run_node(js_part("const KIND_WORDS", web_text(self.PAGE)) + "\nconsole.log(JSON.stringify(KIND_WORDS))"),
+                         agent._KIND_NAMES)
+
+    def words_for(self, cases):
+        return words_for(cases, self.PAGE)
+
+
+class InYourWordsOnTheWebApp(InYourWords):
+    """Every rule above, on the web app's own profile (app.js), the same functions run with node."""
+    PAGE = "app.js"
+
+    def test_the_kinds_are_worded_as_the_agent_names_them(self):
+        """The web app writes no sentence for a kind (no KIND_WORDS to drift from the agent's); it labels exactly the
+        kinds the agent names, and only those."""
+        self.assertNotIn("KIND_WORDS", web_text(self.PAGE))
+        labels = run_node(js_part("const KIND_LABELS", web_text(self.PAGE)) + "\nconsole.log(JSON.stringify(Object.keys(KIND_LABELS)))")
+        self.assertEqual(labels, list(agent._KIND_NAMES))
 
 
 if __name__ == "__main__":

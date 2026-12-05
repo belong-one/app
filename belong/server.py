@@ -1132,8 +1132,8 @@ def auth_signin(session: DemoSession, who: AccountBrowser, body: dict) -> dict:
         SIGNIN_LIMITS.failed(lk, who.peer)
         raise Refused(401, signin.MISMATCH)
     SIGNIN_LIMITS.succeeded(lk, who.peer)
-    with session.lock:
-        if session.store.get(account_id) is None:
+    with session.lock:  # the very hash that was checked, still the account's: a change meanwhile wins
+        if session.store.get(account_id) is None or session.store.password_hash_of(account_id) != stored:
             raise Refused(401, signin.MISMATCH)
         who.signed_in(account_id)
     return {"next": "/"}
@@ -3227,7 +3227,11 @@ class _Handler(BaseHTTPRequestHandler):
         if problems:
             raise Refused(400, problems[0])
         new = signin.hash_password(body["new"], key)
-        with session.lock:
+        with session.lock:  # still signed in, and the password still the one checked: a log out or change meanwhile wins
+            if session.store.session_made(phone.token) is None:
+                raise Refused(401, "Sign in first.")
+            if session.store.password_hash_of(phone.account) != stored:
+                raise Refused(409, "Your password changed meanwhile. Reload and try again.")
             if not facts.get("login_email"):
                 lk = signin.login_key(key, address)
                 if session.store.find_by_login_key(lk) not in (None, phone.account):

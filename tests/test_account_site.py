@@ -338,6 +338,49 @@ class ThePage(Site):
         self.assertEqual(self.page(other.jar).get("/me/state")[0], 401)
         self.assertEqual(self.sign_in(password="new harbour 77")[1], 200)
 
+    def test_a_password_change_meanwhile_stops_a_sign_in_with_the_old_one(self):
+        """The hash is read under the lock and checked off it: a change that lands in between wins."""
+        self.sign_up()
+        account = self.store._db.execute("SELECT id FROM accounts").fetchone()[0]
+        real = signin.check_password
+        changed = signin.hash_password("new harbour 77", self.app._account_key)
+
+        def check_then_changed(password, stored, key):
+            ok = real(password, stored, key)
+            self.store.set_password(account, changed, self.app._real_now())  # the owner's change, meanwhile
+            return ok
+        sessions = self.store._db.execute("SELECT COUNT(*) FROM sessions").fetchone()[0]
+        with mock.patch.object(signin, "check_password", check_then_changed):
+            self.assertEqual(self.sign_in()[1:], (401, {"error": signin.MISMATCH}))
+        self.assertEqual(self.store._db.execute("SELECT COUNT(*) FROM sessions").fetchone()[0], sessions)
+
+    def test_a_password_change_in_flight_loses_to_a_log_out_everywhere_or_another_change(self):
+        """The new hash is made off the lock: a log out everywhere, or another change, meanwhile wins."""
+        b, *_ = self.sign_up()
+        account = self.store._db.execute("SELECT id FROM accounts").fetchone()[0]
+        real = signin.hash_password
+        for meanwhile, status in ((lambda: self.store.end_all(account), 401),
+                                  (lambda: self.store.set_password(account, real("other harbour 88", self.app._account_key),
+                                                                   self.app._real_now()), 409)):
+            b, *_ = self.sign_in()
+            me = self.page(b.jar)
+            before = self.store.password_hash_of(account)
+
+            def hash_then(password, key, meanwhile=meanwhile):
+                out = real(password, key)
+                meanwhile()
+                return out
+            with mock.patch.object(signin, "hash_password", hash_then):
+                got, out = me.post("/me/password", {"current": PASSWORD, "new": "new harbour 77",
+                                                    "again": "new harbour 77"})
+            self.assertEqual(got, status, out)
+            self.assertFalse(signin.check_password("new harbour 77", self.store.password_hash_of(account),
+                                                   self.app._account_key))
+            if status == 401:
+                self.assertEqual(self.store._db.execute("SELECT COUNT(*) FROM sessions").fetchone()[0], 0)
+                self.assertEqual(self.store.password_hash_of(account), before)
+            self.store.set_password(account, real(PASSWORD, self.app._account_key), self.app._real_now())
+
     def test_logging_out_never_deletes_and_deleting_needs_a_fresh_sign_in(self):
         b, *_ = self.sign_up()
         me = self.page(b.jar)

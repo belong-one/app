@@ -4845,6 +4845,27 @@ class VerifiedNameStandsInForTheIdPhoto(unittest.TestCase):
         self.assertEqual((app(s)["state"], app(s)["id_checked"]), ("proof", False))
         self.assertEqual(s.badges._proofs, {})
 
+    def test_a_name_that_goes_while_the_check_runs_grants_nothing(self):
+        """Their verification ends while Belong's checker is reading a proof sent on their ID check's name: the verdict
+        lands on a name that no longer stands, so it counts for nothing and the proof goes back, as one caught before
+        it was sent does; no request kept on that name stays (A30)."""
+        s, ck = None, None
+
+        class EndsMeanwhile(NamedChecker):
+            def __call__(self, stage, request):
+                if stage == "examine":
+                    with s.lock:  # as staff verifying them by hand does: the name's requests dropped, then it goes
+                        s._drop_name_requests()
+                        s.slots["A"].verified_by = "staff"
+                return super().__call__(stage, request)
+        s, ck = self.session(EndsMeanwhile())
+        send_both(s, photo=PHOTO, id_photo=None)
+        s.proof_checks()
+        self.assertEqual(len(self.examined(ck)), 1)  # it was sent while the name stood
+        self.assertEqual((app(s)["state"], app(s)["id_checked"]), ("proof", False))  # never held on it
+        self.assertEqual(s.badges._proofs, {})
+        self.assertEqual([f for f in s._leak_report()["findings"] if f.get("audit") in ("A29", "A30")], [])
+
     def test_the_warden_lets_the_name_only_into_its_own_applicants_check(self):
         w, kinds = DemoSession(seed=5, agent=None, people=0).warden, ["identity_document", "issuer_confirms"]
         self.assertEqual(w.exit_verified_name("Odile Marsh", kinds, False, "Odile Marsh"), "Odile Marsh")

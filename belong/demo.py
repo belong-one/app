@@ -216,6 +216,9 @@ class _NotAllowedThere(Exception):
     (badges.COUNTRY_REFUSAL) without the proof being sent anywhere."""
 
 
+NAME_SENT = "name_sent"  # proof_checks: the keyed digest of the ID check's name an examine request carried
+
+
 class _NameGone(Exception):
     """A proof sent while the applicant's own ID check stood in for an identity document's photo, whose ID check gives no
     name any more (their verification ended, or the ID check is off): it goes back to waiting for proof, its proof
@@ -6928,15 +6931,19 @@ class DemoSession:
 
     def _keep_proof_request(self, request: dict, app=None) -> None:
         with self.lock:
-            rec = proof_check.kept(request, self._proof_audit_key, app)
-            self.proof_requests.append(rec)
-            del self.proof_requests[:-500]
-            if set(request) == set(proof_check.ANSWERS_KEYS):
-                self.proof_found.append({"of": rec, "found": self._badge_moment("answers_request", rec)})
-                del self.proof_found[:-500]
-            elif set(request) == set(proof_check.EXAMINE_KEYS):  # its checklist judged by the badge's own then
-                self.proof_found.append({"of": rec, "found": self._badge_moment("examine_request", rec)})
-                del self.proof_found[:-500]
+            self._kept_proof_request(request, app)
+
+    def _kept_proof_request(self, request: dict, app=None) -> None:
+        """Call with the lock held: one request to Belong's proof checker, kept for the audit without the proof (A30)."""
+        rec = proof_check.kept(request, self._proof_audit_key, app)
+        self.proof_requests.append(rec)
+        del self.proof_requests[:-500]
+        if set(request) == set(proof_check.ANSWERS_KEYS):
+            self.proof_found.append({"of": rec, "found": self._badge_moment("answers_request", rec)})
+            del self.proof_found[:-500]
+        elif set(request) == set(proof_check.EXAMINE_KEYS):  # its checklist judged by the badge's own then
+            self.proof_found.append({"of": rec, "found": self._badge_moment("examine_request", rec)})
+            del self.proof_found[:-500]
 
     def _expire_proofs(self) -> None:
         """Call with the lock held: a proof held badges.PROOF_HOLD_HOURS without a decision is dropped and its
@@ -7007,6 +7014,11 @@ class DemoSession:
                     if generation != self.generation:
                         return decided
                     real_now = self._real_now()
+                    if not gone and (sent or {}).get(NAME_SENT) is not None:  # sent on their ID check's name: it
+                        now_name = self._applicant_name(k[0], k[1])  # still has to be theirs as the verdict lands
+                        gone = now_name is None or not hmac.compare_digest(
+                            proof_check.digest(self._proof_audit_key, proof_check.VERIFIED_NAME, now_name),
+                            sent[NAME_SENT])
                     if gone:  # sent on their ID check's name, which it no longer gives: back to waiting for proof
                         self.badges.public_proof_back(k[0], k[1], proof_id)
                         self._badge_progress_of(k[0], k[1])
@@ -7021,7 +7033,8 @@ class DemoSession:
                         verdict = proof_check.read_answers(answer, n_questions)
                     else:  # with the number of checklist items the request carried, never more
                         verdict = proof_check.read_verdict(answer, real_now[:10], n_items,
-                                                           {k: v for k, v in (sent or {}).items() if k != "items"})
+                                                           {k: v for k, v in (sent or {}).items()
+                                                            if k not in ("items", NAME_SENT)})
                         part = proof_check.verdict_part(answer, verdict) if verdict is not None else None
                     if verdict is None:
                         if not failed:
@@ -7078,18 +7091,23 @@ class DemoSession:
                 raise _NameGone()  # nothing is sent: never checked without what stood in for the identity document
             verified_name = self.warden.exit_verified_name(held_name, p["kinds"], bool(p.get("id_photo")), held_name) \
                 if held_name is not None else None
-        items = (p.get("place") or {}).get("checklist") if place is not None else p.get("checklist")
-        ereq = proof_check.examine_request(p["name"], p["kinds"], p["lapses"], notes, p["text"], p["photo"], p["mime"],
-                                           p.get("severity"), items, [] if place is not None else p.get("where"),
-                                           p.get("id_photo"), p.get("id_mime"), p.get("together") is True,
-                                           p.get("link"), page, place, verified_name)
+            items = (p.get("place") or {}).get("checklist") if place is not None else p.get("checklist")
+            ereq = proof_check.examine_request(p["name"], p["kinds"], p["lapses"], notes, p["text"], p["photo"],
+                                               p["mime"], p.get("severity"), items,
+                                               [] if place is not None else p.get("where"), p.get("id_photo"),
+                                               p.get("id_mime"), p.get("together") is True, p.get("link"), page, place,
+                                               verified_name)
+            # Kept in the same hold that read the name, so a name dropped (_drop_name_requests) is never kept after
+            self._kept_proof_request(ereq, proof_check.digest(self._proof_audit_key, "app", k[0], k[1]))
+            # the name sent, as its keyed digest only: the verdict counts only while the ID check still gives it
+            name_sent = proof_check.digest(self._proof_audit_key, proof_check.VERIFIED_NAME, verified_name) \
+                if verified_name is not None else None
         page = None
         verified_name = held_name = None
-        self._keep_proof_request(ereq, proof_check.digest(self._proof_audit_key, "app", k[0], k[1]))
         sent = {"proof": list(ereq["proof"]), "together": ereq["together"], "photo": True if ereq["photo"] else None,
                 "id_photo": True if ereq["id_photo"] else None, "items": len(ereq["checklist"]),
                 "text": True if ereq["text"] else None, "link": True if ereq["link"] else None,
-                proof_check.VERIFIED_NAME: True if ereq[proof_check.VERIFIED_NAME] else None}
+                proof_check.VERIFIED_NAME: True if ereq[proof_check.VERIFIED_NAME] else None, NAME_SENT: name_sent}
         return checker("examine", ereq), sent
 
     def _research_notes(self, checker, name, kinds) -> str:

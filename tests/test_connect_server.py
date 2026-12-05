@@ -501,6 +501,54 @@ class PasskeySignIn(Flow):
         self.assertEqual(status, 400, out)
 
 
+    def test_username_sign_in_refuses_another_accounts_passkey(self):
+        """TRUST #101: with a username, the options are the same as without (no credential hint, for a real name and an
+        unknown one alike), and only a passkey of that account signs in; a username alone never does."""
+        origin = f"http://localhost:{self.port}"
+        auths = {}
+        for name, number, username in (("Odile", "+447700900123", "odile_rings"), ("Mia", "+447700900124", "mia_rings")):
+            home = self.page()
+            key, _ = self.start(home, self.register())
+            self.sign_up(home, key, number=number, name=name)
+            status, out = home.post("/me/username", {"username": username})
+            self.assertEqual(status, 200, out)
+            auths[name] = Authenticator()
+            status, out = home.post("/me/passkey/register/options", {})
+            status, out = home.post("/me/passkey/register/finish", {**auths[name].register(out["passkey"], origin),
+                                                                   "label": "Laptop"})
+            self.assertEqual(status, 200, out)
+        other = self.page()
+        replies = []
+        for name in ("odile_rings", "nobody_here", "mia_rings"):
+            key, _ = self.start(other, self.register())
+            status, out = other.post("/oauth/flow/passkey/options", {"request": key, "username": name})
+            self.assertEqual(status, 200, out)
+            replies.append({k: v for k, v in out["passkey"].items() if k != "challenge"})
+        self.assertEqual(replies[0], replies[1])
+        self.assertEqual(replies[0]["allowCredentials"], [])
+        # Odile's username with Mia's passkey: refused, and nothing is signed in for the AI.
+        key, _ = self.start(other, self.register())
+        status, out = other.post("/oauth/flow/passkey/options", {"request": key, "username": "odile_rings"})
+        status, out = other.post("/oauth/flow/passkey/finish", {"request": key,
+                                                               **auths["Mia"].assert_(out["passkey"], origin)})
+        self.assertEqual((status, out["error"]), (400, server.UNKNOWN_PASSKEY))
+        self.assertEqual(other.post("/oauth/flow/approve", {"request": key})[0], 401)
+        # An unknown username: no passkey answers it.
+        status, out = other.post("/oauth/flow/passkey/options", {"request": key, "username": "nobody_here"})
+        status, out = other.post("/oauth/flow/passkey/finish", {"request": key,
+                                                               **auths["Odile"].assert_(out["passkey"], origin)})
+        self.assertEqual(status, 400)
+        # Her own passkey with her username signs in.
+        status, out = other.post("/oauth/flow/passkey/options", {"request": key, "username": "odile_rings"})
+        status, out = other.post("/oauth/flow/passkey/finish", {"request": key,
+                                                               **auths["Odile"].assert_(out["passkey"], origin)})
+        self.assertEqual((status, out), (200, {"signed_in": True}))
+        self.assertEqual(self.page().get("/me/state")[0], 401)
+        mine = Browser(self.port, host=f"localhost:{self.port}")
+        mine.jar = dict(other.jar)
+        self.assertEqual(mine.get("/me/state")[1]["account"]["username"], "odile_rings")
+
+
 class ToolsOverHttp(Flow):
     def setUp(self):
         super().setUp()

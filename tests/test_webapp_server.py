@@ -9,17 +9,18 @@ import re
 import unittest
 from unittest import mock
 
-from belong import server
+from belong import connected, server
 from belong.schema import HIDDEN, SHOWN
 from tests.test_account_site import Site
 
-# Every phone action is the web app's, the demo's alone (the presenter's tools, signing up and verifying there), or the
-# account page's (paying, a plan, the name and username, email).
+# Names that are never the web app's: the retired demo's (the presenter's tools, signing up and verifying on a demo
+# phone), and the account page's own routes (paying, a plan, the name and username, the channel, a badge's steps).
 DEMO_ONLY = {"reset", "match", "attack", "badge_batch", "take_over", "hand_back", "sign_up", "signup_puzzle", "verify",
              "sms_start", "get_verified", "pay_gender"}
 ACCOUNT_PAGE = {"subscribe", "end_plan", "pay_return", "set_username", "update_profile", "channel_address",
                 "channel_confirm", "channel_settings", "badge_accept", "badge_confirm", "badge_decline", "badge_leave",
                 "badge_preview"}
+BADGE_STEPS = {"badge_preview", "badge_accept", "badge_decline", "badge_leave", "badge_confirm"}
 
 
 class WebApp(Site):
@@ -72,16 +73,21 @@ class WebApp(Site):
         def spy(slot, effects=True):
             seen.append(effects)
             return real(slot, effects)
-        with mock.patch.object(self.app, "phone_state", spy), mock.patch.object(server, "_match_if_due",
-                                                                               lambda s: seen.append("match")), \
-                mock.patch.object(server, "_beat", lambda s: seen.append("match")):
+        with mock.patch.object(self.app, "phone_state", spy), \
+                mock.patch.object(server, "_beat", lambda s: seen.append("match")), \
+                mock.patch.object(self.app, "run_matchmaker", lambda *a, **k: seen.append("match")), \
+                mock.patch.object(self.app, "match_begin", lambda *a, **k: seen.append("match")):
             status, out = me.get("/me/phone?light=1")
         self.assertEqual(status, 200, out)
         self.assertEqual(seen, [False])
         self.assertNotIn("holder", out["phone"])
 
     def test_every_action_is_classified_and_only_the_phones_own_reach_it(self):
-        self.assertEqual(set(server.ACTIONS), server.APP_PHONE_ACTIONS | DEMO_ONLY | ACCOUNT_PAGE)
+        # The table (belong/actions.py) holds only what a real caller uses: the phone's own actions (the web app's, which
+        # include every connected AI's tool) and a private badge's steps (/me/badge/...). Nothing else is there at all.
+        self.assertEqual(set(server.ACTIONS), server.APP_PHONE_ACTIONS | BADGE_STEPS)
+        self.assertLessEqual(set(connected.TOOL_ACTIONS), server.APP_PHONE_ACTIONS)
+        self.assertEqual(set(server.ACTIONS) & DEMO_ONLY, set())
         self.assertEqual(server.APP_PHONE_ACTIONS & (DEMO_ONLY | ACCOUNT_PAGE), set())
         me = self.me()
         for name in sorted(DEMO_ONLY | ACCOUNT_PAGE | {"logout", "logout_all", "delete", "password", "nothing",
@@ -145,7 +151,7 @@ class WebApp(Site):
     def test_payments_come_back_to_the_account_page(self):
         import inspect
         source = inspect.getsource(server._Handler._pay_post)
-        self.assertIn('back = "/account" if session is APP', source)
+        self.assertIn('back = "/account"', source)
         # The app's /account sends Stripe's return on to the website's account page with its ref, and nothing else.
         b = self.page()
         self.assertEqual(b.get("/account?pay=ref_ab-12&cancel=1&x=evil")[0], 303)

@@ -320,12 +320,20 @@ class Routes(Site):
                      "/oauth/authorize", "/oauth/flow/start", "/.well-known/oauth-authorization-server",
                      server.STRIPE_WEBHOOK, "/puzzle", "/puzzle/solve", "/badges", "/me/badges"):
             self.assertEqual(server.route_kind(path), "product", path)
-        for path in ("/demo", "/demo/login", "/api/state", "/api/sign_up", "/api/admin", "/api/trust/receipts"):
+        # What is left of the demo until it moves: the trust page and the message channel (PR3, PR4).
+        for path in ("/demo/login", "/demo/trust", "/demo/channel", "/api/state", "/api/username/check",
+                     "/api/trust/receipts", "/api/probe/canary", "/api/channel", "/api/channel/send",
+                     "/api/channel_address"):
             self.assertEqual(server.route_kind(path), "demo", path)
-        for path in server.CONNECTOR_OFF | {"/nothing", "/badges/x"}:
+        # The retired demo's pages and actions, and its old page paths, are unknown: 404 like any other.
+        for path in server.CONNECTOR_OFF | {"/nothing", "/badges/x", "/demo", "/demo/welcome", "/demo/inspector",
+                                            "/demo/admin", "/demo/badges", "/demo/run.json", "/api/sign_up",
+                                            "/api/admin", "/api/badges", "/api/demo", "/api/layout", "/api/take_over",
+                                            "/api/account/logout", "/api/passkey/signin/options", "/welcome",
+                                            "/inspector", "/admin", "/login", "/run.json"}:
             self.assertIsNone(server.route_kind(path), path)
 
-    def test_the_demo_password_covers_the_demo_alone(self):
+    def test_the_demo_password_covers_the_trust_page_and_the_channel_alone(self):
         with mock.patch.dict(os.environ, {"BELONG_PASSWORD": "tide-42"}):
             b = self.page()
             self.assertEqual(b.get("/")[0], 303)  # signed out: the website's sign-in page, never the demo's login
@@ -333,23 +341,26 @@ class Routes(Site):
             self.assertEqual(self.site().get("/auth/whoami")[0], 200)
             _, status, _ = self.sign_up()
             self.assertEqual(status, 200)
-            self.assertEqual(b.get("/demo")[0], 303)
+            self.assertEqual(b.get("/demo/trust")[0], 303)
             self.assertEqual(b.get("/api/state")[0], 401)
-            self.assertEqual(b.get("/welcome")[0], 308)
+            for gone in ("/demo", "/welcome", "/demo/inspector", "/api/demo"):
+                self.assertEqual(b.get(gone)[0], 404, gone)  # retired: unknown, password or not
+            self.assertEqual(b.post("/api/sign_up", {})[0], 404)
 
-    def test_on_the_hosted_server_the_demo_answers_only_on_its_own_name(self):
+    def test_on_the_hosted_server_the_trust_page_answers_only_on_its_own_name(self):
         with mock.patch.dict(os.environ, {"BELONG_HOSTS": "app.example.test,demo.example.test"}):
             app = Browser(self.port, host="app.example.test")
-            self.assertEqual(app.get("/demo")[0], 404)
+            self.assertEqual(app.get("/demo/trust")[0], 404)
             self.assertEqual(app.get("/api/state")[0], 404)
             with mock.patch.dict(os.environ, {"BELONG_DEMO_HOSTS": "demo.example.test"}):
                 demo = Browser(self.port, host="demo.example.test")
-                self.assertEqual(demo.get("/demo")[0], 200)
-                self.assertEqual(demo.get("/")[0], 303)
-                self.assertEqual(demo.last_headers["Location"], "/demo")
+                self.assertEqual(demo.get("/demo/trust")[0], 200)
+                self.assertEqual(demo.get("/demo")[0], 404)  # the two-phone demo is gone everywhere
+                self.assertEqual(demo.get("/")[0], 404)
                 self.assertEqual(demo.get("/me/state")[0], 404)  # the account site isn't on the demo's name
                 self.assertEqual(demo.post("/auth/signin", {})[0], 404)
-                self.assertEqual(app.get("/demo")[0], 404)
+                self.assertEqual(app.get("/demo/trust")[0], 404)
+                self.assertEqual(app.get("/")[0], 303)  # the product answers on its own name
 
     def test_no_product_route_touches_the_demo(self):
         class Untouchable:
@@ -568,9 +579,9 @@ class Abuse(Site):
             last = server.google_start("198.51.100.7", "dashboard")
             self.assertIsNotNone(server.google_take(last[3], last[0]))
 
-    def test_the_demo_admin_panel_never_shows_staffs_words(self):
+    def test_staffs_words_show_only_on_real_accounts_numbers(self):
         with mock.patch.object(server, "banned_rows_shown", lambda: [{"id": "x", "first": "Z", "letters": 9}]):
-            self.assertNotIn("banned_extra", server.admin_state())
+            self.assertNotIn("banned_extra", server.admin_state(DemoSession(people=0)))  # a simulation's never
             self.assertEqual(server.admin_state(self.app)["banned_extra"][0]["first"], "Z")
 
 

@@ -62,17 +62,18 @@ ROOMMATE_REFS = ("agree:free time", "agree:interests", "agree:move in month")
 
 
 def roommates_board(w=None, extra_a=(), extra_b=()):
-    """Two people who clearly match (roommates in Osaka), each with hidden details."""
+    """Two people who clearly match (roommates in Osaka), each with hidden details, both shown as the same kind of
+    match (the Warden pairs only listings that show one: warden.same_kind)."""
     w = w or warden()
     board = Marketboard()
     a = listing("pa", "Looking for a roommate in Osaka, moving in November.", [
-        fld("first_name", "Yuki"), fld("city", "Osaka"), fld("age_band", "25-29"),
+        fld("first_name", "Yuki"), fld("city", "Osaka"), fld("age_band", "25-29"), fld("kind", "other"),
         detail("interests", ("jazz", "ramen")), detail("free time", "weekends"),
         detail("move in month", "November", about="both"),
         fld("religion", "Buddhist", HIDDEN), fld("employer", "Nintendo", HIDDEN), *extra_a,
     ], confirmed=())
     b = listing("pb", "Need a flatmate in Osaka from November.", [
-        fld("first_name", "Ren"), fld("city", "Osaka"), fld("age_band", "25-29"),
+        fld("first_name", "Ren"), fld("city", "Osaka"), fld("age_band", "25-29"), fld("kind", "other"),
         detail("interests", ("jazz", "chess")), detail("free time", "weekends"),
         detail("move in month", "November", about="both"),
         fld("religion", "Buddhist", HIDDEN), fld("income_band", "¥4–7M", HIDDEN), *extra_b,

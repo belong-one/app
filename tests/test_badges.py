@@ -356,10 +356,12 @@ class Matching(unittest.TestCase):
         wishing = replace(studio("a", "Ana", only=T), fields=studio("a", "Ana").fields + (
             detail("glaze", "celadon", about="them"),))
         plain = studio("x", "Sam")
-        self.assertTrue(could_pair(studio("a", "Ana", only=T), person("a"), plain, person("x")))
-        self.assertFalse(could_pair(wishing, person("a"), plain, person("x")))
+        ha, hx = holder("a", (T, SETTLED)), holder("x", (T, SETTLED))  # both hold T: holders only is met both ways
+        self.assertTrue(could_pair(studio("a", "Ana", only=T), ha, plain, hx))
+        self.assertFalse(could_pair(studio("a", "Ana", only=T), person("a"), plain, person("x")))  # neither holds it
+        self.assertFalse(could_pair(wishing, ha, plain, hx))
         has_it = replace(plain, fields=plain.fields + (detail("glaze", "celadon"),))
-        self.assertTrue(could_pair(wishing, person("a"), has_it, person("x")))
+        self.assertTrue(could_pair(wishing, ha, has_it, hx))
         # And the audit's own copy agrees: an introduction past a crowd that couldn't pair is reported (A15).
         w, board = world()
         honest = w.exit_introduction(P("a", "b"), board, board.changes)

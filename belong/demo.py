@@ -6346,20 +6346,22 @@ class DemoSession:
         unchanged. Exactly its three fields."""
         if set(args) != main_agent.BADGE_PLACE_ARGS:
             raise DemoError("That isn't how a badge's place is set.")
-        st, account = self._badge_holder(slot)
-        mine = {r["ref"] for r in self._public_applications(st, account)}
-        if args.get("ref") not in mine:
-            raise DemoError(badges_module.NO_APPLICATION)
-        try:
-            self.badge_public_place(slot, args["ref"], args.get("country"), args.get("region"))
-        except DemoError:
-            if not args.get("region"):
-                raise
-            # A region its card can't take yet (its country's list not looked up or shown): the country now, and the
-            # region they said once the list is there (_apply_place_wishes), so one ask is enough.
-            self.badge_public_place(slot, args["ref"], args.get("country"), None)
-            self._keep_place_wish(st, args["ref"], args.get("country"), args.get("region"))
-            self._apply_place_wishes()  # the country's list may be there already: the region goes on now
+        with self.lock:  # off the lock in the model's tool callback: every step below needs it, as the card's tap has
+            self._main_check(slot, generation)
+            st, account = self._badge_holder(slot)
+            mine = {r["ref"] for r in self._public_applications(st, account)}
+            if args.get("ref") not in mine:
+                raise DemoError(badges_module.NO_APPLICATION)
+            try:
+                self.badge_public_place(slot, args["ref"], args.get("country"), args.get("region"))
+            except DemoError:
+                if not args.get("region"):
+                    raise
+                # A region its card can't take yet (its country's list not looked up or shown): the country now, and
+                # the region they said once the list is there (_apply_place_wishes), so one ask is enough.
+                self.badge_public_place(slot, args["ref"], args.get("country"), None)
+                self._keep_place_wish(st, args["ref"], args.get("country"), args.get("region"))
+                self._apply_place_wishes()  # the country's list may be there already: the region goes on now
         done.append("I noted where you hold that badge; its card shows what proves it there once Belong has looked it "
                     "up.")
         return "Done: its card now shows what proves it there once Belong has looked it up."

@@ -4340,6 +4340,25 @@ class WhereYouHoldIt(unittest.TestCase):
         self.assertEqual(main_agent._badge_place(app(s, "B")), " It asks which country they hold it in.")
         self.assertEqual(main_agent._badge_place(app(s)), " They hold it in NZ.")
 
+    def test_their_agent_sets_the_place_under_the_lock_and_never_after_a_reset(self):
+        """The tool runs off the lock in the model's callback: it takes the lock, as the card's tap has it, and a turn
+        begun before a reset does nothing."""
+        s, ck = self.placed()
+        ref = app(s)["ref"]
+        held = []
+        real = s.badge_public_place
+        with mock.patch.object(s, "badge_public_place",
+                               lambda *a, **k: (held.append(s.lock.locked()), real(*a, **k))[1]):
+            ok, _ = s._main_tool("A", s.generation, "set_badge_place", {"ref": ref, "country": "NZ", "region": None},
+                                 [], [], [])
+        self.assertTrue(ok)
+        self.assertEqual(held, [True])
+        ref = app(s, "B")["ref"]
+        ok, _ = s._main_tool("B", s.generation - 1, "set_badge_place", {"ref": ref, "country": "AU", "region": None},
+                             [], [], [])
+        self.assertFalse(ok)
+        self.assertIsNone(app(s, "B")["place"])
+
     def test_web_search_citations_are_taken_out_and_never_make_an_answer_unreadable(self):
         url = "https://bureau.example-gov.org/pilots?utm_source=openai"
         cite = f" ([bureau.example-gov.org]({url}))"

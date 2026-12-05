@@ -457,7 +457,8 @@ function take(data, light, asked) {
   if (ui.cSeen === null) ui.cSeen = agentLines();
   return true;
 }
-// One of the phone's actions; its answer is the new view. A refusal says why, in the person's words.
+// One of the phone's actions; its answer is the new view. A refusal says why, in the person's words. A view Belong held
+// back (500) comes only after the action was done, so it counts as done ({ held: true }): a message sent stays sent.
 // An action begun on another transport (the tour's, left meanwhile) counts for nothing here: its answer is dropped and
 // it is no longer among this page's requests on their way (startReal and useTour start those again from none).
 async function act(name, body, opts = {}) {
@@ -467,7 +468,7 @@ async function act(name, body, opts = {}) {
   try {
     const out = await transport.act(name, body || {});
     if (mine !== epoch) return false;
-    if (out && out.held) { heldView(); return false; }
+    if (out && out.held) { heldView(); return { held: true }; }
     if (out && out.error) { toast(out.error); return false; }
     tookAction(out); take(out);
     return out || true;

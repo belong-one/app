@@ -84,6 +84,19 @@ class OutOfOrder(_Page, unittest.TestCase):
   out.light = env.calls.some(c => c.url === "/me/phone?light=1");""", view)
         self.assertEqual((out["start"], out["hidden"], out["back"], out["light"]), (1, 1, 0, True))
 
+    # ---- what was typed ----
+    def test_a_message_whose_view_is_held_back_is_not_put_back_to_send_twice(self):
+        # Belong answers 500 only once the message is kept (its view refused): the box stays empty, in both chats.
+        out = self.run_page(f"""env.onAct = () => ({{ status: 500, body: {{ error: "Belong couldn't show that safely." }} }});
+  env.type("comp-main", "Someone to sail with"); env.click("send-main"); await env.advance(50);
+  out.main = env.el("comp-main").value;
+  env.click("menu-btn"); await env.advance(10); env.click("mi-dashboard"); await env.advance(10);
+  env.click("nav-found"); await env.advance(10); env.click("frow-{self.iid}"); await env.advance(10);
+  env.type("comp-{self.iid}", "Fair winds"); env.click("send-{self.iid}"); await env.advance(50);
+  out.thread = env.el("comp-{self.iid}").value;
+  out.sent = env.calls.filter(c => c.url === "/me/do/message" || c.url === "/me/do/main_message").length;""", self.connected)
+        self.assertEqual((out["main"], out["thread"], out["sent"]), ("", "", 2))
+
 
 if __name__ == "__main__":
     unittest.main()

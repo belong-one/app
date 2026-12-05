@@ -108,6 +108,16 @@ class WebApp(Site):
         self.assertEqual(self.app.slots[b_slot].listings, [])
         self.assertEqual(out["result"], out["phone"]["listings"][0]["id"])
         self.assertEqual(bea.get("/me/phone")[1]["phone"]["listings"], [])
+        # Every reply is the account's own phone alone, an error's too (which carries no phone at all), whatever slot
+        # the body names: never the other account's words.
+        status, out = bea.post("/me/do/settings", {"slot": self.slot_of("Ada"),
+                                                   "settings": {"always_close": True, "always_questions": False}})
+        self.assertEqual(status, 200, out)
+        self.assertTrue(self.app.slots[b_slot].settings["always_close"])
+        self.assertFalse(self.app.slots[self.slot_of("Ada")].settings["always_close"])
+        self.assertNotIn("Ada", json.dumps(out))
+        status, out = bea.post("/me/do/main_message", {"slot": self.slot_of("Ada"), "text": ""})
+        self.assertEqual((status, list(out)), (400, ["error"]))
 
     def test_only_from_the_app_itself(self):
         me = self.me()

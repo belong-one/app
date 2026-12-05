@@ -11,13 +11,8 @@ from __future__ import annotations
 
 import dataclasses
 import json
-import os
 import tempfile
-import threading
 import unittest
-import urllib.error
-import urllib.request
-from http.server import ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace as NS
 from unittest import mock
@@ -371,79 +366,63 @@ class AdminNumbers(unittest.TestCase):
 
 
 class AdminServer(unittest.TestCase):
-    """/admin and /api/admin: behind the demo's password like every page, the presenter's alone (never a single-phone
-    page), and kept in a file only by the running server."""
+    """Belong staff's numbers (/staff and /staff/api/numbers on the account site, a fresh staff session's alone; the
+    staff routes' own server and accounts, test_admin_people.Served's, without its tests), checked, and kept in a file
+    only by the running server."""
 
     def setUp(self):
         from belong import server
-        self.server = server
-        server._failures.clear()
-        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), server._Handler)
-        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
-        self.base = f"http://127.0.0.1:{self.httpd.server_address[1]}"
-        self.saved = dict(server.SESSION.plan_numbers)
+        from tests import test_admin_people
+        self.server, self.served = server, test_admin_people.Served
+        self.served.setUp(self)
+        self.saved = dict(self.session.plan_numbers)
         # No test may write the server's file: fail loudly if anything tries.
         self.no_file = mock.patch.object(server, "save_admin", side_effect=AssertionError("wrote the admin file"))
         self.no_file.start()
 
     def tearDown(self):
         self.no_file.stop()
-        with self.server.SESSION.lock:
-            self.server.SESSION.plan_numbers.update(self.saved)
-        self.httpd.shutdown()
-        self.httpd.server_close()
-        self.server._failures.clear()
+        self.served.tearDown(self)
 
-    def call(self, path, body=None, cookie=None):
-        data = None if body is None else json.dumps(body).encode()
-        req = urllib.request.Request(self.base + path, data=data, headers={"Cookie": cookie} if cookie else {})
-        try:
-            with urllib.request.urlopen(req) as r:
-                return r.status, r.read().decode()
-        except urllib.error.HTTPError as e:
-            with e:
-                return e.code, e.read().decode()
+    def browser(self, slot=None, made=None):
+        return self.served.browser(self, slot, made)
+
+    def staff(self):
+        return self.served.staff(self)
 
     def test_the_page_is_served_and_uses_the_design_system(self):
-        self.assertTrue(self.server.FILES["/demo/admin"][0].exists())
-        page = self.server.FILES["/demo/admin"][0].read_text()
+        self.assertTrue(self.server.FILES["/staff"][0].exists())
+        page = self.server.FILES["/staff"][0].read_text()
         self.assertIn('href="/ds/tokens.css"', page)
         self.assertIn('href="/ds/belong.css"', page)
-        self.assertIn('<script src="/nav.js"></script>', page)
+        self.assertNotIn("nav.js", page)
         self.assertEqual(page.count('class="btn"'), 1)  # one primary button
-        self.assertEqual(self.call("/demo/admin")[0], 200)
-        script = self.server.FILES["/demo/admin.js"][0].read_text()  # the page's script: no inline script (ADMIN_CSP)
-        self.assertIn('<script src="/admin.js"></script>', page)
+        status, served = self.staff().get("/staff")
+        self.assertEqual(status, 200)
+        self.assertEqual(served, self.server._Handler._page(None, "admin.html").decode())  # the file itself
+        self.assertEqual(self.browser(self.slot).get("/staff")[0], 404)  # anyone but staff: no such page
+        script = self.server.FILES["/staff.js"][0].read_text()  # the page's script: no inline script (ADMIN_CSP)
+        self.assertIn('<script src="/staff.js"></script>', page)
         self.assertNotIn("<script>", page)
         self.assertNotIn("onclick", page + script)
+        self.assertNotIn("/api/admin", script)
         for name in plans.NUMBERS:  # every number has its place on the page
             self.assertIn(f'"{name}"', script)
 
-    def test_it_needs_the_password_like_every_page(self):
-        with mock.patch.dict(os.environ, {"BELONG_PASSWORD": "tide-42"}):
-            self.assertEqual(self.call("/api/admin")[0], 401)
-            self.assertEqual(self.call("/api/admin", {"numbers": {"pow_bits": 9}})[0], 401)
-            cookie = f"{self.server.COOKIE}={self.server._session_token('tide-42')}"
-            self.assertEqual(self.call("/api/admin", cookie=cookie)[0], 200)
-        self.assertEqual(self.server.SESSION.plan_numbers, self.saved)
-
-    def test_never_from_a_single_phone_page(self):
-        self.assertEqual(self.call("/api/admin?phone=A")[0], 403)
-        self.assertEqual(self.call("/api/admin?phone=A", {"numbers": {"pow_bits": 9}})[0], 403)
-        self.assertEqual(self.server.SESSION.plan_numbers, self.saved)
-
     def test_changes_are_checked_and_kept_in_memory_only_here(self):
         self.assertIsNone(self.server._admin_path)  # only serve() sets it
-        status, body = self.call("/api/admin", {"numbers": {"pow_bits": 99}})
+        staff = self.staff()
+        status, out = staff.post("/staff/api/numbers", {"numbers": {"pow_bits": 99}})
         self.assertEqual(status, 400)
-        self.assertIn("pow_bits", json.loads(body)["error"])
+        self.assertIn("pow_bits", out["error"])
         new = self.saved["pow_bits"] + 1 if self.saved["pow_bits"] < 32 else 31
-        status, body = self.call("/api/admin", {"numbers": {"pow_bits": new}})
-        self.assertEqual(status, 200, body)
-        out = json.loads(body)
+        status, out = staff.post("/staff/api/numbers", {"numbers": {"pow_bits": new}})
+        self.assertEqual(status, 200, out)
         self.assertEqual((out["changed"], out["numbers"]["pow_bits"]), (["pow_bits"], new))
-        self.assertEqual(self.server.SESSION.plan_numbers["pow_bits"], new)
+        self.assertEqual(self.session.plan_numbers["pow_bits"], new)
         self.assertNotIn(str(self.server.ADMIN_FILE), json.dumps(out))
+        self.assertEqual(self.browser(self.slot).post("/staff/api/numbers", {"numbers": {"pow_bits": 9}})[0], 404)
+        self.assertEqual(self.session.plan_numbers["pow_bits"], new)
 
     def test_the_file_round_trips_whole_and_a_bad_one_is_ignored(self):
         self.no_file.stop()

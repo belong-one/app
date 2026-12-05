@@ -9,13 +9,8 @@ happen; only their phone shows the chat. Stub agents only: no network."""
 from __future__ import annotations
 
 import json
-import os
 import re
-import threading
 import unittest
-import urllib.error
-import urllib.request
-from http.server import ThreadingHTTPServer
 from unittest import mock
 
 from belong import main_agent, server
@@ -1286,51 +1281,6 @@ class WhenTheModelFails(unittest.TestCase):
         s.main_message("A", "Pause my listing, then the rest")
         self.assertFalse(s.board.listing(lid).active)
         self.assertEqual(last(s)["text"], main_agent.UNAVAILABLE + " So far: I paused a chess partner.")
-
-
-class SinglePhonePages(unittest.TestCase):
-    def setUp(self):
-        self.session = two_people(MainStub(words="Noted."))
-        self.session.main_message("A", "My secret plan is to learn the theremin")
-        self.patches = [mock.patch.object(server, "SESSION", self.session),
-                        mock.patch.dict(os.environ, {"BELONG_PASSWORD": ""})]
-        for p in self.patches:
-            p.start()
-        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), server._Handler)
-        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
-        self.base = f"http://127.0.0.1:{self.httpd.server_address[1]}"
-
-    def tearDown(self):
-        self.httpd.shutdown()
-        self.httpd.server_close()
-        for p in reversed(self.patches):
-            p.stop()
-
-    def post(self, path, body):
-        req = urllib.request.Request(self.base + path, data=json.dumps(body).encode(),
-                                     headers={"Content-Type": "application/json"})
-        try:
-            with urllib.request.urlopen(req) as r:
-                return r.status, json.loads(r.read())
-        except urllib.error.HTTPError as e:
-            with e:
-                return e.code, json.loads(e.read())
-
-    def test_a_single_phone_page_gets_only_its_own_phone_from_every_post(self):
-        settings = {"always_close": True, "always_questions": False}
-        code, out = self.post("/api/settings?phone=B", {"slot": "B", "settings": settings})
-        self.assertEqual((code, list(out), list(out["phones"])), (200, ["phones"], ["B"]))
-        self.assertNotIn("theremin", json.dumps(out))
-        code, out = self.post("/api/main_message?phone=B", {"slot": "B", "text": ""})  # an error answers the same way
-        self.assertEqual((code, sorted(out), list(out["phones"])), (400, ["error", "phones"], ["B"]))
-        # It acts only for its own phone.
-        code, out = self.post("/api/settings?phone=B", {"slot": "A", "settings": settings})
-        self.assertEqual(code, 400)
-        self.assertNotIn("theremin", json.dumps(out))
-        self.assertEqual(self.session.slots["A"].settings["always_close"], False)
-        # The two-phone presenter page still gets both.
-        code, out = self.post("/api/settings", {"slot": "B", "settings": settings})
-        self.assertEqual(sorted(out["phones"]), ["A", "B"])
 
 
 class ModelProviders(unittest.TestCase):

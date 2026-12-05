@@ -589,20 +589,20 @@ class ThePersonOnTheBoard(unittest.TestCase):
 
 class Endpoints(unittest.TestCase):
     def test_the_door_has_its_actions_and_the_old_ones_are_gone(self):
-        for name in ("sms_start", "sign_up", "get_verified", "verify"):
-            self.assertIn(name, server.ACTIONS)
+        for name in ("sms_start", "sign_up", "get_verified", "verify"):  # the session's, for the account site's routes
+            self.assertTrue(callable(getattr(DemoSession, name)), name)
         for gone in ("door_challenge", "client_sign_in"):
             self.assertNotIn(gone, server.ACTIONS)
-            self.assertNotIn(gone, server.ANONYMOUS)
+            self.assertFalse(hasattr(DemoSession, gone), gone)
+        self.assertFalse(hasattr(server, "ANONYMOUS"))  # the retired demo's sign-up from a phone's title screen
         self.assertFalse(hasattr(server, "CHAT_ACTIONS"))  # the old connector mockup's own session is gone
         self.assertIn("sms", server.CHANNEL_POSTS)
 
     def test_the_actions_open_an_account_through_the_door(self):
         s = session()
-        sent = server.ACTIONS["sms_start"](s, {"slot": "B", "number": "+447700900123"})
-        server.ACTIONS["sign_up"](s, {"slot": "B", "door": "sms", "name": "Ken", "birthday": born(40), "gender": "man",
-                                      "proof": {"number": "+447700900123", "code": sent["code"]}})
-        server.ACTIONS["get_verified"](s, {"slot": "B"})
+        sent = s.sms_start("B", "+447700900123")
+        s.sign_up("B", "sms", "Ken", born(40), "man", {"number": "+447700900123", "code": sent["code"]})
+        s.get_verified("B")
         self.assertTrue(s.slots["B"].person.verified)
 
 

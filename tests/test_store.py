@@ -67,6 +67,7 @@ class Store(unittest.TestCase):
         sign_up_sms(s)
         after = set((ROOT / "out").glob("*")) if (ROOT / "out").exists() else set()
         self.assertEqual(before, after)
+        self.assertIsNone(server.APP.store, "importing the server opens no database")
         self.assertIsNone(server.SESSION.store, "importing the server opens no database")
 
     def test_the_account_key_check_covers_the_sign_in_hashes(self):

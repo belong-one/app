@@ -299,13 +299,13 @@ class StaffAdditions(unittest.TestCase):
 
     def test_admin_adds_masked_receipted_and_published(self):
         session = DemoSession(seed=7, agent=None, people=30)
-        with tempfile.TemporaryDirectory() as d, mock.patch.object(server, "SESSION", session), \
+        with tempfile.TemporaryDirectory() as d, \
                 mock.patch.object(server, "_admin_path", Path(d) / "admin.json"), \
                 mock.patch.object(server, "_banned_changes", []), \
                 mock.patch.object(banned, "ordinary_sample", lambda: (["Annabelle"], [], [])):
             before = attest.policy()["banned_extra"]
             start = len(session.warden.receipts)
-            out = server.admin_banned_post({"add": "Zorbatine", "mode": "token", "category": "slur"})
+            out = server.admin_banned_post({"add": "Zorbatine", "mode": "token", "category": "slur"}, session)
             self.assertEqual(out["banned_extra"][0]["first"], "Z")
             self.assertEqual(out["banned_extra"][0]["letters"], 9)
             self.assertNotIn("orbatine", json.dumps(out))
@@ -319,14 +319,14 @@ class StaffAdditions(unittest.TestCase):
             self.assertEqual(after["count"], before["count"] + 1)
             self.assertNotEqual(after["digest"], before["digest"])
             with self.assertRaises(DemoError):
-                server.admin_banned_post({"add": "Annabelle", "mode": "token", "category": "slur"})
-            server.admin_banned_post({"remove": out["banned_extra"][0]["id"]})
+                server.admin_banned_post({"add": "Annabelle", "mode": "token", "category": "slur"}, session)
+            server.admin_banned_post({"remove": out["banned_extra"][0]["id"]}, session)
             self.assertFalse(banned.problems("zorbatine", "first_name"))
 
     def test_staff_changes_at_the_same_time_are_never_lost(self):
         """Each staff change is read, changed and saved in one go: a second change sent meanwhile waits its turn."""
         session = DemoSession(seed=7, agent=None, people=30)
-        with tempfile.TemporaryDirectory() as d, mock.patch.object(server, "SESSION", session), \
+        with tempfile.TemporaryDirectory() as d, \
                 mock.patch.object(server, "APP", session), \
                 mock.patch.object(server, "_admin_path", Path(d) / "admin.json"), \
                 mock.patch.object(server, "_banned_changes", []), \
@@ -344,10 +344,10 @@ class StaffAdditions(unittest.TestCase):
             def problem_and_race(*a, **kw):
                 if not racers:
                     meanwhile(lambda: server.admin_banned_post({"add": "Quextrolan", "mode": "token",
-                                                                "category": "slur"}))
+                                                                "category": "slur"}, session))
                 return real_problem(*a, **kw)
             with mock.patch.object(banned, "add_problem", problem_and_race):
-                server.admin_banned_post({"add": "Zorbatine", "mode": "token", "category": "slur"})
+                server.admin_banned_post({"add": "Zorbatine", "mode": "token", "category": "slur"}, session)
             racers[0].join(5)
             kept = json.loads((Path(d) / "admin.json").read_text())["banned_extra"]
             self.assertEqual(len(kept), 2)
@@ -357,10 +357,10 @@ class StaffAdditions(unittest.TestCase):
 
             def save_and_race(path, numbers=None, banned_extra=None):
                 if numbers is not None and not racers:
-                    meanwhile(lambda: server.admin_post({"numbers": {"free_tokens_per_day": 2000}}))
+                    meanwhile(lambda: server.admin_post({"numbers": {"free_tokens_per_day": 2000}}, session))
                 return real_save(path, numbers=numbers, banned_extra=banned_extra)
             with mock.patch.object(server, "save_admin", save_and_race):
-                server.admin_post({"numbers": {"free_tokens_per_day": 1000}})
+                server.admin_post({"numbers": {"free_tokens_per_day": 1000}}, session)
             racers[0].join(5)
             self.assertEqual(session.plan_numbers["free_tokens_per_day"], 2000)
             self.assertEqual(json.loads((Path(d) / "admin.json").read_text())["numbers"]["free_tokens_per_day"], 2000)

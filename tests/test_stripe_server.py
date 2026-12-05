@@ -1,9 +1,9 @@
-"""Stripe over HTTP (server.py: _pay_post, _open_signup, _stripe_webhook, setup_stripe; TRUST.md #120, #121): a loopback
-server over a session with kept accounts and payments on stripe_fake.FakeStripe. No network beyond loopback."""
+"""Stripe over HTTP (server.py: _pay_post, _stripe_webhook, setup_stripe; TRUST.md #120, #121): the account site's
+/me/plan/... and Stripe's webhook on a loopback server over a session of real accounts with payments on
+stripe_fake.FakeStripe. New accounts open only through /auth/signup, never through Stripe. No network beyond loopback."""
 from __future__ import annotations
 
 import http.client
-import json
 import os
 import secrets
 import threading
@@ -15,27 +15,24 @@ from belong import accounts, payments, server, stripe_api, stripe_fake
 from belong.accounts import AccountStore
 from belong.demo import DemoSession
 from belong.warden import Clock
+from tests.test_admin_people import opened
 from tests.test_signin import Browser
-from tests.helpers import born
 
 
 class Served(unittest.TestCase):
     def setUp(self):
         self.fake = stripe_fake.FakeStripe()
-        self.session = DemoSession(seed=5, agent=None, people=30, store=AccountStore(":memory:"),
+        self.session = DemoSession(seed=5, agent=None, people=0, real=True, store=AccountStore(":memory:"),
                                    account_key=secrets.token_bytes(32), wall=Clock("2026-11-18T09:00:00"))
         self.session.run_inline = True
         self.clock = [1_800_000_000]
         client = stripe_api.Stripe(stripe_fake.KEY, stripe_fake.WEBHOOK_SECRET, http=self.fake,
                                    clock=lambda: self.clock[0])
         self.session.payments = payments.Payments(client, self.session.store, self.session)
-        # The demo's payment paths (with Stripe on a session only a test sets up; the server keeps Stripe for the account
-        # site alone). Stripe's webhook is the account site's route: hook() and the webhook test point it here.
-        self.patches = [mock.patch.object(server, "SESSION", self.session),
+        self.patches = [mock.patch.object(server, "APP", self.session),
                         mock.patch.dict(os.environ, {"BELONG_PASSWORD": "", "BELONG_HOSTS": "",
                                                      "BELONG_BEHIND_PROXY": "", "BELONG_REQUIRE_PASSWORD": ""}),
                         mock.patch.object(server, "LIMITS", accounts.Limits()),
-                        mock.patch.object(server, "SIGNUP_STARTS", accounts.Limits(per_peer=accounts.SIGNUP_STARTS_PER_HOUR)),
                         mock.patch.object(server, "sweep_soon", lambda session: None)]
         for p in self.patches:
             p.start()
@@ -50,139 +47,64 @@ class Served(unittest.TestCase):
             p.stop()
         self.session.store.close()
 
+    def signed_in(self, name="Odile"):
+        """A browser signed in to a new account of its own (a session cookie, as signing in gives)."""
+        with self.session.lock:
+            slot = opened(self.session, name)
+            account = self.session.account_of[slot]
+        b = Browser(self.port)
+        b.jar["belong_id"] = self.session.store.new_session(account, self.session._real_now())
+        return b
+
     def hook(self, raw, header, cookie=None, ctype="application/json"):
         c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)
         h = {"Host": f"127.0.0.1:{self.port}", "Content-Type": ctype, "Stripe-Signature": header}
         if cookie:
             h["Cookie"] = cookie
-        with mock.patch.object(server, "APP", self.session):
-            c.request("POST", server.STRIPE_WEBHOOK, raw, h)
-            r = c.getresponse()
+        c.request("POST", server.STRIPE_WEBHOOK, raw, h)
+        r = c.getresponse()
         r.read()
         c.close()
         return r.status
 
     def test_get_verified_goes_to_stripe_and_back(self):
-        b = Browser(self.port)
-        b.sign_up("A")
-        status, out = b.post("/api/get_verified", {"slot": "A"})
+        b = self.signed_in()
+        status, out = b.post("/me/plan/verify", {})
         self.assertEqual(status, 200, out)
         self.assertTrue(out["payment"]["redirect"].startswith("https://checkout.stripe.com/"))
         sent = self.fake.calls[-1][2]
-        self.assertTrue(sent["success_url"].startswith(f"http://127.0.0.1:{self.port}/demo?pay="))  # the port kept
+        self.assertTrue(sent["success_url"].startswith(f"http://127.0.0.1:{self.port}/account?pay="))  # the port kept
         cs = list(self.fake.checkouts)[-1]
         ref = self.session.store.payment_for_stripe(cs)["ref"]
-        status, page = b.get(f"/demo?pay={ref}")  # the top-level return: the page only, nothing changes
-        self.assertEqual(status, 200)
+        status, _ = b.get(f"/account?pay={ref}")  # the top-level return: on to the account page, nothing changes
+        self.assertEqual(status, 303)
         self.assertEqual(self.session.store.payment(ref)["state"], "open")
         self.fake.pay(cs)
         self.assertEqual(self.session.store.payment(ref)["state"], "open")
-        stranger = Browser(self.port)
-        stranger.sign_up("A", "Mia")
-        status, out = stranger.post("/api/pay_return", {"slot": "A", "ref": ref})
+        stranger = self.signed_in("Mia")
+        status, out = stranger.post("/me/plan/return", {"ref": ref})
         self.assertEqual((status, out["error"]), (400, payments.NOTHING))
-        status, out = b.post("/api/pay_return", {"slot": "A", "ref": ref})
+        status, out = b.post("/me/plan/return", {"ref": ref})
         self.assertTrue(out["payment"]["redirect"].startswith("https://verify.stripe.com/"), out)
         vs = list(self.fake.sessions)[-1]
         self.fake.verify_identity(vs)
-        status, out = b.post("/api/pay_return", {"slot": "A", "ref": self.session.store.payment_for_stripe(vs)["ref"]})
+        status, out = b.post("/me/plan/return", {"ref": self.session.store.payment_for_stripe(vs)["ref"]})
         self.assertEqual(out["payment"], {"done": "verified"})
-        self.assertTrue(out["phones"]["A"]["id_verified"])
-        self.assertNotIn("payment", b.get("/api/state")[1])
-
-    def test_a_new_account_through_the_id_check(self):
-        b = Browser(self.port)
-        status, out = b.post("/api/verify", {"slot": "A", "name": "Odile", "birthday": born(34), "gender": "nonbinary",
-                                             "username": "odile_zq12"})
-        self.assertEqual(status, 200, out)
-        self.assertIn("checkout.stripe.com", out["payment"]["redirect"])
-        self.assertTrue(any(k.endswith("belong_signup") for k in b.jar))
-        self.assertFalse(out["phones"]["A"]["account"])
-        cs = list(self.fake.checkouts)[-1]
-        self.fake.pay(cs)
-        ref = self.session.store.payment_for_stripe(cs)["ref"]
-        other = Browser(self.port)
-        self.assertEqual(other.post("/api/pay_return", {"slot": "A", "ref": ref})[0], 400)
-        out = b.post("/api/pay_return", {"slot": "A", "ref": ref})[1]
-        vs = list(self.fake.sessions)[-1]
-        self.fake.verify_identity(vs, sex="unknown")
-        ident = self.session.store.payment_for_stripe(vs)["ref"]
-        raw, header = self.fake.event("identity.verification_session.verified", {"id": vs}, t=self.clock[0])
-        self.assertEqual(self.hook(raw, header), 200)
-        self.assertEqual(self.session.store.count(), 0)  # a webhook never opens an account
-        out = b.post("/api/pay_return", {"slot": "A", "ref": ident})[1]
-        self.assertEqual(out["payment"], {"needs": "gender"})
-        out = b.post("/api/pay_gender", {"slot": "A", "ref": ident, "gender": "nonbinary"})[1]
-        self.assertEqual(out["payment"], {"done": "verified"}, out)
-        phone = out["phones"]["A"]
-        self.assertTrue(phone["account"] and phone["id_verified"] and phone["gender_stated"])
-        self.assertEqual((phone["gender"], phone["name"]), ("nonbinary", "Odile"))
-
-    def test_sign_up_starts_are_capped_per_address(self):
-        """Each start writes a payments row, a Checkout and a hold before any account opens, so they count against the
-        address: one caller looping can't fill the holds for everyone or flood Stripe."""
-        b = Browser(self.port)
-        form = {"slot": "A", "name": "Odile", "birthday": born(34), "gender": "woman", "username": "odile_zq12"}
-        for _ in range(accounts.SIGNUP_STARTS_PER_HOUR):
-            status, out = b.post("/api/verify", form)
-            self.assertEqual(status, 200, out)
-        checkouts = len(self.fake.checkouts)
-        for browser in (b, Browser(self.port)):  # a fresh cookie doesn't get round it
-            status, out = browser.post("/api/verify", form)
-            self.assertEqual((status, out["error"]), (400, accounts.Limits.REFUSED))
-        self.assertEqual(len(self.fake.checkouts), checkouts)
-        self.assertEqual(len(self.session.payments.pending._held), accounts.SIGNUP_STARTS_PER_HOUR)
+        self.assertTrue(out["account"]["verified"])
+        self.assertNotIn("payment", b.get("/me/state")[1])
+        self.assertEqual(Browser(self.port).post("/me/plan/verify", {})[0], 401)  # signed out: nothing starts
 
     def test_the_admin_panel_counts_payments_floored(self):
-        b = Browser(self.port)
-        b.sign_up("A")
-        b.post("/api/subscribe", {"slot": "A"})
+        b = self.signed_in()
+        b.post("/me/plan/subscribe", {})
         cs = list(self.fake.checkouts)[-1]
         self.fake.pay(cs)
-        b.post("/api/pay_return", {"slot": "A", "ref": self.session.store.payment_for_stripe(cs)["ref"]})
+        b.post("/me/plan/return", {"ref": self.session.store.payment_for_stripe(cs)["ref"]})
         self.assertEqual(self.session.store.payment_counts(), {"fees_paid": 0, "monthly_live": 1})
-        self.assertEqual(server.admin_state()["payments"],
+        self.assertEqual(server.admin_state(self.session)["payments"],
                          {"fees_paid": "fewer than 20", "monthly_live": "fewer than 20"})
 
-    def signup_paid(self, b, gender="woman"):
-        form = {"slot": "A", "name": "Odile", "birthday": born(34), "gender": gender, "username": "odile_zq" + str(len(gender))}
-        b.post("/api/verify", form)
-        cs = list(self.fake.checkouts)[-1]
-        self.fake.pay(cs)
-        b.post("/api/pay_return", {"slot": "A", "ref": self.session.store.payment_for_stripe(cs)["ref"]})
-        vs = list(self.fake.sessions)[-1]
-        return form, vs, self.session.store.payment_for_stripe(vs)["ref"]
-
-    def test_a_new_account_still_processing_opens_once_stripe_has_verified(self):
-        b = Browser(self.port)  # no webhook arrives: only the browser asks again
-        form, vs, ident = self.signup_paid(b)
-        self.fake.processing(vs)
-        out = b.post("/api/pay_return", {"slot": "A", "ref": ident})[1]
-        self.assertEqual(out["payment"], {"pending": True})
-        self.fake.sessions[vs]["status"] = "requires_input"
-        self.fake.verify_identity(vs)
-        status, out = b.post("/api/verify", {**form, "pay_ref": ident})
-        self.assertEqual((status, out["payment"]), (200, {"done": "verified"}), out)
-        self.assertTrue(out["phones"]["A"]["account"] and out["phones"]["A"]["id_verified"])
-
-    def test_a_new_account_needing_a_gender_after_a_restart_opens(self):
-        b = Browser(self.port)
-        form, vs, ident = self.signup_paid(b, gender="nonbinary")
-        self.fake.verify_identity(vs, sex="unknown")
-        self.session.payments.pending = payments.PendingSignups()  # a restart: the typed facts are gone
-        out = b.post("/api/pay_return", {"slot": "A", "ref": ident})[1]
-        self.assertEqual(out["payment"], {"signup_form": True})
-        out = b.post("/api/verify", {**form, "pay_ref": ident})[1]
-        self.assertEqual(out["payment"], {"needs": "gender"})
-        out = b.post("/api/pay_gender", {"slot": "A", "ref": ident, "gender": "nonbinary"})[1]
-        self.assertEqual(out["payment"], {"done": "verified"}, out)
-        self.assertEqual(out["phones"]["A"]["name"], "Odile")
-
     def test_the_webhook_route(self):
-        with mock.patch.object(server, "APP", self.session):
-            self._webhook_route()
-
-    def _webhook_route(self):
         raw, header = self.fake.event("charge.refunded", {"id": "ch_1"}, t=self.clock[0])
         self.assertEqual(self.hook(raw, header), 200)
         self.assertEqual(self.hook(raw, "t=1,v1=" + "0" * 64), 400)
@@ -197,9 +119,10 @@ class Served(unittest.TestCase):
         self.assertEqual(c.getresponse().status, 413)
         c.close()
         self.assertEqual(Browser(self.port).get(server.STRIPE_WEBHOOK)[0], 404)
-        with mock.patch.dict(os.environ, {"BELONG_PASSWORD": "tide-42"}):  # exempt from the demo's password only
+        self.assertEqual(server.route_kind(server.STRIPE_WEBHOOK), "product")  # the one /api/ path that is
+        with mock.patch.dict(os.environ, {"BELONG_PASSWORD": "tide-42"}):  # never behind the demo's password
             self.assertEqual(self.hook(raw, header), 200)
-            self.assertEqual(Browser(self.port).post("/api/pay_return", {"slot": "A"})[0], 401)
+            self.assertEqual(Browser(self.port).get("/api/state")[0], 401)  # what is left of the demo still asks
         c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)  # the Host is still checked
         c.request("POST", server.STRIPE_WEBHOOK, raw, {"Host": "evil.example", "Content-Type": "application/json",
                                                        "Stripe-Signature": header})
@@ -210,12 +133,25 @@ class Served(unittest.TestCase):
             self.assertEqual(self.hook(raw, header), 404)
 
     def test_a_redirect_only_to_stripe(self):
-        b = Browser(self.port)
-        b.sign_up("A")
+        b = self.signed_in()
         with mock.patch.object(payments.Payments, "start_verification",
                                lambda self, *a: {"redirect": "https://evil.example/steal"}):
-            out = b.post("/api/get_verified", {"slot": "A"})[1]
+            out = b.post("/me/plan/verify", {})[1]
         self.assertNotIn("redirect", out["payment"])
+        with mock.patch.object(payments.Payments, "start_monthly",
+                               lambda self, *a: {"redirect": "https://evil.example/steal"}):
+            out = b.post("/me/plan/subscribe", {})[1]
+        self.assertNotIn("redirect", out["payment"])
+
+    def test_no_new_account_opens_through_stripe(self):
+        """The demo's sign-up through Stripe's ID check (an anonymous phone's "verify") is gone with it: new accounts
+        open only through /auth/signup (TRUST.md #120, #121)."""
+        b = Browser(self.port)
+        for path in ("/api/verify", "/api/pay_gender", "/api/pay_return", "/api/get_verified", "/api/subscribe"):
+            self.assertEqual(b.post(path, {"slot": "A", "name": "Odile"})[0], 404, path)
+        self.assertEqual(self.fake.calls, [])
+        self.assertEqual(self.session.store.count(), 0)
+        self.assertFalse(hasattr(server, "SIGNUP_STARTS"))
 
 
 class ServeWithKeys(unittest.TestCase):

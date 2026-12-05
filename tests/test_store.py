@@ -109,6 +109,16 @@ class Store(unittest.TestCase):
         self.store._write("UPDATE payments SET counted_vr='vr_a anything' WHERE ref=?", (ref,))
         self.assertEqual(len(audit()), 1)
 
+    def test_a_payment_failing_another_constraint_isnt_called_a_document_conflict(self):
+        """Only the unique document index makes a payment fail as "document": an account gone meanwhile (a foreign
+        key) is an ordinary failure, and the row stays where it was."""
+        ref = secrets.token_hex(16)
+        self.store._write("INSERT INTO payments(ref, kind, state, created_on) VALUES (?, 'fee', 'open', '2026-11-15')",
+                          (ref,))
+        with self.assertRaises(StoreError):
+            self.store.apply_payment(ref, "open", "paid", NOW, account_id=secrets.token_hex(16))
+        self.assertEqual(self.store.payment(ref)["state"], "open")
+
     def test_only_the_token_hash_is_kept(self):
         aid = self.store.create(FACTS, NOW)
         token = self.store.new_session(aid, NOW)

@@ -1293,8 +1293,13 @@ class AccountStore:
                 self._db.execute("COMMIT")
             except sqlite3.IntegrityError:
                 self._db.execute("ROLLBACK")
-                self.advance(ref, from_state, "failed", now)
-                return False, "document"
+                # The backstop for the unique document index (a race the check above lost): only then is the document
+                # the reason. Any other constraint (an account deleted meanwhile, say) is an ordinary failure.
+                if facts is not None and facts.get("id_key") and \
+                        not self._document_free(facts["id_key"], account_id or row["account_id"], today):
+                    self.advance(ref, from_state, "failed", now)
+                    return False, "document"
+                raise StoreError("That payment couldn't be applied.")
             except BaseException:
                 self._db.execute("ROLLBACK")
                 raise

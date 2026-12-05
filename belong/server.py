@@ -4143,8 +4143,8 @@ def _beat(session: DemoSession) -> None:
         begin = _activity(session)  # what this run reads
         if run is None:  # nothing to match (or the board isn't only seated accounts'): the rest as after a run
             _last_match[id(session)] = {"at": now, "seen": _activity(session), "more": False}
+            _housekeeping(session, now)  # before the audit takes its lock: a failure here never leaves it held
             inputs = _audit_begin(session, now) if session.real else None
-            _housekeeping(session, now)
         else:
             if not run.off:
                 try:
@@ -4164,12 +4164,13 @@ def _beat(session: DemoSession) -> None:
             unseen = _activity(session) != begin  # changed while it computed: its proposals for those were dropped
             more = session.match_apply(run)  # (match_lock let go however it ends)
             _last_match[id(session)] = {"at": now, "seen": begin if unseen else _activity(session), "more": more}
+            _housekeeping(session, now)  # before the audit takes its lock: a failure here never leaves it held
             inputs = _audit_begin(session, now) if session.real else None
-            _housekeeping(session, now)
     if inputs is not None:
         try:
             _audit_end(session, session.audit_report(inputs))  # the session's lock released
         finally:
+            session.audit_done(inputs)
             session.audit_lock.release()
 
 

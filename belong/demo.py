@@ -72,6 +72,7 @@ kept for the leak audit (A9, A10).
 from __future__ import annotations
 
 import base64
+import contextlib
 import copy
 import hashlib
 import hmac
@@ -81,6 +82,7 @@ import json
 import random
 import re
 import secrets
+import sqlite3
 import sys
 import threading
 import time
@@ -8736,13 +8738,18 @@ class DemoSession:
         was a reason), they are audited against the board as it was then (Marketboard.as_of), never against
         listings they were never made from, and never left out. Call with the lock held (it reads and audits at once);
         server._beat reads with audit_inputs under the lock and audits with audit_report without it."""
-        return self.audit_report(self.audit_inputs())
+        inputs = self.audit_inputs()
+        try:
+            return self.audit_report(inputs)
+        finally:
+            self.audit_done(inputs)
 
     def audit_inputs(self) -> dict:
         """Call with the lock held: everything the audit reads, as copies the session never changes afterwards (a
         read-only snapshot of the board, and every list, set and dict the session goes on adding to copied as it is
-        now), so audit_report can run without the lock while the session goes on. The account and badge stores are
-        read by the audit with their own SQL under their own locks, as always."""
+        now), so audit_report can run without the lock while the session goes on. The account and badge stores, which
+        the audit reads with its own SQL, are copied too, at the same moment (_stores_frozen): a badge revoked or an
+        account deleted while the audit runs is in the next audit, never set against a board from before it."""
         board = self.board.snapshot()
         judge_requests, wire, checked = self._judge_sent()
         embed_requests, embed_wire, embed_checked, embed_texts = self._embed_sent()
@@ -8777,7 +8784,36 @@ class DemoSession:
                   real={"personas": len(self.personas), "test_people": set(self.test_people),
                         "seated": {self.slots[s].person.id for s in self.account_of
                                    if s in self.slots and self.slots[s].person}} if self.real else None)
-        return {"board": board, "kw": kw, "proposals": list(self.last_proposals), "at": self.last_proposals_at}
+        stores = self._stores_frozen(kw)
+        return {"board": board, "kw": kw, "proposals": list(self.last_proposals), "at": self.last_proposals_at,
+                "stores": stores}
+
+    @staticmethod
+    def audit_done(inputs: dict) -> None:
+        """After the audit: the store copies audit_inputs made, closed."""
+        for db in inputs.get("stores", ()):
+            db.close()
+
+    @staticmethod
+    def _stores_frozen(kw: dict) -> list:
+        """Lock held: each store connection handed to the audit (a "db" in one of its inputs) replaced by a copy in
+        memory made now under that store's own lock, each store copied once however many inputs name it, with a lock
+        of its own, so every check reads the stores as they were beside the board's snapshot. The audit's own SQL reads
+        the copy exactly as it read the store. The copies, for audit_done to close."""
+        copies = {}
+        for name, value in list(kw.items()):
+            db = value.get("db") if isinstance(value, dict) else None
+            if not isinstance(db, sqlite3.Connection):
+                continue
+            if id(db) not in copies:
+                copy_db = sqlite3.connect(":memory:", check_same_thread=False, isolation_level=None)
+                lock = value.get("lock")
+                with lock if lock is not None else contextlib.nullcontext():
+                    db.backup(copy_db)
+                copies[id(db)] = (copy_db, threading.RLock())
+            copy_db, copy_lock = copies[id(db)]
+            kw[name] = dict(value, db=copy_db, lock=copy_lock)
+        return [db for db, _ in copies.values()]
 
     @staticmethod
     def audit_report(inputs: dict) -> dict:

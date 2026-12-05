@@ -570,7 +570,59 @@ class AuditOffTheLock(unittest.TestCase):
             del s.events[:1]
             s.delete_listing(b, lb)
         self.assertEqual(DemoSession.audit_report(inputs), first)
+        DemoSession.audit_done(inputs)
         self.assertTrue(first["ok"], first["findings"])
+
+
+    def test_the_stores_are_read_as_they_were_beside_the_board(self):
+        from tests.test_badges import Phones, born
+
+        def holder():
+            s = DemoSession(seed=3, agent=None, people=30)
+            s.run_inline = True
+            s.verify("A", "Ana", born(30), "woman")
+            Phones.listed(None, s, "A", "Ana")
+            number = s.badges.create("s|issuer", "Kiln club", "Members.", "Kiln Club Ltd", s._real_now())
+            s.badge_accept("A", s.badges.invite_new("s|issuer", number, "Spring", s._real_now())[1])
+            s.badge_batches(force=True)
+            self.assertTrue(s.slots["A"].person.held)
+            return s, number
+
+        def revoked_during_the_audit(s, number):
+            inputs = s.audit_inputs()
+            self.assertTrue(s.revoke_badge(number))  # the store and the board both change while the audit runs
+            self.assertEqual(s.slots["A"].person.held, ())
+            try:
+                return DemoSession.audit_report(inputs)
+            finally:
+                DemoSession.audit_done(inputs)
+        s, number = holder()
+        report = revoked_during_the_audit(s, number)
+        self.assertTrue(report["ok"], report["findings"])
+        # Remove the rule: read live, the store after the revoke is set against the board from before it.
+        with mock.patch.object(DemoSession, "_stores_frozen", staticmethod(lambda kw: [])):
+            live = revoked_during_the_audit(*holder())
+        self.assertIn("A15", {f["audit"] for f in live["findings"]}, live)
+        # The control: a store change the board never got, made before the copy, is still found.
+        n2 = s.badges.create("s|issuer", "Glaze circle", "Members.", "Glaze Circle", s._real_now())
+        s.badge_accept("A", s.badges.invite_new("s|issuer", n2, "Spring", s._real_now())[1])
+        s.badges.tick(s._real_now())  # a batch the board never got (no Warden, no receipt)
+        inputs = s.audit_inputs()
+        s.badge_batches(force=True)  # put right meanwhile: the copy still holds what the audit was handed
+        self.assertIn("A15", {f["audit"] for f in DemoSession.audit_report(inputs)["findings"]})
+        DemoSession.audit_done(inputs)
+
+    def test_a_failure_before_the_audit_never_leaves_its_lock_held(self):
+        s, (a, la), (b, lb) = world()
+        with mock.patch.object(server, "_last_audit", {}), mock.patch.object(server, "AUDIT_EVERY", 0), \
+                mock.patch.object(server, "_housekeeping", side_effect=RuntimeError("database is locked")):
+            with self.assertRaises(RuntimeError):
+                beat(s)
+        self.assertTrue(s.audit_lock.acquire(blocking=False))  # the next audit can still begin
+        s.audit_lock.release()
+        with mock.patch.object(server, "_last_audit", {}), mock.patch.object(server, "AUDIT_EVERY", 0):
+            beat(s)
+            self.assertIn(id(s), server._last_audit)
 
 
 class TheBoardSnapshot(unittest.TestCase):

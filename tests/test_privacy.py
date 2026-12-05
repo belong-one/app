@@ -205,6 +205,8 @@ class LeakReportCatchesPlantedLeaks(unittest.TestCase):
         self.assertEqual(r3([at(0), at(5), at(23)]), [])  # 3 within a day: at the limit
         self.assertEqual(r3([at(0), at(10), at(24), at(30), at(48)]), [])  # 3 a day, spread out
         self.assertEqual(len(r3([at(20), at(25), at(30), at(40)])), 2)  # 4 within 24 hours, for both people
+        self.assertEqual(r3([at(0), at(0), at(0), at(24)]), [])  # exactly a day later starts the next day
+        self.assertEqual(len(r3([at(1), at(0), at(0), at(0)])), 2)  # in any order: 4 within the hour
         no_time = {k: v for k, v in d.items() if k != "sent_at"}
         self.assertEqual(len(r3([no_time] * 2 + [at(0), at(48)])), 2)  # no send time: counted as one day
 

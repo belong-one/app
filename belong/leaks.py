@@ -1065,7 +1065,13 @@ def leak_report(board, introductions: list, followups: list, receipts: list,
             worst = len(ts)
         else:
             ts = sorted(ts)
-            worst = max(sum(1 for u in ts if t <= u < t + timedelta(days=1)) for t in ts)
+            # For each t, how many fall in [t, t + 1 day): a window over the sorted times (the same count, in one pass).
+            worst, end = 0, 0
+            for start, t in enumerate(ts):
+                end = max(end, start)
+                while end < len(ts) and ts[end] < t + timedelta(days=1):
+                    end += 1
+                worst = max(worst, end - start)
         if worst > approach_limit:
             find("R3", f"{person} was introduced {worst} times in one day (limit {approach_limit})")
 

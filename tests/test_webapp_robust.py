@@ -170,6 +170,16 @@ class OutOfOrder(_Page, unittest.TestCase):
         self.assertEqual(out["waiting"], 0)
         self.assertEqual(out["saves"], [["Oslo", "a rowing partner"], ["Oslo", "a sailing partner"]])
 
+    # ---- a tab left alone ----
+    def test_after_half_an_hour_idle_a_tap_reads_again_and_polling_goes_on(self):
+        out = self.run_page("""const gets = () => env.calls.filter(c => c.url.startsWith("/me/phone")).length;
+  await env.advance(31 * 60 * 1000); const idle = gets(); await env.advance(60000); out.stopped = gets() - idle;
+  env.ctx.document.body.click(); await env.advance(100); out.tap = gets() - idle;
+  await env.advance(11000); out.on = gets() - idle;""", self.ada)
+        self.assertEqual(out["stopped"], 0)
+        self.assertEqual(out["tap"], 1)
+        self.assertGreaterEqual(out["on"], 3)
+
 
 if __name__ == "__main__":
     unittest.main()

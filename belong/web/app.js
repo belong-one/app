@@ -487,11 +487,11 @@ function afterChange() {
 }
 
 // ---------- polling: matches arrive and agents answer while the page is open ----------
-let pollTimer = 0, lastInput = now(), polling = false, lastPoll = 0;
+let pollTimer = 0, lastInput = now(), polling = false, lastPoll = 0, idle = false;
 function schedule() {
   clearTimeout(pollTimer);
   if (tourOn) return;
-  if (now() - lastInput > 30 * 60 * 1000) return;  // 30 minutes with nothing done: stop until they're back
+  if (now() - lastInput > 30 * 60 * 1000) { idle = true; return; }  // 30 minutes with nothing done: stop until they're back
   const hidden = typeof document.hidden === "boolean" && document.hidden;
   const ms = turnPending || (P && (P.main_busy || listings().some(l => l.agent_busy))) || (ui.drafting && ui.drafting.revealAt) ? 2500 : hidden ? 60000 : 5000;
   pollTimer = setTimeout(poll, ms);
@@ -507,7 +507,10 @@ async function poll() {
   } catch (e) { if (e && e.status === 500 && !tourOn) heldView(); /* the next one tries again */ }
   finally { polling = false; schedule(); }
 }
-function wake() { lastInput = now(); if (!tourOn && now() - lastPoll > 1500) { clearTimeout(pollTimer); poll(); } else schedule(); }
+function wake() { lastInput = now(); idle = false; if (!tourOn && now() - lastPoll > 1500) { clearTimeout(pollTimer); poll(); } else schedule(); }
+
+// Back after a long while on a page that kept its focus: a tap or a key reads again at once and polling goes on.
+function touched() { lastInput = now(); if (idle) wake(); }
 
 // ---------- a new listing, drafted in the concierge ----------
 // The listing joins the column only once its profile exists (has_profile: what Start matching needs, the server's
@@ -2439,7 +2442,7 @@ function runAct(el, e) {
   out.then(() => {}, () => {}).then(() => { inflight.delete(k); render(); });
 }
 document.addEventListener("click", e => {
-  lastInput = now();
+  touched();
   const t = e.target, el = t && t.closest ? t.closest("[data-act]") : null;
   let again = false;
   if (ui.reactOpen && !(t.closest && t.closest(".react-picker, .react-btn, .reaction"))) { ui.reactOpen = null; again = true; }
@@ -2466,7 +2469,7 @@ document.addEventListener("pointerup", () => {
   const r = c.getBoundingClientRect(); if (Math.round(r.width) !== ui.concierge.fw || Math.round(r.height) !== ui.concierge.fh) { ui.concierge.fw = Math.round(r.width); ui.concierge.fh = Math.round(r.height); saveLayout(); }
 });
 document.addEventListener("keydown", e => {
-  lastInput = now();
+  touched();
   const el = e.target;
   if (el && el.dataset && KEYS[el.dataset.onKey] && within(el)) { KEYS[el.dataset.onKey](el, e); if (e.defaultPrevented) return; }
   const inText = el && el.matches && el.matches("input, textarea, select, [contenteditable]");

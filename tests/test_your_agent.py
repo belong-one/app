@@ -313,6 +313,17 @@ class TheWardensCheckOnTheQuestion(unittest.TestCase):
         self.assertIsNone(self.ask(backing=self.backing[:1], count=3))  # nothing rides along
         self.assertIsNone(self.ask(backing=self.backing[:1], category="call me on 0612345678"))
 
+    def test_a_checked_card_backs_a_question_only_on_the_board_it_was_checked_on(self):
+        """A person's or a badge's change moves the board but no listing's version: a card checked before it never
+        backs a question after it (the candidate, the person's verification, badges or the crowd may differ now)."""
+        b = self.backing[0]
+        version = self.s.board.listing(b).version
+        self.assertIsNotNone(self.ask(backing=[b]))
+        self.s.board.set_person(self.s.board.person_of(self.person.id))  # a change to a person, no listing's
+        self.assertEqual(self.s.board.listing(b).version, version)
+        self.assertIsNone(self.ask(backing=[b]))
+        self.assertEqual((self.s.warden.receipts[-1].check, self.s.warden.receipts[-1].result), ("ask_backed", "fail"))
+
     def test_only_a_place_every_listing_behind_it_is_near(self):
         self.places = [("Ghent", "Belgium"), ("Arlon", "Belgium")]
         self.assertIsNotNone(self.ask(backing=self.backing[:1], many=False))

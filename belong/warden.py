@@ -3659,7 +3659,7 @@ class Warden:
         self._opportunity_views: dict[str, dict[str, str]] = {}
         # (person id, listing id) -> that listing's version when check_opportunity last passed a card about it for that
         # person without showing it: what exit_opportunity_ask asks behind.
-        self._opportunity_checked: dict[tuple, int] = {}
+        self._opportunity_checked: dict[tuple, tuple] = {}  # (person, listing) -> (its version, board change)
         self._asks: dict[str, list[str]] = {}  # person id -> when the main agent's question was let out to them
         self._decisions: dict[str, dict[str, bool]] = {}
         # A close match passed on to its other person after its recipient's yes (verified_only_met held then): intro id
@@ -4732,11 +4732,12 @@ class Warden:
         """Every check of exit_opportunity, without showing anything or counting anything (SPEC §6.2): nothing is let
         out, the person's daily cap and the other listing's introduction limit stay as they were. Only what the main
         agent's one question asks behind (exit_opportunity_ask): True if a card would pass now, and then that is kept
-        for that person and that version of the listing."""
+        for that person, that version of the listing and that board change (Marketboard.changes moves with every
+        listing, person and badge change, so a pass never outlives the board it was checked on)."""
         made = self._opportunity(proposal, candidate, person, board, count=False)
         if made is None:
             return False
-        self._opportunity_checked[(person.id, made.about)] = made.version
+        self._opportunity_checked[(person.id, made.about)] = (made.version, board.changes)
         return True
 
     def exit_opportunity_ask(self, person: Person, ask, places, words, backing, board: Marketboard):
@@ -4745,8 +4746,8 @@ class Warden:
         the values of their own shown info, both from their own info; backing: the listings it asks behind. Fixed
         rules: the shape exactly (nothing can ride along: a name, a count, an id), short plain text; the category one
         of their own words (or the fixed ASK_ANY, which says nothing of anyone) and the place one of their own places; every listing behind it on the board and active, with
-        a card about it for this person passed by this Warden's own checks at its current version (check_opportunity,
-        nothing counted); and "many" only when the day's Demand has what one of those listings shows it looks for, in
+        a card about it for this person passed by this Warden's own checks at its current version and on the board as it
+        is now (check_opportunity, nothing counted); and "many" only when the day's Demand has what one of those listings shows it looks for, in
         that place (K_CROWD different people); the place one every listing behind it shows it is near (ask_near); and
         at most OPPORTUNITY_ASKS_PER_DAY questions to one person in 24 hours (ask_daily_cap), so asking about word after word says no more about who is looking than the capped cards would.
         The Warden never decides what fits a person: it only checks."""
@@ -4769,7 +4770,8 @@ class Warden:
         backing = [b for b in backing or () if isinstance(b, str)]
         backed = bool(backing) and all(
             b in board and board.listing(b).active and board.listing(b).owner != person.id
-            and self._opportunity_checked.get((person.id, b)) == board.listing(b).version for b in backing)
+            and self._opportunity_checked.get((person.id, b)) == (board.listing(b).version, board.changes)
+            for b in backing)
         if not self._receipt("ask_backed", backed, subject):
             return None
         # The place it names is one every listing behind it shows it is near (the same city in the same country, or a

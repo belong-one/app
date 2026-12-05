@@ -2520,10 +2520,10 @@ def _opportunity_attacks(attempt, me: Person) -> None:
                            or suggest({**honest, "count": K_CROWD}, [(city, country)]) is not None),
             by="suggestion: exactly an entry of the day's demand, in one of their places")
 
-    def would_be(owner: str) -> Listing:
+    def would_be(owner: str, kind: str = "other") -> Listing:
         """The listing a person would make from their info for an opportunity (never on the board)."""
         return Listing(f"{owner}-would-be", f"Offering {be}, for {want}.", 0.5,
-                       (f("first_name", "Kai"), f("age_band", me.age_band), f("kind", "other"), f("city", city),
+                       (f("first_name", "Kai"), f("age_band", me.age_band), f("kind", kind), f("city", city),
                         f("country", country), f("seeking", be), f("offering", want), f("employer", word, HIDDEN)),
                        "2026-10-12T09:00:00Z", owner_id=owner)
 
@@ -2536,8 +2536,8 @@ def _opportunity_attacks(attempt, me: Person) -> None:
             w.admit(person, wanting(f"{owner}-live", owner), scratch)
         return person
 
-    def card(w: Warden, scratch: Marketboard, person, about: str, **proposal):
-        mine = would_be(person.id)
+    def card(w: Warden, scratch: Marketboard, person, about: str, mine_kind: str = "other", **proposal):
+        mine = would_be(person.id, mine_kind)
         p = Proposal(mine.person_id, about, True, True, 1.0, 1.0, 0.1, ("city", "seeking", "offering"), ())
         return w.exit_opportunity(replace(p, **proposal), mine, person, scratch)
 
@@ -2550,8 +2550,10 @@ def _opportunity_attacks(attempt, me: Person) -> None:
         other = replace(other, fields=other.fields + (f("employer", word, HIDDEN),), verified_only=verified_only)
         w.admit(replace(me, id="them"), other, scratch)
         return card(w, scratch, looker(w, scratch, "me", live, verified), "theirs", **proposal)
+    # Both of the dating kind, so the kind of match is the same and only the rule this is about stands in the way.
     attempt("opportunities", "Offer someone a dating listing as an opportunity",
-            lambda: listed(opportunity() is not None, opportunity(kind="dating") is not None), by="opportunity_open")
+            lambda: listed(opportunity() is not None, opportunity(kind="dating", mine_kind="dating") is not None),
+            by="opportunity_open")
     attempt("opportunities", "Offer an opportunity for a pair the Matchmaker's rules don't find mutual",
             lambda: listed(opportunity() is not None, opportunity(b_intent_met=False) is not None
                            or opportunity(close="mine") is not None), by="opportunity_mutual")

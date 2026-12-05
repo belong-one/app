@@ -1490,3 +1490,24 @@ class ToolCallsReadStrictly(unittest.TestCase):
                                 reply(text("All saved now.")))
         message, _ = ClaudeAgent(client=client).respond([], "climbing", "Yuki", "25-29")
         self.assertEqual(message, "All saved now.")
+
+    def test_a_reworded_correction_of_a_new_listing_stays_one_listing(self):
+        """Two saves of one new listing in a turn, the second rewording what it looks for: with the same new_listing
+        number they are one listing, the second built on the first; two numbers are two listings."""
+        from belong.agent_llm import builds_on
+        first = {**CLIMBER, "separate_listing": True, "new_listing": 1}
+        fields = [f for f in CLIMBER["fields"] if f["key"] not in ("seeking", "offering")] + [
+            {"key": "seeking", "values": ["a bouldering partner"], "visibility": SHOWN},
+            {"key": "offering", "values": ["a bouldering partner"], "visibility": SHOWN}]
+        second = {**first, "fields": fields}
+        client = ScriptedClient(reply(tool(first, "t1")), reply(tool(second, "t2")), reply(text("Made it.")))
+        _, draft = ClaudeAgent(client=client).respond([], "also a climbing partner", "Yuki", "25-29")
+        self.assertNotIn("earlier", draft)
+        self.assertEqual({f["key"]: f["value"] for f in draft["fields"]}["seeking"], "a bouldering partner")
+        saved, _, _ = build_draft(first, "Yuki", "25-29")
+        self.assertIs(builds_on(second, [saved], None), saved)
+        self.assertIsNone(builds_on({**second, "new_listing": 2}, [saved], None))
+        other = {**second, "new_listing": 2}
+        client = ScriptedClient(reply(tool(first, "t1"), tool(other, "t2")), reply(text("Made both.")))
+        _, draft = ClaudeAgent(client=client).respond([], "two more listings", "Yuki", "25-29")
+        self.assertEqual(len(draft["earlier"]), 1)

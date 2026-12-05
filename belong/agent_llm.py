@@ -228,6 +228,13 @@ UPDATE_LISTING_TOOL = {
                                "pottery teacher', 'make another listing for...'). false when it updates the "
                                "current listing.",
             },
+            "new_listing": {
+                "type": ["integer", "null"],
+                "description": "With separate_listing true: a number you choose for that new listing, the same on "
+                               "every save of it in this reply (1 for the first new listing, 2 for another), so a "
+                               "correction of it updates it instead of making another. null when separate_listing is "
+                               "false.",
+            },
             "about_me": {
                 "type": "array",
                 "items": {"type": "string"},
@@ -266,7 +273,7 @@ UPDATE_LISTING_TOOL = {
             },
         },
         "required": ["kind", "intent_text", "exactness", "fields", "details", "suggestions", "separate_listing",
-                     "about_me", "about_me_hidden", "same_role", "singles_out"],
+                     "new_listing", "about_me", "about_me_hidden", "same_role", "singles_out"],
         "additionalProperties": False,
     },
 }
@@ -464,7 +471,8 @@ on the profile (shown to you below) plus what's new. Never invent details they d
 listing shown to you (another kind of person or purpose, e.g. a pottery teacher while their listing is a \
 squash partner), call update_listing with separate_listing true and a complete new listing (its own kind, \
 headline, phrases, details and place; don't carry over details that belong to the other search). It becomes a new \
-listing and the current one stays as it is. Otherwise keep separate_listing false.
+listing and the current one stays as it is. Give it a new_listing number, and the same number on every later save \
+of that new listing in this reply. Otherwise keep separate_listing false.
 - With each save, suggest the two to four things that would most help this particular person find \
 the right match, using common sense for what they asked: for a repair, the problem and when; for \
 dating, interests; for a quiz team, the subjects they're strong in. Don't suggest what doesn't fit the request \
@@ -1614,6 +1622,8 @@ def build_draft(args: dict, first_name: str, age_band: str, current=None, in_use
         understood += ", interested in " + wants_text(merged.get("wants_gender"), merged.get("wants_age"))
     draft.update({"understood": understood, "notes": notes, "missing": missing, "complete": not missing, "by": "claude",
                   "suggestions": _suggestions(args.get("suggestions")), "separate": args.get("separate_listing") is True})
+    if new_listing(args) is not None:
+        draft[NEW_LISTING] = new_listing(args)  # which new listing of the turn it is (builds_on, turn_drafts)
     about = _about_me(args.get("about_me"))
     if about:
         draft["about_me"] = about  # only suggested for their own info (your_info.pending), never a field of the listing
@@ -1830,8 +1840,24 @@ def honest(reply: str, attempted: bool, saved: bool, singled_out: bool = False, 
     return reply
 
 
+NEW_LISTING = "new_listing"  # a separate draft's turn-local number (update_listing's new_listing)
+
+
+def new_listing(args) -> int | None:
+    """Which new listing of this turn a separate save is (update_listing's new_listing: a whole number, the same on
+    every save of one new listing), or None (not separate, or no number)."""
+    if not isinstance(args, dict) or args.get("separate_listing") is not True:
+        return None
+    n = args.get("new_listing")
+    return n if type(n) is int else None
+
+
 def _search(draft: dict) -> tuple:
-    """Which search a separate draft is: its kind, and what it looks for (its seeking phrase, else headline)."""
+    """Which search a separate draft is: the new listing its saves numbered it (new_listing), so a correction that
+    rewords it is still the same one; without a number, its kind and what it looks for (its seeking phrase, else
+    headline)."""
+    if type(draft.get(NEW_LISTING)) is int:
+        return (NEW_LISTING, draft[NEW_LISTING])
     words = {f.get("key"): f.get("value") for f in draft.get("fields") or []}
     said = next((w for w in (words.get("seeking"), words.get("headline")) if isinstance(w, str) and w), "")
     return draft.get("kind"), canonical(said)
@@ -1839,7 +1865,8 @@ def _search(draft: dict) -> tuple:
 
 def turn_drafts(saved: list):
     """Everything one turn saved, as one draft to hand back: the current listing's latest draft, then
-    each separate listing's latest (one per search: its kind and what it looks for), in that order. The
+    each separate listing's latest (one per search: its new_listing number, else its kind and what it looks for), in
+    that order. The
     last is returned, carrying the others under "earlier" for whoever applies them in order (a "both"
     answer makes two listings, each with its own kind). Each lists every wish any of that listing's saves
     this turn kept as ideally (KEPT_IDEALLY): the agent was told about each. None if nothing was saved."""
@@ -1870,10 +1897,13 @@ def turn_start(args: dict, current):
 
 
 def builds_on(args: dict, saved: list, current):
-    """The profile a save replaces: nothing for a separate (new) listing; else this turn's last save for
-    the current listing, or the profile as it was, each with the person's choices of shown or hidden."""
+    """The profile a save replaces: for a separate (new) listing, this turn's last save of that same new listing (its
+    new_listing number), else nothing; else this turn's last save for the current listing, or the profile as it was,
+    each with the person's choices of shown or hidden."""
     if args.get("separate_listing") is True:
-        return None
+        n = new_listing(args)
+        same = [d for d in saved if d.get("separate") and n is not None and d.get(NEW_LISTING) == n]
+        return same[-1] if same else None
     mine = [d for d in saved if not d.get("separate")]
     if not mine:
         return current

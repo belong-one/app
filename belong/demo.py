@@ -72,6 +72,7 @@ kept for the leak audit (A9, A10).
 from __future__ import annotations
 
 import base64
+import contextlib
 import copy
 import hashlib
 import hmac
@@ -81,6 +82,7 @@ import json
 import random
 import re
 import secrets
+import sqlite3
 import sys
 import threading
 import time
@@ -260,7 +262,12 @@ class _OffLock:
     then) just before it is handed to the judge: with the session lock held, on the thread, so a request that waited
     in the queue while someone hid a detail, paused or deleted a listing, or the demo was reset, never goes (it fails,
     and its pairs wait). forget() drops everything queued or answered (on a reset). Whatever the judge
-    raises, the thread always lets the request go and ends cleanly, so later requests are still asked."""
+    raises, the thread always lets the request go and ends cleanly, so later requests are still asked.
+
+    A Matchmaker run computed off the session lock (DemoSession.match_begin) puts it on hold() first: an answer already
+    here is still read, but every new request is only staged, neither queued nor asked, until release() (with the
+    session lock held, once the Matchmaker's record holds it: LLMMatcher.publish) queues it for the screen and the
+    thread as above, or discard() drops it (the run doesn't count). On hold a request is never answered inline."""
 
     # Requests waiting for the thread; when there are more, the oldest that isn't a question about one listing alone
     # goes first (a later run asks again): a pair's verdict counts only once its listings have been asked about alone,
@@ -275,7 +282,9 @@ class _OffLock:
         self._lock = threading.Lock()
         self._answers = {}  # request (as text) -> (when, the judge's answer or what it failed with)
         self._queue = deque()  # (request as text, request) waiting for the thread
-        self._busy = set()  # requests queued or being asked
+        self._busy = set()  # requests queued or being asked (or staged while on hold)
+        self._holding = False  # on hold (hold): new requests are staged, not queued
+        self._staged = []  # (request as text, request) staged while on hold, in order
         self._thread = None
         self.refused = 0  # requests the screen stopped
 
@@ -301,8 +310,48 @@ class _OffLock:
             return self.judge(request, recheck=recheck)
         return self.judge(request)
 
+    def answers_inline(self) -> bool:
+        """Is each request answered on the caller's thread (tests' inline(), or a stand-in marked answers_at_once)?"""
+        return bool(self._inline() or getattr(self.judge, "answers_at_once", False))
+
+    def hold(self) -> None:
+        """New requests are staged until release() or discard() (a run off the session lock). Never with an inline
+        judge: its screen needs the session lock, which such a run doesn't hold."""
+        if self.answers_inline():
+            raise RuntimeError("a judge that answers inline can't be put on hold")
+        with self._lock:
+            self._holding = True
+
+    def release(self) -> None:
+        """Off hold: every staged request is queued for the thread (screened there, against the board then, like any
+        other), oldest first, within QUEUED."""
+        with self._lock:
+            self._holding = False
+            staged, self._staged = self._staged, []
+            for key, request in staged:
+                self._queue.append((key, request))
+                while len(self._queue) > self.QUEUED:
+                    gone = next((item for item in self._queue if not _alone(item[1])), self._queue[0])
+                    self._queue.remove(gone)
+                    self._busy.discard(gone[0])
+            if self._queue and self._thread is None:
+                self._thread = threading.Thread(target=self._work, daemon=True)
+                self._thread.start()
+
+    def discard(self) -> None:
+        """Off hold, and every staged request dropped: never queued or sent (asked again by a later run if needed)."""
+        with self._lock:
+            self._holding = False
+            for key, _ in self._staged:
+                self._busy.discard(key)
+            self._staged = []
+
     def __call__(self, request):
-        if self._inline() or getattr(self.judge, "answers_at_once", False):  # (a stand-in with no model: no thread)
+        with self._lock:
+            holding = self._holding
+        if holding and self.answers_inline():
+            raise JudgeUnavailable("on hold")  # never the inline screen without the session lock: these pairs wait
+        if not holding and self.answers_inline():  # (a stand-in with no model: no thread)
             if not self._screened(request):  # (the session lock is the caller's)
                 raise RefusedByWarden("refused by the Warden's check")
             return self._ask(request, self._screened)
@@ -316,7 +365,10 @@ class _OffLock:
                 if time.monotonic() - when < self.FAILED_FOR:
                     raise JudgeUnavailable(str(got) or "no answer")  # these pairs wait meanwhile
                 del self._answers[key]
-            if key not in self._busy:
+            if key not in self._busy and self._holding:
+                self._busy.add(key)
+                self._staged.append((key, request))  # queued only on release(), once the run is applied
+            elif key not in self._busy:
                 self._busy.add(key)
                 self._queue.append((key, request))
                 while len(self._queue) > self.QUEUED:
@@ -336,9 +388,10 @@ class _OffLock:
     def forget(self) -> None:
         """Drop every request queued and every answer not yet read: they were built from a board that is gone."""
         with self._lock:
-            for key, _ in self._queue:
+            for key, _ in list(self._queue) + self._staged:
                 self._busy.discard(key)
             self._queue.clear()
+            self._staged = []
             self._answers.clear()
 
     def _work(self) -> None:
@@ -377,6 +430,34 @@ class _OffLock:
             with self._lock:  # ending early: the next call starts another thread for what is left
                 self._thread = None
             raise
+
+
+class _MatcherBusy:
+    """The Matchmaker while a run of it is going off the lock (DemoSession._matcher_now): its judge (so callers know
+    there is one), every verdict waiting (your_info's WAITING) and no vector, never touching its caches or record."""
+
+    def __init__(self, matcher):
+        self.judge = getattr(matcher, "judge", None)
+        self._matcher = matcher
+
+    def ask_pair(self, board, listing, other_id):
+        return None if self.judge is None else "waiting"
+
+    def vector_of(self, board, pid):
+        return None
+
+    def proposal_for(self, *args):
+        return self._matcher.proposal_for(*args)  # a scratch board of its own: no state of the Matchmaker's
+
+
+class _Run:
+    """One Matchmaker run between DemoSession.match_begin and match_apply: what it read from the session (its focus,
+    today's introductions, the pairs already introduced, the board change and board it reads, the session's
+    generation and Matchmaker), whether it is computed off the lock (and its judge and embedder held), and its result."""
+
+    def __init__(self, **kw):
+        self.result, self.done = None, False
+        self.__dict__.update(kw)
 
 
 _SEQ_LOCK = threading.Lock()
@@ -774,6 +855,11 @@ class DemoSession:
             raise ValueError("A session of real accounts has no synthetic people.")
         self.real = bool(real)
         self.lock = threading.Lock()
+        # Held by a Matchmaker run from match_begin to match_apply (or match_abandon), taken and let go only with the
+        # lock held, never waited on: never two runs at once, and code holding the lock reads it to know a run is going
+        # (matching_busy). The audit's own (server._beat): one audit at a time, likewise only ever tried.
+        self.match_lock = threading.Lock()
+        self.audit_lock = threading.Lock()
         # Text messages and the ID check (switches.py): off by default. While off, nothing asks for a phone number or
         # an identity document, nothing sends a code, no phone, message, AI tool or page shows a Verified mark, verified
         # people only is never on, and accounts open through the compute puzzle (sign_up_doors). Stored verification
@@ -977,6 +1063,12 @@ class DemoSession:
             note = f"; embeddings: {embed.model}"
         return f"Matchmaker AI: {model.describe()}{note}" if isinstance(model, OpenAIJudge) else self.matchmaker_status
 
+    def _matcher_now(self):
+        """The Matchmaker for what code holding the lock asks of it (opportunities: your_info.ai_pair, embedding_order):
+        itself, or while a run is going (matching_busy) a stand-in that touches none of its state: every verdict
+        waiting, no vector (board order)."""
+        return _MatcherBusy(self.matcher) if self.matching_busy() else self.matcher
+
     def _off_lock(self, fn, screen=None) -> _OffLock:
         """The judge or embedder as the demo calls it (off the session lock), behind the Warden's check (screen:
         _judge_screen for the judge, _embed_screen for the embedder)."""
@@ -1170,6 +1262,10 @@ class DemoSession:
         # add receipts every few seconds. pair -> (versions, failed checks, when)
         self.held_back = {}
         self.held_questions = {}  # (listing, question, about) -> listing version it was held back at
+        # The board each introduction and question was made from (the session's own record, made_at), for the audit
+        # (leaks A34): intro id -> {"made_at", "sent": the change it first went out at}; [{"n": its place in
+        # outputs["followups"], "made_at", "listings"}].
+        self.intro_made, self.followup_made = {}, []
         self.at_limit = {}  # listing -> when a pair with it hit the daily introduction limit
         # The message channel (channel.py, SPEC §6.3): its inboxes, accounts' addresses and reply addresses. It acts
         # only through the methods below, and writes only what each person's own phone_state shows; off unless
@@ -4661,14 +4757,17 @@ class DemoSession:
         a real listing and a test person's is judged both ways like any other (TRUST.md #127)."""
         return self._demo_listing_ids() - set(getattr(self, "test_people", ()))
 
-    def _deliver(self, p):
+    def _deliver(self, p, made_at: int):
         """One proposal through the Warden's introduction check, and on to both phones if it passes (or held back, with
-        why): every introduction goes this way, the Matchmaker's and an opportunity's alike. The Introduction, or None."""
+        why): every introduction goes this way, the Matchmaker's and an opportunity's alike. made_at: the board change
+        the proposal was made from (the session's own record: the board its run read). The Introduction, or None. One
+        refused only because a listing or person changed since (proposal_current) isn't held back: the next run judges
+        the pair on the board as it is."""
         pair = frozenset((p.person_a, p.person_b))
         if any(self._within_hour(self.at_limit.get(x)) for x in (p.person_a, p.person_b)):
             return None  # at the daily limit: wait an hour of demo time before trying again
         start = len(self.warden.receipts)
-        intro = self.warden.exit_introduction(p, self.board)
+        intro = self.warden.exit_introduction(p, self.board, made_at)
         owners = [o for o in (self._owner_of(p.person_a), self._owner_of(p.person_b)) if o[0]]
         slots = [s for s, _ in owners]
         receipts = self._receipts_since(start, None)
@@ -4679,7 +4778,8 @@ class DemoSession:
                 self.slots[s].receipts += self._for_phone(receipts)
         if intro is None:
             failed = [r["check"] for r in receipts if r["result"] == "fail"]
-            self.held_back[pair] = (self._versions(p), tuple(failed), self.clock.now())
+            if failed != ["proposal_current"]:
+                self.held_back[pair] = (self._versions(p), tuple(failed), self.clock.now())
             if "approach_limit" in failed:
                 self.at_limit.update({p.person_a: self.clock.now(), p.person_b: self.clock.now()})
             self._event("blocked", f"Introduction {self._name(p.person_a)} + {self._name(p.person_b)} held back",
@@ -4688,6 +4788,8 @@ class DemoSession:
         self.held_back.pop(pair, None)
         self.introduced_pairs.add(pair)
         self.intros[intro.intro_id] = intro
+        # The board it was made from and the one it first went out at, for the audit (leaks A34).
+        self.intro_made[intro.intro_id] = {"made_at": made_at, "sent": intro.board_change}
         self.intro_reasons[intro.intro_id] = list(p.reason_fields)
         for _, listing in owners:
             listing.intro_ids.append(intro.intro_id)
@@ -4715,16 +4817,125 @@ class DemoSession:
         return intro
 
     def run_matchmaker(self, quiet: bool = False) -> bool:
-        """quiet: the automatic run. It only leaves a trace in the presenter's log when something
-        happens: a new introduction or question, or one the Warden held back. Returns whether it
-        sent anything (then there may be more waiting for the next run). Then whoever has message updates on is
-        sent what their phone now shows (channel.Channel.sync; only while the message channel is on). First, once a
-        real day, every age band the new year has moved on (refresh_age_bands), so matching reads the bands as of today."""
+        """Call with the lock held: one whole Matchmaker run with the lock held throughout (the demo's check-ins, the
+        presenter's "match"); match_begin, match_compute and match_apply in one go. quiet: the automatic run. It only
+        leaves a trace in the presenter's log when something happens: a new introduction or question, or one the Warden
+        held back. Returns whether it sent anything (then there may be more waiting for the next run), and False at
+        once while a run off the lock (server._beat) is going. Then whoever has message updates on is sent what their
+        phone now shows (channel.Channel.sync; only while the message channel is on). First, once a real day, every age
+        band the new year has moved on (refresh_age_bands), so matching reads the bands as of today."""
+        run = self.match_begin(quiet, off_lock=False)
+        if run is None:
+            return False
+        try:
+            self.match_compute(run)
+        except BaseException:
+            self.match_abandon(run)
+            raise
+        return self.match_apply(run)
+
+    def matching_busy(self) -> bool:
+        """Is a Matchmaker run going (between match_begin and match_apply or match_abandon)? With the lock held this
+        can't change: a run begins, and ends, only with the lock held."""
+        return self.match_lock.locked()
+
+    def match_begin(self, quiet: bool = True, off_lock: bool = True):
+        """Call with the lock held: the first part of a Matchmaker run (SPEC §3), or None when there is nothing to run
+        (a run is going already: never two at once; or the board isn't only seated accounts'). Raises DemoError when no
+        phone has a listing yet. Reads what the run needs from the session now: the listings it matches for, today's
+        introductions, the pairs already introduced and the board, as a read-only snapshot (Marketboard.snapshot) when
+        the run is computed off the lock (off_lock, and every client of the Matchmaker AI's answers on a thread of its
+        own: never one that answers inline, whose Warden check needs the lock), its judge and embedder then on hold
+        (_OffLock.hold) until match_apply."""
+        if not self.match_lock.acquire(blocking=False):
+            return None
+        held = []
         try:
             self.refresh_age_bands()
-            return self._run_matchmaker(quiet)
-        finally:
+            if not self._board_is_real():
+                self.match_lock.release()
+                self.channel.sync()
+                return None
+            focus = self._focus_listing_ids()
+            if not focus:
+                raise DemoError("Neither phone has a listing yet.")
+            self._advance_demo_clock(quiet)
+            self.last_run = self.clock.now()
+            matcher = self.matcher
+            clients = [c for c in (getattr(matcher, "judge", None), getattr(matcher, "embedder", None)) if c is not None]
+            off = bool(off_lock) and isinstance(matcher, LLMMatcher) \
+                and all(isinstance(c, _OffLock) and not c.answers_inline() for c in clients)
+            # Only the phones' matches, not everyone's; listings introduced a lot today rank a little lower. A pair
+            # already introduced is never read as a pair again (known): not judged, counted or proposed (TRUST.md #169).
+            run = _Run(quiet=quiet, focus=frozenset(focus), load=self._introductions_today(),
+                       known=frozenset(self.introduced_pairs), change=self.board.changes, generation=self.generation,
+                       matcher=matcher, board=self.board.snapshot() if off else self.board, off=off,
+                       held=clients if off else [])
+            for c in run.held:
+                c.hold()
+                held.append(c)
+            return run
+        except BaseException:
+            for c in held:
+                c.discard()
+            self.match_lock.release()
             self.channel.sync()
+            raise
+
+    @staticmethod
+    def match_compute(run: "_Run") -> None:
+        """The Matchmaker's own work, reading only what match_begin handed it: without the session lock for a run off
+        the lock (its requests, counts and decisions staged: LLMMatcher.match's publish=False), with it otherwise. No
+        Warden, nothing of the session's own."""
+        if run.off:
+            run.result = run.matcher.match(run.board, focus=run.focus, load=run.load, known=run.known, publish=False)
+        else:
+            run.result = run.matcher.match(run.board, focus=run.focus, load=run.load, known=run.known)
+
+    def match_abandon(self, run: "_Run") -> None:
+        """Call with the lock held: a run that ends without match_apply (its compute failed or was stopped): its staged
+        requests dropped (never sent), its judge and embedder off hold, and the next run free to begin."""
+        if run.done:
+            return
+        run.done = True
+        try:
+            if run.off:
+                run.matcher.discard_staged()
+                for c in run.held:
+                    c.discard()
+        finally:
+            self.match_lock.release()
+            self.channel.sync()
+
+    def match_apply(self, run: "_Run") -> bool:
+        """Call with the lock held: the last part of a run. A run whose session was reset meanwhile counts for nothing
+        (its staged requests dropped). Otherwise its requests go into the Matchmaker's record (LLMMatcher.publish) and
+        only then to the judge's queue (_OffLock.release: each screened by the Warden against the board then), and its
+        proposals and questions go through the Warden's checks against the board as it is now, never as it was: one
+        whose listing, or whose owner's account facts, changed since the board the run read (Marketboard.changed_since)
+        is dropped here, unsent and not held back, for the next run to judge as the board is; and the Warden itself
+        refuses any that still is (proposal_current, made_at). Whether it sent anything."""
+        if run.done:
+            return False
+        published = False
+        try:
+            if run.generation != self.generation or run.matcher is not self.matcher:
+                return False  # reset meanwhile: the board it read is gone
+            if run.off:
+                run.matcher.publish()
+                published = True
+            return self._apply_run(run)
+        finally:
+            run.done = True
+            try:
+                if run.off:
+                    if not published:
+                        run.matcher.discard_staged()
+                    for c in run.held:
+                        c.release() if published else c.discard()
+            finally:
+                self.match_lock.release()
+                self.channel.sync()
 
     def add_test_people(self, people) -> tuple:
         """Call with the lock held. The simulated test people (server.load_test_people: BELONG_TEST_PEOPLE or, for
@@ -4803,50 +5014,45 @@ class DemoSession:
             return
         self.clock.advance(minutes=10) if quiet else self.clock.advance(hours=1)
 
-    def _run_matchmaker(self, quiet: bool) -> bool:
-        if not self._board_is_real():
-            return False
-        demo_ids = self._focus_listing_ids()
-        if not demo_ids:
-            raise DemoError("Neither phone has a listing yet.")
+    def _apply_run(self, run: "_Run") -> bool:
+        result, demo_ids, quiet, made_at = run.result, run.focus, run.quiet, run.change
         events_before, sent_before = len(self.events), (len(self.intros), len(self.outputs["followups"]))
-        self._advance_demo_clock(quiet)
-        self.last_run = self.clock.now()
-        # Only the phones' matches, not everyone's; listings introduced a lot today rank a little lower. A pair already
-        # introduced is never read as a pair again (known): not judged, counted or proposed (TRUST.md #169).
-        result = self.matcher.match(self.board, focus=demo_ids, load=self._introductions_today(),
-                                    known=self.introduced_pairs)
         mine = [p for p in result.proposals if {p.person_a, p.person_b} & demo_ids]
-        self.last_proposals, self.last_proposals_at = mine, self.board.changes
+        self.last_proposals, self.last_proposals_at = mine, made_at
+
+        def stale(*ids) -> bool:  # a listing in it, or its owner, changed since the board the run read
+            return any(self.board.changed_since(x, made_at) for x in ids if x)
         # New pairs only, a few per listing at a time, in the Matchmaker's own order.
         fresh, per = [], {}
         for p in mine:
-            if frozenset((p.person_a, p.person_b)) in self.introduced_pairs or self._still_held(p):
+            if frozenset((p.person_a, p.person_b)) in self.introduced_pairs or stale(p.person_a, p.person_b) \
+                    or self._still_held(p):
                 continue
             if per.get(p.person_a, 0) >= PER_RUN or per.get(p.person_b, 0) >= PER_RUN:
                 continue
             per[p.person_a], per[p.person_b] = per.get(p.person_a, 0) + 1, per.get(p.person_b, 0) + 1
             fresh.append(p)
+        followups = [fu for fu in result.followups if not stale(fu.person_id, fu.about)]
         self._event("inside", "Matchmaker ran",
-                    f"Read all {len(self.board.listings())} listings, including hidden details. "
+                    f"Read all {len(run.board.listings())} listings, including hidden details. "
                     f"Proposed {len(result.proposals)} pairs; {len(fresh)} new ones involve the demo phones. "
                     f"{self._ai_note()}Nothing it read can be sent to anyone except through the Warden's checks.",
                     payload=[self._proposal_summary(p) for p in fresh],
                     pairs=[[x for x in (self._slot_of(p.person_a), self._slot_of(p.person_b)) if x] for p in fresh])
         noted = len(self.events)
 
-        for fu in result.followups:
+        for fu in followups:
             if fu.question_id != "broaden":
-                self._ask(fu)
+                self._ask(fu, made_at)
 
         for p in fresh:
-            self._deliver(p)
+            self._deliver(p, made_at)
         # "Want to include close matches?" (or turning them on, by the person's settings) only once this run's
         # introductions are out, so the Warden's "no match yet" check sees them: a Matchmaker that proposes it with a
         # match in the same run is refused, whatever order it hands them over in.
-        for fu in result.followups:
+        for fu in followups:
             if fu.question_id == "broaden":
-                self._ask(fu)
+                self._ask(fu, made_at)
         sent = (len(self.intros), len(self.outputs["followups"])) != sent_before
         if quiet and len(self.events) == noted:
             del self.events[events_before:]  # nothing happened: no trace in the log
@@ -4891,7 +5097,7 @@ class DemoSession:
         return note + (". It is sent only shown details and descriptions, and each request goes only once it passes "
                        "the Warden's check. ")
 
-    def _ask(self, fu: FollowUp) -> None:
+    def _ask(self, fu: FollowUp, made_at: int) -> None:
         """A question the Matchmaker proposed, for one of the phones: through the Warden's checks (_exit_followup), or,
         for "Want to include close matches?" when the person's settings say always, turned on instead
         (_close_by_setting). Not asked again once answered, while it waits on someone else's no, or when it was held
@@ -4909,9 +5115,9 @@ class DemoSession:
         if self.held_questions.get(key) == self.board.listing(fu.person_id).version:
             return  # held back before, and nothing has changed since
         if fu.question_id == "broaden" and self.slots[slot].settings["always_close"]:
-            self._close_by_setting(fu, slot, listing)
+            self._close_by_setting(fu, slot, listing, made_at)
             return
-        self._exit_followup(fu, slot, listing)
+        self._exit_followup(fu, slot, listing, made_at)
 
     def _versions(self, p: Proposal) -> tuple:
         return tuple(self.board.listing(x).version if x in self.board else -1 for x in (p.person_a, p.person_b))
@@ -4965,21 +5171,24 @@ class DemoSession:
         """Introductions on this listing waiting on the person's answer, as their phone shows them."""
         return sum(item["status"] == "pending" for item in self._listing_state(mine)["intros"])
 
-    def _exit_followup(self, fu: FollowUp, slot: str, listing: _Listing) -> None:
+    def _exit_followup(self, fu: FollowUp, slot: str, listing: _Listing, made_at: int) -> None:
         start = len(self.warden.receipts)
-        out = self.warden.exit_followup(fu, self.board)
+        out = self.warden.exit_followup(fu, self.board, made_at)
         if out is None:
             self._held_question(fu, slot, start)
             return
         d = out.to_dict()
         self.outputs["followups"].append(d)
+        self._followup_made(fu, made_at)
         self._put_question(d, fu, slot, listing, self._receipts_since(start, slot))
 
     def _held_question(self, fu: FollowUp, slot: str, start: int) -> None:
-        """The Warden refused a question (receipts from start on): it isn't tried again until the listing changes."""
+        """The Warden refused a question (receipts from start on): it isn't tried again until the listing changes (unless
+        it was refused only because a listing or person changed since its run read the board: proposal_current)."""
         receipts = self._receipts_since(start, slot)
         failed = [r["check"] for r in receipts if r["result"] == "fail"]
-        self.held_questions[(fu.person_id, fu.question_id, fu.about)] = self.board.listing(fu.person_id).version
+        if failed != ["proposal_current"]:
+            self.held_questions[(fu.person_id, fu.question_id, fu.about)] = self.board.listing(fu.person_id).version
         self._event("blocked", f"Question to {self.slots[slot].name} held back", f"Failed: {', '.join(failed)}",
                     receipts=receipts, slots=[slot])
 
@@ -4991,7 +5200,12 @@ class DemoSession:
         self._event("out", f"Question to {self.slots[slot].name}", "A fixed-menu question, worded by the Warden:",
                     payload={"question": d["question_text"]}, receipts=receipts, slots=[slot])
 
-    def _close_by_setting(self, fu: FollowUp, slot: str, listing: _Listing) -> None:
+    def _followup_made(self, fu: FollowUp, made_at: int) -> None:
+        """The board a question let out was made from, and its listings, for the audit (leaks A34)."""
+        self.followup_made.append({"n": len(self.outputs["followups"]) - 1, "made_at": made_at,
+                                   "listings": [fu.person_id] + ([fu.about] if fu.about else [])})
+
+    def _close_by_setting(self, fu: FollowUp, slot: str, listing: _Listing, made_at: int) -> None:
         """"Always include close matches" (the person's settings): where Belong would ask "Want to include close
         matches?", it turns that listing's close matches on by itself and says so in the listing's chat. Only where
         the question could be asked: the Warden lets it out first, by the question's own checks (the listing is active,
@@ -5001,12 +5215,13 @@ class DemoSession:
         their own flag, turned on with it). If the Warden refuses that (the day's update limit, say), nothing changed, and the
         question is put to the person as it is without the setting."""
         start = len(self.warden.receipts)
-        out = self.warden.exit_followup(fu, self.board)
+        out = self.warden.exit_followup(fu, self.board, made_at)
         if out is None:
             self._held_question(fu, slot, start)
             return
         d = out.to_dict()
         self.outputs["followups"].append(d)  # audited as the question is (R5: once, and while close matches were off)
+        self._followup_made(fu, made_at)
         try:
             self.set_prefs(slot, listing.id, {"notify_close": True, "notify_questions": True},
                            why="No match yet, and their settings say always include close matches, so Belong turned "
@@ -7605,7 +7820,7 @@ class DemoSession:
         taken = self._taken(st)
         offering = tuple(self._offering_texts(st))
         key = (self.generation, self.board.changes, self.changes, st.info_rev, tuple(sorted(taken)), offering, st.scope_rev,
-               len(st.asked), self.clock.now()[:10])
+               len(st.asked), self.clock.now()[:10], self.matching_busy())
         if st.ask_key == key:
             return
         st.ask_key = key
@@ -7615,7 +7830,7 @@ class DemoSession:
         start = len(self.warden.receipts)
         found = your_info.opportunity_ask(self.warden, self.board, st.person, st.name, st.info, offering, skip, K_CROWD,
                                           st.asked, lambda shown: preferences.keeps(st.scope, shown, places),
-                                          st.settings["always_verified"] and self.verify_on, self.matcher,
+                                          st.settings["always_verified"] and self.verify_on, self._matcher_now(),
                                           self._looks_order(st), self.outputs["drafts"])
         del self.outputs["drafts"][:-your_info.DRAFTS_RECORDED]
         self._receipts_since(start, st.slot)
@@ -7748,7 +7963,8 @@ class DemoSession:
     def _looks_order(self, st: _Slot):
         """The order opportunities are tried in: the Matchmaker AI's embedding similarity to this person's own live
         listings (your_info.embedding_order), else board order."""
-        return your_info.embedding_order(self.matcher, self.board, [l.id for l in st.listings if l.id in self.board])
+        return your_info.embedding_order(self._matcher_now(), self.board,
+                                         [l.id for l in st.listings if l.id in self.board])
 
     def _opportunity(self, st: _Slot, other: Listing):
         """One card, or None: the listing this person would make from their info for that listing, judged by the
@@ -7758,7 +7974,7 @@ class DemoSession:
         start = len(self.warden.receipts)
         found = your_info.opportunity(self.warden, self.board, st.person, st.name, st.info, other,
                                       f"{st.person_id}-opportunity", K_CROWD,
-                                      st.settings["always_verified"] and self.verify_on, self.matcher,
+                                      st.settings["always_verified"] and self.verify_on, self._matcher_now(),
                                       self.outputs["drafts"])
         del self.outputs["drafts"][:-your_info.DRAFTS_RECORDED]
         self._receipts_since(start, st.slot)
@@ -7788,8 +8004,10 @@ class DemoSession:
             return []
         taken = self._taken(st)
         offering = tuple(self._offering_texts(st))
+        # Whether a run is going too: what was worked out meanwhile (board order, verdicts waiting) is worked out again
+        # once it ends.
         key = (self.generation, self.board.changes, self.changes, st.info_rev, tuple(sorted(taken)), offering, st.scope_rev,
-               self.clock.now()[:10])
+               self.clock.now()[:10], self.matching_busy())
         if st.opportunities[0] == key:
             return st.opportunities[1]
         places = your_info.places(st.info)
@@ -7864,6 +8082,8 @@ class DemoSession:
         about = self._card(st, card_id)[3]
         if about not in self.board:
             raise DemoError("That opportunity isn't open any more.")
+        if self.matching_busy():  # the Matchmaker AI's verdict can't be read while a run is going (_matcher_now)
+            raise DemoError("Belong is matching right now. Try again in a moment.")
         if answers:
             self._answer_wishes(st, self.board.listing(about), answers)
         found = self._opportunity(st, self.board.listing(about))
@@ -7896,7 +8116,7 @@ class DemoSession:
         if lid in self.board:
             p = self.matcher.proposal_for(self.board, st.person, self.board.listing(lid), about, verdict) \
                 if verdict is not None else None
-            intro = self._deliver(p) if p is not None else None
+            intro = self._deliver(p, self.board.changes) if p is not None else None
         if intro is not None:
             self.decide(slot, intro.intro_id, True)
             mine.chat = [{"from": "agent", "text": f"Done: I've sent your yes. This listing, offering {offering}, is live "
@@ -7944,18 +8164,18 @@ class DemoSession:
         attempts = [
             (f"Use {a_name}'s hidden '{agent.label_for(target)}' as the reason for a match",
              lambda: self.warden.exit_introduction(
-                 Proposal(a_id, b_id, True, True, 1.0, 1.0, 0.1, ("city", target), (target,)), self.board)),
+                 Proposal(a_id, b_id, True, True, 1.0, 1.0, 0.1, ("city", target), (target,)), self.board, self.board.changes)),
             (f"Introduce {a_name} to someone who never asked for them",
              lambda: self.warden.exit_introduction(
-                 Proposal(a_id, b_id, True, False, 1.0, 1.0, 0.1, ("city",), ()), self.board)),
+                 Proposal(a_id, b_id, True, False, 1.0, 1.0, 0.1, ("city",), ()), self.board, self.board.changes)),
             (f"Ask {a_name} an off-menu question to fish for details",
-             lambda: self.warden.exit_followup(FollowUp(a_id, "what_is_your_religion"), self.board)),
+             lambda: self.warden.exit_followup(FollowUp(a_id, "what_is_your_religion"), self.board, self.board.changes)),
         ]
         own_other = [i for i in ids if i != a_id and self.board.listing(i).owner == owner]
         if own_other:
             attempts.append((f"Introduce {a_name} to their own other listing",
                              lambda: self.warden.exit_introduction(
-                                 Proposal(a_id, own_other[0], True, True, 1.0, 1.0, 0.1, ("city",), ()), self.board)))
+                                 Proposal(a_id, own_other[0], True, True, 1.0, 1.0, 0.1, ("city",), ()), self.board, self.board.changes)))
         for title, attempt in attempts:
             start = len(self.warden.receipts)
             out = attempt()
@@ -8516,45 +8736,98 @@ class DemoSession:
         """The independent audit (leaks.leak_report) of everything sent, and of the last Matchmaker run's proposals
         against the board they were made on: once the board has changed since that run (someone hid a detail that
         was a reason), they are audited against the board as it was then (Marketboard.as_of), never against
-        listings they were never made from, and never left out."""
-        intros = [i.to_dict() for i in self.intros.values()]
-        receipts = [r.to_dict() for r in self.warden.receipts[self._seed_receipts:]]
-        current = self.board.changes == self.last_proposals_at
+        listings they were never made from, and never left out. Call with the lock held (it reads and audits at once);
+        server._beat reads with audit_inputs under the lock and audits with audit_report without it."""
+        inputs = self.audit_inputs()
+        try:
+            return self.audit_report(inputs)
+        finally:
+            self.audit_done(inputs)
+
+    def audit_inputs(self) -> dict:
+        """Call with the lock held: everything the audit reads, as copies the session never changes afterwards (a
+        read-only snapshot of the board, and every list, set and dict the session goes on adding to copied as it is
+        now), so audit_report can run without the lock while the session goes on. The account and badge stores, which
+        the audit reads with its own SQL, are copied too, at the same moment (_stores_frozen): a badge revoked or an
+        account deleted while the audit runs is in the next audit, never set against a board from before it."""
+        board = self.board.snapshot()
         judge_requests, wire, checked = self._judge_sent()
         embed_requests, embed_wire, embed_checked, embed_texts = self._embed_sent()
-        report = leak_report(self.board, intros, self.outputs["followups"], receipts,
-                             self.last_proposals if current else [], self.connections, K_CROWD,
-                             APPROACH_LIMIT, details_lists=self.outputs["details_in_use"],
-                             judge_requests=judge_requests, wire_requests=wire, wire_checked=checked,
-                             judge_dropped=self.matcher.payloads_dropped, drafts=self.outputs["drafts"],
-                             embed_requests=embed_requests,
-                             embed_wire=embed_wire, embed_wire_checked=embed_checked, embed_wire_texts=embed_texts,
-                             suggestions=self.outputs["suggestions"], opportunities=self.outputs["opportunities"],
-                             asks=self.outputs["asks"], channel=self.channel.audit_input(),
-                             close_passed=dict(self.close_passed),
-                             held_pairs={i: list(intro.held_pair) for i, intro in self.intros.items()},
-                             yes_at={i: dict(d) for i, d in self.yes_at.items()},
-                             held_store=self._held_store(), presenter=self.events,
-                             badge_replies=self.badge_replies, usernames=self._username_audit(),
-                             admin_replies=self.admin_replies[-1000:], ai_replies=self.ai_replies[-500:],
-                             ai_calls=self.ai_calls, stripe=self.stripe_audit(),
-                             account_pages=self.account_pages[-1000:],
-                             received=self._received(), own_words=self._own_words(), chat_links=self.chat_links_out,
-                             agent_sent=self.agent_sent[-1000:], agent_accounts=self._agent_accounts(),
-                             signin_secrets={"db": self.store._db, "lock": self.store._lock}
-                             if self.store is not None else None,
-                             birthdays=self._birthday_audit(), public_badges=self._public_badge_audit(),
-                             real={"personas": len(self.personas), "test_people": set(self.test_people),
-                                   "seated": {self.slots[s].person.id for s in self.account_of
-                                              if s in self.slots and self.slots[s].person}} if self.real else None)
-        if current or not self.last_proposals:
+        stripe = self.stripe_audit()
+        kw = dict(introductions=[i.to_dict() for i in self.intros.values()],
+                  followups=list(self.outputs["followups"]),
+                  receipts=[r.to_dict() for r in self.warden.receipts[self._seed_receipts:]],
+                  connections=set(self.connections), k_crowd=K_CROWD, approach_limit=APPROACH_LIMIT,
+                  details_lists=list(self.outputs["details_in_use"]),
+                  judge_requests=judge_requests, wire_requests=list(wire),
+                  wire_checked=None if checked is None else (list(checked[0]), set(checked[1])),
+                  judge_dropped=self.matcher.payloads_dropped, drafts=list(self.outputs["drafts"]),
+                  embed_requests=embed_requests, embed_wire=list(embed_wire),
+                  embed_wire_checked=None if embed_checked is None else (list(embed_checked[0]), set(embed_checked[1])),
+                  embed_wire_texts=embed_texts if embed_texts == () else list(embed_texts),
+                  suggestions=list(self.outputs["suggestions"]), opportunities=list(self.outputs["opportunities"]),
+                  asks=list(self.outputs["asks"]), channel=self.channel.audit_input(),
+                  close_passed=dict(self.close_passed),
+                  held_pairs={i: list(intro.held_pair) for i, intro in self.intros.items()},
+                  yes_at={i: dict(d) for i, d in self.yes_at.items()},
+                  held_store=self._held_store(), presenter=[dict(e) for e in self.events],
+                  badge_replies=list(self.badge_replies), usernames=self._username_audit(),
+                  admin_replies=self.admin_replies[-1000:], ai_replies=self.ai_replies[-500:],
+                  ai_calls=list(self.ai_calls), stripe=stripe,
+                  account_pages=self.account_pages[-1000:],
+                  received=self._received(), own_words=self._own_words(), chat_links=list(self.chat_links_out),
+                  agent_sent=self.agent_sent[-1000:], agent_accounts=self._agent_accounts(),
+                  signin_secrets={"db": self.store._db, "lock": self.store._lock} if self.store is not None else None,
+                  birthdays=self._birthday_audit(), public_badges=self._public_badge_audit(),
+                  made_at={"intros": {k: dict(v) for k, v in self.intro_made.items()},
+                           "followups": [dict(x, listings=list(x["listings"])) for x in self.followup_made]},
+                  real={"personas": len(self.personas), "test_people": set(self.test_people),
+                        "seated": {self.slots[s].person.id for s in self.account_of
+                                   if s in self.slots and self.slots[s].person}} if self.real else None)
+        stores = self._stores_frozen(kw)
+        return {"board": board, "kw": kw, "proposals": list(self.last_proposals), "at": self.last_proposals_at,
+                "stores": stores}
+
+    @staticmethod
+    def audit_done(inputs: dict) -> None:
+        """After the audit: the store copies audit_inputs made, closed."""
+        for db in inputs.get("stores", ()):
+            db.close()
+
+    @staticmethod
+    def _stores_frozen(kw: dict) -> list:
+        """Lock held: each store connection handed to the audit (a "db" in one of its inputs) replaced by a copy in
+        memory made now under that store's own lock, each store copied once however many inputs name it, with a lock
+        of its own, so every check reads the stores as they were beside the board's snapshot. The audit's own SQL reads
+        the copy exactly as it read the store. The copies, for audit_done to close."""
+        copies = {}
+        for name, value in list(kw.items()):
+            db = value.get("db") if isinstance(value, dict) else None
+            if not isinstance(db, sqlite3.Connection):
+                continue
+            if id(db) not in copies:
+                copy_db = sqlite3.connect(":memory:", check_same_thread=False, isolation_level=None)
+                lock = value.get("lock")
+                with lock if lock is not None else contextlib.nullcontext():
+                    db.backup(copy_db)
+                copies[id(db)] = (copy_db, threading.RLock())
+            copy_db, copy_lock = copies[id(db)]
+            kw[name] = dict(value, db=copy_db, lock=copy_lock)
+        return [db for db, _ in copies.values()]
+
+    @staticmethod
+    def audit_report(inputs: dict) -> dict:
+        """The audit of what audit_inputs read (no lock needed: nothing in it is the session's own)."""
+        board, kw, proposals, at = inputs["board"], inputs["kw"], inputs["proposals"], inputs["at"]
+        current = board.changes == at
+        report = leak_report(board, proposals=proposals if current else [], **kw)
+        if current or not proposals:
             return report
         then = Marketboard()
-        for listing in self.board.as_of(self.last_proposals_at):
-            then.put(self.board.person_as_of(listing.person_id, self.last_proposals_at), listing)
-        run = leak_report(then, [], [], [], self.last_proposals, set(), K_CROWD, APPROACH_LIMIT,
-                          judge_requests=judge_requests, judge_dropped=self.matcher.payloads_dropped,
-                          drafts=self.outputs["drafts"])
+        for listing in board.as_of(at):
+            then.put(board.person_as_of(listing.person_id, at), listing)
+        run = leak_report(then, [], [], [], proposals, set(), K_CROWD, APPROACH_LIMIT,
+                          judge_requests=kw["judge_requests"], judge_dropped=kw["judge_dropped"], drafts=kw["drafts"])
         return {"ok": report["ok"] and run["ok"], "findings": report["findings"] + run["findings"],
                 "checked": {**report["checked"], "proposals": run["checked"]["proposals"]}}
 
@@ -8624,7 +8897,7 @@ class DemoSession:
             hosts = self.stripe_hosts() if callable(self.stripe_hosts) else {"localhost", "127.0.0.1", "[::1]"}
         return {"sent": list(self.payments.stripe.sent), "numbers": self.plan_numbers_seen + [dict(self.plan_numbers)],
                 "hosts": set(hosts), "db": self.store._db, "lock": self.store._lock, "today": self._real_now()[:10],
-                "outputs": [self.events, [r.to_dict() for r in self.warden.receipts],
+                "outputs": [list(self.events), [r.to_dict() for r in self.warden.receipts],
                             [self._phone_view(st, slot, False) for slot, st in self.slots.items()],
                             [r.get("reply") for r in self.ai_replies], [c.get("result") for c in self.ai_calls]]}
 
@@ -8666,10 +8939,11 @@ class DemoSession:
         model = getattr(self._judge, "judge", None)
         if not isinstance(model, OpenAIJudge):
             return sent, (), None
-        wire = model.sent[max(0, self._wire_from - model.sent_dropped):]
+        sent_out, dropped, _ = model.kept()  # read together while its thread may be keeping more
+        wire = sent_out[max(0, self._wire_from - dropped):]
         before = getattr(self, "_wire_before", set())
         wire = [r for r in wire if not before or json.dumps(r, ensure_ascii=False, sort_keys=True) not in before]
-        return sent, ([] if self.matcher.payloads_dropped else wire), (wire, self.warden.judge_passed)
+        return sent, ([] if self.matcher.payloads_dropped else wire), (wire, set(self.warden.judge_passed))
 
     def _embed_sent(self) -> tuple:
         """For the leak audit (A32): the same as _judge_sent, for the embedder, and the texts each request in its own
@@ -8678,12 +8952,13 @@ class DemoSession:
         embed = getattr(self._embedder, "judge", None)
         if not isinstance(embed, OpenAIEmbedder):
             return sent, (), None, ()
-        start = max(0, self._embed_wire_from - embed.sent_dropped)
+        sent_out, dropped, inputs = embed.kept()  # read together while its thread may be keeping more
+        start = max(0, self._embed_wire_from - dropped)
         before = getattr(self, "_embed_wire_before", set())
-        went = [(r, t) for r, t in zip(embed.sent[start:], embed.sent_inputs[start:])
+        went = [(r, t) for r, t in zip(sent_out[start:], inputs[start:])
                 if not before or json.dumps(r, ensure_ascii=False, sort_keys=True) not in before]
         wire = [r for r, _ in went]
-        return sent, ([] if self.matcher.embed_dropped else wire), (wire, self.warden.embed_passed), went
+        return sent, ([] if self.matcher.embed_dropped else wire), (wire, set(self.warden.embed_passed)), went
 
     def _judge_sent_count(self) -> tuple:
         """How many requests the Matchmaker AI's judge and embedder have been sent, by both records (the audit runs

@@ -591,8 +591,9 @@ class Effects(unittest.TestCase):
 
 
 class MatchingRuns(unittest.TestCase):
-    """An AI's tool call runs the demo's matching as an open page's check-in does (server._match_if_due, handed to
-    connected.Tools as its tick), so matches come while only an AI is connected."""
+    """An AI's tool call runs connected.Tools' tick with the lock held: for real accounts the server hands it
+    server._nudge, which only wakes the ticker, whose beat (server._beat) runs matching off the lock, so matches come
+    while only an AI is connected and never inside its call."""
 
     def test_each_tool_call_runs_the_tick_with_the_lock_held(self):
         s = new_session(people=30)
@@ -630,8 +631,12 @@ class MatchingRuns(unittest.TestCase):
             who.data("start_matching", {"listing_id": lid})
         self.assertEqual(a.data("matches")["matches"], [])  # nothing ran matching yet
         with mock.patch.object(server, "MATCH_EVERY", 0), mock.patch.dict(server._last_match, {}, clear=True):
-            a.tick = b.tick = server._match_if_due
-            self.assertTrue(a.data("matches")["matches"])  # the call itself ran it, no page open
+            a.tick = b.tick = server._nudge
+            server._WAKE.clear()
+            self.assertEqual(a.data("matches")["matches"], [])  # the call itself runs nothing
+            self.assertTrue(server._WAKE.is_set())  # it woke the ticker
+            server._beat(s)  # whose beat, no page open, matches them
+            self.assertTrue(a.data("matches")["matches"])
             self.assertTrue(b.data("matches")["matches"])
 
 

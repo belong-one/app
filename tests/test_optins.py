@@ -38,7 +38,7 @@ class AlsoOffer(unittest.TestCase):
         self.assertEqual(result.proposals, [])  # not a match yet
         q = [f for f in result.followups if f.question_id == "also_offer"]
         self.assertEqual([(f.person_id, f.about) for f in q], [("pf", "pc")])
-        out = w.exit_followup(q[0], board)
+        out = w.exit_followup(q[0], board, board.changes)
         self.assertEqual(out.question_text,
                          "Someone is looking for an air conditioner repair technician. Would that work for you?")
         self.assertNotIn("Mia", out.question_text)
@@ -49,7 +49,7 @@ class AlsoOffer(unittest.TestCase):
             w, board = repair_board(**kw)
             self.assertFalse([f for f in ai_matcher(judge=nearly_for("a repair customer")).match(board).followups
                               if f.question_id == "also_offer"], kw)
-            self.assertIsNone(w.exit_followup(FollowUp("pf", "also_offer", about="pc"), board), kw)
+            self.assertIsNone(w.exit_followup(FollowUp("pf", "also_offer", about="pc"), board, board.changes), kw)
 
     def test_saying_yes_makes_it_a_match(self):
         from belong.agent import also_offer
@@ -86,7 +86,7 @@ class RelatedActivities(unittest.TestCase):
         self.assertEqual(result.proposals, [])
         q = [f for f in result.followups if f.question_id == "also_offer"]
         self.assertEqual([(f.person_id, f.about) for f in q], [("ps", "ph")])
-        out = w.exit_followup(q[0], board)
+        out = w.exit_followup(q[0], board, board.changes)
         self.assertEqual(out.question_text, "Someone is looking for a beginner ice hockey coach. Would that work for you?")
         skater = also_offer(board.listing("ps"), out.offer_add, "2026-10-13T00:00:00Z", out.seek_add)
         self.assertEqual(skater.get("seeking").value, "a figure skating student or an ice hockey student")
@@ -112,7 +112,7 @@ class Headlines(unittest.TestCase):
             notify_close=True, notify_questions=True)
         for l in (seller, wanter):
             self.assertTrue(w.admit(person(l.person_id), l, board).accepted)
-        texts = {f.person_id: w.exit_followup(f, board).question_text
+        texts = {f.person_id: w.exit_followup(f, board, board.changes).question_text
                  for f in ai_matcher(judge=nearly_for("a cardboard box buyer", "a free cardboard box giver")).match(
                      board).followups if f.question_id == "also_offer"}
         self.assertEqual(texts, {"px": "Someone is looking for free cardboard boxes. Would that work for you?",
@@ -140,7 +140,7 @@ class CloseMatches(unittest.TestCase):
     def test_a_close_match_goes_one_way(self):
         w, board = repair_board()
         self.assertEqual(reasons(board), ("city",))  # an own "any" says nothing in common: no reason
-        intro = w.exit_introduction(self.proposal(board), board)
+        intro = w.exit_introduction(self.proposal(board), board, board.changes)
         self.assertEqual(intro.one_way_to, "pc")
         with self.assertRaises(PermissionError):
             w.record_decision(intro.intro_id, "pf", True)  # the repairman can't see it yet
@@ -153,7 +153,7 @@ class CloseMatches(unittest.TestCase):
 
     def test_only_for_someone_who_opted_in(self):
         w, board = repair_board(customer_close=False)
-        self.assertIsNone(w.exit_introduction(self.proposal(board), board))
+        self.assertIsNone(w.exit_introduction(self.proposal(board), board, board.changes))
         self.assertEqual([r.check for r in w.receipts if r.result == "fail"], ["close_match_opted_in"])
 
 
@@ -172,30 +172,30 @@ class IncludeCloseMatches(unittest.TestCase):
         w, board = lonely_board()
         q = [f for f in ai_matcher().match(board).followups if f.question_id == "broaden"]
         self.assertEqual([f.person_id for f in q], ["pl"])
-        out = w.exit_followup(q[0], board)
+        out = w.exit_followup(q[0], board, board.changes)
         self.assertEqual(out.question_text, "No matches yet. Want to include close matches?")
-        self.assertIsNone(w.exit_followup(q[0], board))  # only ever once
+        self.assertIsNone(w.exit_followup(q[0], board, board.changes))  # only ever once
         self.assertEqual(w.receipts[-1].check, "broaden_once")
 
     def test_not_asked_once_close_matches_are_on(self):
         w, board = lonely_board(notify_close=True, notify_questions=True)
         self.assertFalse([f for f in ai_matcher().match(board).followups if f.question_id == "broaden"])
-        self.assertIsNone(w.exit_followup(FollowUp("pl", "broaden"), board))
+        self.assertIsNone(w.exit_followup(FollowUp("pl", "broaden"), board, board.changes))
 
     def test_not_asked_with_a_match(self):
         w, board = repair_board(customer_close=False, fixer_questions=False)
-        intro = w.exit_introduction(Proposal("pc", "pf", True, True, 1.0, 1.0, 0.1, reasons(board), ()), board)
+        intro = w.exit_introduction(Proposal("pc", "pf", True, True, 1.0, 1.0, 0.1, reasons(board), ()), board, board.changes)
         self.assertIsNotNone(intro)
-        self.assertIsNone(w.exit_followup(FollowUp("pf", "broaden"), board))
+        self.assertIsNone(w.exit_followup(FollowUp("pf", "broaden"), board, board.changes))
         self.assertEqual(w.receipts[-1].check, "broaden_no_match_yet")
 
     def test_it_never_carries_another_listing(self):
         w, board = repair_board(customer_close=False, fixer_questions=False)
-        self.assertIsNone(w.exit_followup(FollowUp("pf", "broaden", about="pc"), board))
+        self.assertIsNone(w.exit_followup(FollowUp("pf", "broaden", about="pc"), board, board.changes))
 
     def test_other_questions_still_need_the_opt_in(self):
         w, board = lonely_board()
-        self.assertIsNone(w.exit_followup(FollowUp("pl", "age_range"), board))
+        self.assertIsNone(w.exit_followup(FollowUp("pl", "age_range"), board, board.changes))
         self.assertEqual(w.receipts[-1].check, "followup_opted_in")
 
 

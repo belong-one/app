@@ -543,7 +543,7 @@ class TheJudgeNeverAddsWhatTheHardRulesRefuse(unittest.TestCase):
         self.assertIn((frozenset(("bk1", "bk2")), "bk1"), close)  # bk1 opted in to close matches
         self.assertFalse([p for p in result.proposals if p.close == "bk3"])  # bk3 didn't
         prop = next(p for p in result.proposals if p.close == "bk1")
-        intro = w.exit_introduction(prop, board)
+        intro = w.exit_introduction(prop, board, board.changes)
         self.assertEqual(intro.one_way_to, "bk1")
 
 
@@ -570,7 +570,7 @@ class WhatTheProposalCarries(unittest.TestCase):
         self.assertAlmostEqual(both.score, both.shown_score + matcher.bounds.hidden_bonus)
         self.assertNotIn("tinnitus", canonical(json.dumps(matcher.payloads, ensure_ascii=False)))
         w.k_crowd = 0
-        intros = [i for i in (w.exit_introduction(p, board) for p in result.proposals) if i]
+        intros = [i for i in (w.exit_introduction(p, board, board.changes) for p in result.proposals) if i]
         self.assertEqual(len(intros), len(result.proposals))
         report = leak_report(board, [i.to_dict() for i in intros], [], [r.to_dict() for r in w.receipts],
                              result.proposals, set(), 0, 15)
@@ -1116,7 +1116,7 @@ class CloseMatchesOfferedOnceTheLikeliestAreJudged(unittest.TestCase):
                     self.assertEqual(result.proposals, [])
                     self.assertGreater(capped_pairs(matcher, "h0"), 0)  # most still wait on the cap
                     self.assertIn("h0", broadened(result))
-                    self.assertIsNotNone(w.exit_followup(FollowUp("h0", "broaden"), board))  # the Warden lets it out
+                    self.assertIsNotNone(w.exit_followup(FollowUp("h0", "broaden"), board, board.changes))  # the Warden lets it out
 
     def test_not_before_one_full_request_has_its_verdicts(self):
         for kind in (False, True):
@@ -1244,7 +1244,7 @@ class TheJudgeSeesPairsWhateverTheirWords(unittest.TestCase):
         result = matcher.match(board)
         self.assertEqual(pairs_of(result), {frozenset(("sa1", "sa2"))})
         self.assertEqual(matcher.decisions[("sa1", "sa2")]["how"], "judge")
-        intros = [i for i in (w.exit_introduction(p, board) for p in result.proposals) if i]
+        intros = [i for i in (w.exit_introduction(p, board, board.changes) for p in result.proposals) if i]
         self.assertEqual(len(intros), 1)  # and the Warden checks it like any other
         report = leak_report(board, [i.to_dict() for i in intros], [], [r.to_dict() for r in w.receipts],
                              result.proposals, set(), 0, 15, judge_requests=matcher.sent_requests())

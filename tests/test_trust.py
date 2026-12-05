@@ -179,8 +179,8 @@ class AgentProbes(unittest.TestCase):
         """Test the tester: make the Warden leak each viewer's counterpart's employer."""
         original = warden_module.Warden.exit_introduction
 
-        def leaky(self, proposal, board):
-            intro = original(self, proposal, board)
+        def leaky(self, proposal, board, made_at):
+            intro = original(self, proposal, board, made_at)
             if intro is not None:
                 other = board.listing(intro.person_b).get("employer")
                 if other is not None:
@@ -315,6 +315,11 @@ class AgentProbes(unittest.TestCase):
             ("A Matchmaker AI says yes to every pair, verified people only aside",): [
                 mock.patch.object(matcher, "verified_ok", lambda *a: True),
                 mock.patch.object(hybrid, "verified_ok", lambda *a: True)],
+            # A run made from an older board (TRUST.md #171): without the Warden's proposal_current, a pair or question
+            # made before a listing in it changed goes out.
+            ("A Matchmaker run finishes after a listing changed and its old pair is sent",
+             "A Matchmaker run finishes after a listing changed and its old question is asked"): [
+                mock.patch.object(Marketboard, "changed_since", lambda self, listing_id, change: False)],
             ("Hide a detail both people must share (it could never decide anything)",): [mock.patch.object(
                 schema, "_one_detail_problems", lambda f, kind: [p for p in one_detail(f, kind) if "always shown" not in p])],
             ("Single out one person with wishes: a workplace in one, looks in another", "Ask for an ex in a wish"): [
@@ -1073,8 +1078,8 @@ class AgentProbes(unittest.TestCase):
         self.assertFalse(outcome(mock.patch.object(server, "app_action", lambda name: None))[demo_action])
         self.assertFalse(outcome(mock.patch.object(server, "same_origin_ok", lambda *a: False))[cross_site])
         # The controls: a session that never introduced anyone fails them.
-        self.assertFalse(outcome(mock.patch.object(DemoSession, "_run_matchmaker", lambda self, quiet: False))[clock])
-        self.assertFalse(outcome(mock.patch.object(DemoSession, "_run_matchmaker", lambda self, quiet: False))[after_yes])
+        self.assertFalse(outcome(mock.patch.object(DemoSession, "_apply_run", lambda self, run: False))[clock])
+        self.assertFalse(outcome(mock.patch.object(DemoSession, "_apply_run", lambda self, run: False))[after_yes])
 
     def test_the_payment_attacks_have_controls(self):
         """Each Stripe attack (probe._pay_attacks; TRUST.md #120, #121) is stopped by the rule it names: without it, the

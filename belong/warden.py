@@ -275,7 +275,7 @@ def verify_chain(receipts: list, prev: str = GENESIS) -> tuple[bool, int]:
 
 ENTRY_CHECKS = ("account", "listing_schema", "listing_id_owner", "sensitive_defaults", "specific_person",
                 "listing_cap", "update_rate_limit")
-EXIT_CHECKS = ("proposal_mutual", "proposal_known_people", "proposal_distinct_people", "reason_fields_shown",
+EXIT_CHECKS = ("proposal_mutual", "proposal_known_people", "proposal_current", "proposal_distinct_people", "reason_fields_shown",
                "reason_details_true", "hidden_crowd", "approach_limit", "introduction_schema",
                "fields_shown", "reason_refs_only_reason_fields", "no_hidden_values",
                "reissue_reduced", "followup_menu", "details_in_use",
@@ -4170,12 +4170,24 @@ class Warden:
 
     # -- EXIT: introductions ---------------------------------------------------
 
-    def exit_introduction(self, proposal: Proposal, board: Marketboard):
+    def _current(self, ids, board: Marketboard, made_at, subject) -> bool:
+        """proposal_current: a proposal or question goes out only while it is true of the board as it is. made_at is the
+        board change it was made from (the caller's own record of the board it handed the Matchmaker, never the
+        Matchmaker's word): a whole number no later than the board's own, and none of these listings, nor any of their
+        owners' account facts, changed since (Marketboard.changed_since: updated, paused, withdrawn, facts set)."""
+        ok = type(made_at) is int and 0 <= made_at <= board.changes \
+            and not any(board.changed_since(x, made_at) for x in ids)
+        return self._receipt("proposal_current", ok, subject)
+
+    def exit_introduction(self, proposal: Proposal, board: Marketboard, made_at: int):
         """Turn an internal Proposal into an Introduction, or drop it (returns None).
 
         The Introduction is built here, by the Warden, from shown fields only; the
         Matchmaker contributes nothing but the pair and the reason field keys (and its open-detail refs
         must be exactly the ones the Warden works out itself, so it has nothing to choose).
+
+        made_at: the board change the proposal was made from (the caller's own record): refused (proposal_current)
+        when either listing or either person changed since, so a match made from an older board never goes out.
         """
         if not self._receipt("proposal_well_formed", _well_formed(proposal),
                              {"a": str(getattr(proposal, "person_a", ""))[:64], "b": str(getattr(proposal, "person_b", ""))[:64]}):
@@ -4194,6 +4206,8 @@ class Warden:
             return None
         known = a_id != b_id and a_id in board and b_id in board
         if not self._receipt("proposal_known_people", known, subject):
+            return None
+        if not self._current((a_id, b_id), board, made_at, subject):
             return None
         if close and not self._receipt("close_match_opted_in", board.listing(close).notify_close, subject):
             return None
@@ -4383,9 +4397,16 @@ class Warden:
 
     # -- EXIT: follow-up questions ---------------------------------------------
 
-    def exit_followup(self, followup: FollowUp, board: Marketboard):
+    def exit_followup(self, followup: FollowUp, board: Marketboard, made_at: int):
+        """A question the Matchmaker proposed, worded by the Warden (FollowUpOut), or dropped (None). made_at: the board
+        change it was made from (the caller's own record): refused (proposal_current) when its listing, the listing it
+        is about, or either owner changed since."""
         ok = followup.question_id in FOLLOWUP_MENU and followup.person_id in board
         if not self._receipt("followup_menu", ok, {"p": followup.person_id, "q": followup.question_id}):
+            return None
+        about = [followup.about] if isinstance(followup.about, str) and followup.about in board else []
+        if not self._current([followup.person_id] + about, board, made_at,
+                             {"p": followup.person_id, "q": followup.question_id}):
             return None
         if not self._receipt("listing_active", board.listing(followup.person_id).active, {"p": followup.person_id}):
             return None  # a paused listing gets no questions

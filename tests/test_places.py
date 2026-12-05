@@ -232,7 +232,7 @@ class TheWardenAndMatchingUseIt(unittest.TestCase):
         w, board = warden(), Marketboard()
         for l in (placed_in("pa", "Johannesburg"), placed_in("pb", "Pretoria")):
             assert w.admit(person(l.person_id), l, board, history=True).accepted
-        intro = w.exit_introduction(Proposal("pa", "pb", True, True, 1.0, 1.0, 0.1, ("city",), ()), board)
+        intro = w.exit_introduction(Proposal("pa", "pb", True, True, 1.0, 1.0, 0.1, ("city",), ()), board, board.changes)
         self.assertIsNotNone(intro)
         self.assertEqual((intro.a_view["reason"], intro.b_view["reason"]),
                          ("You're near one another: Johannesburg and Pretoria.",
@@ -252,7 +252,7 @@ class TheWardenAndMatchingUseIt(unittest.TestCase):
             w, board = warden(), Marketboard()
             for l in (placed_in("pa", "Johannesburg"), placed_in("pb", b_city)):
                 assert w.admit(person(l.person_id), l, board, history=True).accepted
-            d = w.exit_introduction(Proposal("pa", "pb", True, True, 1.0, 1.0, 0.1, ("city",), ()), board).to_dict()
+            d = w.exit_introduction(Proposal("pa", "pb", True, True, 1.0, 1.0, 0.1, ("city",), ()), board, board.changes).to_dict()
             if a_reason:
                 d["a_view"]["reason"] = a_reason
             with mock.patch.object(places, "_data", lambda: (_ for _ in ()).throw(AssertionError("read places.py"))):

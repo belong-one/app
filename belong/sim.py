@@ -147,7 +147,7 @@ def run(n: int = 300, seed: int = 7, judge=None, embedder=None, matcher=None, k_
     clock.advance(days=1)
     round1 = _settled(matcher, board)
     # Follow-ups that wait for someone else's "no" aren't asked in this one-pass simulation.
-    followups_out = [fo for fo in (warden.exit_followup(f, board) for f in round1.followups if not f.after) if fo]
+    followups_out = [fo for fo in (warden.exit_followup(f, board, board.changes) for f in round1.followups if not f.after) if fo]
     for fo in followups_out:
         p = personas[fo.person_id]
         updated = agent.answer_followup(p, board.listing(fo.person_id), fo.question_id, clock.now(), rng, fo.phrase)
@@ -157,7 +157,7 @@ def run(n: int = 300, seed: int = 7, judge=None, embedder=None, matcher=None, k_
     clock.advance(days=1)
     details_lists.append(warden.details_in_use(board))
     round2 = _settled(matcher, board)
-    intros = [i for i in (warden.exit_introduction(pr, board) for pr in round2.proposals) if i]
+    intros = [i for i in (warden.exit_introduction(pr, board, board.changes) for pr in round2.proposals) if i]
 
     # Day 3: decisions (hidden details are never shown to anyone, a match changes nothing)
     clock.advance(days=1)

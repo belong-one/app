@@ -331,10 +331,10 @@ class AlwaysIncludeCloseMatches(unittest.TestCase):
         s.run_matchmaker()
         self.assertEqual(live_prefs(s, lid), BOTH)
         s.set_prefs("A", lid, {"notify_close": True, "notify_questions": False})
-        self.assertIsNone(s.warden.exit_followup(FollowUp(lid, "age_range"), s.board))
+        self.assertIsNone(s.warden.exit_followup(FollowUp(lid, "age_range"), s.board, s.board.changes))
         self.assertEqual((s.warden.receipts[-1].check, s.warden.receipts[-1].result), ("followup_opted_in", "fail"))
         s.set_prefs("A", lid, {"notify_close": True, "notify_questions": True})
-        self.assertIsNotNone(s.warden.exit_followup(FollowUp(lid, "age_range"), s.board))
+        self.assertIsNotNone(s.warden.exit_followup(FollowUp(lid, "age_range"), s.board, s.board.changes))
 
     def test_one_way_close_matches_are_unchanged(self):
         """Someone whose close matches turned on by their settings hears about a close match, one-way: the other

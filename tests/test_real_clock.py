@@ -71,7 +71,7 @@ class Ticker(unittest.TestCase):
         demo = DemoSession(people=0, agent=None)
         ran = []
         try:
-            with mock.patch.object(server, "_match_if_due", lambda s: ran.append(s)):
+            with mock.patch.object(server, "_beat", lambda s: ran.append(s)):
                 server.tick_app(app)
                 server.tick_app(demo)
             self.assertEqual(ran, [app])

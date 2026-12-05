@@ -285,7 +285,7 @@ class TheWardenChecksTheFormats(unittest.TestCase):
                                    phrases("pb", "Kyoto", "a chess partner", "a chess partner"))
         props = ai_matcher().match(board).proposals
         self.assertEqual(len(props), 1)
-        intro = w.exit_introduction(props[0], board)
+        intro = w.exit_introduction(props[0], board, board.changes)
         self.assertIsNotNone(intro)
         self.assertIn("near one another", intro.a_view["reason"])
 

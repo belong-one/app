@@ -283,6 +283,11 @@ Audits:
                               listings, no count of what the audit read, no hidden detail's crowd, and no line of the
                               log about the Matchmaker's own work (kind "inside"), anywhere in it (its own copy of the
                               rule: browser_view_problems)
+  A34 never from an older    every introduction and question went out only while every listing in it, and each of
+      board                   their owners' account facts, was as it was on the board it was made from: no change to
+                              any of them in between (each change rebuilt from the board's own events, not an endpoint
+                              comparison), by the session's own record of the board each was made from and first sent
+                              at (made_at; stale_delivery_problems)
 """
 from __future__ import annotations
 
@@ -648,7 +653,8 @@ def leak_report(board, introductions: list, followups: list, receipts: list,
                 phones=None, admin_replies=None, ai_replies=None, ai_calls=None, stripe=None, account_pages=None,
                 signin_secrets=None, real=None, received=None, own_words=None, agent_sent=None,
                 agent_accounts=None, birthdays=None, public_badges=None, chat_links=None, embed_requests=None,
-                embed_wire=(), embed_wire_checked=None, judge_dropped=0, drafts=(), embed_wire_texts=None) -> dict:
+                embed_wire=(), embed_wire_checked=None, judge_dropped=0, drafts=(), embed_wire_texts=None,
+                made_at=None) -> dict:
     """All arguments except board/proposals are plain dicts as delivered.
 
     connections: set of frozenset({a, b}) pairs that both said yes.
@@ -720,6 +726,9 @@ def leak_report(board, introductions: list, followups: list, receipts: list,
     names, "countries": {account: {"country", "verified", "by"}} as each seated person's slot holds it, raw, and
     "verify": whether the ID check is on (A30); None
     without them.
+    made_at: the session's own record of the board each output was made from (A34): {"intros": {intro id: {"made_at",
+    "sent": the board change it first went out at}}, "followups": [{"n": its place in followups, "made_at", "listings":
+    the listing ids it is to and about}]}; None without it.
     """
     listings = {l.person_id: l for l in board.listings(include_withdrawn=True)}  # what was sent, even if since deleted
 
@@ -1158,6 +1167,11 @@ def leak_report(board, introductions: list, followups: list, receipts: list,
                                                                         "phone": received or ()}):
             find("A30", problem)
 
+    # A34: never from an older board
+    if made_at is not None:
+        for problem in stale_delivery_problems(board, introductions, followups, made_at):
+            find("A34", problem)
+
     # A21 and A22: what went to Stripe, and what is kept from it
     if stripe is not None:
         for problem in stripe_sent_problems(stripe, board):
@@ -1193,6 +1207,65 @@ def leak_report(board, introductions: list, followups: list, receipts: list,
         if embed_wire_texts is not None:
             checked.update(embed_wire_texts=len(embed_wire_texts))
     return {"ok": not findings, "findings": findings, "checked": checked}
+
+
+def stale_delivery_problems(board, introductions: list, followups: list, made_at: dict) -> list:
+    """A34: every introduction and question has a record of the board change it was made from (made_at) and first went
+    out at, made_at no later than that, and no event of any listing in it (an update, a pause, a deletion:
+    board.events) and no change to any of their owners' account facts (board.person_events) came in between, each
+    event read on its own (a change and its undoing in between still counts). Its own walk of the board's events."""
+    problems = []
+    listing_at, person_at = {}, {}
+    for at, lid, _ in board.events():
+        listing_at.setdefault(lid, []).append(at)
+    for at, pid, _ in board.person_events():
+        person_at.setdefault(pid, []).append(at)
+
+    def changed(lid, lo, hi) -> bool:
+        if lid not in listing_at:
+            return True  # never on the board: nothing it could have been made from
+        if any(lo < at <= hi for at in listing_at[lid]):
+            return True
+        return any(lo < at <= hi for at in person_at.get(board.owner_id(lid), ()))
+
+    def whole(n) -> bool:
+        return type(n) is int and n >= 0
+    intros = made_at.get("intros") if isinstance(made_at, dict) else None
+    asked = made_at.get("followups") if isinstance(made_at, dict) else None
+    if not isinstance(intros, dict) or not isinstance(asked, list):
+        return ["no record of the boards outputs were made from"]
+    for intro in introductions:
+        iid = intro.get("intro_id")
+        rec = intros.get(iid)
+        if not isinstance(rec, dict) or not whole(rec.get("made_at")) or not whole(rec.get("sent")) \
+                or not rec["made_at"] <= rec["sent"] <= intro.get("board_change", -1):
+            problems.append(f"{iid}: no record of the board it was made from")
+            continue
+        for x in (intro.get("person_a"), intro.get("person_b")):
+            if changed(x, rec["made_at"], rec["sent"]):
+                problems.append(f"{iid}: listing {x} or its owner changed between the board it was made from "
+                                f"({rec['made_at']}) and its sending ({rec['sent']})")
+    covered = set()
+    for rec in asked:
+        n = rec.get("n") if isinstance(rec, dict) else None
+        if not whole(n) or n >= len(followups) or n in covered or not whole(rec.get("made_at")) \
+                or not isinstance(rec.get("listings"), list) or not rec["listings"] \
+                or rec["listings"][0] != followups[n].get("person_id"):
+            problems.append(f"question record {n!r}: not a record of a question that went out")
+            continue
+        covered.add(n)
+        sent = followups[n].get("board_change")
+        if not whole(sent) or rec["made_at"] > sent:
+            problems.append(f"question {n}: made from a board later than the one it went out at")
+            continue
+        for x in rec["listings"]:
+            if changed(x, rec["made_at"], sent):
+                problems.append(f"question {n}: listing {x} or its owner changed between the board it was made from "
+                                f"({rec['made_at']}) and its sending ({sent})")
+    for n in range(len(followups)):
+        if n not in covered:
+            problems.append(f"question {n}: no record of the board it was made from")
+    return problems
 
 
 _USERNAME_TOKEN = re.compile(r"[A-Za-z0-9_]+")  # a username is exactly such a run, so a leak is a whole token

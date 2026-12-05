@@ -483,3 +483,30 @@ class NoRevealAnywhere(unittest.TestCase):
             self.assertNotIn(canary[b], found[0]["detail"])  # a finding never quotes what leaked
         finally:
             s.store.close()
+
+
+class AgesOnTheBoard(unittest.TestCase):
+    """The age each person turns this year (TRUST.md #172) reaches the board only with their band at entry, through a
+    re-check, or in the Warden's one yearly batch, and it always agrees with the band."""
+
+    def test_an_age_that_contradicts_the_band_never_enters(self):
+        w, board, *_ = roommates_board()
+        lid = board.listings()[0].person_id
+        rec = board.person(lid)
+        bad = replace(rec, id="liar", age_years=80)
+        result = w.admit(bad, replace(board.listing(lid), person_id="liar", owner_id="liar"), board)
+        self.assertFalse(result.accepted)
+        self.assertIn("the account's age must agree with its age band", result.problems)
+
+    def test_the_yearly_batch_writes_only_ages_one_receipt_whatever_happened(self):
+        w, board, *_ = roommates_board()
+        lid = board.listings()[0].person_id
+        rec = board.person(lid)
+        years = rec.age_years if rec.age_years is not None else 26
+        start = len(w.receipts)
+        self.assertEqual(w.ages_changed([replace(rec, age_years=years)], board), [rec.id])
+        self.assertEqual(w.ages_changed([replace(board.person(lid), age_years=years - 1)], board), [])  # never back
+        self.assertEqual(w.ages_changed([], board), [])
+        self.assertEqual([r.check for r in w.receipts[start:]], ["ages_changed"] * 3)
+        self.assertEqual({r.result for r in w.receipts[start:]}, {"pass"})
+        self.assertEqual(board.person(lid).held, rec.held)

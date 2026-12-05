@@ -17,7 +17,8 @@ import this one. It defines:
     first name too, and the badge's own words (BADGE: what the Warden stamps on every match, never a person);
   - the crowd size k (K_CROWD) and the per-person listing cap, shared by the Warden, matching and the audit;
   - a birthday's one written form and the age band it gives as of a day (calendar_date, age_band_on,
-    birthday_problem), so sign-up, accounts and the ID check work out bands the same way.
+    birthday_problem), so sign-up, accounts and the ID check work out bands the same way, and the age someone turns
+    this year (age_facts) a stated dating age range is checked against (ages_meet, band_could_meet; SPEC §5).
 
 Some read helpers read a value the same way everywhere it matters: a place name, how someone will meet
 (in person or online), how far they'll travel, the ages a dating listing asks for, and the distance
@@ -142,7 +143,8 @@ def age_band_index(age: int) -> int:
 
 
 # A birthday (SPEC §2): what sign-up asks instead of an age, so the age band stays current as the years pass. A private
-# account fact: only the age band worked out from it (age_band_on, as of the day it is read) is ever used, shown or sent.
+# account fact: only the age band worked out from it (age_band_on, as of the day it is read) is ever shown or sent; the
+# age someone turns this year (age_facts, Person.age_years) is used only to check a stated dating age range (SPEC §5).
 # One written form, a calendar date as a date input sends it; dates are worked on as (year, month, day) tuples, so
 # this module needs no date library.
 BIRTHDAY_FORM = re.compile(r"(\d{4})-(\d{2})-(\d{2})")
@@ -174,17 +176,84 @@ def age_on(born: tuple, today: tuple) -> int:
     return today[0] - born[0] - ((today[1], today[2]) < (born[1], born[2]))
 
 
+def _band_of(age: int) -> str:
+    """The age band of an age, clamped to YOUNGEST..OLDEST: the one band rule age_band_on and age_facts share, so a
+    band and an age can never disagree."""
+    return AGE_BANDS[age_band_index(min(max(age, YOUNGEST), OLDEST))]
+
+
 def age_band_on(birthday, today) -> Optional[str]:
     """The age band of someone born on birthday, as of today (both YYYY-MM-DD): the one rule every module reads a band
-    from a birthday by. The band is that of their age on the first day of today's year, so every band moves on the same
-    day for everyone (1 January) and never on the person's own birthday: the day a band changes says nothing about the
-    month and day they were born (TRUST.md #137). None when either isn't a date or their age today is under YOUNGEST
-    (someone YOUNGEST today who wasn't yet on 1 January is in the first band); an age past OLDEST is the last band."""
+    from a birthday by. The band is that of their age on 31 December last year (today's year minus their birth year,
+    less one), the same for everyone born in one year, so every band moves on the same day for everyone (1 January)
+    and never on the person's own birthday, and a band never sets apart someone born on 1 January: the day a band
+    changes says nothing about the month and day they were born (TRUST.md #137, #172). None when either isn't a date
+    or their age today is under YOUNGEST (someone YOUNGEST today is in the first band); an age past OLDEST is the last
+    band."""
     born, now = calendar_date(birthday), calendar_date(today)
     if born is None or now is None or age_on(born, now) < YOUNGEST:
         return None
-    age = max(age_on(born, (now[0], 1, 1)), YOUNGEST)
-    return AGE_BANDS[age_band_index(min(age, OLDEST))]
+    return _band_of(now[0] - born[0] - 1)
+
+
+def age_facts(birthday, year) -> Optional[tuple]:
+    """(age band, age_years) of someone born on birthday, in the calendar year `year` (an int): the band as
+    age_band_on gives it (from year minus birth year, less one), and age_years, the age they turn this year (year minus
+    birth year), both clamped to YOUNGEST..OLDEST. Never None for a real date and a year, so it never decides who may
+    sign up (birthday_problem does that, on the real date): a demo clock behind the real date still gives a band.
+    Depends on the birth year alone, never the month or day. None when birthday isn't a date or year isn't an int."""
+    born = calendar_date(birthday)
+    if born is None or type(year) is not int:
+        return None
+    return _band_of(year - born[0] - 1), min(max(year - born[0], YOUNGEST), OLDEST)
+
+
+def band_ages(band) -> range:
+    """The values Person.age_years can take for someone in this age band: 18..25 for the first band (the clamp folds
+    someone turning 18 into it), its lowest age plus one to its highest plus one for the others, 51..99 for the last.
+    Empty for anything that isn't a band."""
+    if band not in AGE_BANDS:
+        return range(0)
+    ages = [a for a in range(YOUNGEST, OLDEST + 1) if _band_of(a - 1) == band]
+    return range(ages[0], ages[-1] + 1)
+
+
+def _ages_hold(span: tuple, age_years: int) -> bool:
+    """Every age someone turning age_years this year is during the year lies in the stated range: they were
+    age_years - 1 (or YOUNGEST, at least) on 1 January and are age_years by 31 December."""
+    lo, hi = span
+    return lo <= max(age_years - 1, YOUNGEST) and age_years <= hi
+
+
+def _span_ok(span) -> bool:
+    return isinstance(span, tuple) and len(span) == 2 and all(type(x) is int for x in span) \
+        and AGE_MIN <= span[0] <= span[1] <= AGE_MAX
+
+
+def ages_meet(span, age_years, band) -> bool:
+    """A stated dating age range (span: (lo, hi) years, as age_span reads it) against one person (SPEC §5, TRUST.md
+    #172): met only if every age they are during this calendar year lies inside it, so "lo-hi" meets people turning
+    lo + 1 to hi this year (a range starting at YOUNGEST also meets people turning YOUNGEST). In this order:
+      1. their shown age band (band) must be a band, read before anything else: a hidden or missing band never meets a
+         stated range, whatever their age;
+      2. age_years (Person.age_years, the age they turn this year) an int in YOUNGEST..OLDEST that agrees with the
+         band: the exact rule;
+      3. age_years None (no birthday): the whole band must meet it, by the exact rule's worst case.
+    Anything else fails. The one rule matching's age bound and the Warden read."""
+    if band not in AGE_BANDS or not _span_ok(span):
+        return False
+    if age_years is None:
+        return all(_ages_hold(span, a) for a in band_ages(band))
+    if type(age_years) is not int or not YOUNGEST <= age_years <= OLDEST or _band_of(age_years - 1) != band:
+        return False
+    return _ages_hold(span, age_years)
+
+
+def band_could_meet(span, band) -> bool:
+    """Could anyone in this shown age band meet this stated range (ages_meet, for some age the band allows)? Shown data
+    only: what matching reads before the Matchmaker AI's verdict, so which pairs are judged never depends on a hidden
+    age."""
+    return band in AGE_BANDS and _span_ok(span) and any(_ages_hold(span, a) for a in band_ages(band))
 
 
 def birthday_problem(birthday, today) -> Optional[str]:
@@ -474,6 +543,14 @@ class Person:
     # Warden in fixed batches (Warden.held_changed); read only by holders only (Listing.holders_only): never on a
     # listing, never shown, never in an output or a request to the Matchmaker AI.
     held: tuple = ()
+    # The age they turn this calendar year (SPEC §5, TRUST.md #172): the year in force on the board's one clock minus
+    # their birth year, clamped to YOUNGEST..OLDEST (age_facts), from the same birthday their age band comes from, so
+    # it always agrees with it. None without a birthday (an account kept from before birthdays, a synthetic person, a
+    # fixture): then a stated range must hold the whole band. An account fact like held, never stored, always worked
+    # out: never on a listing, never shown, never in a view, output, receipt, presenter line, staff card, agent prompt
+    # or request to the Matchmaker AI. Read only by matching's age bound (matcher.ages_ok) and the Warden's
+    # dating_ages_met, kyc_problems and ages_changed.
+    age_years: Optional[int] = None
 
     def held_tokens(self) -> frozenset:
         """The tokens of the badges they hold now (Person.held without its days)."""

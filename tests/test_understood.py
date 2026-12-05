@@ -14,7 +14,7 @@ from belong.agent_llm import SYSTEM_PROMPT, UPDATE_LISTING_TOOL, ClaudeAgent, bu
 from belong.demo import DemoSession
 from belong.matching.marketboard import Marketboard
 from belong.matching.matcher import ShownView, hard_met, understood
-from belong.schema import AGE_BAND_BOUNDS, GENDERS, HIDDEN, MATCH_KINDS, SHOWN, Field, Listing, Person
+from belong.schema import AGE_BAND_BOUNDS, GENDERS, HIDDEN, MATCH_KINDS, SHOWN, Field, Listing, Person, band_ages
 from belong.sim import run
 from belong.synth import generate
 from belong.warden import reason_text
@@ -58,7 +58,8 @@ def board_of(*listings):
     w, board = warden(), Marketboard()
     for l in listings:
         band = l.get("age_band").value
-        result = w.admit(Person(l.person_id, True, band, "t", gender_on(l)), l, board)
+        # Each with a birthday: the age they turn this year is the band's first (schema.band_ages; TRUST.md #172).
+        result = w.admit(Person(l.person_id, True, band, "t", gender_on(l), age_years=band_ages(band)[0]), l, board)
         assert result.accepted, (l.person_id, result.problems)
     return w, board
 

@@ -38,7 +38,8 @@ class Post(ScriptedPost):
 
 def kept(wall=None):
     store = AccountStore(":memory:")
-    s = DemoSession(seed=3, agent=None, people=0, store=store, verify=False,
+    # A session of real accounts: its board runs on real time (the wall clock), the year its ages are worked out for.
+    s = DemoSession(seed=3, agent=None, people=0, store=store, verify=False, real=True,
                     account_key=secrets.token_bytes(32), wall=wall or Clock(DAY))
     s.run_inline = True
     s.plan_numbers["pow_bits"] = 8
@@ -74,7 +75,9 @@ class TheBand(unittest.TestCase):
         self.assertEqual(age_band_on("1991-03-05", "2026-03-05"), "30-34")  # 35 today, 34 on 1 January
         self.assertEqual(age_band_on("1991-03-05", "2026-12-31"), "30-34")
         self.assertEqual(age_band_on("1991-03-05", "2027-01-01"), "35-39")  # 35 on 1 January
-        self.assertEqual(age_band_on("1991-01-01", "2026-01-01"), "35-39")  # 35 on the day itself
+        # Born on 1 January: the band of their age on 31 December last year, like everyone born that year, so a band
+        # never sets 1 January apart (TRUST.md #172).
+        self.assertEqual(age_band_on("1991-01-01", "2026-01-01"), "30-34")
         self.assertEqual(age_band_on("2008-01-01", "2026-01-01"), "18-24")
         self.assertIsNone(age_band_on("2008-01-02", "2026-01-01"))  # 17
         self.assertEqual(age_band_on("2008-06-01", "2026-06-01"), "18-24")  # 18 today, 17 on 1 January: the first band
@@ -218,6 +221,37 @@ class TheBandMovesOn(unittest.TestCase):
         finally:
             s.store.close()
 
+    def test_the_demo_works_out_ages_for_the_real_year(self):
+        """The demo's own clock starts on a fixed day of 2026, but never stays behind the real year: from 2027 it starts
+        on 1 January of that year, so a sign-up's band is that year's, never one band too young, and it still moves on
+        with each 1 January a run crosses."""
+        wall = Clock("2027-02-01T10:00:00")
+        s = DemoSession(seed=7, agent=None, people=0, wall=wall)
+        self.assertEqual((s._ages_year, s.clock.now()[:10]), (2027, "2027-01-01"))
+        s.verify("A", "Odile", "2001-12-31", "woman")  # 25 on 31 December 2026
+        self.assertEqual((s.slots["A"].person.age_band, s.slots["A"].person.age_years), ("25-29", 26))
+        self.assertEqual(s.refresh_age_bands(), 0)
+        s.clock.advance(days=366)  # the demo's clock crosses 1 January
+        s.refresh_age_bands()
+        self.assertEqual((s._ages_year, s.slots["A"].person.age_band), (2028, "25-29"))
+        self.assertEqual(s.slots["A"].person.age_years, 27)
+
+    def test_born_gives_an_underage_birthday_on_every_day_of_the_year(self):
+        """tests.helpers.born and probe.born: under 18 stays under 18 on 31 December too, and an adult's birthday gives
+        their age all year but 31 December, and their age band all year."""
+        from datetime import date
+
+        from belong.schema import age_on
+        for helper in (born, probe.born):
+            year = int(helper(30)[:4]) + 31
+            for day in (date(year, 1, 1), date(year, 6, 30), date(year, 12, 31)):
+                today = day.isoformat()
+                self.assertIsNotNone(birthday_problem(helper(17), today), (helper, today))
+                self.assertLess(age_on(calendar_date(helper(17)), calendar_date(today)), 18)
+                self.assertEqual(age_band_on(helper(30), today), "30-34")
+                if day != date(year, 12, 31):
+                    self.assertEqual(age_on(calendar_date(helper(30)), calendar_date(today)), 30)
+
     def test_a_match_cant_tell_a_birthday_from_the_day_the_band_moved(self):
         """Introduced to someone whose 35th birthday falls on 31 December: what their match sees of their age band
         doesn't change on the birthday, only on 1 January, the day every band moves, so its timing gives no month and
@@ -227,6 +261,7 @@ class TheBandMovesOn(unittest.TestCase):
         wall = Clock("2026-12-29T09:00:00")
         s = DemoSession(seed=7, agent=None, wall=wall)
         s.run_inline = True
+        s.clock.advance(days=78)  # the demo's own clock (the year its ages are worked out for) to 29 December too
         for slot, name, birthday, gender, said in (
                 ("A", "Yuki", "1991-12-31", "woman", "Looking for a language exchange partner in Osaka: I speak "
                  "English natively and want to practice Japanese. Online works for me."),
@@ -245,9 +280,9 @@ class TheBandMovesOn(unittest.TestCase):
         self.assertEqual(seen(), {"30-34"}, "the two are introduced, Yuki's band shown")
         days = {}
         for _ in range(4):  # 30 and 31 December (the birthday), 1 and 2 January
-            wall.advance(days=1)
+            s.clock.advance(days=1)
             s.run_matchmaker(quiet=True)
-            days[s._real_now()[:10]] = seen()
+            days[s.clock.now()[:10]] = seen()
         self.assertEqual(days, {"2026-12-30": {"30-34"}, "2026-12-31": {"30-34"}, "2027-01-01": {"35-39"},
                                 "2027-01-02": {"35-39"}})
         self.assertEqual(a28(s), [])
@@ -260,7 +295,7 @@ class TheBandMovesOn(unittest.TestCase):
             acc = s.account_of[a]
             s.store.new_session(acc, s._real_now())  # someone can sign back in, so the restart keeps it
             wall.advance(days=3)
-            s2 = DemoSession(seed=3, agent=None, people=0, store=s.store, verify=False,
+            s2 = DemoSession(seed=3, agent=None, people=0, store=s.store, verify=False, real=True,
                              account_key=s._account_key, wall=wall)
             self.assertEqual(s2.admin_person(acc)["age_band"], "35-39")  # Belong staff's card while no phone holds it
             slot = s2.seat(acc)
@@ -513,3 +548,87 @@ class TheAudit(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def a34(s):
+    return [f for f in s._leak_report()["findings"] if f["audit"] == "A35"]
+
+
+class TheAgeThisYear(unittest.TestCase):
+    """The age each person turns this year (Person.age_years, TRUST.md #172): from the birthday their band comes from,
+    for the year of the board's one clock, moving with it on 1 January; never on a phone, a view or the presenter's
+    panel; and A35 rebuilds it on its own."""
+
+    def test_age_and_band_come_from_the_birth_year_alone(self):
+        from datetime import date, timedelta
+        from belong.schema import age_facts
+        for n in range(365):
+            b = (date(1991, 1, 1) + timedelta(days=n)).isoformat()
+            self.assertEqual(age_facts(b, 2026), ("30-34", 35), b)
+            self.assertEqual(age_facts(b, 2027), ("35-39", 36), b)
+
+    def test_it_moves_on_1_january_with_the_band_and_alone_and_edits_keep_it(self):
+        wall = Clock("2026-12-31T09:00:00")
+        s = kept(wall)
+        try:
+            a = signed_up(s, "Odile", TURNING)  # 35 this year, band 30-34; next year 36, band 35-39
+            b = signed_up(s, "Ines", "1990-05-05", "woman")  # 36 this year, band 35-39; next year 37, the same band
+            la, lb = live(s, a, "Odile", "30-34"), live(s, b, "Ines", "35-39")
+            self.assertEqual((s.board.person(la).age_years, s.board.person(lb).age_years), (35, 36))
+            wall.advance(days=1)
+            s.run_matchmaker()
+            self.assertEqual((s.board.person(la).age_band, s.board.person(la).age_years), ("35-39", 36))
+            self.assertEqual((s.board.person(lb).age_band, s.board.person(lb).age_years), ("35-39", 37))
+            self.assertEqual(s.slots[b].person.age_years, 37)  # the in-memory record later puts read from
+            receipts = [r.check for r in s.warden.receipts]
+            self.assertEqual(receipts.count("ages_changed"), 1)
+            body = {"intent_text": "Looking for a chess partner in Lyon, evenings.", "exactness": 0.6,
+                    "fields": [{"key": k, "value": v, "visibility": SHOWN} for k, v in
+                               {"first_name": "Ines", "country": "France", "city": "Lyon", "age_band": "35-39",
+                                "seeking": "a chess partner", "offering": "a chess partner"}.items()]}
+            s.submit(b, body, lb)
+            self.assertEqual(s.board.person(lb).age_years, 37)  # an edit never writes the old age back
+            self.assertEqual(a34(s), [])
+            self.assertNotIn("age_years", json.dumps([s.phone_state(a), s.phone_state(b), s.presenter_view()],
+                                                     default=str))
+        finally:
+            s.store.close()
+
+    def test_a_demo_clock_behind_the_real_date_still_gives_a_band(self):
+        """Someone 18 by the real date may be 17 by the demo's clock, behind it: they still get a band and an age. (The
+        demo's clock is never a year behind: with the real date in 2027 it starts on 1 January 2027.)"""
+        s = DemoSession(seed=7, agent=None, people=0, verify=True, wall=Clock("2027-03-01T09:00:00"))
+        s.run_inline = True
+        self.assertEqual(s.clock.now()[:10], "2027-01-01")
+        s.verify("A", "Ines", "2009-01-15", "woman")  # 18 on 15 January 2027
+        person = s.slots["A"].person
+        self.assertEqual((person.age_band, person.age_years), ("18-24", 18))
+        lid = live(s, "A", "Ines", "18-24")
+        self.assertIn(lid, s.board)
+        self.assertEqual(a34(s), [])  # the demo's clock behind the real date
+
+    def test_the_id_checks_birthday_wins_and_the_audit_reads_the_one_in_force(self):
+        s = DemoSession(seed=7, agent=None, people=0, verify=True, wall=Clock(DAY))
+        s.run_inline = True
+        code = s.sms_start("A", "+33612345601")["code"]
+        s.sign_up("A", "sms", "Odile", "1990-03-03", "woman", {"number": "+33612345601", "code": code})
+        lid = live(s, "A", "Odile", "35-39")
+        self.assertEqual(s.board.person(lid).age_years, 36)
+        s.get_verified("A", birthday="1988-03-03")
+        self.assertEqual(s.board.person(lid).age_years, 38)
+        self.assertEqual(a34(s), [])
+
+    def test_a_planted_age_is_found_and_no_finding_carries_an_age(self):
+        s = DemoSession(seed=7, agent=None, people=0, verify=True, wall=Clock(DAY))
+        s.run_inline = True
+        s.verify("A", "Ines", "1990-03-03", "woman")
+        lid = live(s, "A", "Ines", "35-39")
+        person = s.board.person(lid)
+        s.board.set_person(type(person)(**{**person.__dict__, "age_years": 39}))  # planted past the Warden
+        found = a34(s)
+        self.assertTrue(found)
+        view = json.dumps(s.presenter_view({"A": "you"}), default=str)
+        for told in ("39", "1990", "2026", "36"):
+            self.assertNotIn(told, json.dumps(found))
+        self.assertNotIn("age_years", view)
+        self.assertNotIn("1990-03-03", view)

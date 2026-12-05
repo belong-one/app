@@ -16,7 +16,8 @@ meaning, so no pair is ever proposed or refused here by words:
      Every listing passing them is a candidate; which ones the Matchmaker AI reads first is ordered by embeddings of
      the same entries it is sent (hybrid.py), never by words here.
   3. The hard bounds of a pair (hard_met): the same kind; for dating, the other's shown gender and age band in what is
-     wanted (_dating_met); and a wish on a step scale (details_hard) only where both sides use the identical declared
+     wanted (_dating_met: with a range stated, could anyone in the band meet it exactly; the exact age each person turns
+     this year, Person.age_years, is applied both ways only after the Matchmaker AI's verdict, ages_ok, SPEC §5); and a wish on a step scale (details_hard) only where both sides use the identical declared
      scale and the person marked it required or their listing strict. Never one person's two listings, verified people
      only (verified_ok) and holders only (held_ok), both ways.
   4. Never the only reason: a proposal needs a reason both people show (reason_fields: where they can meet, the open
@@ -33,8 +34,8 @@ import re
 from dataclasses import dataclass, field, replace
 
 from ..schema import (AGE_BANDS, FOLLOWUP_MENU, FREE_TEXT_MAX, GENDERS, HIDDEN, K_CROWD, MATCH_KINDS, STRICT_EXACTNESS,
-                      Listing, age_bands_for, age_span, canonical, comparable, detail_reasons, open_on, satisfies,
-                      says_nothing, split_key, unnamed_detail)
+                      Listing, age_bands_for, age_span, ages_meet, band_could_meet, canonical, comparable,
+                      detail_reasons, open_on, satisfies, says_nothing, split_key, unnamed_detail)
 from .contract import FollowUp, MatchResult, Matcher, Proposal  # noqa: F401 (re-exported)
 from .intent import ParsedIntent, default_age_range
 from .marketboard import Marketboard
@@ -79,22 +80,43 @@ def understood(view: ShownView) -> ParsedIntent:
     seeking = tuple(sorted(set(genders))) if isinstance(genders, (tuple, list)) and genders \
         and set(genders) <= set(GENDERS) else ()
     span = age_span(view.get("wants_age"))
-    return ParsedIntent("dating", seeking=seeking, age_range=age_bands_for(*span) if span else None)
+    return ParsedIntent("dating", seeking=seeking, age_range=age_bands_for(*span) if span else None,
+                        age_years=span)
 
 
 def _dating_met(ap: ParsedIntent, av: ShownView, bv: ShownView) -> bool:
-    """Dating's own rules: B's shown gender is one A wants, and B's shown age band is in A's range."""
+    """Dating's own rules on shown data: B's shown gender is one A wants, and B's shown age band could meet A's stated
+    range (schema.band_could_meet: someone in it could, exactly, with no slack: neither a wide net nor a close match
+    widens a stated range), or with no range stated is within one band either side of A's own. Which pairs are judged
+    never depends on anyone's hidden age: the exact age is checked only after the verdict (ages_ok)."""
     gender, band = bv.get("gender"), bv.get("age_band")
     # Someone open to anyone doesn't need to know your gender; anyone else needs it shown (a hidden
     # gender never decides a match, so it can't count for them).
     anyone = set(GENDERS) <= set(ap.seeking)
     if band not in AGE_BANDS or not (anyone or gender in ap.seeking):
         return False
+    if ap.age_years is not None:
+        return band_could_meet(ap.age_years, band)
     # No age range said: not a strict preference (as with any detail they didn't say), so one age band
     # either side of their own shown band (default_age_range in intent.py).
-    lo, hi = ap.age_range or default_age_range(av.get("age_band"))
+    lo, hi = default_age_range(av.get("age_band"))
     slack = 1 if av.exactness < 0.5 else 0
     return lo - slack <= AGE_BANDS.index(band) <= hi + slack
+
+
+def ages_ok(run: "Reading", a: str, b: str) -> bool:
+    """A stated dating age range, both ways, exactly (SPEC §5, TRUST.md #172): for each of the two that is dating and
+    states a range, the other's age this year (run.ages, Person.age_years from the board) must meet it by
+    schema.ages_meet, which fails a hidden or missing shown age band before it reads the age. Applied only after the
+    Matchmaker AI's verdict, to a pair that would otherwise be proposed (hybrid.LLMMatcher.match, proposal_for), never
+    before: which pairs wait, are judged or are asked about never depends on a hidden age, and the age never enters a
+    score, an order or a request."""
+    for x, y in ((a, b), (b, a)):
+        p = run.parsed[x]
+        if p.kind == "dating" and p.age_years is not None \
+                and not ages_meet(p.age_years, run.ages.get(y), run.views[y].get("age_band")):
+            return False
+    return True
 
 
 def details_hard(av: ShownView, bv: ShownView) -> bool:
@@ -237,6 +259,9 @@ class Reading:
     verified: dict = field(default_factory=dict)
     # Listing id -> the tokens of the badges its person holds now (Person.held), for held_ok.
     holds: dict = field(default_factory=dict)
+    # Listing id -> the age its person turns this year (Person.age_years), for ages_ok only: never in a request, a
+    # view, a score or an order.
+    ages: dict = field(default_factory=dict)
 
 
 def held_ok(listings: dict, holds: dict, a: str, b: str) -> bool:
@@ -309,7 +334,9 @@ class Bounds:
         pairs = {tuple(sorted((a, b))) for a, cands in lists.items() for b in cands
                  if listings[a].owner != listings[b].owner and verified_ok(listings, verified, a, b)
                  and held_ok(listings, holds, a, b)}
-        return Reading(listings, views, parsed, followups, lists, sorted(pairs), board.value_counts(), verified, holds)
+        ages = {pid: board.person(pid).age_years for pid in listings}
+        return Reading(listings, views, parsed, followups, lists, sorted(pairs), board.value_counts(), verified, holds,
+                       ages)
 
     def hidden_part(self, run: "Reading", a: str, b: str) -> tuple:
         """The hidden fields that raise a pair's score (hidden_overlap, crowd-gated) and the bonus they give."""
@@ -326,8 +353,8 @@ class Bounds:
         person offers and what the other offers to what they look for (_after_yes), so what is left is that the
         structured bounds hold both ways after it (a wish either of them shows must already hold)."""
         listings, views, parsed = run.listings, run.views, run.parsed
-        if not near:
-            return []
+        if not near or "dating" in (parsed[a].kind, parsed[b].kind):
+            return []  # never between dating listings: a question would tell an age fit without an introduction
         av_, bv_ = views[a], views[b]
         la, lb = listings[a], listings[b]
         possible = (la.notify_questions and lb.notify_close) or (lb.notify_questions and la.notify_close)
@@ -347,21 +374,27 @@ class Bounds:
         return offers
 
     def finish(self, board: Marketboard, run: "Reading", candidates: list, also_offer: dict, focus=None,
-               load=None, matched=()) -> MatchResult:
+               load=None, matched=(), seen=None) -> MatchResult:
         """Step 6 and the questions: the best pairs among the candidates (every one already passed every check
         above, with the Matchmaker AI's verdict), and the questions to ask (age range, "also offer", and "include close matches?").
-        matched: listings that already have a match from an earlier run (introduced, so no longer a candidate)."""
+        matched: listings that already have a match from an earlier run (introduced, so no longer a candidate).
+        seen: the listings with an introduction their person knows of (the demo passes them), or None. Given,
+        "include close matches?" is withheld only from those: a pair the Matchmaker AI approved that was capped, held
+        back, or went one way to the other person looks exactly like "no match yet", so the question never tells that
+        someone passed a stated age range (TRUST.md #172). None (the simulation and tests): any candidate or earlier
+        match withholds it, as before."""
         listings, followups = run.listings, list(run.followups)
         has_match = {pid for p in candidates for pid in (p.person_a, p.person_b)} | set(matched)
         for pid, fu in sorted(also_offer.items()):
             if pid not in has_match and fu.about not in has_match:
                 followups.append(fu)
+        no_question = has_match if seen is None else set(seen)
         # No match yet and close matches off: ask whether to include them (the Warden asks only once).
         # A yes turns on close matches only; questions keep their own choice. Close matches already look a little wider.
         for pid in sorted(listings):
             if focus is not None and pid not in focus:
                 continue
-            if not listings[pid].notify_close and pid not in has_match and pid not in also_offer:
+            if not listings[pid].notify_close and pid not in no_question and pid not in also_offer:
                 followups.append(FollowUp(pid, "broaden"))
 
         # Exact matches first; a close match only fills a spare slot, at most one per listing.

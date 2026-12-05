@@ -10,8 +10,8 @@ a detail written wrongly (or differently, as the dialects do) shows up as a wron
 from __future__ import annotations
 
 from .places import km_between
-from .schema import TRAVEL
-from .synth import CITIES, COUNTRY_NAMES, Persona, Truth
+from .schema import AGE_BANDS, TRAVEL, age_span, ages_meet
+from .synth import CITIES, COUNTRY_NAMES, Persona, Truth, ages_in_years
 
 
 def _sched_overlap(x, y) -> bool:
@@ -42,6 +42,8 @@ def truth_intent_met(a: Truth, b: Truth) -> bool:
     if a.kind == "dating":
         if b.gender not in a.seeking:
             return False
+        if not a.omit_age:  # a stated range, in years, met exactly (no slack) by the age they turn this year
+            return ages_meet(age_span(ages_in_years(a.age_range)), b.age + 1, AGE_BANDS[b.age_idx])
         slack = 1 if a.exactness < 0.5 else 0
         lo, hi = a.age_range
         return lo - slack <= b.age_idx <= hi + slack

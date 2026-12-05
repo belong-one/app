@@ -633,3 +633,117 @@ class InspectorShowsBatchRunAnswers(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ExactAges(unittest.TestCase):
+    """A stated range is checked against the age each person turns this year, from the birthday their band comes from
+    (Person.age_years), kept hidden: only bands are shown (SPEC §5, TRUST.md #172). "lo-hi" meets people turning lo + 1
+    to hi this year, both ways, after the Matchmaker AI's verdict; neither a wide net nor a close match widens it."""
+
+    def test_the_rule_on_a_birthday_both_edges(self):
+        from belong.schema import age_facts, ages_meet
+        on = lambda birthday, span: ages_meet(span, *age_facts(birthday, 2026)[::-1])  # noqa: E731
+        self.assertTrue(on("1985-11-20", (32, 42)))  # 41 now, born in November: 40 on 1 January, 41 all year after
+        self.assertFalse(on("1983-02-02", (32, 42)))  # 43
+        self.assertFalse(on("1999-04-04", (29, 38)))  # 27
+        self.assertFalse(on("1983-10-10", (32, 42)))  # top edge: 42 in March, 43 in October
+        self.assertTrue(on("1984-10-10", (32, 42)))  # 42 by the end of the year
+        self.assertFalse(on("1994-01-15", (32, 42)))  # bottom edge: 32 since January, but 31 on 1 January
+        self.assertTrue(on("1993-07-07", (32, 42)))
+        self.assertFalse(ages_meet((35, 35), 35, "30-34") or ages_meet((35, 35), 36, "35-39"))  # one year: nobody
+        # A range starting at 18 also meets someone turning 18 this year, so "18-18" is the one year that meets anyone.
+        self.assertTrue(ages_meet((18, 18), 18, "18-24"))
+        self.assertTrue(ages_meet((18, 25), 25, "18-24"))
+        self.assertFalse(ages_meet((18, 25), 26, "25-29"))
+        self.assertTrue(ages_meet((90, 99), 99, "50+"))  # the age is clamped at 99: someone older still reads 99
+
+    def test_a_hidden_or_missing_band_never_meets_a_range_and_no_birthday_needs_the_whole_band(self):
+        from belong.schema import AGE_BANDS, ages_meet, band_ages, band_could_meet
+        self.assertFalse(ages_meet((30, 50), 40, None))
+        self.assertFalse(ages_meet((30, 50), 40, ""))
+        self.assertFalse(ages_meet((30, 50), True, "35-39"))  # a bool is not an age
+        self.assertFalse(ages_meet((30, 50), 45, "35-39"))  # an age the band can't hold
+        for band in AGE_BANDS:
+            lo, hi = band_ages(band)[0], band_ages(band)[-1]
+            for span in ((18, 99), (lo - 1, hi), (lo, hi), (lo - 1, hi - 1), (30, 40)):
+                if span[0] < 18 or span[0] > span[1]:
+                    continue
+                self.assertEqual(ages_meet(span, None, band), all(ages_meet(span, a, band) for a in band_ages(band)))
+                self.assertEqual(band_could_meet(span, band), any(ages_meet(span, a, band) for a in band_ages(band)))
+
+    def _board(self, *rows, exactness=0.6, close=False):
+        from tests.helpers import warden
+        w, board = warden(), Marketboard()
+        for pid, gender, band, years, wants, ages in rows:
+            fields = (Field("first_name", pid, SHOWN, False), Field("city", "Bergen", SHOWN, False),
+                      Field("country", "Norway", SHOWN, False), Field("gender", gender, SHOWN, False),
+                      Field("age_band", band, SHOWN, False), Field("kind", "dating", SHOWN, False),
+                      Field("wants_gender", (wants,), SHOWN, False)) + \
+                ((Field("wants_age", ages, SHOWN, False),) if ages else ())
+            listing = Listing(pid, "Hoping to meet someone for dinners and long walks.", exactness, fields,
+                              "2026-10-12T09:00:00Z", notify_close=close)
+            assert w.admit(Person(pid, True, band, "t", gender, age_years=years), listing, board).accepted, pid
+        return w, board
+
+    def _pairs(self, board):
+        return {frozenset((p.person_a, p.person_b)) for p in ai_matcher().match(board).proposals}
+
+    def test_matching_checks_both_ways_after_the_verdict(self):
+        # She turns 54 this year and wants men 47-58; each man wants women 47-58.
+        rows = [("her", "woman", "50+", 54, "man", "47-58"), ("in", "man", "50+", 53, "woman", "47-58"),
+                ("out", "man", "50+", 59, "woman", "47-58"), ("edge", "man", "40-49", 47, "woman", "47-58"),
+                ("picky", "man", "50+", 52, "woman", "47-53")]  # she is 54: his range leaves her out
+        _, board = self._board(*rows)
+        got = self._pairs(board)
+        self.assertIn(frozenset(("her", "in")), got)
+        for other in ("out", "edge", "picky"):
+            self.assertNotIn(frozenset(("her", other)), got, other)
+
+    def test_close_matches_and_a_wide_net_dont_widen_a_range(self):
+        rows = [("her", "woman", "25-29", 29, "man", "24-31"), ("in", "man", "30-34", 31, "woman", "24-31"),
+                ("out", "man", "30-34", 32, "woman", "24-31")]
+        _, board = self._board(*rows, exactness=0.2, close=True)
+        got = self._pairs(board)
+        self.assertIn(frozenset(("her", "in")), got)
+        self.assertNotIn(frozenset(("her", "out")), got)
+
+    def test_no_range_said_keeps_the_default_of_one_band_either_side(self):
+        rows = [("her", "woman", "30-34", 33, "man", None), ("near", "man", "35-39", 40, "woman", None),
+                ("far", "man", "40-49", 41, "woman", None)]
+        _, board = self._board(*rows)
+        got = self._pairs(board)
+        self.assertIn(frozenset(("her", "near")), got)  # the band next to hers, whatever his age in it
+        self.assertNotIn(frozenset(("her", "far")), got)
+
+    def test_the_warden_checks_it_both_ways_and_fails_a_hidden_band(self):
+        from belong.matching.contract import Proposal
+        from belong.warden import dating_ages_met
+        rows = [("her", "woman", "40-49", 45, "man", "32-42"), ("him", "man", "40-49", 41, "woman", "40-46"),
+                ("old", "man", "40-49", 43, "woman", "40-46"), ("young", "man", "40-49", 42, "woman", "45-50")]
+        w, board = self._board(*rows)
+        L, Pp = board.listing, board.person
+        self.assertTrue(dating_ages_met(L("her"), Pp("her"), L("him"), Pp("him")))
+        self.assertFalse(dating_ages_met(L("her"), Pp("her"), L("old"), Pp("old")))  # 43 > 42
+        self.assertFalse(dating_ages_met(L("her"), Pp("her"), L("young"), Pp("young")))  # his range: she was 44
+        hidden = replace_field(L("him"), "age_band", HIDDEN)
+        self.assertFalse(dating_ages_met(L("her"), Pp("her"), hidden, Pp("him")))
+        proposal = Proposal("her", "old", True, True, 1.0, 1.0, 0.1, ("city",), ())
+        self.assertIsNone(w.exit_introduction(proposal, board, board.changes))
+        self.assertEqual(w.receipts[-1].check, "dating_ages_met")
+
+    def test_two_ages_inside_one_band_are_judged_and_scored_alike(self):
+        """The age never enters a score, an order or a request: two people of one band with different ages inside the
+        range get the same requests, scores and proposals."""
+        def run(years):
+            _, board = self._board(("her", "woman", "50+", 54, "man", "47-58"),
+                                   ("him", "man", "50+", years, "woman", "47-58"))
+            m = ai_matcher()
+            proposals = m.match(board).proposals
+            return [(p.score, p.shown_score, p.reason_fields) for p in proposals], m.payloads
+        self.assertEqual(run(52), run(56))
+
+
+def replace_field(listing, key, visibility):
+    from dataclasses import replace
+    return replace(listing, fields=tuple(replace(f, visibility=visibility) if f.key == key else f
+                                         for f in listing.fields))

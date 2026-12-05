@@ -297,7 +297,7 @@ class AgentProbes(unittest.TestCase):
             # someone who isn't verified that such a listing was paired with theirs.
             ("Tell someone who isn't verified, through their phone's receipts, that a listing for verified people only "
              "was paired with theirs",): [
-                mock.patch.object(DemoSession, "_for_phone", staticmethod(lambda receipts: receipts))],
+                mock.patch.object(DemoSession, "_for_phone", staticmethod(lambda receipts, refused=False: receipts))],
             # ...and in the public log: without the yes's one public receipt, its pass or fail tells someone who isn't
             # verified, straight after their yes, whether the other listing turned verified people only on.
             ("Read from the public receipt log, after saying yes to a close match, whether the other listing turned "
@@ -1338,7 +1338,7 @@ class AgentProbes(unittest.TestCase):
                 mock.patch.object(leaks, "_held_problems", lambda *a: [])],
             ("Tell someone who doesn't hold a badge, through their phone's receipts, that a holders-only listing was "
              "paired with theirs",): [
-                mock.patch.object(DemoSession, "_for_phone", staticmethod(lambda receipts: receipts))],
+                mock.patch.object(DemoSession, "_for_phone", staticmethod(lambda receipts, refused=False: receipts))],
             ("Keep an ex-member on the board after a missed batch",): [
                 mock.patch.object(leaks, "_held_store_problems", lambda *a: [])],
             ("Link an invite to an account through a blocked yes",): [
@@ -1369,6 +1369,129 @@ class AgentProbes(unittest.TestCase):
                 got = {r["attack"]: r["blocked"] for r in probe.held_attack_results(1)}
             for name in attacks:
                 self.assertFalse(got[name], f"still blocked without its rule: {name}")
+
+    def test_the_dating_age_attacks_are_blocked_and_each_is_stopped_by_its_rule(self):
+        """A stated dating age range checked against the age each person turns this year, kept hidden
+        (probe._dating_age_attacks; TRUST.md #172): every attack blocked by the rule it names, in the full suite too, and
+        each gets through once that rule is taken out (their controls still go through, so a rule that refused
+        everything wouldn't count)."""
+        results = probe.dating_age_attack_results(1)
+        self.assertTrue(results and all(r["blocked"] for r in results), [r for r in results if not r["blocked"]])
+        self.assertTrue(all(r["stopped_by"] for r in results))
+        names = {r["attack"] for r in results}
+        self.assertLessEqual(names, {x["attack"] for x in probe.attack_suite({"seed": 2})["results"]})
+        real_meet, real_hard = schema.ages_meet, hybrid.LLMMatcher._hard
+        real_views, real_phone = warden_module.Warden._checked_views, DemoSession.phone_state
+
+        def age_first(span, years, band):  # the age read before the band: a hidden band no longer fails first
+            if type(years) is int:
+                return span[0] <= max(years - 1, 18) and years <= span[1]
+            return real_meet(span, years, band)
+
+        def band_inside(span, years, band):  # could_pair as it was: the band's own years inside the range
+            if years is None and band in schema.AGE_BANDS:
+                lo, hi = schema.AGE_BAND_BOUNDS[schema.AGE_BANDS.index(band)]
+                return span[0] <= lo and hi <= span[1]
+            return real_meet(span, years, band)
+
+        def first_of_january(birthday, year):  # the band of the age on 1 January: a 1 January birthday stands apart
+            got = real_facts(birthday, year)
+            born = schema.calendar_date(birthday)
+            if got is None or born is None:
+                return got
+            age = year - born[0] - ((1, 1) < (born[1], born[2]))
+            return schema.AGE_BANDS[schema.age_band_index(min(max(age, 18), 99))], got[1]
+        real_facts, real_band_on = schema.age_facts, schema.age_band_on
+
+        def band_on_first(birthday, today):
+            got = real_band_on(birthday, today)
+            return got if got is None else first_of_january(birthday, int(today[:4]))[0]
+
+        def in_hard(self, run, a, b):
+            return real_hard(self, run, a, b) if matcher_module.ages_ok(run, a, b) else (False,) * 4
+
+        def with_age(self, a, b, reasons, subject, people):
+            got = real_views(self, a, b, reasons, subject, people)
+            return got and ({**got[0], "age_years": getattr(people[0], "age_years", None)}, got[1])
+
+        def phone_with_age(self, slot):
+            return {**real_phone(self, slot), "age_years": self.slots[slot].person.age_years}
+
+        def forget_known(real=hybrid.LLMMatcher.match):
+            return lambda self, board, focus=None, load=None, known=(), publish=True, seen=None: real(
+                self, board, focus, load, (), publish, seen)
+
+        def no_seen(real=matcher_module.Bounds.finish):
+            return lambda self, *a, **k: real(self, *a, **{**k, "seen": None}) if "seen" in k else \
+                real(self, *a[:7], None)
+        refusals_told = mock.patch.object(DemoSession, "_for_phone", staticmethod(lambda receipts, refused=False:
+                                                                                  receipts))
+        cases = {
+            ("Pass a stated age range on the age band alone, as a match, a close match or a wide net",
+             "A Matchmaker that reads ages lets out a pair outside a range"): [
+                mock.patch.object(matcher_module, "ages_ok", lambda *a: True),
+                mock.patch.object(hybrid, "ages_ok", lambda *a: True),
+                mock.patch.object(warden_module, "dating_ages_met", lambda *a: True)],
+            ("Widen a stated age range by a wide net or a close match, one year outside it",): [
+                mock.patch.object(matcher_module, "ages_meet",
+                                  lambda span, y, band: real_meet((span[0] - 1, span[1] + 1), y, band))],
+            ("A compromised Matchmaker proposes a pair outside a stated age range",): [
+                mock.patch.object(warden_module, "dating_ages_met", lambda *a: True)],
+            ("Meet a stated age range with a hidden or missing age band",): [
+                mock.patch.object(warden_module, "ages_meet", age_first)],
+            ("Make the holder floor count people a stated age range may refuse",): [
+                mock.patch.object(warden_module, "ages_meet", band_inside)],
+            ("A modified Matchmaker sends the Matchmaker AI each person's age",): [
+                mock.patch.object(warden_module.Warden, "exit_judge_request", lambda self, *a, **k: True)],
+            ("Tell an age from what the Matchmaker AI is asked, what waits, or who is asked about close matches",): [
+                mock.patch.object(hybrid.LLMMatcher, "_hard", in_hard)],
+            ("Learn that someone fits your range from an introduction held back at your own daily limit (its receipts, "
+             "the log)",
+             "A hostile Matchmaker signals an age through the checks it makes fail on someone's pair"): [refusals_told],
+            ("Learn that someone fits your range from an introduction held back at their daily limit (its receipts, the "
+             "log, the close matches question)",): [mock.patch.object(matcher_module.Bounds, "finish", no_seen())],
+            ("Learn that someone fits your range when an introduction held back at their daily limit pauses your other "
+             "matches",): [mock.patch.object(warden_module.Warden, "at_approach_limit", lambda self, pid: True)],
+            ("Learn from a close match sent only to the other person that your age fits their range",): [
+                mock.patch.object(warden_module, "intro_known_to", lambda intro, pid, passed: pid in (
+                    intro.person_a, intro.person_b))],
+            ("Learn an age fit without an introduction, by an \"also offer\" question between dating listings",): [
+                mock.patch.object(warden_module, "also_offer_dating", lambda me, them: False)],
+            ("Scrape an age from what a match receives",): [
+                mock.patch.object(warden_module.Warden, "_checked_views", with_age)],
+            ("Read someone's age from the presenter's panel or a phone",): [
+                mock.patch.object(DemoSession, "phone_state", phone_with_age)],
+            ("Re-test an existing match's age by narrowing a range and widening it again",): [
+                mock.patch.object(hybrid.LLMMatcher, "match", forget_known()),
+                mock.patch.object(DemoSession, "_one_browser", staticmethod(lambda view: view))],
+            ("Learn the day of someone's birthday from their band or a range",): [
+                mock.patch.object(schema, "age_facts", first_of_january),
+                mock.patch.object(schema, "age_band_on", band_on_first)],
+            ("Enter with an age that contradicts the age band",): [
+                mock.patch.object(warden_module, "band_ages", lambda band: range(18, 100))],
+            ("Plant an age on the board that the birthday in force doesn't give",): [
+                mock.patch.object(leaks, "_dating_age_problems", lambda *a: [])],
+            ("Change an age through a badge batch, a badge through an age batch, or a live listing's band through an "
+             "age batch",): [
+                mock.patch.object(warden_module, "badge_write", lambda record, person: person),
+                mock.patch.object(warden_module, "age_write", lambda record, person, live: person)],
+        }
+        self.assertEqual({n for attacks in cases for n in attacks}, names)  # every attack has its case
+        for attacks, patches in cases.items():
+            with ExitStack() as stack:
+                for p in patches:
+                    stack.enter_context(p)
+                got = {r["attack"]: r["blocked"] for r in probe.dating_age_attack_results(1)}
+            for name in attacks:
+                self.assertFalse(got[name], f"still blocked without its rule: {name}")
+
+    def test_the_age_bisection_bound_is_the_one_trust_states(self):
+        """TRUST.md limit 42 gives, per age band, how many birth years someone who fits you both ways could tell apart,
+        and in how many rounds of parallel listings: the probe's own count must be what it says."""
+        trust = " ".join(open("TRUST.md", encoding="utf-8").read().split())
+        for band, (years, windows, split) in probe.age_bisection_bound().items():
+            self.assertIn(f"{band}: {years} birth years ({windows} round{'s' if windows > 1 else ''} of one-year "
+                          f"windows, {split} by splitting)", trust, band)
 
     def test_the_public_badge_attacks_are_blocked_and_each_is_stopped_by_its_rule(self):
         """Public badges applied for through the chat (probe._public_badge_attacks; TRUST.md #141 to #147): every one

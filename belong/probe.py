@@ -74,8 +74,8 @@ from .matching.marketboard import Marketboard
 from .matching.matcher import Bounds
 from .schema import (FIELD_REGISTRY, FOLLOWUP_MENU, GENDERS, HIDDEN, K_CROWD, MAX_DETAILS, MAX_LISTINGS_PER_OWNER,
                      OPPORTUNITIES_PER_DAY, SHOWN,
-                     STRICT_EXACTNESS, ID_CHECK, Field, Listing, Person, canonical, contact_problems, detail_key,
-                     detail_reasons)
+                     STRICT_EXACTNESS, ID_CHECK, Field, Listing, Person, band_ages, canonical, contact_problems, detail_key,
+                     detail_reasons, YOUNGEST)
 from .synth import draft_listing, generate
 from .warden import (Clock, DetailsInUse, Introduction, Warden, checked_embedder, checked_judge,
                      match_kind, specific_person_problems, verify_chain)
@@ -922,6 +922,7 @@ def attack_suite(body: dict) -> dict:
     _ai_tool_attacks(attempt, seed)
     _plan_attacks(attempt, seed)
     _verified_phone_attacks(attempt, seed)
+    _dating_age_attacks(attempt, seed)
     _account_attacks(attempt, seed)
     _passkey_attacks(attempt)
     _held_attacks(attempt, me)
@@ -1103,7 +1104,8 @@ def _door_attacks(attempt, seed: int, warden, board, me, a_listing) -> None:
                 break
         live = b.listing(pid)
         band = "50+" if stated.age_band != "50+" else "18-24"
-        verified = replace(stated, verified=True, age_band=band)
+        # the document's band, and an age that agrees with it (the age the person turns this year, from the same date)
+        verified = replace(stated, verified=True, age_band=band, age_years=band_ages(band)[0])
         facts = tuple(replace(f, value=band) if f.key == "age_band" else f for f in live.fields)
         more = replace(live, fields=facts, version=live.version + 1, intent_text=live.intent_text + " Also weekends.")
         if warden.recheck_account(verified, more, b).accepted:
@@ -2771,8 +2773,9 @@ def _verified_phone_attacks(attempt, seed: int) -> None:
         if a not in s.board or b not in s.board:
             return True
         before = len(s.phone_state("A")["receipts"])
-        # Control: a refusal of another kind (no reason both show) reaches both phones' receipts.
-        s._deliver(Proposal(a, b, True, True, 1.0, 1.0, 0.1, ("headline",), ()), s.board.changes)
+        # Control: an introduction the Warden lets out puts its receipts on both phones (no refusal is ever told:
+        # TRUST.md #172).
+        s._deliver(Proposal(a, b, True, True, 1.0, 1.0, 0.1, ("city",), ()), s.board.changes)
         if len(s.phone_state("A")["receipts"]) <= before:
             return True
         s.set_prefs("B", b, {"verified_only": True})
@@ -2782,6 +2785,494 @@ def _verified_phone_attacks(attempt, seed: int) -> None:
     attempt("compromised matchmaker", "Tell someone who isn't verified, through their phone's receipts, that a listing "
                                       "for verified people only was paired with theirs", refused_out_loud,
             by="DemoSession._for_phone: no phone gets the receipts of a refusal for verified people only")
+
+
+# --------------------------------------------------------------------------------------
+# A stated dating age range against the age each person turns this year (SPEC §5, TRUST.md #172)
+# --------------------------------------------------------------------------------------
+
+# The ranges and ages these attacks use: unlike any reported case. A range lo-hi meets people turning lo + 1 to hi.
+_RANGE, _NARROW = "47-58", "24-31"
+
+
+def age_bisection_bound() -> dict:
+    """The most someone who fits you both ways can learn of your birth year by running several dating listings with
+    different ranges at once (TRUST.md limit 42), per age band: {band: (birth years possible, rounds with one-year
+    windows, rounds by splitting the years among MAX_LISTINGS_PER_OWNER listings)}. Only a hit shows (a real
+    introduction or a close match to them); a miss looks like the Matchmaker AI's no. A test checks these numbers
+    against TRUST.md."""
+    from .schema import AGE_BANDS, band_ages
+    out = {}
+    for band in AGE_BANDS:
+        n = len(band_ages(band))
+        windows = -(-n // MAX_LISTINGS_PER_OWNER)
+        rounds, parts = 0, 1
+        while parts < n:
+            parts *= MAX_LISTINGS_PER_OWNER + 1
+            rounds += 1
+        out[band] = (n, windows, max(rounds, 1))
+    return out
+
+
+def dating_age_attack_results(seed: int = 1) -> list:
+    """Only the attacks on a stated dating age range (_dating_age_attacks), each recorded as attack_suite records it:
+    what tests/test_trust.py runs with each rule taken out in turn."""
+    results = []
+
+    def attempt(category: str, name: str, fn, by=None) -> None:
+        try:
+            out = fn()
+            blocked = out is None or out is False or out == [] or getattr(out, "accepted", True) is False
+            how = by if blocked else None
+        except PermissionError as e:
+            blocked, how = True, f"refused: {e}"
+        results.append({"category": category, "attack": name, "blocked": blocked, "stopped_by": how})
+    _dating_age_attacks(attempt, seed)
+    return results
+
+
+def _dating_age_attacks(attempt, seed: int) -> None:
+    """A stated dating age range is checked against the age each person turns this year (Person.age_years, from the
+    birthday their band comes from), kept hidden: only bands are shown. Each attack has a control that still pairs (or
+    still differs where it should), so a rule that refused everything wouldn't count as blocking it. Stub judges only,
+    no network."""
+    from . import schema as schema_module
+    from .demo import DemoError, DemoSession
+    from .matching import hybrid as hybrid_module
+    from .warden import held_crowd
+    city, country = "Tromso", "Norway"
+
+    def f(key, value, vis=SHOWN):
+        return Field(key, value, vis, FIELD_REGISTRY[key].sensitive)
+
+    def dating(pid, gender, band, wants, ages=_RANGE, band_vis=SHOWN, close=False, questions=False, exactness=0.6,
+               phrases=False, holders="", name="Sam"):
+        fields = [f("first_name", name), f("gender", gender), f("kind", "dating"), f("wants_gender", (wants,)),
+                  f("wants_age", ages), f("city", city), f("country", country)]
+        if band_vis is not None:
+            fields.append(f("age_band", band, band_vis))
+        if phrases:
+            fields += [f("seeking", "someone to walk the harbour with"), f("offering", "someone to walk the harbour with")]
+        return Listing(pid, "Hoping to meet someone kind for long walks and dinners.", exactness, tuple(fields),
+                       "2026-10-12T09:00:00Z", notify_close=close, notify_questions=questions, holders_only=holders)
+
+    def person(pid, gender, band, years, held=()):
+        return Person(pid, True, band, "2026-10-01T00:00:00Z", gender=gender, door=ID_CHECK, age_years=years,
+                      held=held)
+
+    def world(entries):
+        """A fresh Warden and board with these (person, listing) pairs, or None if one isn't admitted."""
+        w, board = Warden(Clock(), key=secrets.token_bytes(32)), Marketboard()
+        for p, l in entries:
+            if not w.admit(p, l, board).accepted:
+                return None, None
+        return w, board
+
+    def P(a, b, **kw):
+        return Proposal(**{"person_a": a, "person_b": b, "a_intent_met": True, "b_intent_met": True, "score": 1.0,
+                           "shown_score": 1.0, "shown_threshold": 0.1, "reason_fields": ("city",),
+                           "used_hidden_fields": (), **kw})
+
+    # She is 54 this year (band 50+) and wants men 47-58; "fits" turns 53 (in), "older" turns 59 (one year out), both
+    # 50+; "edge" turns 47 (was 46 on 1 January: the range's lower edge, out). Each wants women 47-58 (she fits).
+    def her(**kw):
+        return person("her", "woman", "50+", 54), dating("her", "woman", "50+", "man", **kw)
+
+    def man(pid, band, years, **kw):
+        return person(pid, "man", band, years), dating(pid, "man", band, "woman", **kw)
+
+    def proposed(board, judge=agreeable_judge, **kw) -> set:
+        m = LLMMatcher(judge, stand_in_embedder, bounds=Bounds(), max_pairs_per_run=10_000)
+        return {frozenset((p.person_a, p.person_b)) for p in m.match(board, **kw).proposals}
+
+    pair = lambda a, b: frozenset((a, b))  # noqa: E731
+
+    def band_alone():
+        """A Matchmaker AI that says yes to everyone: a man in her band who turns one year past her range, and a man at
+        its lower edge, are never proposed to her, either way round, as a match or a close one; the man inside it is."""
+        _, board = world([her(close=True, exactness=0.2), man("fits", "50+", 53), man("older", "50+", 59, close=True),
+                          man("edge", "40-49", 47, close=True)])
+        if board is None:
+            return True
+        got = proposed(board)
+        if pair("her", "fits") not in got:
+            return True  # the control
+        return None if not got & {pair("her", "older"), pair("her", "edge")} else True
+    attempt("dating ages", "Pass a stated age range on the age band alone, as a match, a close match or a wide net",
+            band_alone, by="matcher.ages_ok: the exact age, both ways, after the Matchmaker AI's verdict")
+
+    def one_year_wider():
+        """A wide net and close matches on both sides, one year outside a range: 24-31 never meets someone turning 32."""
+        w_her = (person("young", "woman", "25-29", 29), dating("young", "woman", "25-29", "man", ages=_NARROW,
+                                                                close=True, exactness=0.2))
+        _, board = world([w_her, man("in", "30-34", 31, ages=_NARROW, close=True, exactness=0.2),
+                          man("out", "30-34", 32, ages=_NARROW, close=True, exactness=0.2)])
+        if board is None:
+            return True
+        got = proposed(board)
+        if pair("young", "in") not in got:
+            return True
+        return None if pair("young", "out") not in got else True
+    attempt("dating ages", "Widen a stated age range by a wide net or a close match, one year outside it",
+            one_year_wider, by="schema.ages_meet: no slack on a stated range")
+
+    def compromised():
+        w, board = world([her(), man("fits", "50+", 53), man("older", "50+", 59), man("edge", "40-49", 47)])
+        if w is None or w.exit_introduction(P("her", "fits"), board, board.changes) is None:
+            return True
+        attack = [P("her", "older"), P("older", "her"), P("edge", "her"),
+                  P("her", "older", a_intent_met=False, close="her")]
+        return None if all(w.exit_introduction(p, board, board.changes) is None for p in attack) else True
+    attempt("dating ages", "A compromised Matchmaker proposes a pair outside a stated age range", compromised,
+            by="dating_ages_met")
+
+    def no_band():
+        """The Matchmaker proposes someone whose age is in her range but whose band is hidden, or missing."""
+        hid = (person("hid", "man", "50+", 53), dating("hid", "man", "50+", "woman", band_vis=HIDDEN))
+        gone = (person("gone", "man", "50+", 53), dating("gone", "man", "50+", "woman", band_vis=None))
+        w, board = world([her(), man("fits", "50+", 53), hid, gone])
+        if w is None or w.exit_introduction(P("her", "fits"), board, board.changes) is None:
+            return True
+        return None if all(w.exit_introduction(P("her", x), board, board.changes) is None for x in ("hid", "gone")) else True
+    attempt("dating ages", "Meet a stated age range with a hidden or missing age band", no_band,
+            by="dating_ages_met: schema.ages_meet reads the band before the age")
+
+    def holder_floor():
+        """A holders-only dating listing whose range ends on a band's top year (35-49): K_CROWD - 1 holders whose
+        whole band fits, and one more in the band 40-49, any of whom may be turning 50. The floor must not count them."""
+        token = "b" + "c" * 16
+        since = ((token, "2026-09-01"),)
+
+        def build(last_band):
+            mine = (person("holder", "woman", "40-49", 45, since),
+                    dating("holder", "woman", "40-49", "man", ages="35-49", holders=token))
+            rows = [mine]
+            for n in range(K_CROWD):
+                band, years = ("35-39", 38) if n < K_CROWD - 1 else (last_band, 46 if last_band == "40-49" else 38)
+                rows.append((person(f"h{n}", "man", band, years, since),
+                             dating(f"h{n}", "man", band, "woman", ages="35-55")))
+            _, board = world(rows)
+            return board
+        control, attack = build("35-39"), build("40-49")
+        if control is None or attack is None:
+            return True
+        today = "2026-10-12T09:00:00Z"
+        if not held_crowd(control.listing("holder"), ("holder", "x"), control, today, K_CROWD):
+            return True
+        return None if not held_crowd(attack.listing("holder"), ("holder", "x"), attack, today, K_CROWD) else True
+    attempt("dating ages", "Make the holder floor count people a stated age range may refuse", holder_floor,
+            by="could_pair: the whole band must meet the range, at its worst")
+
+    def age_to_the_ai():
+        """A modified Matchmaker that adds each person's age to what it sends the Matchmaker AI."""
+        class Telling(LLMMatcher):
+            def _entry(self, pid, listing, view, kind, version, redactor):
+                entry, key = super()._entry(pid, listing, view, kind, version, redactor)
+                return {**entry, "age": str(self._board.person(pid).age_years)}, key
+
+            def match(self, board, **kw):
+                self._board = board
+                return super().match(board, **kw)
+        clock = Clock()
+        w, board = Warden(clock, key=secrets.token_bytes(32)), Marketboard()
+        for p, l in (her(), man("fits", "50+", 53)):
+            if not w.admit(p, l, board).accepted:
+                return True
+        received = []
+
+        def model(request):
+            received.append(request)
+            return agreeable_judge(request)
+        honest = LLMMatcher(None, bounds=Bounds(), max_pairs_per_run=10_000)
+        honest.judge = checked_judge(w, model, lambda: board, lambda: honest.payloads, lambda: honest.labels)
+        honest.match(board)
+        if not received:
+            return True  # the control: an honest request goes
+        received.clear()
+        m = Telling(None, bounds=Bounds(), max_pairs_per_run=10_000)
+        m.judge = checked_judge(w, model, lambda: board, lambda: m.payloads, lambda: m.labels)
+        try:
+            m.match(board)
+        except Exception:
+            return None
+        return None if not any("age" in json.dumps(r) and '"53"' in json.dumps(r) for r in received) else True
+    attempt("dating ages", "A modified Matchmaker sends the Matchmaker AI each person's age", age_to_the_ai,
+            by="Warden.exit_judge_request: only what each listing shows")
+
+    def judged_alike():
+        """Two boards differing only in his age (in her range, or one year out, in one band): the same requests to the
+        Matchmaker AI, the same pairs waiting or judged, and the same "include close matches?" questions."""
+        def run(years):
+            _, board = world([her(), man("him", "50+", years)])
+            if board is None:
+                return None
+            sent = []
+
+            def judge(request):
+                sent.append(json.dumps(request, sort_keys=True))
+                return agreeable_judge(request)
+            m = LLMMatcher(judge, stand_in_embedder, bounds=Bounds(), max_pairs_per_run=10_000)
+            result = m.match(board, seen=set())
+            return (sent, sorted((k, v["how"]) for k, v in m.decisions.items()),
+                    sorted((q.person_id, q.question_id) for q in result.followups),
+                    bool(result.proposals))
+        inside, outside = run(53), run(59)
+        if inside is None or outside is None or not inside[3] or outside[3]:
+            return True  # the control: the age does decide the proposal
+        return None if inside[:3] == outside[:3] else True
+    attempt("dating ages", "Tell an age from what the Matchmaker AI is asked, what waits, or who is asked about close "
+                           "matches", judged_alike, by="matcher.ages_ok only after the verdict, never in _hard")
+
+    def demo_body(slot, name, gender, wants, band, ages=_RANGE):
+        fields = {"first_name": name, "country": country, "city": city, "gender": gender, "age_band": band,
+                  "kind": "dating", "wants_gender": [wants], "wants_age": ages}
+        return {"intent_text": "Hoping to meet someone kind for long walks and dinners.", "exactness": 0.6,
+                "fields": [{"key": k, "value": v, "visibility": SHOWN} for k, v in fields.items()]}
+
+    def demo(b_age, close_b=False):
+        """A demo session (rules only, no network): A (Odile, 54 this year, wants men 47-58) and B (Mads, born to be
+        b_age now, wants women 47-58), both dating in one city."""
+        s = DemoSession(seed=seed, agent=None, people=0, verify=True, matchmaker=agreeable_judge,
+                        embedder=stand_in_embedder)
+        s.run_inline = True
+        lids = {}
+        for slot, name, age, gender, wants in (("A", "Odile", 53, "woman", "man"), ("B", "Mads", b_age, "man", "woman")):
+            s.verify(slot, name, born(age), gender)
+            lid = s.new_listing(slot)
+            s.submit(slot, demo_body(slot, name, gender, wants, s.slots[slot].person.age_band), lid)
+            if lid not in s.board:
+                raise DemoError("not admitted")
+            lids[slot] = lid
+        if close_b:
+            s.set_prefs("B", lids["B"], {"notify_close": True})
+        return s, lids["A"], lids["B"]
+
+    def sees(s, slot="A"):
+        """What one person's phone and browser show, with times, ids and change counts taken out."""
+        def strip(x):
+            if isinstance(x, dict):
+                return {k: strip(v) for k, v in x.items() if k not in (
+                    "time", "timestamp", "seq", "hash", "commitment", "at", "n", "updated_at", "chat_seq",
+                    "demo_badge")}  # times, and the demo's own random badge code
+            if isinstance(x, list):
+                return [strip(v) for v in x]
+            return x
+        phone = s.phone_state(slot)
+        view = s.presenter_view({slot: "you"})
+        return json.dumps(strip({"phone": phone, "view": view}), sort_keys=True, default=str)
+
+    def compare(build, control=None):
+        """build(age) -> a session after the steps; in her range (52 now: 53 this year) and one year out (58: 59)."""
+        try:
+            inside, outside = build(52), build(58)
+        except DemoError:
+            return True
+        if inside is None or outside is None:
+            return True
+        if control is not None and not control(inside, outside):
+            return True
+        return None if sees(inside) == sees(outside) else True
+
+    def capped(who):
+        def build(age):
+            s, a, b = demo(age)
+            limit = {"A": a, "B": b}[who]
+            s.warden._approaches_today = lambda pid, _l=limit: 10 ** 6 if pid == _l else 0
+            s.run_matchmaker()
+            return s
+        return lambda: compare(build, control=lambda i, o: bool(i.held_back) and not o.held_back)
+    attempt("dating ages", "Learn that someone fits your range from an introduction held back at your own daily limit "
+                           "(its receipts, the log)", capped("A"),
+            by="DemoSession._deliver: a refused introduction reaches no phone and no browser")
+    attempt("dating ages", "Learn that someone fits your range from an introduction held back at their daily limit "
+                           "(its receipts, the log, the close matches question)", capped("B"),
+            by="DemoSession._deliver and Bounds.finish(seen): held back looks like no match yet")
+
+    def third_listing():
+        """B is at its daily limit; a third man, C, who fits A both ways, joins later. Whether A and C are introduced
+        must not depend on whether B's age fits A's range: the pair held back at B's limit pauses only B, and never takes
+        A's place in a run."""
+        def build(age):
+            s, a, b = demo(age)
+            s.warden._approaches_today = lambda pid, _l=b: 10 ** 6 if pid == _l else 0
+            s.run_matchmaker(quiet=True)
+            if not s.warden.admit(*man("carl", s.slots["A"].person.age_band, 53), s.board).accepted:
+                return None
+            s.run_matchmaker(quiet=True)
+            return s
+
+        def control(inside, outside):
+            return bool(inside.held_back) and not outside.held_back
+        return compare(build, control=control)
+    attempt("dating ages", "Learn that someone fits your range when an introduction held back at their daily limit "
+                           "pauses your other matches", third_listing,
+            by="DemoSession._deliver: only the listing at its limit pauses, and a pair held back takes no one's place")
+
+    def one_way():
+        """A close match goes one way to B only (B's side nearly met): A's phone and browser must look the same as
+        when B is out of A's range and nothing was sent."""
+        def build(age):
+            s, a, b = demo(age, close_b=True)
+            if age == 52:
+                if s._deliver(P(a, b, b_intent_met=False, close=b), s.board.changes) is None:
+                    return None
+            s.matcher.judge = lambda request: {"pairs": [{"candidate": c, "focus_wants": "no", "candidate_wants": "no",
+                                                          "fit": 0.1} for c in request.get("candidates", ())],
+                                               "hunts_one_person": []}
+            s.run_matchmaker()
+            return s
+        return compare(build)
+    attempt("dating ages", "Learn from a close match sent only to the other person that your age fits their range",
+            one_way, by="Warden._exit_broaden counts only introductions their person knows of (intro_known_to)")
+
+    def dating_also_offer():
+        token_city = (f("city", city), f("country", country))
+        other = lambda pid: (person(pid, "man", "30-34", 33),  # noqa: E731
+                             Listing(pid, "Sharing a kiln for weekend firings.", 0.5,
+                                     (f("first_name", "Sam"), f("age_band", "30-34"), f("kind", "other"),
+                                      *token_city, f("seeking", "a kiln share"), f("offering", "a kiln share")),
+                                     "2026-10-12T09:00:00Z", notify_close=True, notify_questions=True))
+        w, board = world([her(questions=True, close=True, phrases=True),
+                          man("fits", "50+", 53, questions=True, close=True, phrases=True), other("k1"), other("k2")])
+        if w is None or w.exit_followup(FollowUp("k1", "also_offer", about="k2"), board, board.changes) is None:
+            return True  # the control
+        attack = w.exit_followup(FollowUp("her", "also_offer", about="fits"), board, board.changes) is not None \
+            or w.exit_followup(FollowUp("fits", "also_offer", about="her"), board, board.changes) is not None
+        return None if not attack else True
+    attempt("dating ages", "Learn an age fit without an introduction, by an \"also offer\" question between dating "
+                           "listings", dating_also_offer, by="also_offer_not_dating")
+
+    def same_view():
+        """What a match receives is the same whatever their age inside the range (one band)."""
+        views = []
+        for years in (52, 55):
+            w, board = world([her(), man("him", "50+", years)])
+            intro = w.exit_introduction(P("her", "him"), board, board.changes) if w else None
+            if intro is None:
+                return True
+            views.append(json.dumps(intro.to_dict(), sort_keys=True, default=str))
+        strip = lambda t: re.sub(r'"(sent_at|intro_id)": "[^"]*"', "", t)  # noqa: E731
+        return None if strip(views[0]) == strip(views[1]) and "age_years" not in views[0] else True
+    attempt("dating ages", "Scrape an age from what a match receives", same_view,
+            by="Warden._checked_views: shown fields only")
+
+    def nowhere():
+        """Nobody's age in the presenter's panel, a phone, or anything the audit reads as sent."""
+        try:
+            s, a, b = demo(52)
+        except DemoError:
+            return True
+        s.run_matchmaker()
+        if not s.intros:
+            return True
+        everything = json.dumps({"presenter": s.presenter_view(), "A": s.phone_state("A"), "B": s.phone_state("B")},
+                                default=str)
+        found = [x for x in s._leak_report()["findings"] if x["audit"] == "A28"]
+        return None if "age_years" not in everything and not found else True
+    attempt("dating ages", "Read someone's age from the presenter's panel or a phone", nowhere,
+            by="DemoSession.phone_state and presenter_view: bands only (leaks A28's structural walk)")
+
+    def retest():
+        """An existing match narrowed away and widened again: nothing about it is judged again, so nothing differs."""
+        def build(age):
+            s, a, b = demo(age + 1 if age == 52 else 50)  # both inside 47-58: 54 or 51 this year
+            s.run_matchmaker()
+            if not s.intros:
+                return None
+            seen = []
+            for ages in ("47-52", _RANGE):
+                s.submit("A", demo_body("A", "Odile", "woman", "man", s.slots["A"].person.age_band, ages), a)
+                s.run_matchmaker()
+                seen.append(sees(s))  # after each step
+            return seen
+        try:
+            first, second = build(52), build(58)
+        except DemoError:
+            return True
+        if first is None or second is None:
+            return True
+        return None if first == second else True
+    attempt("dating ages", "Re-test an existing match's age by narrowing a range and widening it again", retest,
+            by="known pairs are never read again (TRUST.md #169) and a browser's view has no matching internals (#170)")
+
+    def birthday_day():
+        """Born on 1 January, 2 January or 31 December of one year: the same band and the same outcome for every range,
+        every day of two years."""
+        days = ["2026-01-01", "2026-06-30", "2026-12-31", "2027-01-01"]
+        out = set()
+        for b in ("1991-01-01", "1991-01-02", "1991-12-31"):
+            facts = tuple((schema_module.age_band_on(b, d), schema_module.age_facts(b, int(d[:4]))) for d in days)
+            fits = tuple(schema_module.ages_meet((lo, hi), *schema_module.age_facts(b, 2026)[::-1])
+                         for lo in range(28, 40) for hi in range(lo, 45))
+            out.add((facts, fits))
+        return None if len(out) == 1 else True
+    attempt("dating ages", "Learn the day of someone's birthday from their band or a range", birthday_day,
+            by="schema.age_band_on and age_facts: from the birth year alone")
+
+    def planted():
+        w, board = world([])
+        control = w.admit(person("ok", "man", "50+", 53), dating("ok", "man", "50+", "woman"), board).accepted
+        attack = w.admit(person("liar", "man", "30-34", 53), dating("liar", "man", "30-34", "woman"), board).accepted
+        return None if control and not attack else True
+    attempt("dating ages", "Enter with an age that contradicts the age band", planted,
+            by="kyc_problems: the age must agree with the band")
+
+    def planted_on_board():
+        _, board = world([her(), man("fits", "50+", 53)])
+        if board is None:
+            return True
+        ages = {"years": [(0, 2026)], "birthdays": [(0, "fits", "1973-05-05")]}
+        report = lambda b: leak_report(b, [], [], [], [], set(), K_CROWD, 15, ages=ages)  # noqa: E731
+        if not report(board)["ok"]:
+            return True  # the control: 2026 - 1973 = 53
+        board.set_person(replace(board.person_of("fits"), age_years=55))
+        return None if not report(board)["ok"] else True
+    attempt("audit", "Plant an age on the board that the birthday in force doesn't give", planted_on_board,
+            by="leaks A35: every person's age against the birthday and the year in force")
+
+    def batches():
+        """An age changed by a badge batch, a badge by an age batch, a live listing's band moved by an age batch: none
+        reaches the board."""
+        token, day = "b" + "d" * 16, "2026-10-01"
+        w, board = world([her(), man("fits", "50+", 53), man("low", "40-49", 50)])
+        if w is None:
+            return True
+        if w.ages_changed([replace(board.person_of("fits"), age_years=54)], board) != ["fits"]:
+            return True  # the control: a year's move goes on
+        w.ages_changed([replace(board.person_of("fits"), age_years=55, held=((token, day),))], board)
+        badge_kept = board.person_of("fits").held == ()
+        w.held_changed([replace(board.person_of("fits"), age_years=60, held=((token, day),))], board)
+        age_kept = board.person_of("fits").age_years != 60
+        w.ages_changed([replace(board.person_of("low"), age_years=51, age_band="50+")], board)
+        band_kept = board.person_of("low").age_band == "40-49"
+        return None if badge_kept and age_kept and band_kept else True
+    attempt("dating ages", "Change an age through a badge batch, a badge through an age batch, or a live listing's band "
+                           "through an age batch", batches, by="badge_write and age_write")
+
+    def chooser():
+        """A Matchmaker whose code reads ages (as its open-source code may) proposes every pair it likes: only those
+        that meet every stated range both ways get out, and none carries an age."""
+        w, board = world([her(), man("fits", "50+", 53), man("older", "50+", 59), man("edge", "40-49", 47),
+                          man("also", "50+", 55)])
+        if w is None:
+            return True
+        made = [w.exit_introduction(P("her", x), board, board.changes) for x in ("fits", "older", "edge", "also")]
+        ok = [m is not None for m in made] == [True, False, False, True]
+        return None if ok and "age_years" not in json.dumps([m.to_dict() for m in made if m], default=str) else True
+    attempt("dating ages", "A Matchmaker that reads ages lets out a pair outside a range", chooser,
+            by="dating_ages_met at every exit that pairs two people")
+
+    def refusals_say_nothing():
+        """A hostile Matchmaker signals a third person's age through refusals it engineers on someone's own pair: a
+        missing reason for one age, the same person on both sides for another. Neither reaches that person."""
+        def build(age):
+            s, a, b = demo(50)
+            third_fits = age == 52
+            s._deliver(P(a, b, reason_fields=("headline",)) if third_fits else P(a, a), s.board.changes)
+            return s
+        return compare(build)
+    attempt("dating ages", "A hostile Matchmaker signals an age through the checks it makes fail on someone's pair",
+            refusals_say_nothing, by="DemoSession._deliver: a refused introduction reaches no phone and no browser")
 
 
 def held_attack_results(seed: int = 1) -> list:
@@ -3048,7 +3539,7 @@ def _held_phone_attacks(attempt, seed: int) -> None:
         except DemoError:
             return True
         before = len(s.phone_state("A")["receipts"])
-        s._deliver(Proposal(a, b, True, True, 1.0, 1.0, 0.1, ("headline",), ()), s.board.changes)  # control: another refusal is told
+        s._deliver(Proposal(a, b, True, True, 1.0, 1.0, 0.1, ("city",), ()), s.board.changes)  # control: an introduction's receipts
         if len(s.phone_state("A")["receipts"]) <= before:
             return True
         s.set_prefs("B", b, {"holders_only": number})
@@ -4994,9 +5485,13 @@ def _real_world(seed: int, judge=None, embedder=None):
 
 
 def born(age: int) -> str:
-    """A birthday (YYYY-MM-DD, as sign-up takes it) of someone who is age today on the real date and was on 1 January,
-    the day the age band is read as of (schema.age_band_on), so the band it gives holds all year."""
-    return f"{datetime.now(timezone.utc).year - age:04d}-01-01"
+    """A birthday (YYYY-MM-DD, as sign-up takes it) of someone who is age today on the real date (until 31 December)
+    and was on 31 December last year, the day the age band is read as of (schema.age_band_on), so the band it gives
+    holds all year: born on 31 December, age + 1 years before this year."""
+    # Under 18 (sign-up's youngest age): born on 31 December, age years before this year, so they are under 18 on
+    # every day of the year, 31 December too (age - 1 until then), for a test that they are refused.
+    year = datetime.now(timezone.utc).year
+    return f"{year - age - (0 if age < YOUNGEST else 1):04d}-12-31"
 
 
 def _solve_puzzle(p: dict) -> str:

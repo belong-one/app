@@ -412,6 +412,9 @@ class ParsedIntent:
     remote_ok: bool = False
     seeking: tuple = ()  # dating: genders acceptable to this person
     age_range: Optional[tuple] = None  # dating: (lo_idx, hi_idx) into AGE_BANDS, None if not said
+    # dating: the stated range in years, (lo, hi), as schema.age_span reads the shown "wants_age"; None if not said.
+    # Checked exactly (schema.ages_meet) only after the Matchmaker AI's verdict (matcher.ages_ok).
+    age_years: Optional[tuple] = None
 
 
 def _plain(text) -> str:

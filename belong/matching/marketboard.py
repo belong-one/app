@@ -107,8 +107,9 @@ class Marketboard:
 
     def set_person(self, person: Person) -> bool:
         """A person's account facts changed with no listing of theirs changing (only the Warden calls this, in its fixed
-        batches of badge changes: Warden.held_changed). Kept like put() keeps them, a new change number, so the audit
-        reads each person as they were at every change (person_as_of). Whether they are on the board at all."""
+        batches of badge changes, Warden.held_changed, and of yearly age moves, Warden.ages_changed). Kept like put()
+        keeps them, a new change number, so the audit reads each person as they were at every change (person_as_of).
+        Whether they are on the board at all."""
         self._writable()
         if person.id not in self._persons:
             return False

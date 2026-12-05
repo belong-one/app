@@ -6,7 +6,7 @@ import unittest
 
 from belong.matching.hybrid import embed_parts
 from belong.matching.marketboard import Marketboard
-from belong.schema import FIELD_REGISTRY, HIDDEN, ID_CHECK, SHOWN, Field, Listing, Person, detail_key
+from belong.schema import FIELD_REGISTRY, HIDDEN, ID_CHECK, SHOWN, YOUNGEST, Field, Listing, Person, detail_key
 from belong.warden import Clock, Warden
 
 
@@ -115,10 +115,14 @@ full_only = unittest.skipIf(os.environ.get("BELONG_QUICK") == "1", "full suite o
 
 
 def born(age: int) -> str:
-    """A birthday (YYYY-MM-DD, as sign-up takes it) of someone who is age today on the real date and was on 1 January,
-    the day the age band is read as of (schema.age_band_on), so the band it gives holds all year."""
+    """A birthday (YYYY-MM-DD, as sign-up takes it) of someone who is age today on the real date (until 31 December)
+    and was on 31 December last year, the day the age band is read as of (schema.age_band_on), so the band it gives
+    holds all year: born on 31 December, age + 1 years before this year. They turn age + 1 this year (age_years)."""
     from datetime import datetime, timezone
-    return f"{datetime.now(timezone.utc).year - age:04d}-01-01"
+    # Under 18 (sign-up's youngest age): born on 31 December, age years before this year, so they are under 18 on
+    # every day of the year, 31 December too (age - 1 until then), for a test that they are refused.
+    year = datetime.now(timezone.utc).year
+    return f"{year - age - (0 if age < YOUNGEST else 1):04d}-12-31"
 
 
 # -- Stand-ins for the Matchmaker AI (test fixtures only, never product code) ------------------------------------------

@@ -18,7 +18,8 @@ Fixed rules, no AI judgment. The Warden never decides who matches; it only check
          exit_embed_request()    an embedding      -> handed to the embedder's client, or refused (the same entries,
                                  request              the same rules; checked just before it goes)
 
-Every exit that pairs two people (an introduction or close match, an "also offer" question, an opportunity card) holds
+Every exit that pairs two people (an introduction or close match, an "also offer" question, an opportunity card) holds a
+stated dating age range both ways against the age each person turns this year (dating_ages_met, SPEC §5), and
 verified people only both ways (verified_only_met: a listing that asks for it, only with someone whose account passed
 the ID check, read from the board), and every view of a match carries the badge for the person it shows (schema.BADGE,
 the Warden's own words, verified_badge).
@@ -52,12 +53,12 @@ from .matching.marketboard import Marketboard
 from .matching.contract import FollowUp, Proposal
 from .places import country as world_country, country_name as world_country_name, km_between, placed, \
     resolve as world_city
-from .schema import (ASK_ANY, AGE_BANDS, AGE_BAND_BOUNDS, AVATAR_STYLES, AGE_MAX, AGE_MIN, BADGE, COMPARES, CONTACT_RULES, FIELD_REGISTRY, FOLLOWUP_MENU, FORMATS,
+from .schema import (ASK_ANY, AGE_BANDS, AVATAR_STYLES, AGE_MAX, AGE_MIN, BADGE, COMPARES, CONTACT_RULES, FIELD_REGISTRY, FOLLOWUP_MENU, FORMATS,
                      FREE_TEXT_FIELDS, FREE_TEXT_MAX, GENDERS, HIDDEN, K_CROWD, LIST_CAPS, LIST_MIN_AGE_DAYS,
                      LIST_LONG_RUN, LIST_LONG_RUN_CHARS, LIST_PHRASE_KEYS, LIST_PHRASE_WORDS, LIST_TEXT_MAX,
                      LIST_UNSPACED_CHARS, LIST_UNSPACED_SCRIPTS, LIST_VALUE_WORDS, MATCH_KINDS, DEMAND_CAP,
                      MAX_LISTINGS_PER_OWNER, MAX_TRAVEL_KM, OPPORTUNITIES_PER_DAY, OPPORTUNITY_ASKS_PER_DAY, PRIVATE_FIELDS, PRIVATE_VALUE_MAX, SHOWN, STRICT_EXACTNESS,
-                     START_NEEDS, TRAVEL, DOORS, ID_CHECK, HELD_MAX, HELD_TOKEN, Field, Listing, Person, age_span, canonical, detail_key, display_form, detail_problems, detail_reasons,
+                     START_NEEDS, TRAVEL, DOORS, ID_CHECK, HELD_MAX, HELD_TOKEN, Field, Listing, Person, age_span, ages_meet, band_ages, canonical, detail_key, display_form, detail_problems, detail_reasons,
                      field_to_json, is_detail_key, is_reason_ref, km_apart, meeting_format, meets, mentions_sensitive, SENSITIVE_FIELD_NAMES,
                      comparable, name_problems, own, plain_place, satisfies, says_nothing, shown_claim_problems, split_key,
                      text_problems)
@@ -281,7 +282,8 @@ EXIT_CHECKS = ("proposal_mutual", "proposal_known_people", "proposal_current", "
                "reissue_reduced", "followup_menu", "details_in_use",
                "demand", "suggestion", "opportunity_mutual", "opportunity_pair", "opportunity_entry",
                "opportunity_open", "opportunity_hidden_unused", "verified_only_met", "verified_badge", "same_kind",
-               "close_match_answered", "holders_only_met", "held_changed", "answer_checked")
+               "close_match_answered", "holders_only_met", "held_changed", "answer_checked", "dating_ages_met",
+               "ages_changed", "also_offer_not_dating")
 
 
 class Clock:
@@ -1377,6 +1379,11 @@ def kyc_problems(person: Person, listing: Listing) -> list:
     gender = listing.get("gender")
     if gender is not None and (gender.value != person.gender or person.gender not in GENDERS):
         out.append("gender must match the account's gender")
+    # The age they turn this year agrees with their age band (both from one birthday: schema.age_facts), or there is
+    # none (no birthday): a person whose age contradicts their band never enters.
+    years = getattr(person, "age_years", None)
+    if years is not None and (type(years) is not int or years not in band_ages(person.age_band)):
+        out.append("the account's age must agree with its age band")
     return out
 
 
@@ -1399,6 +1406,26 @@ def verified_only_met(a: Listing, a_person, b: Listing, b_person) -> bool:
         return isinstance(person, Person) and person.verified is True
     return all(listing.verified_only is False or (listing.verified_only is True and verified(other))
                for listing, other in ((a, b_person), (b, a_person)))
+
+
+def dating_ages_met(a: Listing, a_person, b: Listing, b_person) -> bool:
+    """A stated dating age range (SPEC §5, TRUST.md #172), both ways: a listing that shows kind dating and a range
+    ("wants_age", schema.age_span) is paired only with someone whose age this year (Person.age_years, from the board,
+    never the Matchmaker's word) meets it exactly (schema.ages_meet), which fails a hidden or missing shown age band
+    first, and holds the whole band by its worst case for someone with no birthday. True for every other pair, so its
+    receipt, written at every exit that pairs two people, never tells the public log which pairs were dating. Never
+    checked again once a pair is out: not at a yes, a close match's pass-on, a reissue or 1 January."""
+    for listing, other, other_person in ((a, b, b_person), (b, a, a_person)):
+        mine = listing.shown()
+        if mine.get("kind") != "dating":
+            continue
+        span = age_span(mine.get("wants_age"))
+        if span is None:
+            continue
+        years = other_person.age_years if isinstance(other_person, Person) else None
+        if not ages_meet(span, years, other.shown().get("age_band")):
+            return False
+    return True
 
 
 # --------------------------------------------------------------------------------------
@@ -1521,8 +1548,9 @@ def could_pair(x: Listing, x_person, y: Listing, y_person) -> bool:
     both ways, holders only is met (holders_only_met: a listing that asks for a badge its other person doesn't hold
     never counts toward a crowd), verified people only is met, every wish the listing shows (a them: or both: detail that says something)
     is met exactly by the other's own shown value, and for dating the other's shown gender is one it shows it wants and
-    the other's shown age band lies wholly inside the ages it shows it wants (a dating listing that doesn't show both
-    pairs with no one here). Whether what one looks for is what the other offers is the Matchmaker AI's and isn't
+    everyone the other's shown age band can hold meets the ages it shows it wants (schema.ages_meet's whole-band
+    reading: lowest age of the band at or above the range's start, and its highest plus one at or below its end, as
+    matching's exact age bound reads it at its worst; a dating listing that doesn't show both pairs with no one here). Whether what one looks for is what the other offers is the Matchmaker AI's and isn't
     read here: this rule only counts a crowd, and counting fewer people than could be reached is the safe side."""
     if not could_meet(x, y) or not holders_only_met(x, x_person, y, y_person):
         return False
@@ -1544,10 +1572,7 @@ def could_pair(x: Listing, x_person, y: Listing, y_person) -> bool:
             if not (set(GENDERS) <= genders or shows.get("gender") in genders):
                 return False
             span, band = age_span(wants.get("wants_age")), shows.get("age_band")
-            if span is None or band not in AGE_BANDS:
-                return False
-            lo, hi = AGE_BAND_BOUNDS[AGE_BANDS.index(band)]
-            if not span[0] <= lo <= hi <= span[1]:
+            if span is None or not ages_meet(span, None, band):
                 return False
     return True
 
@@ -1574,6 +1599,51 @@ def held_crowd(listing: Listing, pair: tuple, board: Marketboard, today: str, k_
             if len(others) >= k_crowd:
                 return True
     return False
+
+
+def badge_write(board_record: Person, person) -> "Person | None":
+    """What a batch of badge changes (Warden.held_changed) writes for one person, or None: their record must be the
+    board's in every fact but their badges (and the age the year moved, which is the board's own), and only their badges
+    are written, so a badge batch never changes an age."""
+    if not isinstance(person, Person) or \
+            replace(board_record, held=person.held, age_years=person.age_years) != person:
+        return None
+    return replace(board_record, held=person.held)
+
+
+def age_write(board_record: Person, person, live: bool) -> "Person | None":
+    """What a batch of yearly age moves (Warden.ages_changed) writes for one person, or None: their record is the board's
+    in every fact but age_years, held and age_band; the new age is an int in 18..99, at least the old one, and agrees
+    with the new band (schema.band_ages); a band that changes only for someone with no live listing (live). Only the
+    age and band are written, so an age batch never changes a badge."""
+    if not isinstance(person, Person):
+        return None
+    years, old = person.age_years, board_record.age_years
+    ok = replace(board_record, age_years=years, held=person.held, age_band=person.age_band) == person \
+        and type(years) is int and years in band_ages(person.age_band) \
+        and (old is None or (type(old) is int and years >= old)) \
+        and (person.age_band == board_record.age_band or not live)
+    return replace(board_record, age_years=years, age_band=person.age_band) if ok else None
+
+
+def intro_known_to(intro, person_id: str, passed_on) -> bool:
+    """Does this listing's person know of this introduction: it's theirs, and not a close match for the other person
+    that hasn't been passed on (passed_on: the intro ids passed on). "Include close matches?" is withheld only by one
+    they know of (TRUST.md #172)."""
+    return person_id in (intro.person_a, intro.person_b) and \
+        (not intro.one_way_to or intro.one_way_to == person_id or intro.intro_id in passed_on)
+
+
+def also_offer_dating(me: Listing, them: Listing) -> bool:
+    """Is either listing of an "also offer" question one that shows kind dating? Such a question is never asked: it
+    would tell an age fit without an introduction (TRUST.md #172)."""
+    return "dating" in (me.shown().get("kind"), them.shown().get("kind"))
+
+
+def ages_batch_receipt(done: list) -> tuple:
+    """The public receipt of a batch of yearly age moves (Warden.ages_changed): one, the same whatever changed, so the
+    log never tells whose age moved."""
+    return "ages_changed", True
 
 
 def held_batch_receipt(done: list) -> tuple:
@@ -4288,15 +4358,40 @@ class Warden:
         person. The ids of the people put on the board."""
         done, leaves = [], []
         for person in people if isinstance(people, (list, tuple)) else ():
-            ok = isinstance(person, Person) and board.has_person(person.id) and not held_shape_problems(person) \
-                and replace(board.person_of(person.id), held=person.held) == person \
+            write = badge_write(board.person_of(person.id), person) \
+                if isinstance(person, Person) and board.has_person(person.id) else None
+            ok = write is not None and not held_shape_problems(person) \
                 and any(l.owner == person.id for l in board.listings())  # someone with a live listing
             if ok:
-                board.set_person(person)
+                board.set_person(write)
                 done.append(person.id)
             leaves.append(hashlib.sha256(json.dumps([getattr(person, "id", ""), list(getattr(person, "held", ())),
                                                      ok], default=str).encode()).hexdigest())
         check, result = held_batch_receipt(done)
+        self._receipt(check, result, {"leaves": sorted(leaves)})
+        return done
+
+    def ages_changed(self, people, board: Marketboard) -> list:
+        """A batch of yearly age moves (SPEC §5, TRUST.md #172): when the year in force moves on, everyone on the board
+        whose only change is the age they turn this year (Person.age_years), and anyone with no live listing whose age
+        band moved with it. Each is put on the board (Marketboard.set_person) only if all of these hold: they are on it;
+        their record is the board's in every fact but age_years, held and age_band; the new age is an int in 18..99, at
+        least the old one, and agrees with the new band (schema.band_ages); and a band that changes, only for someone
+        with no live listing (a live listing's band moves through recheck_account, with its listing). What is written
+        is the board's record with only age_years and age_band changed, so a batch never changes a badge. Exactly one
+        receipt per batch, ages_changed, whatever happened (even nothing), with a commitment over one leaf per person.
+        The ids of the people put on the board."""
+        done, leaves = [], []
+        live = {l.owner for l in board.listings()}
+        for person in people if isinstance(people, (list, tuple)) else ():
+            write = age_write(board.person_of(person.id), person, person.id in live) \
+                if isinstance(person, Person) and board.has_person(person.id) else None
+            ok = write is not None
+            if ok:
+                board.set_person(write)
+                done.append(person.id)
+            leaves.append(hashlib.sha256(json.dumps([getattr(person, "id", ""), ok], default=str).encode()).hexdigest())
+        check, result = ages_batch_receipt(done)
         self._receipt(check, result, {"leaves": sorted(leaves)})
         return done
 
@@ -4355,6 +4450,10 @@ class Warden:
             return None
         # Holders only, both ways, and the holder floor: this is its first issue.
         if not self._held_met(a, a_person, b, b_person, board, subject):
+            return None
+        # A stated dating age range, both ways, against each person's age this year on the board (receipted for every
+        # pair, dating or not).
+        if not self._receipt("dating_ages_met", dating_ages_met(a, a_person, b, b_person), subject):
             return None
         # A person can have several listings; they are never introduced to themselves.
         if not self._receipt("proposal_distinct_people", a.owner != b.owner, subject):
@@ -4526,8 +4625,9 @@ class Warden:
         return seen
 
     def at_approach_limit(self, person_id: str) -> bool:
-        """Whether this listing has had its day's approaches (the approach_limit check, side by side): a read-only
-        query, so the demo waits only on the side that is full. It makes nothing and decides nothing."""
+        """Whether this listing has had its day's approaches (the approach_limit check): a fact about that listing
+        alone, whoever else is on the board, and a read-only query, so the demo waits only on the side that is full. It
+        makes nothing and decides nothing."""
         return self._approaches_today(person_id) >= self.approach_limit
 
     def _approaches_today(self, person_id: str) -> int:
@@ -4575,9 +4675,15 @@ class Warden:
         them = board.listing(followup.about) if followup.about in board else None
         if not self._receipt("also_offer_requester_opted_in", may_quote(me, them), subject):
             return None
+        # Never between dating listings: a question quoting one would tell an age fit without an introduction.
+        if not self._receipt("also_offer_not_dating", not also_offer_dating(me, them), subject):
+            return None
         # A yes would match them, and the question quotes the other listing: verified people only holds both ways.
         met = verified_only_met(me, board.person(me.person_id), them, board.person(them.person_id))
         if not self._receipt("verified_only_met", met, subject):
+            return None
+        met = dating_ages_met(me, board.person(me.person_id), them, board.person(them.person_id))
+        if not self._receipt("dating_ages_met", met, subject):
             return None
         if not self._held_met(me, board.person(me.person_id), them, board.person(them.person_id), board, subject):
             return None
@@ -4598,14 +4704,16 @@ class Warden:
     def _exit_broaden(self, followup: FollowUp, board: Marketboard):
         """"Want to include close matches?" is how a person opts in, so it is the one question that
         doesn't need the opt-in to questions. Instead: about nobody, only while close matches are
-        off, only to a listing with no match yet, and only ever once per listing."""
+        off, only to a listing with no match yet that it knows of, and only ever once per listing. An introduction
+        counts only if its person knows of it: a close match that went one way to the other person and wasn't passed
+        on is no match for this one, so the question never tells them it exists (TRUST.md #172)."""
         pid = followup.person_id
         subject = {"p": pid}
         if not self._receipt("followup_no_subject", not followup.about, subject):
             return None
         if not self._receipt("broaden_still_off", not board.listing(pid).notify_close, subject):
             return None
-        matched = any(pid in (i.person_a, i.person_b) for i in self._intros.values())
+        matched = any(intro_known_to(i, pid, self._passed_on) for i in self._intros.values())
         if not self._receipt("broaden_no_match_yet", not matched, subject):
             return None
         if not self._receipt("broaden_once", pid not in self._broadened, subject):
@@ -4870,6 +4978,8 @@ class Warden:
         if not self._receipt("verified_only_met", verified_only_met(candidate, person, other, other_person), subject):
             return None
         if not self._held_met(candidate, person, other, other_person, board, subject):
+            return None
+        if not self._receipt("dating_ages_met", dating_ages_met(candidate, person, other, other_person), subject):
             return None
         if not self._receipt("opportunity_open", _opens_opportunities(other) and _opens_opportunities(candidate),
                              subject):

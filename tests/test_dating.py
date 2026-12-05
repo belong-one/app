@@ -5,9 +5,6 @@ from __future__ import annotations
 
 import json
 import re
-import shutil
-import subprocess
-import tempfile
 import unittest
 from pathlib import Path
 
@@ -478,31 +475,18 @@ class YourGender(unittest.TestCase):
         self.assertTrue(any("fewer matches" in n for n in notes))
 
 
-PAGE = (Path(__file__).resolve().parent.parent / "belong" / "web" / "demo.html").read_text()
+PAGE = (Path(__file__).resolve().parent.parent / "belong" / "web" / "app.js").read_text()  # the web app's script
 
 
 def _js(name: str, page: str = None) -> str:
-    """One top-level function or constant from the phone page's script (or another page's, given), by brackets
+    """One top-level function or constant from the web app's script (or another page's, given), by brackets
     (tests/helpers.js_part)."""
     return js_part(name, page if page is not None else PAGE)
 
 
-class Checklist(unittest.TestCase):
-    """The profile's checklist on the phone (demo.html), run with node."""
-
-    def run_checklist(self, cases):
-        node = shutil.which("node")
-        if not node:
-            self.skipTest("node isn't installed")
-        code = "\n".join(_js(n) for n in ("const hasValue", "const spanOf", "const agesText", "const CLIENT_WORDS",
-                                          "const FILLER", "const words", "function sides", "function draftValues",
-                                          "function layoutFor", "function lookingFor", "function checklist"))
-        code += f"\nconsole.log(JSON.stringify({json.dumps(cases)}.map(([c, l]) => checklist(c, l))));"
-        with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False) as f:
-            f.write(code)
-        out = subprocess.run([node, f.name], capture_output=True, text=True)
-        self.assertEqual(out.returncode, 0, out.stderr)
-        return json.loads(out.stdout)
+class _Checklist:
+    """The profile's checklist, run with node on a page's own functions (run_checklist), on drafts the offline agent
+    makes from a message (case)."""
 
     def case(self, message, **change):
         draft = agent.draft_from_message(message, "Mika", "30-34")
@@ -511,37 +495,11 @@ class Checklist(unittest.TestCase):
                 f["value"], f["visibility"] = change[f["key"]]
         return [{"draft": draft}, {"wants": agent.dating_wants(draft)}]
 
-    def test_dating_needs_who_you_want_and_their_age_and_says_why_and_never_asks_your_gender(self):
-        no_gender = self.case("Looking to meet a man in Osaka, who's into jazz.")
-        with_suggestions = self.case("Looking to meet a man in Osaka, who's into jazz.")
-        with_suggestions[0]["draft"]["suggestions"] = [{"label": "Your interests", "ask": "I'm into "}]
-        shown = self.case("Looking to meet a man in Osaka, early 30s. I'm a woman.")
-        hidden = self.case("Looking to meet a man in Osaka, early 30s.", gender=("woman", HIDDEN))
-        nobody = self.case("Looking for someone special in Osaka.")  # dating, but who isn't said
-        lists = self.run_checklist([no_gender, with_suggestions, shown, hidden, nobody])
-        for items in lists[:2]:  # with or without the agent's own suggestions
-            by = {i["label"]: i for i in items}
-            self.assertTrue(by["Interested in"]["done"])
-            self.assertNotIn("Your gender", by)  # it comes from the ID check: never asked for
-            self.assertFalse(by["Their age"]["done"])
-            self.assertIn("25–39", by["Their age"]["why"])
-        by = {i["label"]: i for i in lists[2]}
-        self.assertTrue(by["Their age"]["done"])  # "early 30s" is understood
-        self.assertNotIn("Your gender", by)
-        by = {i["label"]: i for i in lists[3]}
-        self.assertTrue(by["Your gender"]["done"] and by["Your gender"]["warn"])  # hidden is allowed, and explained
-        self.assertNotIn("ask", by["Your gender"])  # nothing to type: it isn't asked for
-        self.assertIn("fewer matches", by["Your gender"]["why"])
-        by = {i["label"]: i for i in lists[4]}
-        self.assertFalse(by["Interested in"]["done"])
-        self.assertIn("Female, Male, Other, or Anyone", by["Interested in"]["why"])
 
-
-class ChecklistOnTheWebApp(Checklist):
-    """The same checklist on the web app's profile (app.js), run with node: dating needs who (their age is optional), "early 30s"
-    is understood, and the person's own gender is never asked for, shown or hidden (TRUST.md #55). The web app's
-    checklist carries no "why" lines and no hidden-gender item (its agent says that in the chat), so those two
-    phone-only assertions stay with Checklist."""
+class ChecklistOnTheWebApp(_Checklist, unittest.TestCase):
+    """The checklist on the web app's profile (app.js), run with node: dating needs who (their age is optional), "early
+    30s" is understood, and the person's own gender is never asked for, shown or hidden (TRUST.md #55). The web app's
+    checklist carries no "why" lines and no hidden-gender item (its agent says that in the chat)."""
 
     def run_checklist(self, cases):
         from tests.helpers import run_js_parts
@@ -614,7 +572,7 @@ class TheReportedCase(unittest.TestCase):
         self.assertEqual(s.board.listing("demoB-1").get("gender").value, "woman")
 
 
-class InspectorShowsBatchRunAnswers(unittest.TestCase):
+class TheBatchRunMarksItsAnswers(unittest.TestCase):
     def test_answers_to_the_runs_questions_are_marked_and_the_rest_is_as_in_the_live_demo(self):
         result = run(n=300, seed=7)
         answered = [r for r in result["people"] if r["answered_in_run"]]
@@ -626,9 +584,6 @@ class InspectorShowsBatchRunAnswers(unittest.TestCase):
         for r in answered:
             self.assertEqual(f"{r['intent_as_entered']} {r['answered_in_run']}", r["intent_text"])
             self.assertTrue(re.fullmatch(r"Aged \d+ (to \d+|or older)\.", r["answered_in_run"]), r)
-        page = (Path(__file__).resolve().parent.parent / "belong" / "web" / "index.html").read_text()
-        self.assertIn("Batch-run answer", page)
-        self.assertIn("p.answered_in_run", page)
 
 
 if __name__ == "__main__":

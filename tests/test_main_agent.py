@@ -19,7 +19,6 @@ from belong.agent_openai import OpenAIAgent
 from belong.demo import DemoError, DemoSession
 from belong.schema import HIDDEN, SHOWN
 from tests.test_agent_llm import ScriptedClient, ScriptedPost, oa_text, reply, text
-from tests.test_demo import _Page
 from tests.helpers import detail
 from tests.test_kept_changes import args
 from tests.test_opportunities import live, seed, session as opp_session, tell
@@ -1044,10 +1043,11 @@ class NoCardsDrawn(unittest.TestCase):
         self.assertIn(main_agent.NO_CARDS_HERE, last(s)["text"])
 
     def test_the_web_app_draws_them_and_the_demo_phone_and_channel_dont(self):
-        from belong import server, channel
+        from belong import actions, server, channel
         import inspect
         self.assertEqual(server.app_body({"_cards": False}, "A", None)["_cards"], True)
-        self.assertIn('body["_cards"] = False', inspect.getsource(server))
+        # Only the web app's body sets it (the retired demo phone's set it False); anything else leaves it unset.
+        self.assertIn('b.get("_cards") is True', inspect.getsource(actions))
         self.assertIn("main_message(slot, text, cards=False)", inspect.getsource(channel))
 
 
@@ -1338,64 +1338,6 @@ class ModelProviders(unittest.TestCase):
 
     def test_the_server_runs_it_off_the_lock(self):
         self.assertIn(server.ACTIONS["main_message"], server.UNLOCKED)
-
-
-class OnThePhone(_Page, unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        s = two_people(None)
-        answer_greeting(s)
-        s.main_message("A", "Looking for someone to repair a vintage radio in Leuven")
-        cls.state = json.loads(json.dumps(s.state()))
-
-    def page(self, then):
-        return self.run_page(f"""S = {json.dumps(self.state)}; go("A", "belong"); {then}
-console.log(JSON.stringify({{ out }}));""")["out"]
-
-    def test_the_chat_icon_is_beside_the_profile_icon_on_every_screen_but_its_own(self):
-        for view in ("belong", "found", "info", "settings"):
-            html = self.page(f"openView('A','{view}'); var out = phone('A');")
-            top = html[:html.index('class="screen')]
-            self.assertIn("openView('A','agent')", top, view)
-            self.assertIn('aria-label="Your agent"', top, view)
-        top = self.page("var out = phone('A');")
-        top = top[:top.index('class="screen')]
-        self.assertLess(top.index('aria-label="Your agent"'), top.index('aria-label="Your info"'))
-        own = self.page("openView('A','agent'); var out = phone('A');")
-        self.assertNotIn("openView('A','agent')", own[:own.index('class="screen')])
-        self.assertIn('aria-label="Your info"', own[:own.index('class="screen')])
-
-    def test_its_screen_is_the_listing_chat_look_full_screen(self):
-        html = self.page("openView('A','agent'); var out = phone('A');")
-        for part in ('class="chat-sheet full"', 'class="sheet-head static"', '<span class="eyebrow">Your agent</span>',
-                     'class="chat-pane"', 'class="composer-bar"', 'class="bubble agent"', 'class="bubble me"',
-                     "sendMain('A')"):
-            self.assertIn(part, html)
-        self.assertIn(main_agent.greeting("Ines").replace("'", "&#39;")[:40], html.replace("&#x27;", "&#39;"))
-        self.assertIn("Open ", html)  # the listing it started can be opened from its reply
-        # One coral primary on the screen: Send. The Open button is secondary.
-        screen = html[html.index('class="screen'):]
-        self.assertEqual(len(re.findall(r'class="btn(?! (?:secondary|ghost))[^"]*"', screen)), 1)
-        self.assertNotIn(" room", html.lower())
-
-    def test_a_message_it_passed_on_shows_in_the_listing_chat_as_passed_on(self):
-        lid = self.state["phones"]["A"]["listings"][0]["id"]
-        html = self.page(f"openListing('A','{lid}'); var out = phone('A');")
-        self.assertIn('<p class="change-line">Passed on from your chat with your agent</p><div class="bubble me">'
-                      'Looking for someone to repair a vintage radio in Leuven</div>', html)
-
-    def test_a_check_in_while_it_replies_shows_the_message_once(self):
-        html = self.page("""openView('A','agent'); local.A.mainSending = 'Pause my listing';
-S.phones.A.main_busy = true; S.phones.A.main_chat.push({from: 'me', text: 'Pause my listing'}); renderPhone('A');
-var out = phone('A');""")
-        self.assertEqual(html.count('>Pause my listing</div>'), 1)
-
-    def test_sending_shows_it_at_once_with_the_agent_replying(self):
-        html = self.page("openView('A','agent'); local.A.mainText = 'Pause my listing'; sendMain('A'); var out = phone('A');")
-        self.assertIn('<div class="bubble me">Pause my listing</div>', html)
-        self.assertIn('aria-label="Your agent is replying"', html)
-        self.assertRegex(html, r'<button class="btn" disabled onclick="sendMain')
-
 
 
 class SentBackWhichPart(unittest.TestCase):

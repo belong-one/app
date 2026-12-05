@@ -23,7 +23,6 @@ from belong.demo import DemoError, DemoSession
 from belong.leaks import leak_report
 from belong.schema import FIELD_REGISTRY, HIDDEN, K_CROWD, SHOWN, Field, Listing, Person
 from tests.test_accounts import by_text, session as account_session
-from tests.test_demo import _Page
 from tests.test_main_agent import MainStub, answer_greeting, two_people
 from tests.test_opportunities import WANTED, f, live, seed, session, tell
 from tests.helpers import born
@@ -539,86 +538,6 @@ class DisplayPreferences(unittest.TestCase):
         self.assertEqual([c["id"] for c in preferences.sort_cards(cards, "newest", {"a": "2026-10-01", "b": "2026-10-02"})],
                          ["b", "a"])
         self.assertEqual(preferences.sort_cards(cards, "category"), cards)
-
-
-class OnThePhone(_Page, unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        s = asked_session()
-        cls.asking = json.loads(json.dumps(s.state()))
-        s.answer_ask("A", True)
-        cls.on = json.loads(json.dumps(s.state()))
-
-    def page(self, state, then):
-        return self.run_page(f"""S = {json.dumps(state)}; go("A", "belong"); {then}
-console.log(JSON.stringify({{ out }}));""")["out"]
-
-    @staticmethod
-    def top(html):
-        return html[:html.index('class="screen')]
-
-    def test_the_first_sign_in_opens_the_agent(self):
-        s = DemoSession(seed=7, agent=None)
-        before = json.loads(json.dumps(s.state()))
-        s.verify("A", "Ines", born(34), "woman")
-        after = json.loads(json.dumps(s.state()))
-        out = self.run_page(f"""S = {json.dumps(before)}; api = async () => {{ S = {json.dumps(after)}; return true; }};
-verify("A").then(() => console.log(JSON.stringify({{ out: phone("A") }})));""")["out"]
-        self.assertIn('<span class="eyebrow">Your agent</span>', out)
-        self.assertIn("as much or as little as you want to share", out)
-
-    def test_the_chat_icon_shows_the_red_dot_until_its_chat_is_seen(self):
-        html = self.page(self.asking, "var out = phone('A');")
-        icon = re.search(r'<button class="home-btn" onclick="openView\(\'A\',\'agent\'\)".*?</button>', self.top(html)).group()
-        self.assertIn('<span class="dot" aria-label="new message"></span>', icon)
-        seen = self.page(self.asking, "openView('A','agent'); go('A','belong'); var out = phone('A');")
-        self.assertNotIn('class="dot"', self.top(seen))
-        self.assertIn("background: var(--notify)", re.search(r"\.home-btn \.dot \{[^}]*\}", (
-            __import__("tests.test_dating", fromlist=["PAGE"]).PAGE)).group())
-
-    def test_no_opportunities_section_until_yes_and_the_question_has_two_quiet_buttons(self):
-        self.assertNotIn(">Opportunities</h2>", self.page(self.asking, "var out = phone('A');"))
-        html = self.page(self.asking, "openView('A','agent'); var out = phone('A');")
-        self.assertIn("We noticed bookbinding in your info", html)
-        self.assertIn('<button class="btn secondary sm" onclick="answerAsk(\'A\',true)">Yes, show me</button>', html)
-        self.assertIn('<button class="btn ghost sm" onclick="answerAsk(\'A\',false)">No thanks</button>', html)
-        screen = html[html.index('class="screen'):]
-        self.assertEqual(len(re.findall(r'class="btn(?! (?:secondary|ghost))[^"]*"', screen)), 1)  # Send alone
-        self.assertIn(">Opportunities</h2>", self.page(self.on, "var out = phone('A');"))
-
-    def test_display_preferences_change_only_this_phones_layout(self):
-        state = json.loads(json.dumps(self.on))
-        usual = self.page(state, "var out = phone('A');")
-        self.assertLess(usual.index("Your listings"), usual.index(">Opportunities</h2>"))
-        self.assertIn('class="opp-group"', usual)  # by category, the usual way
-        state["phones"]["A"]["view"] = {**preferences.default_view(), "order": "opportunities_first",
-                                        "sort_opportunities": "age_oldest", "compact": True}
-        moved = self.page(state, "var out = phone('A');")
-        self.assertLess(moved.index(">Opportunities</h2>"), moved.index("Your listings"))
-        self.assertIn('class="opps first"', moved)
-        self.assertNotIn('class="opp-group"', moved)
-        self.assertIn('class="stack compact"', moved)
-        state["phones"]["A"]["view"] = {**preferences.default_view(), "hide": ["opportunities"]}
-        self.assertNotIn(">Opportunities</h2>", self.page(state, "var out = phone('A');"))
-
-    def test_hidden_close_matches_leave_the_list_and_its_count(self):
-        state = json.loads(json.dumps(self.on))
-        mine = state["phones"]["A"]["listings"][0]
-        mine["intros"] = [{"intro_id": "x1", "status": "pending", "close": True,
-                           "view": {"fields": {"first_name": "Noor"}, "reason": ""}}]
-        self.assertIn("Noor", self.page(state, "var out = phone('A');"))
-        state["phones"]["A"]["view"] = {**preferences.default_view(), "hide": ["close_matches"]}
-        hidden = self.page(state, "var out = phone('A');")
-        self.assertNotIn("Noor", hidden)
-        self.assertNotIn("waiting on you", hidden)
-
-    def test_your_info_shows_the_scope_and_opens_the_agent_to_change_it(self):
-        state = json.loads(json.dumps(self.on))
-        state["phones"]["A"]["scope"] = {"filters": preferences.empty_scope(), "words": "Only women; within 10 km."}
-        html = self.page(state, "openView('A','info'); var out = phone('A');")
-        self.assertIn('<span class="label tertiary">Opportunities</span><span>Only women; within 10 km.</span>', html)
-        self.assertIn("Tell your agent to change it.", html)
-        self.assertNotIn(" room", html.lower())
 
 
 if __name__ == "__main__":

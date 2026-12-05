@@ -1,5 +1,5 @@
 """The phone's own rules on the web app (belong/web/app.js; SPEC §2 "The web app", §6.1 the Belong tab), proving on
-the web app the promises the phone page's tests prove on demo.html (test_settings, test_opportunities,
+the web app the promises the retired demo phone's tests proved on its page (once test_settings, test_opportunities,
 test_kept_changes, test_main_agent, test_your_agent, test_said_wishes and test_understood's OnThePhone): close matches
 and questions off until turned on, one switch for both (TRUST.md #24); a listing's delete asks first; opportunities
 not on screen until the person says yes (#47, #52); a change on the profile kept and told to the agent, one at a time
@@ -583,7 +583,7 @@ class KindChangeOnTheWebApp(_World, _Page, unittest.TestCase):
 
 
 class LogOutOnTheWebApp(_World, _Page, unittest.TestCase):
-    """test_signin_page's log out on app.js (TRUST.md #76, #98, #130): Log out asks first, never says the account goes
+    """The retired demo phone's log out, on app.js (TRUST.md #76, #98, #130): Log out asks first, never says the account goes
     (logging out never deletes one), Cancel sends nothing, and Log out ends this browser's session where the server says;
     the menu shows the account's own username, from its own GET /me/state."""
 

@@ -57,8 +57,9 @@ class SharedMenuTest(unittest.TestCase):
             self.assertTrue(rule.group(1).strip().startswith("all: unset"), part)
 
     def test_the_readers_see_what_a_page_styles(self):
-        # The demo page's own phone dropdown is a .menu: the reader must see it, or the test above proves nothing.
-        self.assertIn("menu", styled_classes(page_styles()["demo.html"]))
+        # A page that loads the menu styles its own parts (the trust page's .hero, its .band): the reader must see them,
+        # or the test above proves nothing.
+        self.assertLessEqual({"hero", "band"}, styled_classes(page_styles()["trust.html"]))
         self.assertIn("site-nav-links", styled_classes(NAV))
 
 

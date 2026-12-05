@@ -20,10 +20,8 @@ from belong.schema import GENDER_ONLY_BUILT_IN, GENDERS, HIDDEN, SHOWN, detail_p
 from belong.synth import generate
 from tests.helpers import detail, fld, listing, person, warden
 from tests.test_agent_llm import ScriptedClient, reply, text, tool
-from tests.test_demo import _Page
 from tests.helpers import climbers, fill
 from tests.test_main_agent import MainStub, two_people
-from tests.test_dating import PAGE
 from tests.helpers import born
 
 DATING = "Looking to meet a man in Osaka, early 30s, who's into jazz. I like jazz too."
@@ -84,64 +82,15 @@ class SignUp(unittest.TestCase):
         self.assertEqual(s.board.listing("demoA-1").get("first_name").value, "Mikaela")
 
     def test_the_form_asks_male_female_or_other_and_says_three_facts(self):
-        self.assertIn('const GENDER_CHOICES = [["man", "Male"], ["woman", "Female"], ["nonbinary", "Other"]];', PAGE)
-        self.assertEqual({v for v in re.findall(r'\["(\w+)", "(?:Male|Female|Other)"\]', PAGE)}, set(GENDERS))
+        root = Path(__file__).resolve().parent.parent
+        signup = (root / "site" / "signin.html").read_text()  # the sign-up form is the website's now
+        self.assertIn('<option value="woman">Female</option><option value="man">Male</option>'
+                      '<option value="nonbinary">Other</option>', signup)
+        self.assertEqual(set(re.findall(r'<option value="(\w+)">(?:Male|Female|Other)</option>', signup)), set(GENDERS))
         # The screens are nearly text-free (the owner's choice): what Belong receives is said on the trust page.
-        trust = (Path(__file__).resolve().parent.parent / "belong" / "web" / "trust.html").read_text()
+        trust = (root / "belong" / "web" / "trust.html").read_text()
         self.assertIn("Your account holds three facts: whether you're verified, your age band and your gender", trust)
-        self.assertNotIn("two facts", PAGE)
-        # Every preset's phone signs up with a gender, as its story has it.
-        presets = PAGE[PAGE.index("const SCENARIOS = {"):PAGE.index("\n};", PAGE.index("const SCENARIOS = {"))]
-        names = re.findall(r'name: "[^"]+", age: \d+(, gender: "(\w+)")?', presets)
-        self.assertTrue(names)
-        self.assertTrue(all(g in GENDERS for _, g in names), names)
-
-
-class TheSignUpForm(_Page, unittest.TestCase):
-    def test_a_tap_chooses_a_gender_never_coral_and_it_is_sent_with_the_sign_up(self):
-        out = self.run_page("""
-const calls = [];
-fetch = (url, o) => { calls.push([url, o ? JSON.parse(o.body) : null]); return new Promise(() => {}); };
-S = { phones: { A: { verified: false, listings: [] }, B: { verified: false, listings: [] } }, events: [] };
-local.A.signin = true; renderPhone("A");
-const before = phone("A");
-local.A.form.gender = "woman"; renderPhone("A");
-const after = phone("A");
-verify("A");
-console.log(JSON.stringify({ before, after, calls }));""")
-        group = re.search(r'<div class="segmented choice" role="radiogroup"[^>]*>(.*?)</div>', out["after"], re.S).group(1)
-        self.assertEqual(re.findall(r">(Male|Female|Other)</button>", group), ["Male", "Female", "Other"])
-        self.assertIn('aria-checked="true" class="on"', group)
-        self.assertEqual(len(re.findall(r'class="on"', group)), 1)
-        self.assertNotIn("btn", group)  # a choice, never the coral button
-        self.assertNotIn('class="on"', re.search(r'role="radiogroup"[^>]*>(.*?)</div>', out["before"], re.S).group(1))
-        sent = [body for url, body in out["calls"] if url.endswith("/verify")]
-        self.assertEqual(sent[-1]["gender"], "woman")
-
-
-    def test_the_choice_is_one_radio_group_for_the_keyboard(self):
-        """One tab stop (the chosen one, or the first while none is), arrow keys move the choice, and focus goes back to
-        the choice after the redraw (pickGender), as on any radio group."""
-        out = self.run_page("""
-S = { phones: { A: { verified: false, listings: [] }, B: { verified: false, listings: [] } }, events: [] };
-local.A.signin = true; renderPhone("A");
-const none = phone("A");
-const key = k => genderKey({ key: k, target: { dataset: { gender: local.A.form.gender } }, preventDefault() {} }, "A");
-local.A.form.gender = "woman";
-key("ArrowRight"); const right = local.A.form.gender;
-key("ArrowRight"); const wrapped = local.A.form.gender;
-key("ArrowLeft"); const left = local.A.form.gender;
-console.log(JSON.stringify({ none, after: phone("A"), right, wrapped, left }));""")
-        stops = lambda html: re.findall(r'tabindex="(-?\d)" data-gender="(\w+)"', html)
-        self.assertEqual(stops(out["none"]), [("0", "man"), ("-1", "woman"), ("-1", "nonbinary")])
-        self.assertEqual((out["right"], out["wrapped"], out["left"]), ("nonbinary", "man", "nonbinary"))
-        self.assertEqual(stops(out["after"]), [("-1", "man"), ("-1", "woman"), ("0", "nonbinary")])
-        self.assertIn('onkeydown="genderKey(event', out["after"])
-        self.assertIn("pickGender(", out["after"])
-
-    def test_the_listing_row_says_the_sign_up_choice(self):
-        """The person sees their gender on a listing as they chose it at sign-up (Male, Female, Other)."""
-        self.assertIn('f.key === "gender" ? genderLabel(f.value) : f.value', PAGE)
+        self.assertNotIn("two facts", signup)
 
 
 class TheWardenHoldsItToTheIdCheck(unittest.TestCase):
@@ -231,9 +180,9 @@ class FilledInNeverAsked(unittest.TestCase):
         self.assertEqual(gender_row(s.slots["A"].listing().draft)["value"], "woman")
         s.set_visibility("A", s.slots["A"].listing().id, {"gender": HIDDEN})
         self.assertEqual(gender_row(s.slots["A"].listing().draft)["visibility"], HIDDEN)
-        # The phone shows it as the ID check's (fieldRow), with the shown or hidden choice still there.
-        self.assertIn("if (f.locked || f.fixed) control =", PAGE)
-        self.assertIn("const choice = f.locked ? \"\"", PAGE)  # fixed rows keep their shown or hidden choice
+        # The web app shows it as the account's, never an editor of its value (a locked row opens no editor).
+        page = (Path(__file__).resolve().parent.parent / "belong" / "web" / "app.js").read_text()
+        self.assertIn("if (!f || f.locked || f.fixed) return;", page)
 
     def test_a_model_agent_is_told_it_and_its_other_gender_is_never_saved(self):
         client = ScriptedClient(reply(tool(dating_save({"key": "gender", "values": ["man"], "visibility": SHOWN}))),
@@ -358,14 +307,13 @@ class ShownAsFemaleMaleOther(unittest.TestCase):
         self.assertEqual(agent.LABELS["wants_gender"], "Interested in")
         self.assertEqual(preferences.scope_words({**preferences.empty_scope(), "genders": ["woman"]}), "Gender Female.")
         root = Path(__file__).resolve().parent.parent / "belong" / "web"
-        pages = {name: (root / name).read_text() for name in ("demo.html", "app.js", "authorize.html", "channel.html")}
+        pages = {name: (root / name).read_text() for name in ("app.js", "authorize.html", "channel.html")}
         pages["signin.html"] = (root.parent.parent / "site" / "signin.html").read_text()
         for name, text in pages.items():  # never woman, man or nonbinary as a shown label or option
             self.assertNotRegex(text, r">\s*(Woman|Man|Non-binary|Nonbinary)\s*<", name)
             self.assertNotRegex(text, r'\["(woman|man|nonbinary)", "(Woman|Man|Non-binary)"\]', name)
             self.assertNotIn("a non-binary person", text, name)
-        for name in ("demo.html", "app.js"):
-            self.assertIn('const GENDER_LABELS = { woman: "Female", man: "Male", nonbinary: "Other" };', pages[name])
+        self.assertIn('const GENDER_LABELS = { woman: "Female", man: "Male", nonbinary: "Other" };', pages["app.js"])
         tour = json.loads((root / "tour" / "tour.json").read_text())
         dinner = next(l for l in tour["view"]["listings"] if l["id"] == "t-dinner")
         row = next(f for f in dinner["draft"]["fields"] if f["key"] == "wants_gender")
@@ -373,7 +321,7 @@ class ShownAsFemaleMaleOther(unittest.TestCase):
         node = shutil.which("node")
         if not node:
             raise unittest.SkipTest("node isn't installed")
-        for page in (pages["demo.html"], pages["app.js"]):
+        for page in (pages["app.js"],):
             code = "\n".join(_js(n, page) for n in ("const val", "const orList", "const GENDER_LABELS",
                                                     "const genderText", "const shownText", "const spanOf",
                                                     "const agesText", "function wantsText"))

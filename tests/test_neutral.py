@@ -153,11 +153,10 @@ def page_code(name: str) -> str:
 
 
 def web_pages() -> list:
-    """Every page and page script under web/ (the tour's script too), as page_code names them: never the inspector,
-    which shows the simulation's own people, and never the tour's sample data (tour.json: content only, read by no
-    product code; tests/test_webapp_server.py checks that)."""
+    """Every page and page script under web/ (the tour's script too), as page_code names them, never the tour's sample
+    data (tour.json: content only, read by no product code; tests/test_webapp_server.py checks that)."""
     web = ROOT / "web"
-    pages = [p.name for p in sorted(web.glob("*.html")) if p.name != "index.html"]
+    pages = [p.name for p in sorted(web.glob("*.html"))]
     pages += [p.name for p in sorted(web.glob("*.js"))]
     pages += [f"tour/{p.name}" for p in sorted((web / "tour").glob("*.js"))]
     return pages
@@ -258,7 +257,7 @@ class StartMatchingByOneRule(unittest.TestCase):
         if not node:
             self.skipTest("node isn't installed")
         from tests.test_dating import _js
-        from tests.test_profile_words import FUNCTIONS, words
+        from tests.test_profile_words import APP_FUNCTIONS as FUNCTIONS, words  # the web app's own (app.js)
         drafts = [agent.draft_from_message(m, "Ines", "30-34", words=words()) for m in (
             "Looking for a climbing partner in Osaka.", "Looking for a climbing partner.", "Looking to meet a man in Tokyo.",
             "Looking for someone special in Berlin.", "I review CVs, online only.", "hello")]

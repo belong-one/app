@@ -960,35 +960,6 @@ class HiddenChoicesAreRemembered(unittest.TestCase):
         from belong import server
         self.assertIn("visibility", server.ACTIONS)
 
-    def test_the_phone_sends_editor_choices_before_a_message(self):
-        """demo.html: the changes the phone sends first (run with node)."""
-        import json
-        import shutil
-        import subprocess
-        import tempfile
-        from tests.test_dating import PAGE, _js
-        node = shutil.which("node")
-        if not node:
-            self.skipTest("node isn't installed")
-        self.assertIn('ok = await api("visibility", { slot, listing_id, ...vis });', PAGE)  # send() waits for it
-        self.assertLess(PAGE.index('api("visibility"'), PAGE.index('await api("agent"'))  # before the agent redrafts
-        server_copy = {"fields": [{"key": "gender", "visibility": SHOWN}, {"key": "city", "visibility": SHOWN},
-                                  {"key": "religion", "visibility": HIDDEN}, {"key": "age_band", "visibility": SHOWN}]}
-        local = {"fields": [{"key": "gender", "visibility": HIDDEN}, {"key": "city", "visibility": SHOWN},
-                            {"key": "religion", "visibility": SHOWN, "confirmed": True},
-                            {"key": "age_band", "visibility": HIDDEN, "locked": True},
-                            {"key": "wants_age", "visibility": SHOWN}, {"key": "children", "visibility": HIDDEN}]}
-        code = _js("function visibilityChanges") + f"""
-const from = {json.dumps(json.dumps(server_copy))};
-console.log(JSON.stringify([visibilityChanges({json.dumps(local)}, from), visibilityChanges(JSON.parse(from), from)]));"""
-        with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False) as f:
-            f.write(code)
-        result = subprocess.run([node, f.name], capture_output=True, text=True)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        changes, none = json.loads(result.stdout)
-        self.assertEqual(changes, {"visibility": {"gender": HIDDEN, "religion": SHOWN, "children": HIDDEN},
-                                   "confirmed": ["religion"]})
-        self.assertIsNone(none)
 
 
 class TraitsAreNotChoices(unittest.TestCase):
@@ -1305,59 +1276,6 @@ class ChangingTheKindInTheEditor(unittest.TestCase):
         s.submit("A", body)
         self.assertIsNone(s.board.listing("demoA-1").get("wants_gender"))
 
-    def test_the_phone_rebuilds_the_rows_and_saves_only_what_can_match(self):
-        import json
-        import shutil
-        import subprocess
-        import tempfile
-        from tests.test_dating import _js
-        node = shutil.which("node")
-        if not node:
-            self.skipTest("node isn't installed")
-        dating = agent.draft_from_message("Looking for a relationship with a woman in Osaka. I'm a man.", "Ken", "35-39")
-        dating["fields"].append(agent.detail_row("me", "interests", "same", (), ["sailing"]))
-        cases = {"dating": dating, "climbing": agent.kind_layout("other"), "to_dating": agent.kind_layout("dating"),
-                 "nobody": agent.draft_from_message("Looking for someone special in Osaka.", "Ken", "35-39"),
-                 "wants": agent.dating_wants(dating)}
-        code = "\n".join(_js(n) for n in ("const hasValue", "const cap", "const spanOf", "const agesText", "const UNDERSTOOD",
-                                          "const detailParts", "const isDetail",
-                                          "const GENDER_LABELS", "const genderText", "const shownText", "const orList", "const detailValues", "function wantsText", "function matchFacts",
-                                          "const CLIENT_WORDS", "const FILLER", "const words", "function sides",
-                                          "function draftValues", "function layoutFor", "function lookingFor",
-                                          "function canSave", "function checklist", "function relayout"))
-        code += "\nconst val = v => Array.isArray(v) ? v.join(', ') : v;\n"
-        code += f"const C = {json.dumps(cases)};\n" + r"""
-const keys = fs => fs.map(f => f.key);
-const stash = {};
-const d = JSON.parse(JSON.stringify(C.dating));
-const l = { listed: true, wants: C.wants };
-const out = { live_dating: canSave({ draft: d }, l) };
-d.kind = "other"; d.fields = relayout(d.fields, C.climbing, stash);
-out.climbing_keys = keys(d.fields);
-d.kind = "dating"; d.fields = relayout(d.fields, C.to_dating, stash);
-out.back = d.fields.filter(f => ["gender", "wants_gender"].includes(f.key)).map(f => [f.key, f.value]);
-const n = JSON.parse(JSON.stringify(C.nobody));
-out.live_nobody = canSave({ draft: n }, { listed: true, wants: null });
-const fresh = JSON.parse(JSON.stringify(C.nobody)); fresh.kind = "other";
-fresh.fields = relayout(fresh.fields, C.climbing, {}); fresh.kind = "dating";
-fresh.fields = relayout(fresh.fields, C.to_dating, {});
-out.switched_keys = keys(fresh.fields);
-out.match_dating = matchFacts({ first_name: "A", wants_gender: ["woman"], kind: "dating" }, true).wants;
-out.match_climbing = matchFacts({ first_name: "A", wants_gender: ["woman"], kind: "other" }, false).wants;
-console.log(JSON.stringify(out));"""
-        with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False) as f:
-            f.write(code)
-        result = subprocess.run([node, f.name], capture_output=True, text=True)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        out = json.loads(result.stdout)
-        self.assertTrue(out["live_dating"])
-        self.assertFalse({"gender", "wants_gender", "wants_age", "kinks", "children"} & set(out["climbing_keys"]))
-        self.assertIn("me:interests", out["climbing_keys"])  # an open detail stays on either kind
-        self.assertEqual(out["back"], [["gender", "man"], ["wants_gender", ["woman"]]])  # put aside, and back
-        self.assertFalse(out["live_nobody"])  # a live dating listing nobody can match can't be saved
-        self.assertTrue({"gender", "wants_gender", "wants_age"} <= set(out["switched_keys"]))
-        self.assertTrue({"seeking", "offering"}.isdisjoint(out["switched_keys"]))
-        self.assertEqual((out["match_dating"], out["match_climbing"]), ("Female", ""))
 
 
 if __name__ == "__main__":
@@ -1419,11 +1337,6 @@ class FinalReviewFixes(unittest.TestCase):
         self.assertEqual((d["kind"], shown.get("city"), shown.get("seeking")), ("other", "Lisbon", "a climbing partner"))
         self.assertNotIn("chemo", str(shown).lower())
 
-    def test_the_phone_sends_a_shown_or_hidden_choice_as_soon_as_it_is_made(self):
-        from pathlib import Path
-        page = (Path(__file__).resolve().parent.parent / "belong" / "web" / "demo.html").read_text()
-        for fn in ("function setVis", "function enable"):
-            self.assertIn("pushVisibility(slot)", page[page.index(fn):page.index(fn) + 600], fn)
 
 
 class WhereAndWhileReplying(unittest.TestCase):

@@ -211,11 +211,11 @@ class TheName(unittest.TestCase):
     def test_the_logo_keeps_its_full_stop(self):
         """The wordmark on every page that has one is the design system's logo file, never retyped from the font
         (alt "Belong", the name without its stop); every page has the logo's icon; and the phone's two tab labels
-        (and the back bar to Found) still say "Belong." and "Found.": the logo isn't renamed with the text."""
+        still say "Belong." and "Found.": the logo isn't renamed with the text."""
         marks = [(page.name, tag, attrs) for page in _pages()
                  for tag, attrs in _wordmarks(page.read_text(encoding="utf-8"))]
         self.assertGreaterEqual(len(marks), 6, marks)
-        self.assertLessEqual({"nav.js", "demo.html", "trust.html"}, {page for page, _, _ in marks}, marks)
+        self.assertLessEqual({"nav.js", "trust.html"}, {page for page, _, _ in marks}, marks)
         logos = {"/ds/logo/belong-wordmark-ink.svg", "/ds/logo/belong-wordmark-small-ink.svg"}
         cream = "/ds/logo/belong-wordmark-small-cream.svg"  # only as the dark theme's twin (tests/test_dark_mode.py)
         for page, tag, attrs in marks:
@@ -234,9 +234,6 @@ class TheName(unittest.TestCase):
                 continue
             self.assertIn('<link rel="icon" type="image/svg+xml" href="/ds/logo/belong-icon.svg">',
                           page.read_text(encoding="utf-8"), page.name)
-        demo = (WEB / "demo.html").read_text(encoding="utf-8")
-        self.assertRegex(demo, r'\[\s*\[\s*"belong"\s*,\s*"Belong\."\s*,[^\]]*\]\s*,\s*\[\s*"found"\s*,\s*"Found\."\s*,')
-        self.assertRegex(demo, r'backBar\(slot,\s*"found",\s*"Found\."\)')
         app = (WEB / "app.js").read_text(encoding="utf-8")  # the web app's phone tabs, and the dashboard rail's
         self.assertRegex(app, r'\[\s*\[\s*"belong"\s*,\s*"Belong\."\s*,[^\]]*\]\s*,\s*\[\s*"found"\s*,\s*"Found\."\s*,')
         self.assertIn('<span class="logo-tab">${label}<span class="stop-t">.</span></span>', app)

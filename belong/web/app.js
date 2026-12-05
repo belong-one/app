@@ -439,11 +439,20 @@ let heldSaid = false, signingIn = false;
 function heldView() { if (!heldSaid) { heldSaid = true; toast(HELD_NOTE); } }
 let transport = realTransport;
 
-function take(data, light) {
+// Views in the order Belong made them: an action's answer is the view just after it, so a read of the page asked for
+// before that answer came may hold the view from before the action and is dropped (the next read brings the latest).
+// Each read notes viewSeq when it is asked for; each action's answer moves actSeq on.
+let viewSeq = 0, actSeq = 0;
+function tookAction(data) { if (data && data.phone) actSeq = ++viewSeq; }
+// A light view (a hidden tab's) keeps the suggestion and opportunities it leaves out, so it is no longer the view its
+// version names: the next full view is always taken, never skipped as unchanged.
+function take(data, light, asked) {
   if (!data || !data.phone) return false;
-  if (data.version && data.version === version) return false;
+  if (asked !== undefined && asked <= actSeq) return false;
+  const v = data.version ? (light ? "light:" : "") + data.version : null;
+  if (v && v === version) return false;
   const keep = light && P ? { suggestion: P.suggestion, opportunities: P.opportunities } : null;
-  P = data.phone; version = data.version || null;
+  P = data.phone; version = v;
   if (keep) Object.assign(P, keep);
   if (ui.cSeen === null) ui.cSeen = agentLines();
   return true;
@@ -460,7 +469,7 @@ async function act(name, body, opts = {}) {
     if (mine !== epoch) return false;
     if (out && out.held) { heldView(); return false; }
     if (out && out.error) { toast(out.error); return false; }
-    take(out);
+    tookAction(out); take(out);
     return out || true;
   } catch (e) { if (mine === epoch) toast("Belong couldn't be reached. Try again."); return false; }
   finally { if (mine === epoch) { pending--; if (opts.turn) turnPending--; afterChange(); } }
@@ -490,10 +499,10 @@ async function poll() {
   if (tourOn || polling) return schedule();
   polling = true; lastPoll = now();
   try {
-    const hidden = typeof document.hidden === "boolean" && document.hidden;
+    const hidden = typeof document.hidden === "boolean" && document.hidden, asked = ++viewSeq;
     const data = await transport.get(hidden);
     if (data) heldSaid = false;
-    if (!tourOn && take(data, hidden)) afterChange();
+    if (!tourOn && take(data, hidden, asked)) afterChange();
   } catch (e) { if (e && e.status === 500 && !tourOn) heldView(); /* the next one tries again */ }
   finally { polling = false; schedule(); }
 }
@@ -1727,7 +1736,7 @@ async function sendProof(ref) {
     if (out && out.error && !out.held) { toast(out.error); return; }
     if (ui.proofPhoto) delete ui.proofPhoto[ref]; if (ui.proofIdPhoto) delete ui.proofIdPhoto[ref]; if (ui.proofText) delete ui.proofText[ref]; if (ui.proofLink) delete ui.proofLink[ref];
     if (out && out.held) { heldView(); return; }  // the proof went; the next read brings the view
-    take(out);
+    tookAction(out); take(out);
   } catch (e) { if (mine === epoch) toast("Belong couldn't be reached. Try again."); }
   finally { if (mine === epoch) { pending--; afterChange(); } }
 }

@@ -57,6 +57,33 @@ class OutOfOrder(_Page, unittest.TestCase):
         self.assertEqual(out["closing"], [{"intro_id": "i0000", "yes": False}])
         self.assertEqual(out["after"], 1)
 
+    # ---- views in order ----
+    def test_a_read_asked_for_before_an_actions_answer_never_rolls_the_page_back(self):
+        out = self.run_page(f"""{STALE_GET}
+  slowGets(); await env.advance(5100);   // a read is on its way, with the view from before
+  const after = fresh(p => {{ p.main_chat.push({{ from: "agent", text: "Which harbor?" }}); }});
+  env.view = () => after; env.onAct = () => ({{ body: after }});
+  await env.ctx.window.BelongApp.act("app_opened", {{}});
+  out.answered = env.app().includes("Which harbor?");
+  await env.advance(3000); out.late = env.app().includes("Which harbor?");
+  env.ctx.fetch = realFetch; await env.advance(6000); out.later = env.app().includes("Which harbor?");""", self.ada)
+        self.assertEqual((out["answered"], out["late"], out["later"]), (True, True, True))
+
+    def test_a_full_view_after_a_light_one_is_taken_even_at_the_same_version(self):
+        # A hidden tab reads light views (no suggestion, no opportunities) and keeps the ones it had; back on screen,
+        # the full view saying there are none now replaces them, though its version is the light view's.
+        view = json.loads(json.dumps(self.ada))
+        view["opportunities"] = [{"id": "o-1", "view": {"fields": {"first_name": "Cy"}}}]
+        out = self.run_page("""const B = env.ctx.window.BelongApp;
+  out.start = (B.view.opportunities || []).length;
+  const none = JSON.parse(JSON.stringify(env.view())); none.phone.opportunities = []; none.phone.suggestion = null; none.version = "h-1";
+  env.ctx.document.hidden = true; env.view = () => none; await env.advance(6000);
+  out.hidden = (B.view.opportunities || []).length;
+  env.ctx.document.hidden = false; await env.advance(61000);
+  out.back = (B.view.opportunities || []).length;
+  out.light = env.calls.some(c => c.url === "/me/phone?light=1");""", view)
+        self.assertEqual((out["start"], out["hidden"], out["back"], out["light"]), (1, 1, 0, True))
+
 
 if __name__ == "__main__":
     unittest.main()

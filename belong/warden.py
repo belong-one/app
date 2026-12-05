@@ -88,8 +88,8 @@ class Introduction(_Sealed):
         self.intro_id, self.person_a, self.person_b = intro_id, person_a, person_b
         # Holders only (SPEC §5): the badge tokens either listing required when it was first issued (sorted, often
         # none), carried unchanged by every reissue. The yes is checked against these alone (Warden.record_decision), so
-        # a requirement added later, or a badge lost, never changes what anyone sees. Never in to_dict, a view, a phone,
-        # a channel message or run.json: the session reads it only to tell its own two people they both hold the badge.
+        # a requirement added later, or a badge lost, never changes what anyone sees. Never in to_dict, a view, a phone
+        # or run.json: the session reads it only to tell its own two people they both hold the badge.
         self.held_pair = tuple(held_pair)
         # When it was first sent: the independent audit counts each listing's introductions per day.
         self.sent_at = sent_at
@@ -2875,7 +2875,7 @@ _ACCOUNT_DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 # connected AI's view names) and "taken_over" (the presenter's), and nothing only the presenter sees.
 APP_VIEW_KEYS = frozenset({
     "slot", "verified", "verify", "account", "id_verified", "plan", "name", "usage", "prices", "age_band", "birthday",
-    "gender", "gender_stated", "pay", "settings", "channel", "tab", "info", "info_chat", "info_busy", "main_chat", "main_busy",
+    "gender", "gender_stated", "pay", "settings", "tab", "info", "info_chat", "info_busy", "main_chat", "main_busy",
     "suggestion", "opportunities", "scope", "view", "asking", "greeted", "agent_kind", "badges", "listings", "current",
     "receipts", "chat", "draft", "entry", "listed", "followups", "agent_busy", "hidden_keys", "intros", "used_app",
     "chat_seq", "offered_suggestion", "avatar", "info_suggested"})

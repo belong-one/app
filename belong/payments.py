@@ -169,7 +169,7 @@ def document_name(report):
 # -- a new account's typed facts, in memory only -------------------------------------------------------------------------
 
 class PendingSignups:
-    """A new account's typed facts (first name, age band, gender, username, channel address) while its fee and ID check run: in
+    """A new account's typed facts (first name, age band, gender, username) while its fee and ID check run: in
     memory only, never on disk, keyed by its fee's ref and bound to its browser (a hash of its own sign-up cookie), for
     PENDING_SECONDS. At PENDING_CAP, new ones are refused, never old ones dropped."""
 

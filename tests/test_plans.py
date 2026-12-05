@@ -391,8 +391,8 @@ class AdminServer(unittest.TestCase):
         return self.served.staff(self)
 
     def test_the_page_is_served_and_uses_the_design_system(self):
-        self.assertTrue(self.server.FILES["/staff"][0].exists())
-        page = self.server.FILES["/staff"][0].read_text()
+        self.assertTrue(self.server.PRODUCT_FILES["/staff"][0].exists())
+        page = self.server.PRODUCT_FILES["/staff"][0].read_text()
         self.assertIn('href="/ds/tokens.css"', page)
         self.assertIn('href="/ds/belong.css"', page)
         self.assertNotIn("nav.js", page)
@@ -401,7 +401,7 @@ class AdminServer(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(served, self.server._Handler._page(None, "admin.html").decode())  # the file itself
         self.assertEqual(self.browser(self.slot).get("/staff")[0], 404)  # anyone but staff: no such page
-        script = self.server.FILES["/staff.js"][0].read_text()  # the page's script: no inline script (ADMIN_CSP)
+        script = self.server.PRODUCT_FILES["/staff.js"][0].read_text()  # the page's script: no inline script (ADMIN_CSP)
         self.assertIn('<script src="/staff.js"></script>', page)
         self.assertNotIn("<script>", page)
         self.assertNotIn("onclick", page + script)

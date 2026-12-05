@@ -309,7 +309,7 @@ class ShownAsFemaleMaleOther(unittest.TestCase):
         self.assertEqual(agent.LABELS["wants_gender"], "Interested in")
         self.assertEqual(preferences.scope_words({**preferences.empty_scope(), "genders": ["woman"]}), "Gender Female.")
         root = Path(__file__).resolve().parent.parent / "belong" / "web"
-        pages = {name: (root / name).read_text() for name in ("app.js", "authorize.html", "channel.html")}
+        pages = {name: (root / name).read_text() for name in ("app.js", "authorize.html")}
         pages["signin.html"] = (root.parent.parent / "site" / "signin.html").read_text()
         for name, text in pages.items():  # never woman, man or nonbinary as a shown label or option
             self.assertNotRegex(text, r">\s*(Woman|Man|Non-binary|Nonbinary)\s*<", name)

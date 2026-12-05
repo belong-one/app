@@ -609,11 +609,10 @@ class LogOutOnTheWebApp(_World, _Page, unittest.TestCase):
 
 
 class SwitchesOffOnTheWebApp(_World, _Page, unittest.TestCase):
-    """test_verify_off OnThePhoneOff and test_channel_off's phone test on app.js (TRUST.md #122, #136): with text
-    messages, the ID check and the message channel off (the default, as world() runs), the web app's dashboard, a
-    listing, its gear and matches, the Found tab, Settings and Your info show no Verified or Not verified, no Get
-    verified, no verified people only, no ID check's fee, and nothing of the channel; and app.js has no channel part to
-    show (it carries none of its words or actions, marked or not)."""
+    """test_verify_off OnThePhoneOff on app.js (TRUST.md #122): with text messages and the ID check off (the default,
+    as world() runs), the web app's dashboard, a listing, its gear and matches, the Found tab, Settings and Your info
+    show no Verified or Not verified, no Get verified, no verified people only and no ID check's fee. The message channel
+    is retired: nothing shows anything of it, and app.js carries none of its words or actions."""
 
     VERIFY_WORDS = ("Verified", "Not verified", "Get verified", "verified people only", "Verified people only",
                     "Verification included", "ID check", "text message")
@@ -647,7 +646,7 @@ class SwitchesOffOnTheWebApp(_World, _Page, unittest.TestCase):
             for words in self.VERIFY_WORDS:
                 self.assertNotIn(words, html, (name, words))
 
-    def test_with_the_channel_off_nothing_offers_it(self):
+    def test_nothing_offers_the_retired_message_channel(self):
         self.assertNotIn("channel", self.ada)
         source = web_text("app.js")
         for words in self.CHANNEL_WORDS:

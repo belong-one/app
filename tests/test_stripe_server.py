@@ -30,7 +30,7 @@ class Served(unittest.TestCase):
                                    clock=lambda: self.clock[0])
         self.session.payments = payments.Payments(client, self.session.store, self.session)
         self.patches = [mock.patch.object(server, "APP", self.session),
-                        mock.patch.dict(os.environ, {"BELONG_PASSWORD": "", "BELONG_HOSTS": "",
+                        mock.patch.dict(os.environ, {"BELONG_HOSTS": "",
                                                      "BELONG_BEHIND_PROXY": "", "BELONG_REQUIRE_PASSWORD": ""}),
                         mock.patch.object(server, "LIMITS", accounts.Limits()),
                         mock.patch.object(server, "sweep_soon", lambda session: None)]
@@ -120,9 +120,8 @@ class Served(unittest.TestCase):
         c.close()
         self.assertEqual(Browser(self.port).get(server.STRIPE_WEBHOOK)[0], 404)
         self.assertEqual(server.route_kind(server.STRIPE_WEBHOOK), "product")  # the one /api/ path that is
-        with mock.patch.dict(os.environ, {"BELONG_PASSWORD": "tide-42"}):  # never behind the demo's password
-            self.assertEqual(self.hook(raw, header), 200)
-            self.assertEqual(Browser(self.port).get("/api/state")[0], 401)  # what is left of the demo still asks
+        self.assertEqual(self.hook(raw, header), 200)
+        self.assertEqual(Browser(self.port).get("/api/state")[0], 404)  # every other /api/ path is unknown
         c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)  # the Host is still checked
         c.request("POST", server.STRIPE_WEBHOOK, raw, {"Host": "evil.example", "Content-Type": "application/json",
                                                        "Stripe-Signature": header})

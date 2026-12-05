@@ -158,7 +158,9 @@ class Tools(unittest.TestCase):
     def test_the_card_has_exactly_its_fields(self):
         slot = opened(self.s, name="Odile", username="Odile_9")
         st = self.s.slots[slot]
-        self.s.set_channel_address(slot, "odile@example.com")
+        st.kept_channel = ("odile@example.com", True, True)  # an address kept from the message channel's days
+        self.s.persist_accounts()
+        self.assertEqual(self.s.store.get(self.s.account_of[slot])["channel_address"], "odile@example.com")
         card = admin_people.open_card(self.s, "odile_9")
         self.assertEqual(set(card), set(ADMIN_PERSON_KEYS))
         self.assertEqual(card["username"], "Odile_9")
@@ -186,10 +188,9 @@ class Tools(unittest.TestCase):
                 self.s.get_verified(slot, via)
         self.assertFalse(self.s.slots[slot].person.verified)
         tools = ("staff_verify", "remove_verification", "set_own_limit", "admin_person", "_staff")
-        for table in (server.ACTIONS, server.CHANNEL_PHONE_ACTIONS):
-            for name, fn in table.items():
-                src = inspect.getsource(fn)
-                self.assertFalse(any(t in src for t in tools), name)
+        for name, fn in server.ACTIONS.items():
+            src = inspect.getsource(fn)
+            self.assertFalse(any(t in src for t in tools), name)
         self.assertNotIn("get_verified", server.ACTIONS)  # a phone's own ID check is the account page's (/me/plan/verify)
         self.assertEqual(DemoSession.VERIFY_VIA, ("payment", "monthly"))
 
@@ -408,7 +409,7 @@ class Served(unittest.TestCase):
         self.session = real_session()
         self.patches = [mock.patch.object(server, "APP", self.session),
                         mock.patch.object(server, "STAFF", admin_people.Staff()),
-                        mock.patch.dict(os.environ, {"BELONG_PASSWORD": "", "BELONG_HOSTS": "",
+                        mock.patch.dict(os.environ, {"BELONG_HOSTS": "",
                                                      "BELONG_BEHIND_PROXY": "", "BELONG_REQUIRE_PASSWORD": ""}),
                         mock.patch.object(server, "LIMITS", accounts.Limits())]
         for p in self.patches:
@@ -470,13 +471,6 @@ class Served(unittest.TestCase):
         self.assertFalse(self.session.store.is_staff(account))
         self.assertNotIn("staff", row)  # never in what get() returns, so never on a phone or a page
         self.assertNotIn("staff", json.dumps(b.get("/me/state")[1]))
-
-    def test_the_demo_password_is_neither_needed_nor_enough(self):
-        with mock.patch.dict(os.environ, {"BELONG_PASSWORD": "tide-42"}):
-            self.assertEqual(self.staff().post("/staff/api/people/search", {"q": "odi"})[0], 200)
-            b = Browser(self.port)
-            b.jar[server.COOKIE] = server._session_token("tide-42")
-            self.assertEqual(b.post("/staff/api/people/search", {"q": "odi"})[0], 404)
 
     def test_cross_site_is_refused(self):
         b = self.staff()

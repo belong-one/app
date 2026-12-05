@@ -89,11 +89,11 @@ class Ticker(unittest.TestCase):
     def test_the_server_starts_only_on_real_time(self):
         app = probe._real_world(6)
         try:
-            self.assertEqual(server.separation_problems(app, DemoSession(people=0, agent=None)), [])
+            self.assertEqual(server.separation_problems(app), [])
             from belong.warden import Clock
             app.clock = Clock()
             self.assertIn("real accounts don't run on real time",
-                          server.separation_problems(app, DemoSession(people=0, agent=None)))
+                          server.separation_problems(app))
         finally:
             app.store.close()
 

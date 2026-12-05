@@ -68,7 +68,6 @@ class Store(unittest.TestCase):
         after = set((ROOT / "out").glob("*")) if (ROOT / "out").exists() else set()
         self.assertEqual(before, after)
         self.assertIsNone(server.APP.store, "importing the server opens no database")
-        self.assertIsNone(server.SESSION.store, "importing the server opens no database")
 
     def test_the_account_key_check_covers_the_sign_in_hashes(self):
         """A store whose only keyed data is sign-in data (a password, a sign-in address, a Google id: all keyed
@@ -382,13 +381,9 @@ class Accounts(unittest.TestCase):
 
     def test_delete_clears_memory(self):
         slot, aid = sign_up_sms(self.s)
-        self.s.set_channel_address(slot, "odile@example.com")
         self.assertTrue(any(slot in e["slots"] for e in self.s.events))
         self.s.delete_account(slot)
         self.assertFalse(any(slot in e["slots"] and e["title"] != "An account was deleted" for e in self.s.events))
-        self.assertNotIn(slot, self.s.channel.of)
-        self.assertNotIn("odile@example.com", self.s.channel.boxes)
-        self.assertNotIn(slot, self.s.channel.claims)
 
     def test_delete_clears_its_matchmaker_pairs(self):
         """A Matchmaker run's line names each pair (its first names, the hidden fields that raised it) and is tagged

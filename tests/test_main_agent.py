@@ -1019,7 +1019,7 @@ class RulesChatByFirstName(unittest.TestCase):
 
 
 class NoCardsDrawn(unittest.TestCase):
-    """Where the chat draws no cards (the message channel, the demo's phone), a tool that only puts a card on screen is
+    """Where the chat draws no cards (the demo's phone), a tool that only puts a card on screen is
     refused in fixed words, so no reply points at a card that isn't there."""
 
     def test_show_cards_and_the_held_tools_are_refused_where_nothing_draws_them(self):
@@ -1042,13 +1042,12 @@ class NoCardsDrawn(unittest.TestCase):
         self.assertNotIn("cards", last(s))
         self.assertIn(main_agent.NO_CARDS_HERE, last(s)["text"])
 
-    def test_the_web_app_draws_them_and_the_demo_phone_and_channel_dont(self):
-        from belong import actions, server, channel
+    def test_the_web_app_draws_them_and_the_demo_phone_doesnt(self):
+        from belong import actions, server
         import inspect
         self.assertEqual(server.app_body({"_cards": False}, "A", None)["_cards"], True)
         # Only the web app's body sets it (the retired demo phone's set it False); anything else leaves it unset.
         self.assertIn('b.get("_cards") is True', inspect.getsource(actions))
-        self.assertIn("main_message(slot, text, cards=False)", inspect.getsource(channel))
 
 
 class RepliesKeepLines(unittest.TestCase):

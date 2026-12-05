@@ -1,7 +1,7 @@
 """Text messages and the ID check off (belong/switches.py; TRUST.md #122). Off is the default: unset, or anything but
 BELONG_VERIFY=on, leaves them off, and then nothing asks for a phone number, opening an account asks for no identity document (a
 public badge's proof may still be a photo of one: #157), nothing makes or
-sends a code, nothing reaches Stripe Identity, and no phone, channel message, AI tool, match card, admin panel, presenter or
+sends a code, nothing reaches Stripe Identity, and no phone, AI tool, match card, admin panel, presenter or
 website shows a Verified mark or offers verification. Accounts open with the server's compute puzzle instead, under the
 same caps on new accounts; badges are issued from accounts on Monthly; verified people only is never on; stored
 verification is kept untouched. The rest of the suite runs with the switch on (tests/__init__.py); each test here turns
@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import secrets
 import sys
 import tempfile
@@ -26,9 +25,9 @@ from belong import connected, doors, payments, server, stripe_api, stripe_fake, 
 from belong.accounts import AccountStore
 from belong.demo import ISSUER_PLAN, DemoError, DemoSession, _Slot
 from belong.leaks import leak_report
-from belong.schema import BADGE, K_CROWD, SHOWN
+from belong.schema import BADGE, SHOWN
 from belong.warden import AI_NOTE, AI_NOTE_PLAIN, Clock
-from tests.test_tiers_on_pages import CARD, CHANNEL_PAGE, PRIMARY, go_live, node, state
+from tests.test_tiers_on_pages import CARD, PRIMARY, go_live, state
 from tests.helpers import born
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -282,54 +281,6 @@ class TheAiTools(unittest.TestCase):
         self.assertIn('if (BADGE_WORDS.includes(m.verified))', CARD)  # only the Warden's own word; nothing when a match carries none
 
 
-class ByChannel(unittest.TestCase):
-    def test_sign_up_through_the_channel_and_its_match_message_without_either(self):
-        from tests.helpers import fill
-        from tests.test_channel import REN, REN_SAYS, YUKI_SAYS, inbox, link_in, reply_address, send
-        from belong import channel as M
-        s = session(people=300)
-        puzzle_up(s, "A", "Yuki", 27, "woman")
-        s.agent_message("A", YUKI_SAYS)
-        s.submit("A", fill(s.slots["A"].draft))
-        self.assertTrue(s.slots["A"].entry["accepted"])
-        self.assertEqual(send(s, M.BELONG_ADDRESS, REN_SAYS), "signup")
-        first = inbox(s)[-1]["body"]
-        for word in ("text message", "ID check", "verified"):
-            self.assertNotIn(word, first)
-        token = link_in(s)
-        with self.assertRaises(M.ChannelError):
-            s.channel.sms_start(token, "+447700900123")
-        s.channel.puzzle_for(token)
-        c = s.signup_puzzle()
-        slot = s.channel.signup(token, "Ren", born(29), "man",
-                             proof={"challenge": c["challenge"], "counter": doors.solve(c["challenge"], c["bits"])})
-        self.assertEqual(s.slots[slot].person.door, "proof_of_work")
-        send(s, reply_address(s, REN, "l"), "start")
-        s.run_matchmaker()
-        intro_messages = [m for m in s.channel.audit_input()["messages"] if m["kind"] == "intro"]
-        self.assertTrue(intro_messages)
-        for m in intro_messages:
-            self.assertNotIn(M.BADGE_LINE, m["body"])
-        report = s.room_state()["leak_report"]
-        self.assertTrue(report["ok"], report["findings"])
-
-    def test_the_audit_finds_a_badge_in_a_channel_message_while_off(self):
-        """Test the test: an intro message with a badge, read as sent while the ID check is off, is a finding."""
-        from tests.test_channel import MatchesByChannel
-        case = MatchesByChannel("test_the_intro_message_carries_the_badge_their_phone_shows")
-        case.setUp()
-        s = case.s
-        data = s.channel.audit_input()
-        good = next(m for m in data["messages"] if m["kind"] == "intro")
-
-        def findings(badges):
-            d = {**data, "badges": badges, "messages": data["messages"] + [{**good, "n": 999}]}
-            report = leak_report(s.board, [i.to_dict() for i in s.intros.values()], [], [], [], s.connections, K_CROWD, 15, details_lists=s.outputs["details_in_use"], channel=d)
-            return [f["detail"] for f in report["findings"] if f["audit"] == "A13"]
-        self.assertEqual(findings(True), [])  # the control: its badge, while on
-        self.assertTrue(any("while the ID check is off" in f for f in findings(False)))
-
-
 class Payments(unittest.TestCase):
     def test_stripe_is_never_asked_for_an_id_check_and_monthly_still_works(self):
         s = session(store=True)
@@ -414,11 +365,8 @@ class Routes(unittest.TestCase):
         self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), server._Handler)
         threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
         self.base = f"http://127.0.0.1:{self.httpd.server_address[1]}"
-        self.env = mock.patch.dict(os.environ, {"BELONG_PASSWORD": ""})
-        self.env.start()
 
     def tearDown(self):
-        self.env.stop()
         self.httpd.shutdown()
         self.httpd.server_close()
 
@@ -435,20 +383,17 @@ class Routes(unittest.TestCase):
 
     def test_routes_off_and_on(self):
         self.assertEqual(self.call("/api/no_such_action", {"slot": "A"})[0], 404)
-        off_only = [("/api/channel/puzzle", {"token": "x"}), ("/oauth/flow/puzzle", {"request": "x"})]
+        off_only = [("/oauth/flow/puzzle", {"request": "x"})]
         on_only = [("/auth/sms_start", {"number": "+447700900123"}),
-                   ("/api/channel/sms", {"token": "x", "number": "+447700900123"}),
                    ("/oauth/flow/sms_start", {"request": "x", "number": "+447700900123"}),
                    ("/staff/api/people/verify", {"username": "x", "confirm": True}),
                    ("/staff/api/people/unverify", {"username": "x", "confirm": True})]
         app = session(store=True, people=0)
-        with mock.patch.object(server, "APP", app), mock.patch.object(server.SESSION, "verify_on", False), \
-                mock.patch.object(app, "verify_on", False):
+        with mock.patch.object(server, "APP", app), mock.patch.object(app, "verify_on", False):
             for path, body in on_only:
                 self.assertEqual(self.call(path, body)[0], 404, path)
             self.assertNotIn("verify it by hand", self.call("/staff")[1])  # (no such page but for staff, either way)
-        with mock.patch.object(server, "APP", app), mock.patch.object(server.SESSION, "verify_on", True), \
-                mock.patch.object(app, "verify_on", True):
+        with mock.patch.object(server, "APP", app), mock.patch.object(app, "verify_on", True):
             for path, body in off_only:
                 self.assertEqual(self.call(path, body)[0], 404, path)
             self.assertNotEqual(self.call("/auth/sms_start", {"number": "+447700900123"})[0], 404)
@@ -467,22 +412,6 @@ class Routes(unittest.TestCase):
         self.assertIn(">Send code</button>", on)
         script = (WEB / "authorize.js").read_text()
         self.assertIn('step("puzzle")', script)
-
-
-class OnTheChannelPage(unittest.TestCase):
-    def test_the_sign_up_link_page_offers_neither(self):
-        block = re.findall(r"<script>(.*?)</script>", CHANNEL_PAGE, flags=re.S)[0]
-        st = re.search(r"\nlet signupWay = .*?;\n", CHANNEL_PAGE).group(0)
-        form = CHANNEL_PAGE[CHANNEL_PAGE.index("function idcheckHtml() {"):CHANNEL_PAGE.index("// What's typed on the sign-up page so far")]
-        out = node(block + "\nlet idcheck = null, box = null;" + st + form + """
-idcheck = "t"; box = { verify: false, prices: {} }; const off = idcheckHtml();
-box = { verify: true, prices: { verification_usd: 3 } }; const on = idcheckHtml();
-process.stdout.write(JSON.stringify([off, on]));""")
-        off, on = out
-        for words in ("Text message", "Get verified", 'id="id-number"', "verified"):
-            self.assertNotIn(words, off)
-        self.assertIn(">Create account</button>", off)
-        self.assertIn('data-way="verified">Get verified</button>', on)
 
 
 class TheAttestation(unittest.TestCase):

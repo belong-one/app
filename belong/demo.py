@@ -106,7 +106,6 @@ from .doors import DoorError, Doors
 from .oauth import OAuth, OAuthError, PageError, RedirectError
 from .places import country as world_country, resolve as world_city
 from .leaks import leak_report, public_badge_moment, public_held_at_start as leaks_held_at_start
-from .channel import Channel, ChannelError, address as channel_address
 from .matching.marketboard import Marketboard
 from .matching.contract import FollowUp, Proposal
 from .matching.hybrid import JudgeWaiting, LLMMatcher
@@ -202,7 +201,7 @@ def _without_invisible(x):
 
 
 def match_status(mine, theirs, connected: bool) -> str:
-    """A match's status on a phone (and so in the message channel and Found), from this person's answer, the other person's and
+    """A match's status on a phone (and so in Found), from this person's answer, the other person's and
     whether the Warden counts them connected. Connected only as the Warden counts it: a yes it didn't count (a badge
     lost since a match through holders only was issued, Warden.record_decision) reads on both phones exactly like a
     yes still waiting for the other person, so it never tells anyone the other no longer holds a badge (TRUST.md #92)."""
@@ -842,8 +841,7 @@ class _Slot:
 
 class RealClock:
     """Real time (UTC), for what no phone may move: each account's day for its plan's allowance (plans.py) and the
-    doors' codes, puzzles and daily limits (doors.py), and the message channel's daily limits and its links' and codes'
-    freshness (channel.py). The demo's own clock (Clock) moves on every time the Matchmaker
+    doors' codes, puzzles and daily limits (doors.py). The demo's own clock (Clock) moves on every time the Matchmaker
     runs, and any phone can make it run, so nothing that limits or runs out reads that one. advance: tests and the
     probe only, to stand for a day going by."""
 
@@ -898,7 +896,7 @@ def _bare_answer(text) -> bool:
 
 class DemoSession:
     def __init__(self, seed: int = 7, agent="auto", people: int = 300, matchmaker="auto", wall=None, store=None,
-                 account_key: bytes = None, verify: bool = None, real: bool = False, channel: bool = None,
+                 account_key: bytes = None, verify: bool = None, real: bool = False,
                  badge_reviewer=None, proof_checker=None, proof_fetcher=None, embedder="auto"):
         """agent: "auto" picks a model-powered agent when one is configured (else the rule-based
         agent), None forces the rule-based agent (tests), or pass any object with respond(conversation, text,
@@ -914,15 +912,13 @@ class DemoSession:
         before: phones A and B, nothing kept.
         verify: text messages and the ID check on (True) or off (False); None reads the server's switch
         (switches.verify_on: off unless BELONG_VERIFY=on).
-        channel: the message channel on (True) or off (False); None reads the server's switch (switches.channel_on:
-        off unless BELONG_CHANNEL=on). Never on for real accounts.
         real: real people's accounts (the account site, TRUST.md #127 and #128), never the demo: no synthetic people at
         all (people must be 0), only seated accounts' listings on the board (_board_is_real, checked before anything
         is matched or listed), the Matchmaker AI like the demo, behind the same Warden checks (_judge_screen,
         _embed_screen), and as each person's own agent OpenAI's model when OPENAI_API_KEY is set (never
         Claude, whatever BELONG_AGENT says; a stub object in tests; None: the rules), which is sent only what that person
         is shown plus their own hidden details (TRUST.md #132); none of the presenter's tools (take over, hand back,
-        attack, the badge batch on demand), no seeded badge and no message channel.
+        attack, the badge batch on demand) and no seeded badge.
         badge_reviewer: Belong's review of a new public badge's name (badge_review.py): None (the default) for none, so
         proposals wait for Belong staff in the admin panel; "auto" for the review agent on the session's own model agent
         when it has one (BELONG_BADGE_REVIEW=ai|rules overrides; the server passes "auto"); or a callable (request ->
@@ -945,9 +941,6 @@ class DemoSession:
         # people only is never on, and accounts open through the compute puzzle (sign_up_doors). Stored verification
         # data is kept untouched either way.
         self.verify_on = switches.verify_on() if verify is None else verify is True
-        # The message channel (channel.py, SPEC §6.3; TRUST.md #136): off by default, and never for real accounts. While
-        # off, none of its routes answers, nothing offers it or shows an address for it, and nothing is sent or read.
-        self.channel_on = (switches.channel_on() if channel is None else channel is True) and not self.real
         self.store = None
         self.wall = wall or RealClock()
         self.people = people
@@ -1330,7 +1323,6 @@ class DemoSession:
         self.seats = {}  # account id -> slot (kept accounts only; the account id never leaves here and the store)
         self.account_of = {}  # slot -> account id
         self.take_overs = {}  # slot of a simulated person taken over -> the hash of its browser's take-over token
-        self.departed = {}  # person id of an account deleted since -> their own words (the leak audit's, until a reset)
         self.gone = set()  # listing ids of accounts deleted since: their matches show it, and nothing more reaches them
         self.handed_back = {}  # slot -> _Slot: taken over, then handed back (simulated again until taken over again)
         self.intros = {}  # intro_id -> Introduction
@@ -1358,10 +1350,6 @@ class DemoSession:
         # outputs["followups"], "made_at", "listings"}].
         self.intro_made, self.followup_made = {}, []
         self.at_limit = {}  # listing -> when a pair with it hit the daily introduction limit
-        # The message channel (channel.py, SPEC §6.3): its inboxes, accounts' addresses and reply addresses. It acts
-        # only through the methods below, and writes only what each person's own phone_state shows; off unless
-        # channel_on.
-        self.channel = Channel(self)
         # The doors accounts are opened through and the simulated ID check (doors.py), with a key of their own that
         # nothing else holds: what they keep (spent compute puzzles, the hashes of numbers and documents) goes with
         # the accounts on a reset.
@@ -1794,7 +1782,7 @@ class DemoSession:
         return name, self._age_facts(birthday, None)[0], gender, birthday
 
     def _open_account(self, slot: str, st: _Slot, person: Person, name: str, title: str, how: str,
-                      address=None, door_key=None, id_key=None, bind=None, username=None, birth_date=None) -> None:
+                      door_key=None, id_key=None, bind=None, username=None, birth_date=None) -> None:
         """Make the phone's account with these facts, log what Belong received, and greet them. With kept accounts
         (attach_store), the account is created in the store first: refused there (a number, client user or document
         already held), nothing is opened. bind: holds the door's and document's keys once it is made. birth_date: their
@@ -1824,23 +1812,19 @@ class DemoSession:
         # which asks about them for Your info (main_message reads their answer as that).
         st.main_chat = [{"from": "agent", "text": main_agent.greeting(name), "greeting": True}]
         st.greeted = True
-        if address:
-            self.set_channel_address(slot, address)
         if slot in self.account_of:
             st.persisted = self.account_facts(st)
 
-    def verify(self, slot: str, name: str, birthday, gender=None, address=None, username=None) -> None:
+    def verify(self, slot: str, name: str, birthday, gender=None, username=None) -> None:
         """The demo's sign-up form (SPEC §2): the account opened straight through the simulated ID check (schema.ID_CHECK),
         so it is verified at once. Belong receives three facts: that they're verified, their birthday (kept on the account
         alone: only the age band worked out from it is ever used) and their gender (one of schema.GENDERS: the form's
         Male, Female or Other). Their first name is what they type. The age band and
         gender are account facts from then on: no agent asks for them, and no listing can say otherwise
-        (Warden.kyc_problems). An address given at sign-up is theirs for the message channel once they confirm
-        it (channel.Channel.set_address; SPEC §6.3), and only while the channel is on. The doors (sign_up) open an unverified account instead, and get_verified
+        (Warden.kyc_problems). The doors (sign_up) open an unverified account instead, and get_verified
         makes one verified later. username: the account's own (usernames.py), checked before anything is used; kept only
         with kept accounts, and only for the person's own phone."""
         st = self._slot(slot)
-        self._address_ok(address)
         if st.taken_over:
             raise DemoError("This person already has an account.")  # their age band is on their live listing
         name, band, gender, born = self._stated(name, birthday, gender, st.name if st.person is not None else None)
@@ -1872,16 +1856,8 @@ class DemoSession:
                                             gender=gender, door=ID_CHECK),
                            name, f"Identity check for {self._phone(slot)}",
                            f"Paid ${self.plan_numbers['verification_fee_usd']} (simulated). The KYC provider saw the ID "
-                           "document. Belong received only these three facts:", address, id_key=key, bind=bind,
+                           "document. Belong received only these three facts:", id_key=key, bind=bind,
                            username=username, birth_date=born)
-
-    def _address_ok(self, address) -> None:
-        """An address typed at sign-up for the message channel: only while it is on (switches.channel_on; refused as
-        an unknown action otherwise), and only one that looks like an address."""
-        if address and not self.channel_on:
-            raise DemoError(VERIFY_OFF)
-        if address and not channel_address(address):
-            raise DemoError("That doesn't look like an address.")
 
     @property
     def sign_up_doors(self) -> tuple:
@@ -1908,7 +1884,7 @@ class DemoSession:
 
     def sms_start(self, slot: str, number, asker: str = None) -> dict:
         """Send a sign-up code to a phone number (simulated: no text message is sent, so the demo shows the code with a
-        note saying so). asker: who the code is for (this phone, or the message channel's sign-up link). Refused while text
+        note saying so). asker: who the code is for (this phone, or an AI's sign-in page). Refused while text
         messages are off: no code is made, nothing is sent."""
         self._verify_needed()
         st = self._slot(slot) if asker is None else None
@@ -1920,18 +1896,17 @@ class DemoSession:
             raise DemoError(str(e))
         return {"code": code, "note": SMS_NOTE}
 
-    def sign_up(self, slot: str, door: str, name, birthday, gender, proof=None, address=None, asker: str = None,
+    def sign_up(self, slot: str, door: str, name, birthday, gender, proof=None, asker: str = None,
                 username=None, front: str = None) -> None:
         """Open an unverified account through the door new accounts open through (SPEC §2, doors.py;
         schema.SIGN_UP_DOORS): "sms" (proof: number, code, from sms_start), checked once; any other door, the ways
         accounts were opened before included, is refused. They state their first name, birthday and gender: account facts
         from then on exactly as the ID check's are (never asked again, held to every listing by Warden.kyc_problems),
         only stated, not checked; the ID check can replace them later (get_verified). The door is kept on the account and
-        never shown to anyone; what proves it (a number) only as a keyed hash. asker: the message channel's sign-up link
-        or an AI's sign-in page, whose code it is (sms_start). front: where the account is opened ("app", "channel", or "ai":
+        never shown to anyone; what proves it (a number) only as a keyed hash. asker: an AI's sign-in page, whose code it
+        is (sms_start). front: where the account is opened ("app", or "ai":
         an AI's sign-in page, whose new accounts have caps of their own; None keeps the slot's own)."""
         st = self._slot(slot)
-        self._address_ok(address)
         if st.taken_over or st.person is not None:
             raise DemoError("This phone already has an account.")
         if door not in self.sign_up_doors:
@@ -1951,7 +1926,7 @@ class DemoSession:
                            name, f"Account opened on {self._phone(slot)}",
                            "Through one of Belong's doors, not verified. Belong keeps the three facts as they stated "
                            "them, unchecked:" if self.verify_on else
-                           "Through the compute puzzle. Belong keeps the facts as they stated them:", address, door_key=key,
+                           "Through the compute puzzle. Belong keeps the facts as they stated them:", door_key=key,
                            bind=lambda: self.doors.bind(door, key, st.person_id), username=username, birth_date=born)
 
     # The ways a phone (or a connected AI) may ask for verification: the paid ID check, or the one included with
@@ -2288,7 +2263,7 @@ class DemoSession:
 
     def open_signup(self, slot: str, facts: dict, row: dict, gender: str, stated: bool) -> str:
         """A new account straight through Stripe's ID check (payments.py), opened only from its own browser: the first
-        name, username and channel address it typed (held in memory meanwhile), the birthday, age band and gender from its document (or the
+        name and username it typed (held in memory meanwhile), the birthday, age band and gender from its document (or the
         gender it chose, kept as stated), and the document's keyed hash. Refused if the document is taken or held.
         Returns the account id."""
         st = self._slot(slot)
@@ -2307,7 +2282,7 @@ class DemoSession:
                                             age_band=self._band_now(row.get("birth_date"), row["age_band"]),
                                             created_at=self.clock.now(), gender=gender, door=ID_CHECK),
                            facts["name"], f"Identity check for {self._phone(slot)}", payments.VERIFIED_HOW,
-                           facts.get("channel_address"), id_key=key, bind=bind, username=facts.get("username"),
+                           id_key=key, bind=bind, username=facts.get("username"),
                            birth_date=row.get("birth_date"))
         account_id = self.account_of[slot]
         self.store.set_id_country(account_id, row.get("id_country"))  # the document's country, from its own row only
@@ -2575,11 +2550,9 @@ class DemoSession:
         return self.new_listing_id() if self.store is not None else None  # None: demo<slot>-<n>
 
     def _facts(self, st: _Slot, person: Person, name: str, door_key, id_key) -> dict:
-        mine = self.channel.of.get(st.slot) or {}
-        confirmed = bool(mine.get("confirmed")) and self.channel.accounts.get(mine.get("address")) == st.slot
-        if self.real:  # no message channel here: what the store holds stays as it is
-            kept = getattr(st, "kept_channel", None) or (None, False, False)
-            mine, confirmed = {"address": kept[0], "on": kept[1], "updates": kept[2]}, bool(kept[0])
+        # No message channel any more: the address an old account confirmed in the demo days stays as the store holds it.
+        kept = getattr(st, "kept_channel", None) or (None, False, False)
+        mine, confirmed = {"address": kept[0], "on": kept[1], "updates": kept[2]}, bool(kept[0])
         return {"first_name": name, "age_band": person.age_band, "birth_date": st.birth_date, "gender": person.gender,
                 "door": person.door,
                 "door_key": door_key, "verified": bool(person.verified), "id_key": id_key, "plan": st.plan,
@@ -2630,14 +2603,9 @@ class DemoSession:
         self.slots[sid] = st
         self.seats[account_id], self.account_of[sid] = sid, account_id
         self.doors.restore(row["door"], row["door_key"], row["id_key"], st.person_id)
-        # Real accounts: no message channel, and the address an old account confirmed in the demo days kept as it is in
-        # the store (_facts writes it back unchanged), never linked to an inbox.
+        # No message channel: the address an old account confirmed in the demo days kept as it is in the store (_facts
+        # writes it back unchanged), never linked to anything.
         st.kept_channel = (row["channel_address"], bool(row["channel_on"]), bool(row["channel_updates"]))
-        if row["channel_address"] and not self.real:
-            self.channel.of[sid] = {"address": row["channel_address"], "confirmed": True,
-                                    "on": bool(row["channel_on"]), "updates": bool(row["channel_updates"])}
-            self.channel._link(row["channel_address"], sid)
-            self.channel._told(sid)["main"] = len(st.main_chat)
         st.persisted = {**self.account_facts(st), "age_band": row["age_band"]}  # as stored: a moved band is saved
         # What Belong staff did while no phone held it (staff_verify, remove_verification, set_own_limit): its
         # receipts and the lines for its main chat, for its own phone alone.
@@ -2649,23 +2617,6 @@ class DemoSession:
         self._event("in", "Signed in", "A kept account, back on a phone: its facts and settings, no listings.",
                     slots=[sid])
         return sid
-
-    def seat_by_channel(self, address: str):
-        """The slot of the kept account whose confirmed address this is (seated if need be), or None. Lock held."""
-        if self.store is None:
-            return None
-        account_id = self.store.find_by_channel(address)
-        return self.seat(account_id) if account_id is not None else None
-
-    def channel_held(self, address: str, slot: str = None) -> bool:
-        """Is this address another account's confirmed address (one seated now, or one kept)?"""
-        held = self.channel.accounts.get(address)
-        if held is not None and held != slot:
-            return True
-        if self.store is None:
-            return False
-        account_id = self.store.find_by_channel(address)
-        return account_id is not None and self.account_of.get(slot) != account_id
 
     def persist_accounts(self) -> None:
         """Each seated kept account's facts saved where they changed (an UPDATE of its row only, so an account deleted
@@ -2693,8 +2644,8 @@ class DemoSession:
         (accounts.AccountStore.delete; payments.Payments.sweep does it, off the lock); every listing off the board
         through the Warden (a listing_withdrawn receipt each, in the public log); its number free again and its
         document held (doors.Doors.unbind); its messages, codes and log lines gone from memory. The people it was introduced to see
-        that it deleted its account, and nothing more reaches it. Kept until restart, for the leak audit: what was sent
-        (outputs, channel.sent) and the person's own words (they may come back to them in what was sent)."""
+        that it deleted its account, and nothing more reaches it. What was sent (outputs) is kept until restart, for the leak
+        audit."""
         st = self._slot(slot)
         if st.taken_over:
             raise DemoError("A simulated person's account can't be deleted.")
@@ -2710,9 +2661,7 @@ class DemoSession:
             for intro_id in mine.intro_ids:
                 self.persona_typing.discard(intro_id)
         receipts = self._receipts_since(start)
-        self.departed[st.person_id] = self.channel.own_words(st)
         self.doors.unbind(st.door_key, st.id_key)
-        self.channel.forget(slot)
         if account_id is not None:
             self.challenges.forget(account_id=account_id)  # its passkey challenges and confirmations
         st.deleted = True
@@ -2804,7 +2753,7 @@ class DemoSession:
     def ai_approve(self, key, cookie, account_id: str) -> str:
         """The person pressed Connect on Belong's page, signed in as this account: the return to the AI with its code,
         as Warden.exit_ai_redirect lets it out, a receipt and a line in their main chat ("Connected Claude, by
-        Anthropic"), and the same through the message channel when it is on and they have a confirmed address. DemoError otherwise. Lock held."""
+        Anthropic"). DemoError otherwise. Lock held."""
         pending = self.oauth.pending(key, cookie)
         if pending is None:
             raise DemoError("This sign-in has expired. Start again from your AI.")
@@ -2820,11 +2769,6 @@ class DemoSession:
                         state=pending.state)
         line = f"Connected {label}" + (f", which calls itself {view['self_named']}" if view["self_named"] else "")
         self._ai_told(account_id, "ai_connected", line)
-        slot = self.seats.get(account_id)
-        if slot is not None and self.channel._to(slot) is not None:
-            self.channel._send_to(slot, "reply", "An AI was connected to your Belong",
-                               f"{line} on {self._day_words()}. If that wasn't you, disconnect it in Settings, "
-                               "Connected AIs.")
         self.changes += 1
         return out
 
@@ -3170,36 +3114,6 @@ class DemoSession:
 
     def deleted_listing(self, listing_id: str) -> bool:
         return listing_id in self.gone
-
-    # -- The message channel (channel.py, SPEC §6.3): the account's own address and choices --------------------
-
-    def set_channel_address(self, slot: str, address) -> None:
-        """Their address for the message channel: it counts once they type, on this phone, the code Belong sends to it.
-        A change that takes off the confirmed address of an account issuing live badges with no passkey is refused
-        (badges_keep_reach): a new address counts only once confirmed."""
-        mine = self.channel.of.get(slot) or {}
-        account = self.account_of.get(slot)
-        if account is not None and mine.get("confirmed") and address != mine.get("address"):
-            self.badges_keep_reach(account, len(self.store.passkeys_of(account)) if self.store else 0, False)
-        try:
-            self.channel.set_address(slot, address)
-        except ChannelError as e:
-            raise DemoError(str(e))
-
-    def confirm_channel(self, slot: str, code) -> str:
-        """The code from Belong's message, typed on the phone that added the address (channel.Channel.confirm)."""
-        try:
-            return self.channel.confirm(slot, code)
-        except ChannelError as e:
-            raise DemoError(str(e))
-
-    def set_channel_prefs(self, slot: str, prefs) -> None:
-        """The message channel on or off for them, and message updates on or off (off for an app account until they
-        turn it on)."""
-        try:
-            self.channel.set_prefs(slot, prefs)
-        except ChannelError as e:
-            raise DemoError(str(e))
 
     @staticmethod
     def _account(st: _Slot, mine: _Listing, draft):
@@ -5056,8 +4970,7 @@ class DemoSession:
         presenter's "match"); match_begin, match_compute and match_apply in one go. quiet: the automatic run. It only
         leaves a trace in the presenter's log when something happens: a new introduction or question, or one the Warden
         held back. Returns whether it sent anything (then there may be more waiting for the next run), and False at
-        once while a run off the lock (server._beat) is going. Then whoever has message updates on is sent what their
-        phone now shows (channel.Channel.sync; only while the message channel is on). First, once the year in force has
+        once while a run off the lock (server._beat) is going. First, once the year in force has
         moved on, every age band and age the new year has moved (refresh_age_bands), so matching reads them for this
         year."""
         run = self.match_begin(quiet, off_lock=False)
@@ -5090,7 +5003,6 @@ class DemoSession:
             self.refresh_age_bands()
             if not self._board_is_real():
                 self.match_lock.release()
-                self.channel.sync()
                 return None
             focus = self._focus_listing_ids()
             if not focus:
@@ -5100,7 +5012,6 @@ class DemoSession:
             focus = self._focus_listing_ids()  # (a listing the new year's re-check refused is off the board)
             if not focus:
                 self.match_lock.release()
-                self.channel.sync()
                 return None
             self.last_run = self.clock.now()
             matcher = self.matcher
@@ -5125,7 +5036,6 @@ class DemoSession:
             for c in held:
                 c.discard()
             self.match_lock.release()
-            self.channel.sync()
             raise
 
     @staticmethod
@@ -5152,7 +5062,6 @@ class DemoSession:
                     c.discard()
         finally:
             self.match_lock.release()
-            self.channel.sync()
 
     def match_apply(self, run: "_Run") -> bool:
         """Call with the lock held: the last part of a run. A run whose session was reset meanwhile counts for nothing
@@ -5182,7 +5091,6 @@ class DemoSession:
                         c.release() if published else c.discard()
             finally:
                 self.match_lock.release()
-                self.channel.sync()
 
     def add_test_people(self, people) -> tuple:
         """Call with the lock held. The simulated test people (server.load_test_people: BELONG_TEST_PEOPLE or, for
@@ -5680,7 +5588,6 @@ class DemoSession:
                         "Both said yes, so each can now be put in touch.", slots=slots)
             if self._slot_of(other) is None and not self.threads.get(intro_id):
                 self._persona_turn(intro_id, other)  # a simulated person you matched with says hello first
-        self.channel.sync()
 
     def _record(self, intro_id: str, listing_id: str, yes: bool) -> None:
         """One person's answer, through the Warden. A close match's recipient saying yes passes it on to the other
@@ -5739,7 +5646,6 @@ class DemoSession:
                     slots=[s for s in (slot, self._slot_of(other)) if s])
         if self._slot_of(other) is None:
             self._persona_turn(intro_id, other)  # a simulated person answers, since someone wrote to them
-        self.channel.sync()  # to the other person through the message channel, if on and they have updates on
 
     # -- chat links (TRUST.md #166) ------------------------------------------------------------------------------
 
@@ -5899,7 +5805,6 @@ class DemoSession:
                         "Its content isn't logged.", slots=[s for s in [self._slot_of(other)] if s])
             if any(m["from"] != me for m in live[len(thread):]):
                 self._persona_turn(intro_id, me)  # they wrote again while this reply was being written
-            self.channel.sync()
 
     def react(self, slot: str, intro_id: str, index, emoji: str) -> None:
         """React to a message in a conversation with a match: one of a fixed few, one per
@@ -6156,8 +6061,8 @@ class DemoSession:
         any turn lets the question go. Otherwise, with no model, a plain yes or no answers its question about
         opportunities while that is waiting (_opportunity_ask).
 
-        cards: whether the surface the message came from draws the chat's cards (the web app does; the message channel
-        and the demo's phone don't). Where it doesn't, show_cards and every tool that only puts a card on screen
+        cards: whether the surface the message came from draws the chat's cards (the web app does; the demo's phone
+        doesn't). Where it doesn't, show_cards and every tool that only puts a card on screen
         (main_agent.DRAWS_CARDS) are refused with fixed words, so no reply points at a card that isn't drawn."""
         with self.lock:
             st = self._signed_up(slot)
@@ -8881,9 +8786,6 @@ class DemoSession:
                 "settings": dict(st.settings),  # their own account settings, and nobody else's
                 # Their own profile icon's style (set_avatar), one of AVATAR_STYLES: drawn only for themselves.
                 "avatar": st.avatar if st.avatar in AVATAR_STYLES else AVATAR_STYLES[0],
-                # Their own address for the message channel and its choices (channel.py), or None: theirs alone.
-                # Not there at all while the channel is off.
-                **({"channel": self.channel.state_for(slot)} if self.channel_on else {}),
                 "tab": dict(st.tab),  # what their Belong tab offers: suggestions, opportunities
                 # Their own info, theirs alone (your_info.py): never on the board, never to the Matchmaker.
                 "info": your_info.rows_for_phone(st.info),
@@ -8976,7 +8878,7 @@ class DemoSession:
                len(self.outputs["details_in_use"]), len(self.outputs["suggestions"]),
                len(self.outputs["opportunities"]), len(self.outputs["asks"]), len(self.warden.receipts),
                len(self.connections), len(self.phone_replies), len(self.agent_sent), id(self.last_proposals), self._judge_sent_count(),
-               len(self.channel.sent), len(self.badge_replies), id(self.badge_replies[-1]) if self.badge_replies else 0,
+               len(self.badge_replies), id(self.badge_replies[-1]) if self.badge_replies else 0,
                len(self.payments.stripe.sent) if self.payments is not None else 0, self.changes)
         if getattr(self, "_audit", (None, None))[0] != key:
             self._audit = (key, self._leak_report())
@@ -9087,7 +8989,7 @@ class DemoSession:
                   embed_wire_checked=None if embed_checked is None else (list(embed_checked[0]), set(embed_checked[1])),
                   embed_wire_texts=embed_texts if embed_texts == () else list(embed_texts),
                   suggestions=list(self.outputs["suggestions"]), opportunities=list(self.outputs["opportunities"]),
-                  asks=list(self.outputs["asks"]), channel=self.channel.audit_input(),
+                  asks=list(self.outputs["asks"]),
                   close_passed=dict(self.close_passed), close_passed_after=dict(self.close_passed_after),
                   held_pairs={i: list(intro.held_pair) for i, intro in self.intros.items()},
                   yes_at={i: dict(d) for i, d in self.yes_at.items()},

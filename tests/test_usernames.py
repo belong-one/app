@@ -301,7 +301,7 @@ class Session(unittest.TestCase):
                                    phones=[self.s.phone_state(x) for x in self.s.slots])
         self.assertTrue(phones["ok"], phones["findings"])
         blob = json.dumps([self.s.board.history(), self.s.events, [r.to_dict() for r in self.s.warden.receipts],
-                           self.s.presenter_view(), self.s.channel.audit_input(),
+                           self.s.presenter_view(),
                            [i.to_dict() for i in self.s.intros.values()]], default=str)
         for name in (a_name, b_name):
             self.assertNotIn(name, blob)
@@ -379,22 +379,6 @@ class OverHTTP(Site):
                 me.post("/me/username", {"username": f"pick_{i}"})
             code, out = me.post("/me/username", {"username": "pick_x"})
             self.assertEqual((code, out["error"]), (429, usernames.Checks.REFUSED))
-        # the message channel's sign-up link too, while the channel's routes stay (server.SESSION)
-        session = DemoSession(seed=7, agent=None, people=30, store=AccountStore(":memory:"),
-                              account_key=secrets.token_bytes(32))
-        session.run_inline = True
-        with mock.patch.object(server, "SESSION", session):
-            m = Browser(self.port)
-            address = "maud@example.com"
-            m.post("/api/channel/send", {"from": address, "to": "hello@belong.example", "subject": "Hi",
-                                         "body": "Hello", "auth": "pass"})
-            token = session.channel.pending[address]["token"]
-            with mock.patch.object(server, "CHECKS", usernames.Checks()):
-                with mock.patch.object(usernames.Checks, "PER_BROWSER", 0):
-                    code, out = m.post("/api/channel/signup", {"token": token, "name": "Maud", "birthday": born(41),
-                                                               "gender": "woman", "username": "free_name"})
-                self.assertEqual((code, out["error"]), (429, usernames.Checks.REFUSED))
-        session.store.close()
 
     def test_set_username_from_another_browser_is_refused(self):
         self.sign_up()

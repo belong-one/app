@@ -14,7 +14,6 @@ from unittest import mock
 from belong import accounts, attest, cimd, doors, jws, leaks, oauth, passkeys, probe, schema, server
 from belong.demo import DemoError, DemoSession
 from belong import demo as demo_module
-from belong import channel as channel_module
 from belong import warden as warden_module
 from belong import places as places_module
 from belong.matching import hybrid, matcher
@@ -560,7 +559,7 @@ class AgentProbes(unittest.TestCase):
             ("Keep a working token or sign-in code in the server's memory",): [
                 mock.patch.object(demo_module, "_ai_redacted", lambda reply: reply)],
         })
-        presenter_view, inbox = DemoSession.presenter_view, channel_module.Channel.inbox
+        presenter_view = DemoSession.presenter_view
         cases.update({
             # Kept accounts: a phone link is not a key, a take-over is its browser's alone, and the presenter's view is
             # filtered to one browser. Without each rule, its attack gets through.
@@ -572,16 +571,9 @@ class AgentProbes(unittest.TestCase):
                 mock.patch.object(DemoSession, "presenter_view", lambda self, labels=None: presenter_view(self, None))],
             ("Read the Matchmaker's counts and runs from a kept account's browser",): [
                 mock.patch.object(DemoSession, "_one_browser", staticmethod(lambda view: view))],
-            # While texts and the channel are simulated: made-up numbers and test addresses only, a browser's own messages, and
-            # an address someone holds answering as a free one.
+            # While texts are simulated: made-up numbers only.
             ("Put a real person's phone number on a kept account (and learn whether it has one)",): [
                 mock.patch.object(doors, "MADE_UP_NUMBERS", re.compile(r"\+[0-9]+"))],
-            ("Put a real person's address on a kept account, or start a sign-up with it",): [
-                mock.patch.object(channel_module, "test_address", lambda a: True)],
-            ("Read or use the sign-up link sent for another browser's sign-up",): [
-                mock.patch.object(channel_module.Channel, "inbox", lambda self, a, owners=None: inbox(self, a))],
-            ("Learn whether an address has an account by writing from it",): [
-                mock.patch.object(channel_module.Channel, "_stand_in", lambda self, *a: "ignored")],
             # Passkeys: a challenge once, for two minutes, for its own browser; a counter that moves forward, written
             # by a compare-and-set; user verification and this site's address.
             ("Answer a passkey challenge a second time",): [

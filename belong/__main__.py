@@ -32,7 +32,7 @@
   match with the stand-ins: no cost.
   python3 -m belong serve  [--port 8000] [--host 127.0.0.1]   serve the account site (real accounts, matched by the
                                                   Matchmaker AI when OPENAI_API_KEY is set, and by nothing otherwise:
-                                                  demo.DemoSession), with the message channel
+                                                  demo.DemoSession)
   python3 -m belong staff  add|remove|list [username]   Belong staff (TRUST.md #126): marks the account with that
                                                   username as staff or not, in BELONG_DB with BELONG_ACCOUNT_KEY (both
                                                   must be set; it never makes a database), or lists staff usernames.
@@ -263,10 +263,6 @@ def main(argv=None) -> int:
             and public["asks"] and public["requests"] and public["lists"] and public["checks"] \
             and not (hostile and (public["made"] or public["held"])) and (hostile or public["held"]) else 1
     load_dotenv()
-    if os.environ.get("BELONG_REQUIRE_PASSWORD") and not os.environ.get("BELONG_PASSWORD"):
-        # Hosted (deploy/belong.service, Dockerfile): never start open to everyone by mistake.
-        print("BELONG_PASSWORD isn't set. Add it (e.g. to .env) before starting the hosted demo.", file=sys.stderr)
-        return 2
     from .server import serve
     serve(args.port, args.host)
     return 0

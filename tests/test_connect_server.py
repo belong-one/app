@@ -50,8 +50,7 @@ class Http:
 
 
 class Flow(Served):
-    """The person's own AI connects to the account site (server.APP, a session of real accounts over its own store);
-    the channel's session stays the one Served made."""
+    """The person's own AI connects to the account site (server.APP, a session of real accounts over its own store)."""
     REDIRECT = "http://127.0.0.1:7777/cb"
     PASSWORD = "harbour lights 42"
 
@@ -62,9 +61,10 @@ class Flow(Served):
         self.store = AccountStore(":memory:")
         self.session = DemoSession(seed=7, people=0, real=True, store=self.store, account_key=secrets.token_bytes(32))
         self.session.run_inline = True
-        patch = mock.patch.object(server, "APP", self.session)
-        patch.start()
-        self.addCleanup(patch.stop)
+        # In place of Served's own patch of APP, so tearDown puts the server's APP back as it found it.
+        self.patches[0].stop()
+        self.patches[0] = mock.patch.object(server, "APP", self.session)
+        self.patches[0].start()
 
     def ai(self, **kw):
         return Http(self.port, **kw)
@@ -117,28 +117,25 @@ class Flow(Served):
 
 
 class OpenPaths(Flow):
-    def test_only_the_ai_paths_open_without_the_demo_password(self):
-        """The AI paths are open; what is left of the demo asks for its password; the retired demo answers 404."""
-        with mock.patch.dict(os.environ, {"BELONG_PASSWORD": "secret-demo"}):
-            ai = self.ai()
-            for path in ("/.well-known/oauth-protected-resource/mcp", "/.well-known/oauth-protected-resource",
-                         "/.well-known/oauth-authorization-server"):
-                status, out, _ = ai.request("GET", path)
-                self.assertEqual(status, 200, path)
-            self.register()
-            status, _, headers = ai.request("POST", "/mcp", {"jsonrpc": "2.0", "id": 1, "method": "initialize"})
-            self.assertEqual(status, 401)
-            self.assertIn("resource_metadata=", headers["www-authenticate"])
-            b = self.page()
-            status, page = b.get("/oauth/authorize?client_id=nope")
-            self.assertEqual(status, 400)
-            self.assertIn("This AI can", page)
-            for path in ("/api/state", "/demo/channel"):  # what is left of the demo still asks for its password
-                status, _ = b.get(path)
-                self.assertIn(status, (303, 401), path)
-            for path in ("/demo/admin", "/demo", "/demo/inspector", "/api/demo"):  # the retired demo is gone
-                self.assertEqual(b.get(path)[0], 404, path)
-            self.assertEqual(b.get("/connector")[0], 404)  # the connector demo is off
+    def test_the_ai_paths_are_open_and_the_retired_demo_is_gone(self):
+        """The AI paths are open; the retired demo, its password and the message channel answer 404."""
+        ai = self.ai()
+        for path in ("/.well-known/oauth-protected-resource/mcp", "/.well-known/oauth-protected-resource",
+                     "/.well-known/oauth-authorization-server"):
+            status, out, _ = ai.request("GET", path)
+            self.assertEqual(status, 200, path)
+        self.register()
+        status, _, headers = ai.request("POST", "/mcp", {"jsonrpc": "2.0", "id": 1, "method": "initialize"})
+        self.assertEqual(status, 401)
+        self.assertIn("resource_metadata=", headers["www-authenticate"])
+        b = self.page()
+        status, page = b.get("/oauth/authorize?client_id=nope")
+        self.assertEqual(status, 400)
+        self.assertIn("This AI can", page)
+        for path in ("/demo/admin", "/demo", "/demo/inspector", "/api/demo", "/api/state", "/demo/channel",
+                     "/demo/login"):  # the retired demo is gone
+            self.assertEqual(b.get(path)[0], 404, path)
+        self.assertEqual(b.get("/connector")[0], 404)  # the connector demo is off
 
     def test_the_issuer_is_the_allowed_name_never_the_raw_header(self):
         status, out, _ = self.ai().request("GET", "/.well-known/oauth-authorization-server")

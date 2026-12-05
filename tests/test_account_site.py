@@ -45,7 +45,7 @@ class Site(unittest.TestCase):
                                                                                   {"pow_bits": 4, "pow_minutes": 10})),
                         mock.patch.object(server, "SIGNIN_LIMITS", signin.SigninLimits()),
                         mock.patch.object(server, "LIMITS", accounts.Limits()),
-                        mock.patch.dict(os.environ, {"BELONG_PASSWORD": "", "BELONG_HOSTS": "", "BELONG_DEMO_HOSTS": "",
+                        mock.patch.dict(os.environ, {"BELONG_HOSTS": "",
                                                      "BELONG_BEHIND_PROXY": "", "BELONG_REQUIRE_PASSWORD": "",
                                                      "BELONG_SITE_ORIGIN": ""})]
         for p in self.patches:
@@ -238,7 +238,7 @@ class SigningUpAndIn(Site):
 
             class Spy:
                 def write(self, data):
-                    held.append(server.APP.lock.locked() or server.SESSION.lock.locked())
+                    held.append(server.APP.lock.locked())
                     return real.write(data)
 
                 def __getattr__(self, name):
@@ -311,70 +311,36 @@ class Origins(Site):
 
 class Routes(Site):
     def test_every_path_has_its_kind(self):
-        kinds = {path: server.route_kind(path) for path in server.FILES}
-        for path, (_, _) in server.DEMO_FILES.items():
-            self.assertEqual(kinds[path], "demo", path)
         for path in server.PRODUCT_FILES:
-            self.assertIn(kinds[path], ("product", "static"), path)
+            self.assertIn(server.route_kind(path), ("product", "static"), path)
         for path in ("/", "/pay/return", "/auth/signin", "/me/state", "/staff", "/staff/api/people/search", "/mcp",
                      "/oauth/authorize", "/oauth/flow/start", "/.well-known/oauth-authorization-server",
                      server.STRIPE_WEBHOOK, "/puzzle", "/puzzle/solve", "/badges", "/me/badges"):
             self.assertEqual(server.route_kind(path), "product", path)
-        # What is left of the demo until it goes: the message channel (PR4).
-        for path in ("/demo/login", "/demo/channel", "/api/state", "/api/username/check", "/api/channel",
-                     "/api/channel/send", "/api/channel_address"):
-            self.assertEqual(server.route_kind(path), "demo", path)
-        # The retired demo's pages and actions, and its old page paths, are unknown: 404 like any other.
+        # The retired demo's pages and actions, its old page paths, the trust page and the message channel are
+        # unknown: 404 like any other. There is no other kind of path.
         for path in server.CONNECTOR_OFF | {"/nothing", "/badges/x", "/demo", "/demo/welcome", "/demo/inspector",
                                             "/demo/admin", "/demo/badges", "/demo/run.json", "/api/sign_up",
                                             "/api/admin", "/api/badges", "/api/demo", "/api/layout", "/api/take_over",
                                             "/api/account/logout", "/api/passkey/signin/options", "/welcome",
                                             "/inspector", "/admin", "/login", "/run.json", "/demo/trust",
                                             "/demo/trust/TRUST.md", "/api/trust/receipts", "/api/trust/source",
-                                            "/api/probe/canary", "/api/probe/attacks"}:
+                                            "/api/probe/canary", "/api/probe/attacks", "/demo/login", "/demo/channel",
+                                            "/demo/nav.js", "/api/state", "/api/username/check", "/api/channel",
+                                            "/api/channel/send", "/api/channel_address"}:
             self.assertIsNone(server.route_kind(path), path)
 
-    def test_the_demo_password_covers_the_channel_alone(self):
-        with mock.patch.dict(os.environ, {"BELONG_PASSWORD": "tide-42"}):
-            b = self.page()
-            self.assertEqual(b.get("/")[0], 303)  # signed out: the website's sign-in page, never the demo's login
-            self.assertEqual(b.last_headers["Location"], SITE + "/signin.html")
-            self.assertEqual(self.site().get("/auth/whoami")[0], 200)
-            _, status, _ = self.sign_up()
-            self.assertEqual(status, 200)
-            self.assertEqual(b.get("/demo/channel")[0], 303)
-            self.assertEqual(b.get("/api/state")[0], 401)
-            for gone in ("/demo", "/welcome", "/demo/inspector", "/api/demo"):
-                self.assertEqual(b.get(gone)[0], 404, gone)  # retired: unknown, password or not
-            self.assertEqual(b.post("/api/sign_up", {})[0], 404)
-
-    def test_on_the_hosted_server_the_channel_answers_only_on_its_own_name(self):
+    def test_every_name_answers_the_account_site_and_nothing_else(self):
+        """There is no demo name any more: on the hosted server every allowed name answers the account site, and the
+        retired demo's paths are unknown on all of them."""
         with mock.patch.dict(os.environ, {"BELONG_HOSTS": "app.example.test,demo.example.test"}):
-            app = Browser(self.port, host="app.example.test")
-            self.assertEqual(app.get("/api/state")[0], 404)
-            with mock.patch.dict(os.environ, {"BELONG_DEMO_HOSTS": "demo.example.test"}):
-                demo = Browser(self.port, host="demo.example.test")
-                self.assertEqual(demo.get("/api/state")[0], 200)
-                for gone in ("/demo", "/demo/trust", "/"):  # the two-phone demo and the trust page are gone everywhere
-                    self.assertEqual(demo.get(gone)[0], 404, gone)
-                self.assertEqual(demo.get("/me/state")[0], 404)  # the account site isn't on the demo's name
-                self.assertEqual(demo.post("/auth/signin", {})[0], 404)
-                self.assertEqual(app.get("/api/state")[0], 404)
-                self.assertEqual(app.get("/")[0], 303)  # the product answers on its own name
-
-    def test_no_product_route_touches_the_demo(self):
-        class Untouchable:
-            def __getattr__(self, name):
-                raise AssertionError(f"a product route read the demo's session ({name})")
-        b, *_ = self.sign_up()
-        me = self.page(b.jar)
-        with mock.patch.object(server, "SESSION", Untouchable()):
-            self.assertEqual(me.get("/me/state")[0], 200)
-            self.assertEqual(self.site().get("/auth/whoami")[0], 200)
-            self.assertEqual(self.sign_in()[1], 200)
-            self.assertEqual(me.post("/me/name", {"name": "Adah"})[0], 200)
-            self.assertEqual(me.get("/")[0], 200)
-            self.sign_up(email="bea@example.org", name="Bea")
+            for name in ("app.example.test", "demo.example.test"):
+                b = Browser(self.port, host=name)
+                self.assertEqual(b.get("/")[0], 303, name)  # signed out: the website's sign-in page
+                self.assertTrue(b.last_headers["Location"].endswith("/signin.html"), name)
+                for gone in ("/demo", "/demo/trust", "/demo/channel", "/api/state", "/demo/login"):
+                    self.assertEqual(b.get(gone)[0], 404, (name, gone))
+            self.assertEqual(Browser(self.port, host="elsewhere.example.test").get("/")[0], 421)
 
     def test_the_account_page_is_the_websites_and_does_nothing_in_a_frame(self):
         # The website can't send frame-ancestors, so its account page stays hidden and binds nothing unless it is the

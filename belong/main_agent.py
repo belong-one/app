@@ -404,8 +404,8 @@ TOOL_NAMES = frozenset(t["name"] for t in MAIN_TOOLS)
 # also-offering answer: a yes or no to close matches, or an age range, is the person's own listing's preference and is
 # answered as its card answers it (answer_followup), re-checked by the Warden on a live listing and live at once.
 REACHES_OTHERS = frozenset({"answer_match", "take_opportunity", "start_matching", "answer_question"})
-# What only puts a card on screen: refused, in these fixed words, where the chat draws no cards (the message channel,
-# the demo's phone: DemoSession.main_message's `cards`), so no reply points at a card that isn't drawn.
+# What only puts a card on screen: refused, in these fixed words, where the chat draws no cards (the
+# demo's phone: DemoSession.main_message's `cards`), so no reply points at a card that isn't drawn.
 DRAWS_CARDS = frozenset({"show_cards", "answer_match", "take_opportunity", "start_matching"})
 NO_CARDS_HERE = "Cards can't be shown here: open Belong's web app to see them and tap their buttons."
 # What the model is told after the context there (DemoSession.main_message).
@@ -417,7 +417,7 @@ NO_CARDS_CONTEXT = ("This chat draws no cards: show_cards, answer_match, take_op
 # application, never a count, and the same words whether anyone else asked for that badge or not.
 BADGE_WAITING = "I've applied for {name} for you. Your application waits until the badge opens."
 BADGE_APPLIED = "I've applied for {name} for you. Send your proof on its card."
-# Where this chat draws no cards (the demo's phone, the message channel: NO_CARDS_CONTEXT), and where nothing can check
+# Where this chat draws no cards (the demo's phone: NO_CARDS_CONTEXT), and where nothing can check
 # proof (no proof checker: proof_check.NEEDS_AI's words).
 BADGE_APPLIED_IN_APP = "I've applied for {name} for you. Send your proof on its card in Belong's app."
 BADGE_APPLIED_NO_CHECK = "I've applied for {name} for you. Checking proof needs Belong's AI, which isn't on here."

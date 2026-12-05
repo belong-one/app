@@ -172,6 +172,60 @@ class SigningUpAndIn(Site):
         self.assertEqual(self.store.count(), 0)
 
 
+    def test_one_puzzle_runs_scrypt_once_even_for_signups_at_the_same_time(self):
+        """A sign-up spends its puzzle before the hash: a second sign-up with the same solved puzzle, sent while the
+        first is hashing, is refused before it hashes."""
+        b = self.site()
+        status, p = b.post("/auth/puzzle", {"for": "signup"})
+        proof = solve(p["puzzle"])
+        real, hashed, second = signin.hash_password, [], []
+
+        def body(email):
+            return {"email": email, "password": PASSWORD, "password_again": PASSWORD, "name": "Ada",
+                    "birthday": born(31), "gender": "woman", "proof": proof}
+
+        def hash_and_race(password, key):
+            hashed.append(1)
+            if len(hashed) == 1:  # the same puzzle again, from another browser, while this one hashes
+                second.append(self.site().post("/auth/signup", body("bea@example.org")))
+            return real(password, key)
+        with mock.patch.object(signin, "hash_password", hash_and_race):
+            first = b.post("/auth/signup", body("ada@example.org"))
+        self.assertEqual(second, [(400, {"error": "That compute puzzle was already used."})])
+        self.assertEqual(len(hashed), 1)
+        self.assertEqual(first, (200, {"next": "/"}))
+        self.assertEqual(self.store.count(), 1)
+
+    def test_the_caps_on_new_accounts_are_checked_where_the_account_is_recorded(self):
+        """The caps are read before the hash and recorded after it: an account opened meanwhile counts."""
+        self.app.plan_numbers["accounts_per_hour"] = 1
+        real, raced = signin.hash_password, []
+
+        def hash_and_race(password, key):
+            out = real(password, key)
+            if not raced:
+                raced.append(1)
+                raced.append(self.sign_up(email="bea@example.org", name="Bea")[1])  # another account, meanwhile
+            return out
+        with mock.patch.object(signin, "hash_password", hash_and_race):
+            _, status, out = self.sign_up()
+        self.assertEqual(raced[1], 200)
+        self.assertEqual((status, out), (400, {"error": accounts.Limits.REFUSED}))
+        self.assertEqual(self.store.count(), 1)
+
+    def test_a_sign_up_naming_a_username_shares_the_username_checks_limit(self):
+        """A sign-up refused on another field still tells a taken username from a free one: each counts."""
+        from belong import usernames
+        b = self.site()
+        status, p = b.post("/auth/puzzle", {"for": "signup"})
+        body = {"email": "ada@example.org", "password": PASSWORD, "password_again": PASSWORD + "x", "name": "Ada",
+                "birthday": born(31), "gender": "woman", "username": "free_name_7", "proof": solve(p["puzzle"])}
+        with mock.patch.object(server, "CHECKS", usernames.Checks()):
+            for _ in range(usernames.Checks.PER_BROWSER):
+                self.assertEqual(b.post("/auth/signup", body), (400, {"error": signin.TWICE}))
+            self.assertEqual(b.post("/auth/signup", body), (429, {"error": usernames.Checks.REFUSED}))
+
+
 class Origins(Site):
     def test_cors_only_for_the_website_and_on_refusals_too(self):
         b = self.site()

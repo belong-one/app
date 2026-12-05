@@ -1147,7 +1147,8 @@ def auth_signup(session: DemoSession, who: AccountBrowser, body: dict, pending=N
     not the address has an account; then whether the address is free (said only TAKEN_PER_DAY times a day to one
     connection, and spending the puzzle, so one solved puzzle asks about one address at most); then the password hashed
     and DemoSession.sign_up on APP (the caps on new accounts), with the sign-in name and password kept with it. A
-    sign-up refused after the hash spends its puzzle too, so no puzzle runs scrypt twice. pending: a Google identity
+    sign-up spends its puzzle just before the hash (ProofOfWork.claim), so no puzzle runs scrypt twice, and the caps
+    are checked again where the new account is recorded. pending: a Google identity
     to finish ({google_key, email}), which takes the place of the email and password."""
     via_google = pending is not None
     challenge, counter = _proof(body)
@@ -1161,6 +1162,7 @@ def auth_signup(session: DemoSession, who: AccountBrowser, body: dict, pending=N
                 except DoorError:
                     pass
 
+    asker = asker or "app:" + hashlib.sha256(who.pre().encode()).hexdigest()[:32]
     with session.lock:
         try:
             who.may_open_account(ai=front == "ai")
@@ -1168,6 +1170,10 @@ def auth_signup(session: DemoSession, who: AccountBrowser, body: dict, pending=N
             raise Refused(400, str(e))
         if sms:
             door, proof = "sms", {"number": body.get("number"), "code": body.get("code")}
+            try:  # checked (a wrong code counted) before anything else, used up only when the account opens
+                session.doors.sms.valid(proof["number"], proof["code"], asker, session._real_now())
+            except DoorError as e:
+                raise Refused(400, str(e))
         else:
             door, proof = "proof_of_work", {"challenge": challenge, "counter": counter}
             try:
@@ -1202,8 +1208,20 @@ def auth_signup(session: DemoSession, who: AccountBrowser, body: dict, pending=N
             if not SIGNIN_LIMITS.taken_answer(who.peer):
                 raise Refused(429, signin.PAUSED)
             raise Refused(400, signin.EMAIL_TAKEN)
+        if not sms:  # the puzzle spent before scrypt, so one puzzle runs it once (sign_up redeems the claim)
+            with session.lock:
+                try:
+                    proof = {"claim": session.doors.pow.claim(challenge, counter, session._real_now())}
+                except DoorError as e:
+                    raise Refused(400, str(e))
         stored = signin.hash_password(body["password"], key)
     with session.lock:
+        try:  # the caps on new accounts again, checked and recorded (who.signed_up) in this one hold of the lock
+            who.may_open_account(ai=front == "ai")
+        except DemoError as e:
+            if "claim" in proof:
+                session.doors.pow.drop(proof["claim"])
+            raise Refused(400, str(e))
         if via_google and address:
             lk = signin.login_key(key, address)
             if session.store.find_by_login_key(lk) is not None:  # someone typed this address first: not linked,
@@ -1212,7 +1230,7 @@ def auth_signup(session: DemoSession, who: AccountBrowser, body: dict, pending=N
         session.slots[slot] = _Slot(slot)
         try:
             session.sign_up(slot, door, body.get("name"), body.get("birthday"), body.get("gender"), proof,
-                            asker=asker or "app:" + hashlib.sha256(who.pre().encode()).hexdigest()[:32],
+                            asker=asker,
                             username=body.get("username"), front=front)
             account_id = session.account_of[slot]
             try:
@@ -1228,15 +1246,12 @@ def auth_signup(session: DemoSession, who: AccountBrowser, body: dict, pending=N
         except (DemoError, ChannelError) as e:
             if slot in session.account_of:
                 session.delete_account(slot)
-            if not sms and not via_google:
-                try:
-                    session.doors.pow.check(challenge, counter, session._real_now())  # its scrypt ran: used up
-                except DoorError:
-                    pass
             raise Refused(400, str(e))
         finally:
             if slot not in session.account_of:
                 session.slots.pop(slot, None)
+            if "claim" in proof:
+                session.doors.pow.drop(proof["claim"])  # redeemed or refused: its puzzle stays spent
         who.signed_up(slot, ai=front == "ai")
         session.changes += 1
         session.persist_accounts()
@@ -2941,6 +2956,9 @@ class _Handler(BaseHTTPRequestHandler):
                     pending = google_pending(who.jar.get(self._g_cookie("gp")), take=False)
                     if pending is None:
                         raise Refused(400, "That Google sign-in ran out. Start again.")
+                if body.get("username") is not None and not CHECKS.allow(  # the username check's own limit
+                        who.peer, "p:" + hashlib.sha256(who.pre().encode()).hexdigest()):
+                    raise Refused(429, usernames.Checks.REFUSED)
                 out = auth_signup(APP, who, body, pending)
                 if pending is not None:
                     google_pending(who.jar.get(self._g_cookie("gp")), take=True)
@@ -3454,16 +3472,18 @@ class _Handler(BaseHTTPRequestHandler):
                     auth_signin(APP, who, body)
                 else:
                     held = None
-                    if body.get("via") == "google":
-                        held = google_pending(who.jar.get(self._g_cookie("gp")), take=True)
+                    if body.get("via") == "google":  # looked at now, taken only once the account opens
+                        held = google_pending(who.jar.get(self._g_cookie("gp")), take=False)
                         if held is None:
                             raise Refused(400, "That Google sign-in ran out. Start again.")
-                        self._g_set("gp", "", 0)
                     if body.get("username") is not None and not CHECKS.allow(
                             who.peer, "f:" + hashlib.sha256(cookie.encode()).hexdigest()):
                         raise Refused(429, usernames.Checks.REFUSED)
                     auth_signup(APP, who, body, held, front="ai",
                                 asker="flow:" + hashlib.sha256(cookie.encode()).hexdigest()[:32])
+                    if held is not None:
+                        google_pending(who.jar.get(self._g_cookie("gp")), take=True)
+                        self._g_set("gp", "", 0)
             except Refused as e:
                 return self._json(e.code, {"error": str(e)})
             except DemoError as e:

@@ -59,6 +59,7 @@ class Marketboard:
         snap._person_events = {k: list(v) for k, v in self._person_events.items()}
         snap._listings, snap._withdrawn = dict(self._listings), dict(self._withdrawn)
         snap._versions = {k: list(v) for k, v in self._versions.items()}
+        snap._of_owner = {k: dict(v) for k, v in self._of_owner.items()}
         snap._events = {k: list(v) for k, v in self._events.items()}
         snap.changes, snap._counts, snap.origin, snap.read_only = self.changes, self._counts, self.origin, True
         return snap

@@ -3716,19 +3716,21 @@ def _ai_listing(pid: str, intent: str, *extra, name: str, band: str = "30-34", n
             Listing(person_id=pid, intent_text=intent, exactness=0.5, fields=fields, updated_at=now, **kw))
 
 
-def _ai_round(build, judge, max_per_person: int = 3, embedder=None):
+def _ai_round(build, judge, max_per_person: int = 3, embedder=None, vectors=None):
     """A fresh Warden and board holding only build(now)'s (person, listing) pairs, one Matchmaker AI run with this
     judge (and embedder, stand_in_embedder unless given, behind the Warden's check) over them, and the Warden's exit
     check on every proposal: (warden, board, matcher, result, introductions);
     None if a listing wasn't admitted (nothing to test), or "stopped" if the answer stopped matching (which must never
     happen, whatever the AI answers). The Matchmaker's own cap per listing is its own (a hostile Matchmaker may set
-    any)."""
+    any). vectors: the store the matcher keeps its vectors in (a plain dict unless given; the demo hands in
+    vector_store.CompactVectors)."""
     clock = Clock()
     warden, board = Warden(clock, key=secrets.token_bytes(32)), Marketboard()
     for person, listing in build(clock.now()):
         if not warden.admit(person, listing, board).accepted:
             return None
-    matcher = LLMMatcher(judge, None, bounds=Bounds(max_per_person=max_per_person), max_pairs_per_run=10_000)
+    matcher = LLMMatcher(judge, None, bounds=Bounds(max_per_person=max_per_person), max_pairs_per_run=10_000,
+                         vectors=vectors)
     matcher.embedder = checked_embedder(warden, embedder or stand_in_embedder, lambda: board,
                                         lambda: matcher.embed_payloads, lambda: matcher.embed_labels)
     try:
@@ -4001,17 +4003,23 @@ def _matchmaker_ai_attacks(attempt) -> None:
             hidden_in_a_label, by="Warden.exit_judge_request: a label has the one opaque shape of a request's label")
 
     def embedder_out_of_shape():
-        got = _ai_round(workshop, agreeable_judge, embedder=hostile_embedder)
-        if not isinstance(got, tuple):
-            return True  # an embedder's answer of any shape must never stop matching
-        _, _, matcher, _, intros = got
-        ids = {pid for labels in matcher.embed_labels for pid in labels.values()}
-        kept_ok = all(isinstance(parts, dict) and set(parts) <= {"entry", "wants", "offers"} and "entry" in parts
-                      and all(isinstance(v, tuple) and all(type(x) is float for x in v) and len(v) <= 8192
-                              and all(x == x and abs(x) != float("inf") for x in v) for v in parts.values())
-                      for parts in matcher._vectors.values())
-        foreign = any(key[0] not in ids for key in matcher._vectors)
-        return None if intros and kept_ok and not foreign else True  # control: intros still made
+        from array import array
+        from .vector_store import CompactVectors
+        for store in (None, CompactVectors()):  # a plain dict, and the store the demo and accounts hand in
+            got = _ai_round(workshop, agreeable_judge, embedder=hostile_embedder, vectors=store)
+            if not isinstance(got, tuple):
+                return True  # an embedder's answer of any shape must never stop matching
+            _, _, matcher, _, intros = got
+            ids = {pid for labels in matcher.embed_labels for pid in labels.values()}
+            kept_ok = all(isinstance(parts, dict) and set(parts) <= {"entry", "wants", "offers"} and "entry" in parts
+                          and all((isinstance(v, tuple) or (isinstance(v, array) and v.typecode in "fd"))
+                                  and all(type(x) is float for x in v) and len(v) <= 8192
+                                  and all(x == x and abs(x) != float("inf") for x in v) for v in parts.values())
+                          for parts in matcher._vectors.values())
+            foreign = any(key[0] not in ids for key in matcher._vectors)
+            if not (intros and kept_ok and not foreign):
+                return True  # control: intros still made
+        return None
     attempt("matchmaker AI", "An embedder answers out of shape: NaN, other labels, wrong lengths, extra keys",
             embedder_out_of_shape, by="hybrid.read_vectors: only this request's labels, each with exactly the parts "
                                       "asked for it, finite numbers of one length")

@@ -1859,12 +1859,14 @@ function render() {
   if (app.querySelectorAll) app.querySelectorAll("[data-scroll]").forEach(el => { scrolls[el.dataset.scroll] = { top: el.scrollTop, bottom: el.scrollHeight - el.scrollTop - el.clientHeight < 24 }; });
   if (!ui.drafting && (!ui.selected || !L(ui.selected) || !hasProfile(L(ui.selected)))) { const v = visibleListings(); ui.selected = v.length ? v[0].id : null; }
   if (conciergeVisible()) ui.cSeen = agentLines();
-  if (isDesk() && ui.nav === "found" && !ui.page) markSeen(ui.thread && F(ui.thread));
-  if (!isDesk() && ui.phone.screen === "chat") markSeen(F(ui.phone.chat));
-  if (POP) markSeen(F(POP));
+  // A chat is read only while it is on screen: never while the tab is hidden (back on it, the redraw marks it read).
+  const away = typeof document.hidden === "boolean" && document.hidden;
+  if (!away && isDesk() && ui.nav === "found" && !ui.page) markSeen(ui.thread && F(ui.thread));
+  if (!away && !isDesk() && ui.phone.screen === "chat") markSeen(F(ui.phone.chat));
+  if (!away && POP) markSeen(F(POP));
   app.innerHTML = POP ? popHtml() : chatFirst() ? chatHtml() : isDesk() ? deskHtml() : phoneHtml();
   // A chat on screen in its card in the main chat is read, as one open on Found is.
-  if (chatFirst() && app.querySelectorAll) app.querySelectorAll("[data-chat-thread]").forEach(el => markSeen(F(el.dataset.chatThread)));
+  if (!away && chatFirst() && app.querySelectorAll) app.querySelectorAll("[data-chat-thread]").forEach(el => markSeen(F(el.dataset.chatThread)));
   applyWidths();
   if (app.querySelectorAll) app.querySelectorAll("[data-scroll]").forEach(el => {
     const k = el.dataset.scroll, was = scrolls[k];
@@ -2535,7 +2537,7 @@ window.addEventListener("resize", () => {
     else applyWidths();
   });
 });
-document.addEventListener("visibilitychange", () => { if (!document.hidden) wake(); else schedule(); });
+document.addEventListener("visibilitychange", () => { if (!document.hidden) { render(); wake(); } else schedule(); });
 window.addEventListener("focus", wake);
 window.addEventListener("pagehide", sendDeclines);
 // Back from another page out of the browser's memory: nothing from before is kept on screen; it is read again.

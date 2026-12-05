@@ -217,6 +217,23 @@ class OutOfOrder(_Page, unittest.TestCase):
         self.assertEqual(out["post"], [{"min": 28, "max": 45}])
         self.assertEqual(out["after"], ["30", "40"])   # answered: back to what the listing says
 
+    # ---- read only while on screen ----
+    def test_a_chat_open_in_a_hidden_tab_is_not_marked_read_until_the_tab_is_back(self):
+        iid = self.iid
+        out = self.run_page(f"""{self.DASH}
+  env.click("nav-found"); await env.advance(10); env.click("frow-{iid}"); await env.advance(10);
+  const B = env.ctx.window.BelongApp, seen0 = B.ui.seen["{iid}"];
+  const v = JSON.parse(JSON.stringify(env.view()));
+  for (const l of v.phone.listings) for (const i of l.intros || []) if (i.intro_id === "{iid}") i.thread = (i.thread || []).concat([{{ mine: false, text: "Ahoy", at: new Date().toISOString(), reactions: [] }}]);
+  v.version = "v2";
+  env.ctx.document.hidden = true; env.view = () => v; await env.advance(6000);
+  out.got = env.app().includes("Ahoy"); out.hidden = B.ui.seen["{iid}"] - seen0;
+  env.ctx.document.hidden = false; env.ctx.document.body.dispatchEvent(new env.ctx.Event("visibilitychange")); await env.advance(10);
+  out.back = B.ui.seen["{iid}"] - seen0;""", self.connected)
+        self.assertTrue(out["got"])
+        self.assertEqual(out["hidden"], 0)
+        self.assertEqual(out["back"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

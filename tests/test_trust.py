@@ -1450,6 +1450,8 @@ class AgentProbes(unittest.TestCase):
              "A hostile Matchmaker signals an age through the checks it makes fail on someone's pair"): [refusals_told],
             ("Learn that someone fits your range from an introduction held back at their daily limit (its receipts, the "
              "log, the close matches question)",): [mock.patch.object(matcher_module.Bounds, "finish", no_seen())],
+            ("Learn that someone fits your range when an introduction held back at their daily limit pauses your other "
+             "matches",): [mock.patch.object(warden_module.Warden, "at_approach_limit", lambda self, pid: True)],
             ("Learn from a close match sent only to the other person that your age fits their range",): [
                 mock.patch.object(warden_module, "intro_known_to", lambda intro, pid, passed: pid in (
                     intro.person_a, intro.person_b))],

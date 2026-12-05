@@ -677,7 +677,7 @@ def leak_report(board, introductions: list, followups: list, receipts: list,
                 signin_secrets=None, real=None, received=None, own_words=None, agent_sent=None,
                 agent_accounts=None, birthdays=None, public_badges=None, chat_links=None, embed_requests=None,
                 embed_wire=(), embed_wire_checked=None, judge_dropped=0, drafts=(), embed_wire_texts=None,
-                made_at=None, judged_pairs=None, ages=None) -> dict:
+                made_at=None, judged_pairs=None, ages=None, close_passed_after=None) -> dict:
     """All arguments except board/proposals are plain dicts as delivered.
 
     connections: set of frozenset({a, b}) pairs that both said yes.
@@ -708,7 +708,9 @@ def leak_report(board, introductions: list, followups: list, receipts: list,
     typed themselves), "threads" (intro id -> [{"from", "text", "by_channel"}]), "yes" ([intro id, listing id] decisions
     that were yes), "badges" (False while the ID check is off: then no message may carry a badge at all)}; None without
     it. close_passed: {intro id: the board change a close match reached its other
-    person at, after its recipient's yes} (audit A14); None without it. held_pairs: {intro id: the badge tokens it was
+    person at, after its recipient's yes} (audit A14); None without it. close_passed_after: {intro id: how many
+    questions (followups) had gone out when it was passed on}, which orders it against a question issued at the same
+    board change (a yes moves no board change) (R5); None without it. held_pairs: {intro id: the badge tokens it was
     first issued under} (audit A15); None without it. yes_at: {intro id: {listing id: the board change their yes was
     recorded at}} (A15: a connection through holders only needs both to hold every badge at the later yes); None
     without it. held_store: {"db": the account store's sqlite3 connection, "lock":
@@ -1096,7 +1098,7 @@ def leak_report(board, introductions: list, followups: list, receipts: list,
 
     # R5 too (its own copies): "include close matches?" never to a listing with an introduction it knew of at that
     # change, and "also offer" never between dating listings
-    for problem in _broaden_seen_problems(introductions, followups, close_passed):
+    for problem in _broaden_seen_problems(introductions, followups, close_passed, close_passed_after):
         find("R5", problem)
 
     # A34: a stated dating age range, from the board as it was when each went out, and every person's age on it
@@ -1791,9 +1793,12 @@ def _dating_age_problems(board, introductions: list, followups: list, opportunit
     return out
 
 
-def _broaden_seen_problems(introductions: list, followups: list, close_passed) -> list:
+def _broaden_seen_problems(introductions: list, followups: list, close_passed, close_passed_after=None) -> list:
     """R5's own copy: "include close matches?" never to a listing with an introduction it knew of at that change (one
-    issued at or before it that isn't a close match for the other person not yet passed on then)."""
+    issued at or before it that isn't a close match for the other person not yet passed on then). A close match passed
+    on at the same board change as the question is ordered by how many questions had gone out when it was passed
+    (close_passed_after: the question at index n came after it when n is at least that); without that record, a pass
+    at that change counts as before it."""
     out = []
     for n, fu in enumerate(followups):
         if not isinstance(fu, dict) or fu.get("question_id") != "broaden":
@@ -1807,7 +1812,10 @@ def _broaden_seen_problems(introductions: list, followups: list, close_passed) -
                 continue
             to = intro.get("one_way_to") or ""
             passed = (close_passed or {}).get(intro.get("intro_id"))
-            if not to or to == pid or (isinstance(passed, int) and passed <= change):
+            after = (close_passed_after or {}).get(intro.get("intro_id"))
+            known = isinstance(passed, int) and (passed < change or (passed == change and (
+                not isinstance(after, int) or isinstance(after, bool) or after <= n)))
+            if not to or to == pid or known:
                 out.append(f"'include close matches?' {n} went to {pid}, which knew of introduction "
                            f"{intro.get('intro_id')}")
                 break

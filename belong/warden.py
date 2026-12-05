@@ -4625,8 +4625,9 @@ class Warden:
         return seen
 
     def at_approach_limit(self, person_id: str) -> bool:
-        """Whether this listing has had its day's approaches (the approach_limit check, side by side): a read-only
-        query, so the demo waits only on the side that is full. It makes nothing and decides nothing."""
+        """Whether this listing has had its day's approaches (the approach_limit check): a fact about that listing
+        alone, whoever else is on the board, and a read-only query, so the demo waits only on the side that is full. It
+        makes nothing and decides nothing."""
         return self._approaches_today(person_id) >= self.approach_limit
 
     def _approaches_today(self, person_id: str) -> int:

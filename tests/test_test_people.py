@@ -284,6 +284,37 @@ class CloseMatchesForTestPeople(unittest.TestCase):
         self.assertIn(intro.intro_id, phone)
         self.assertNotIn("No matches yet", phone)
 
+    def test_a_yes_after_the_close_matches_question_at_the_same_change_is_no_leak(self):
+        """The real person is asked "include close matches?" in the same run a close match goes one way to the test
+        person, who says yes later with the board unchanged: the question came first, so the audit finds nothing (a yes
+        moves no board change; the order comes from how many questions had gone out when it was passed on)."""
+        s, real_record, held = self.s, DemoSession._record, []
+
+        def later(session, intro_id, listing_id, yes):  # the test person answers after the run, as a phone would
+            if listing_id == "test1" and not held:
+                held.append(intro_id)
+                return None
+            return real_record(session, intro_id, listing_id, yes)
+        with mock.patch.object(DemoSession, "_record", later):
+            self.close_match(AlwaysYes(1))
+        broaden = [q for q in s.outputs["followups"] if q["question_id"] == "broaden"]
+        self.assertTrue(broaden and held)
+        changes = s.board.changes
+        with s.lock:
+            s._record(held[0], "test1", True)
+        self.assertEqual((s.board.changes, s.close_passed[held[0]]), (changes, broaden[0]["board_change"]))
+        report = s._leak_report()
+        self.assertTrue(report["ok"], report["findings"])
+
+    def test_r5_orders_a_pass_and_a_question_at_one_change(self):
+        from belong import leaks
+        intro = {"intro_id": "i1", "person_a": "L", "person_b": "M", "one_way_to": "M", "board_change": 2}
+        question = {"person_id": "L", "question_id": "broaden", "board_change": 2}
+        check = lambda after: leaks._broaden_seen_problems([intro], [question], {"i1": 2}, after)  # noqa: E731
+        self.assertTrue(check({"i1": 0}))  # passed on before the question went: L knew of it
+        self.assertFalse(check({"i1": 1}))  # passed on after it
+        self.assertTrue(check(None))  # no record of the order: a pass at that change counts as before
+
     def test_a_test_persons_no_means_the_real_person_never_learns(self):
         s = self.s
         slot, lid = self.close_match(AlwaysNo(1))

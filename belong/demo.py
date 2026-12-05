@@ -1244,10 +1244,11 @@ class DemoSession:
         # for a week", the daily limits and message times are real days. The demo's clock is simulated and moves on with
         # every Matchmaker run (_advance_demo_clock).
         self.clock = self.wall if self.real else Clock()
-        # The year in force (TRUST.md #171): the year of this one clock, moved only by refresh_age_bands, so the board
-        # never mixes years. Each move is logged (board change, year), and every birthday as it takes effect (board
-        # change, person id, birthday), in memory only, for the audit (leaks A34).
-        self._ages_year = int(self.clock.now()[:4])
+        # The year in force (TRUST.md #171, _year_in_force), moved only by refresh_age_bands, so the board never mixes
+        # years. Each move is logged (board change, year), and every birthday as it takes effect (board change, person
+        # id, birthday), in memory only, for the audit (leaks A34).
+        self._catch_up_clock()
+        self._ages_year = self._year_in_force()
         self.ages_years = [(0, self._ages_year)]
         self.birthday_log = []
         self._test_birthdays = {}
@@ -1300,7 +1301,7 @@ class DemoSession:
         self.public_held_at_start = leaks_held_at_start(
             {"db": self.badges.store._db, "lock": self.badges.store._lock} if self.badges._store is not None else None)
         # The Matchmaker doesn't remember who was introduced, so it ranks everyone; the demo skips pairs
-        # already introduced and sends the Warden at most PER_RUN new ones per listing each run. The rules alone or
+        # already introduced and lets out at most PER_RUN new ones per listing each run. The rules alone or
         # with the Matchmaker AI (_make_matchmaker); either way the same Proposal contract and the same Warden checks.
         old = getattr(self, "matcher", None)
         for client in (self._judge, self._embedder):
@@ -1340,6 +1341,7 @@ class DemoSession:
         self.decisions = {}  # (intro_id, listing_id) -> bool
         self.yes_at = {}  # intro_id -> {listing_id: the board change their yes was recorded at} (leaks A15)
         self.close_passed = {}  # intro_id -> board change a close match reached its other person at (after the yes)
+        self.close_passed_after = {}  # intro_id -> how many questions had gone out then (leaks R5: the order in a change)
         self.connections = set()
         self.last_proposals = []
         self.last_proposals_at = 0  # the board change the last proposals were made on
@@ -2058,9 +2060,26 @@ class DemoSession:
                         receipts=self._receipts_since(start, slot), slots=[slot])
         return refused
 
+    def _year_in_force(self) -> int:
+        """The year every age band and age is worked out for: the year of the session's one clock (real time for real
+        accounts, TRUST.md #131; the demo's own clock otherwise, never behind the real year: _catch_up_clock)."""
+        return int(self.clock.now()[:4])
+
+    def _catch_up_clock(self) -> None:
+        """The demo's own clock starts on a fixed day of 2026 and moves on only with Matchmaker runs; once the real date
+        is in a later year, it moves on to 1 January of that year, so the demo never works out ages and bands for a
+        year the real date has left (a band one year too young). Never backward, and never for real accounts, whose
+        clock is real time."""
+        if self.real:
+            return
+        from datetime import datetime
+        year = int(self._real_now()[:4])
+        now = datetime.fromisoformat(self.clock.now().rstrip("Z"))
+        if year > now.year:
+            self.clock.advance(seconds=(datetime(year, 1, 1) - now).total_seconds())
+
     def _age_facts(self, birth_date, stored_band) -> tuple:
-        """(age band, age_years) of an account for the year in force (self._ages_year: the year of the session's one
-        clock, real time for real accounts, TRUST.md #131): from its birthday (schema.age_facts, which moves every band
+        """(age band, age_years) of an account for the year in force (self._ages_year, _year_in_force): from its birthday (schema.age_facts, which moves every band
         and every age on 1 January, never on a birthday), or the band it keeps and no age when it has none."""
         got = age_facts(birth_date, self._ages_year) if birth_date else None
         return got if got is not None else (stored_band, None)
@@ -2130,8 +2149,8 @@ class DemoSession:
         self.changes += 1
 
     def refresh_age_bands(self) -> int:
-        """When the year in force moves on (the year of the session's one clock: real time for real accounts, TRUST.md
-        #131; the demo's clock otherwise), everyone's age band and the age they turn this year move with it, worked out
+        """When the year in force moves on (_year_in_force: the year of the session's one clock, real time for real
+        accounts, TRUST.md #131; the demo's clock otherwise, first caught up with the real year), everyone's age band and the age they turn this year move with it, worked out
         from their birthday (schema.age_facts: both move for everyone on 1 January, so the day says nothing about a
         birthday's month and day), in this order (TRUST.md #171):
           1. a seated account whose band moved: its person, drafts and live listings through the same Warden-checked
@@ -2143,7 +2162,8 @@ class DemoSession:
         Every in-memory record later puts read from (a slot's person) takes the same values. An account with no
         birthday (kept before birthdays, or synthetic) keeps its band and has no age. How many accounts changed band.
         Lock held."""
-        year = int(self.clock.now()[:4])
+        self._catch_up_clock()
+        year = self._year_in_force()
         if year == self._ages_year:
             return 0
         self._ages_year = year
@@ -4968,8 +4988,9 @@ class DemoSession:
         refused only because a listing or person changed since (proposal_current) isn't held back: the next run judges
         the pair on the board as it is."""
         pair = frozenset((p.person_a, p.person_b))
-        if any(self._within_hour(self.at_limit.get(x)) for x in (p.person_a, p.person_b)):
-            return None  # at the daily limit: wait an hour of demo time before trying again
+        if any(self._within_hour(self.at_limit.get(x)) and self.warden.at_approach_limit(x)
+               for x in (p.person_a, p.person_b)):
+            return None  # at the daily limit: not tried again for an hour of demo time, or until it frees
         start = len(self.warden.receipts)
         intro = self.warden.exit_introduction(p, self.board, made_at)
         owners = [o for o in (self._owner_of(p.person_a), self._owner_of(p.person_b)) if o[0]]
@@ -4988,7 +5009,10 @@ class DemoSession:
             # once the board changes, so the pair is tried again then (_still_held).
             if failed != ["proposal_current"]:
                 self.held_back[pair] = (self._versions(p), tuple(failed), self.clock.now(), self.board.changes)
-            if "approach_limit" in failed:  # only the side that is full waits; the other is still introduced to others
+            if "approach_limit" in failed:
+                # Only the listing that is at its limit pauses, and only while it still is: so pausing it changes
+                # nothing the Warden wouldn't refuse anyway. Pausing the other listing too would hold back its other
+                # pairs only when this pair got this far, which for dating means both ages fitted (TRUST.md #171).
                 self.at_limit.update({x: self.clock.now() for x in (p.person_a, p.person_b)
                                       if self.warden.at_approach_limit(x)})
             self._event("blocked", f"Introduction {self._name(p.person_a)} + {self._name(p.person_b)} held back",
@@ -5246,16 +5270,10 @@ class DemoSession:
 
         def stale(*ids) -> bool:  # a listing in it, or its owner, changed since the board the run read
             return any(self.board.changed_since(x, made_at) for x in ids if x)
-        # New pairs only, a few per listing at a time, in the Matchmaker's own order.
-        fresh, per = [], {}
-        for p in mine:
-            if frozenset((p.person_a, p.person_b)) in self.introduced_pairs or stale(p.person_a, p.person_b) \
-                    or self._still_held(p):
-                continue
-            if per.get(p.person_a, 0) >= PER_RUN or per.get(p.person_b, 0) >= PER_RUN:
-                continue
-            per[p.person_a], per[p.person_b] = per.get(p.person_a, 0) + 1, per.get(p.person_b, 0) + 1
-            fresh.append(p)
+        # New pairs only, in the Matchmaker's own order (a few introductions per listing at a time: below).
+        fresh = [p for p in mine
+                 if frozenset((p.person_a, p.person_b)) not in self.introduced_pairs
+                 and not stale(p.person_a, p.person_b) and not self._still_held(p)]
         followups = [fu for fu in result.followups if not stale(fu.person_id, fu.about)]
         self._event("inside", "Matchmaker ran",
                     f"Read all {len(run.board.listings())} listings, including hidden details. "
@@ -5269,8 +5287,15 @@ class DemoSession:
             if fu.question_id != "broaden":
                 self._ask(fu, made_at)
 
+        # At most PER_RUN introductions per listing in one run, counting only those the Warden let out: a pair held
+        # back never takes another pair's place, since that it got as far as the Warden says, for dating, that both
+        # ages fitted (TRUST.md #171).
+        per = {}
         for p in fresh:
-            self._deliver(p, made_at)
+            if per.get(p.person_a, 0) >= PER_RUN or per.get(p.person_b, 0) >= PER_RUN:
+                continue
+            if self._deliver(p, made_at) is not None:
+                per[p.person_a], per[p.person_b] = per.get(p.person_a, 0) + 1, per.get(p.person_b, 0) + 1
         # "Want to include close matches?" (or turning them on, by the person's settings) only once this run's
         # introductions are out, so the Warden's "no match yet" check sees them: a Matchmaker that proposes it with a
         # match in the same run is refused, whatever order it hands them over in.
@@ -5665,6 +5690,7 @@ class DemoSession:
         receipts = self._receipts_since(start, slots[0] if slots else None)
         if passed:
             self.close_passed[intro_id] = self.board.changes
+            self.close_passed_after[intro_id] = len(self.outputs["followups"])
             # Now news to the other person too: the same as a match reaching them (_deliver), so their phone's
             # "No matches yet" question goes and their listing's chat says a match is waiting.
             _, theirs = self._owner_of(intro.person_b if intro.person_a == listing_id else intro.person_a)
@@ -9051,7 +9077,7 @@ class DemoSession:
                   embed_wire_texts=embed_texts if embed_texts == () else list(embed_texts),
                   suggestions=list(self.outputs["suggestions"]), opportunities=list(self.outputs["opportunities"]),
                   asks=list(self.outputs["asks"]), channel=self.channel.audit_input(),
-                  close_passed=dict(self.close_passed),
+                  close_passed=dict(self.close_passed), close_passed_after=dict(self.close_passed_after),
                   held_pairs={i: list(intro.held_pair) for i, intro in self.intros.items()},
                   yes_at={i: dict(d) for i, d in self.yes_at.items()},
                   held_store=self._held_store(), presenter=[dict(e) for e in self.events],

@@ -34,7 +34,7 @@ never changes them. The birthday is a private account fact: only the age band wo
 move for everyone on 1 January and never on a birthday, whose month and day the change would give away), and the age
 they turn this year (`schema.age_facts`, `Person.age_years`, kept hidden) is used only to check a stated dating age
 range (§5, TRUST.md #171). Both are worked out for the year of the board's one clock (real time for real accounts; the
-demo's clock in the demo) and move when it does (`DemoSession.refresh_age_bands`: a moved band through the Warden's
+demo's clock in the demo, never behind the real year) and move when it does (`DemoSession.refresh_age_bands`: a moved band through the Warden's
 re-check of every live listing, an age alone in the Warden's one yearly batch, `Warden.ages_changed`; an account kept
 from before birthdays adds its own once, `DemoSession.set_birthday`); the birthday itself is never on a listing, never
 sent to an agent or the Matchmaker, and only its own person's phone shows it (TRUST.md #137). Each person has an AI

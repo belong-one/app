@@ -221,6 +221,37 @@ class TheBandMovesOn(unittest.TestCase):
         finally:
             s.store.close()
 
+    def test_the_demo_works_out_ages_for_the_real_year(self):
+        """The demo's own clock starts on a fixed day of 2026, but never stays behind the real year: from 2027 it starts
+        on 1 January of that year, so a sign-up's band is that year's, never one band too young, and it still moves on
+        with each 1 January a run crosses."""
+        wall = Clock("2027-02-01T10:00:00")
+        s = DemoSession(seed=7, agent=None, people=0, wall=wall)
+        self.assertEqual((s._ages_year, s.clock.now()[:10]), (2027, "2027-01-01"))
+        s.verify("A", "Odile", "2001-12-31", "woman")  # 25 on 31 December 2026
+        self.assertEqual((s.slots["A"].person.age_band, s.slots["A"].person.age_years), ("25-29", 26))
+        self.assertEqual(s.refresh_age_bands(), 0)
+        s.clock.advance(days=366)  # the demo's clock crosses 1 January
+        s.refresh_age_bands()
+        self.assertEqual((s._ages_year, s.slots["A"].person.age_band), (2028, "25-29"))
+        self.assertEqual(s.slots["A"].person.age_years, 27)
+
+    def test_born_gives_an_underage_birthday_on_every_day_of_the_year(self):
+        """tests.helpers.born and probe.born: under 18 stays under 18 on 31 December too, and an adult's birthday gives
+        their age all year but 31 December, and their age band all year."""
+        from datetime import date
+
+        from belong.schema import age_on
+        for helper in (born, probe.born):
+            year = int(helper(30)[:4]) + 31
+            for day in (date(year, 1, 1), date(year, 6, 30), date(year, 12, 31)):
+                today = day.isoformat()
+                self.assertIsNotNone(birthday_problem(helper(17), today), (helper, today))
+                self.assertLess(age_on(calendar_date(helper(17)), calendar_date(today)), 18)
+                self.assertEqual(age_band_on(helper(30), today), "30-34")
+                if day != date(year, 12, 31):
+                    self.assertEqual(age_on(calendar_date(helper(30)), calendar_date(today)), 30)
+
     def test_a_match_cant_tell_a_birthday_from_the_day_the_band_moved(self):
         """Introduced to someone whose 35th birthday falls on 31 December: what their match sees of their age band
         doesn't change on the birthday, only on 1 January, the day every band moves, so its timing gives no month and
@@ -564,16 +595,17 @@ class TheAgeThisYear(unittest.TestCase):
             s.store.close()
 
     def test_a_demo_clock_behind_the_real_date_still_gives_a_band(self):
-        """Someone 18 by the real date may be 17 by the demo's clock, a year behind: they still get a band and an age."""
+        """Someone 18 by the real date may be 17 by the demo's clock, behind it: they still get a band and an age. (The
+        demo's clock is never a year behind: with the real date in 2027 it starts on 1 January 2027.)"""
         s = DemoSession(seed=7, agent=None, people=0, verify=True, wall=Clock("2027-03-01T09:00:00"))
         s.run_inline = True
-        self.assertEqual(s.clock.now()[:4], "2026")
+        self.assertEqual(s.clock.now()[:10], "2027-01-01")
         s.verify("A", "Ines", "2009-01-15", "woman")  # 18 on 15 January 2027
         person = s.slots["A"].person
         self.assertEqual((person.age_band, person.age_years), ("18-24", 18))
         lid = live(s, "A", "Ines", "18-24")
         self.assertIn(lid, s.board)
-        self.assertEqual(a34(s), [])  # the demo's clock (2026) and the real date (2027) in different years
+        self.assertEqual(a34(s), [])  # the demo's clock behind the real date
 
     def test_the_id_checks_birthday_wins_and_the_audit_reads_the_one_in_force(self):
         s = DemoSession(seed=7, agent=None, people=0, verify=True, wall=Clock(DAY))

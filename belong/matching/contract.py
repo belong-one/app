@@ -62,5 +62,6 @@ class Matcher(Protocol):
     """Anything with this method can be the Matchmaker."""
 
     # focus: only these listings' matches; load: {listing id: introductions in the last 24 hours},
-    # which may only change the order of pairs that qualify; known: pairs already introduced, never proposed again.
-    def match(self, board, focus=None, load=None, known=()) -> MatchResult: ...
+    # which may only change the order of pairs that qualify; known: pairs already introduced, never proposed again;
+    # seen: listings with an introduction their person knows of, the only ones never asked "include close matches?".
+    def match(self, board, focus=None, load=None, known=(), seen=None) -> MatchResult: ...

@@ -1738,6 +1738,8 @@ def _verified_problems(board, introductions: list, followups: list, opportunitie
 _OFFER_KEYS = {"number", "name", "issuer_name", "description"}
 _ROW_KEYS = {"number", "name", "description", "issuer_name", "status", "ends_on", "holders", "counts_day", "invites"}
 _INVITE_KEYS = {"id", "label", "single_use", "use_limit", "expires_on", "enabled", "uses"}
+_ROW_STATUSES = ("live", "ended", "revoked", "deleted")  # its own copy of a badge's fixed statuses
+_INVITE_ID_SHAPE = re.compile(r"[0-9a-f]{16}")  # its own copy of an invite id's shape
 _TOKEN_SHAPE = re.compile(r"b[0-9a-f]{16}")
 _HEX_RUN = re.compile(r"[0-9a-fA-F]{32,}")
 _A_DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
@@ -1777,12 +1779,16 @@ def _badge_reply_problems(replies) -> list:
             continue
         for b in reply["badges"]:
             if not isinstance(b, dict) or set(b) != _ROW_KEYS or not _floored(b["holders"]) \
+                    or type(b["number"]) is not int or b["status"] not in _ROW_STATUSES \
                     or not all(plain(b[k]) for k in ("name", "issuer_name", "description")) \
                     or not (day(b["ends_on"]) and day(b["counts_day"])) or not isinstance(b["invites"], list):
                 out.append(f"badge dashboard reply {n} has a badge outside its fixed shape or an exact count")
                 continue
             for i in b["invites"]:
                 if not isinstance(i, dict) or set(i) != _INVITE_KEYS or not plain(i["label"]) \
+                        or not (isinstance(i["id"], str) and _INVITE_ID_SHAPE.fullmatch(i["id"])) \
+                        or type(i["enabled"]) is not bool or type(i["single_use"]) is not bool \
+                        or not (i["use_limit"] is None or type(i["use_limit"]) is int) \
                         or not (i["uses"] in ("Used", "Not used yet") if i["single_use"] is True
                                 else _floored(i["uses"])) or not day(i["expires_on"]):
                     out.append(f"badge dashboard reply {n} has an invite outside its fixed shape or an exact count")

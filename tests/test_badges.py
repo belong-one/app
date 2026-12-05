@@ -880,6 +880,18 @@ class ExitsAndAudit(unittest.TestCase):
                                          {"kind": "offer", "reply": {**self.OFFER, "holder": "x"}}])
         self.assertEqual([f["audit"] for f in bad["findings"]].count("A16"), 2, bad["findings"])
 
+    def test_audit_a16_reads_every_field_of_a_row_and_an_invite_by_its_type(self):
+        invite = self.ROW["invites"][0]
+        for row in ({**self.ROW, "status": "Kiln club's members"}, {**self.ROW, "number": "1234567"},
+                    {**self.ROW, "number": True},
+                    {**self.ROW, "invites": [{**invite, "id": "Spring members 2027"}]},
+                    {**self.ROW, "invites": [{**invite, "enabled": "yes"}]},
+                    {**self.ROW, "invites": [{**invite, "single_use": 1, "uses": "7"}]},
+                    {**self.ROW, "invites": [{**invite, "use_limit": "ten"}]}):
+            bad = leak_report(Marketboard(), [], [], [], [], set(), K_CROWD, 15,
+                              badge_replies=[{"kind": "counts", "reply": {"badges": [row]}}])
+            self.assertIn("A16", [f["audit"] for f in bad["findings"]], row)
+
 
 class PhoneOwn(unittest.TestCase):
     """A phone's own badges (DemoSession.badge_preview / _decline / _accept / _leave, _badge_phone): the accept screen

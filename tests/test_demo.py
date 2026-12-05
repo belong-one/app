@@ -759,6 +759,39 @@ class MatchmakerRunsOnItsOwn(unittest.TestCase):
         s.run_matchmaker(quiet=True)
         self.assertIn({"demoA-1", "demoB-1"}, [{i.person_a, i.person_b} for i in s.intros.values()])
 
+    def test_only_the_side_at_its_limit_waits(self):
+        """The approach limit is per listing: a pair held back because one side is full puts only that side on hold,
+        never the other."""
+        s = DemoSession(seed=7, agent=None)
+        climbers(s)
+        s.warden._approaches["demoB-1"] = [s.clock.now()] * s.warden.approach_limit
+        s.run_matchmaker(quiet=True)
+        self.assertNotIn({"demoA-1", "demoB-1"}, [{i.person_a, i.person_b} for i in s.intros.values()])
+        self.assertIn("demoB-1", s.at_limit)
+        self.assertNotIn("demoA-1", s.at_limit)
+
+    def test_a_pair_held_back_by_another_check_is_tried_again_once_the_board_changes(self):
+        """A check that reads other listings (a crowd of hidden details) can pass once the board changes: the pair is
+        sent through the Warden's checks again then, though neither listing changed."""
+        from unittest import mock
+        s = DemoSession(seed=7, agent=None)
+        climbers(s)
+        tried, real = [], s.warden.exit_introduction
+
+        def refuse(p, board):
+            tried.append(frozenset((p.person_a, p.person_b)))
+            s.warden._receipt("hidden_crowd", False, {"a": p.person_a, "b": p.person_b})
+            return None
+        pair = frozenset(("demoA-1", "demoB-1"))
+        with mock.patch.object(s.warden, "exit_introduction", refuse):
+            s.run_matchmaker(quiet=True)
+            s.run_matchmaker(quiet=True)
+        self.assertEqual(tried.count(pair), 1)  # nothing changed: not tried again
+        s.board.changes += 1  # another listing came, went or changed
+        with mock.patch.object(s.warden, "exit_introduction", real):
+            s.run_matchmaker(quiet=True)
+        self.assertIn(set(pair), [{i.person_a, i.person_b} for i in s.intros.values()])
+
     @staticmethod
     def found(n):
         return ("Belong found someone for this listing." if n == 1 else

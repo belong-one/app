@@ -4879,10 +4879,13 @@ class DemoSession:
                 self.slots[s].receipts += self._for_phone(receipts)
         if intro is None:
             failed = [r["check"] for r in receipts if r["result"] == "fail"]
+            # The board's change count too: a check that reads other listings (a crowd of hidden details) can pass
+            # once the board changes, so the pair is tried again then (_still_held).
             if failed != ["proposal_current"]:
-                self.held_back[pair] = (self._versions(p), tuple(failed), self.clock.now())
-            if "approach_limit" in failed:
-                self.at_limit.update({p.person_a: self.clock.now(), p.person_b: self.clock.now()})
+                self.held_back[pair] = (self._versions(p), tuple(failed), self.clock.now(), self.board.changes)
+            if "approach_limit" in failed:  # only the side that is full waits; the other is still introduced to others
+                self.at_limit.update({x: self.clock.now() for x in (p.person_a, p.person_b)
+                                      if self.warden.at_approach_limit(x)})
             self._event("blocked", f"Introduction {self._name(p.person_a)} + {self._name(p.person_b)} held back",
                         f"Failed: {', '.join(failed)}", receipts=receipts, slots=slots)
             return None
@@ -5225,11 +5228,12 @@ class DemoSession:
 
     def _still_held(self, p: Proposal) -> bool:
         """Held back before and nothing changed: neither listing was updated, and (for the daily
-        introduction limit) less than an hour of demo time has passed, so it isn't sent again yet."""
+        introduction limit) less than an hour of demo time has passed, or (for any other check) nothing on the board
+        has changed, so it isn't sent again yet."""
         held = self.held_back.get(frozenset((p.person_a, p.person_b)))
         if held is None or held[0] != self._versions(p):
             return False
-        return self._within_hour(held[2]) if "approach_limit" in held[1] else True
+        return self._within_hour(held[2]) if "approach_limit" in held[1] else held[3] == self.board.changes
 
     def _within_hour(self, when) -> bool:
         if not when:

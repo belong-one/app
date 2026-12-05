@@ -3073,6 +3073,9 @@ def _judge_request_problems(watch, sent, board=None, drafts=None) -> tuple:
         if version is None:
             out.append(f"{label} isn't a listing that was on the board then")
             continue
+        if version.active is not True:
+            out.append(f"{label} wasn't a live listing then")  # paused: the Warden's check sends nothing about it
+            continue
         out += [f"{label}: {p}" for p in _entry_problems(watch, entry, version, change)]
     return out, len(listings)
 
@@ -3250,6 +3253,9 @@ def _embed_request_problems(watch, sent) -> tuple:
         version = watch.version(labels[label], change)
         if version is None:
             out.append(f"{label} isn't a listing that was on the board then")
+            continue
+        if version.active is not True:
+            out.append(f"{label} wasn't a live listing then")  # paused: the Warden's check sends nothing about it
             continue
         try:
             text = json.dumps(entry, ensure_ascii=False, sort_keys=True)

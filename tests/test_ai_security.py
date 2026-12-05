@@ -142,6 +142,16 @@ class TheAuditOfWhatTheAIIsSent(unittest.TestCase):
         late = copy.deepcopy(honest)
         late["board_change"] = board.changes
         self.assertTrue(any("isn't shown by its owner" in f for f in a8(audit(board, [late]))))
+        # A request kept while a listing in it was paused (the Warden's check refuses one: nothing is matched then).
+        paused = replace(board.listing("tm2"), active=False, version=3)
+        self.assertTrue(w.admit(person("tm2"), paused, board).accepted)
+        quiet = copy.deepcopy(honest)
+        quiet["board_change"] = board.changes
+        self.assertTrue(any("wasn't a live listing then" in f for f in a8(audit(board, [quiet]))))
+        embedded = {"request": {"listings": quiet["request"]["listings"]}, "labels": quiet["labels"],
+                    "board_change": board.changes}
+        found = leak_report(board, [], [], [], [], set(), 20, 15, embed_requests=[embedded])["findings"]
+        self.assertTrue(any("wasn't a live listing then" in f["detail"] for f in found if f["audit"] == "A32"))
 
     def test_read_against_the_board_as_it_was_when_sent(self):
         """Someone hiding a detail after a request went out raises no false alarm; the same text in a request built

@@ -317,6 +317,18 @@ env.ctx.ResizeObserver = class { constructor(f) {} observe(el) { env.ctx.__watch
         self.assertEqual(out["after"], ["true", "true", "false"])
         self.assertEqual(out["focus"], "edit-chip-1")
 
+    # ---- logging out ----
+    def test_log_out_refused_stays_on_the_page_and_says_why(self):
+        out = self.run_page("""const realFetch = env.ctx.fetch;
+  let status = 503;
+  env.ctx.fetch = (u, o) => u === "/me/logout" ? Promise.resolve({ status, ok: status < 400, json: () => Promise.resolve(status < 400 ? { next: "/bye" } : { error: "Try again in a moment." }) }) : realFetch(u, o);
+  const out1 = async () => { env.click("menu-btn"); await env.advance(10); env.click("mi-logout"); await env.advance(10); env.click("dlg-go"); await env.advance(50); };
+  await out1(); out.refused = env.replaced.slice(); out.toast = env.el("toast").textContent;
+  status = 200; await out1(); out.done = env.replaced.slice();""", self.ada)
+        self.assertEqual(out["refused"], [])
+        self.assertIn("Try again in a moment.", out["toast"])
+        self.assertEqual(out["done"], ["/bye"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -2163,12 +2163,14 @@ function toggleTheme() {
   document.documentElement.dataset.theme = next; store.set("belong.theme", next);
   ui.focusNext = "theme-btn"; render();
 }
+// Signed out only when Belong says so (or they already were): a refusal keeps them on the page, signed in, and says why.
 async function logout() {
   ui.dialog = null; render();
-  store.del(LAYOUT_KEY); store.del(notesReadKey());
   try {
     const r = await fetch("/me/logout", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: "{}" });
     const data = await r.json().catch(() => ({}));
+    if (!r.ok && r.status !== 401) { toast(data.error || "That didn't work. Try again."); return; }
+    store.del(LAYOUT_KEY); store.del(notesReadKey());
     location.replace(data.next || data.signin || "/");
   } catch (e) { toast("Belong couldn't be reached. Try again."); }
 }

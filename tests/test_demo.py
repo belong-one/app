@@ -808,7 +808,7 @@ class MatchmakerRunsOnItsOwn(unittest.TestCase):
         climbers(s)
         tried, real = [], s.warden.exit_introduction
 
-        def refuse(p, board):
+        def refuse(p, board, made_at=None):
             tried.append(frozenset((p.person_a, p.person_b)))
             s.warden._receipt("hidden_crowd", False, {"a": p.person_a, "b": p.person_b})
             return None

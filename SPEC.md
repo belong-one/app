@@ -436,7 +436,9 @@ known, for every kind of listing, once enough of its candidates are judged with 
 full request's worth (`MAX_PER_REQUEST`) of its pairs have the Matchmaker AI's verdicts (only pairs judged in its own requests count, so
 these are its own likeliest: likeliest first, or in board order without vectors; a verdict from another listing's
 request never counts toward it) and every pair of its still waiting waits only on the run's cap, none sent and unanswered
-or failed (`LLMMatcher._likeliest_judged`); a listing with fewer candidates is asked once all are judged. The rest are
+or failed (`LLMMatcher._likeliest_judged`); a listing with fewer candidates is asked once all are judged. Until then
+the listing is "Still matching" on its own phone and in its main agent's answer, never "No matches yet"
+(`LLMMatcher.still_matching`, phone_state's `still_matching`, TRUST.md #173). The rest are
 judged on later runs through the same cap, so a full match found later still reaches it (and takes the question
 away), and after a yes its close matches come from the same verdicts, one per run, through the same Warden checks
 (TRUST.md #167). The one exception is the clearly marked simulated test people of a session of real accounts
@@ -1523,7 +1525,10 @@ hidden leaks, built the way the service will run.
    one request's first places (20) then chosen from the likeliest 80 for variety, each next one by 0.8 times its
    likeness less 0.2 times its highest whole-entry cosine with one already placed, the rest in likeness order, so
    near-copies don't fill the first places, and none dropped (a candidate with no vector as likely as the least likely
-   scored one),
+   scored one; a vector only orders and never holds a pair back: a focus listing whose own vectors are still on their
+   way has its candidates judged in the order without vectors meanwhile; each focus listing's own entry is embedded
+   first, the newest first, at the front of the embedder's line, and a request on its way is sent again unchanged while
+   its listings are, so its answer is read; vectors are not kept across a restart yet),
    `hybrid.counterpart_order`; each embedding request checked by the
    Warden, `exit_embed_request`, and audited, the texts sent included, A32). Both are models over OpenAI's API (`matchmaker_openai.py`: `OpenAIJudge`, `OpenAIEmbedder`),
    for real accounts and the demo alike, or a self-hosted OpenAI-compatible server by settings only;

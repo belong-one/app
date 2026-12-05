@@ -341,7 +341,12 @@ class _OffLock:
     A Matchmaker run computed off the session lock (DemoSession.match_begin) puts it on hold() first: an answer already
     here is still read, but every new request is only staged, neither queued nor asked, until release() (with the
     session lock held, once the Matchmaker's record holds it: LLMMatcher.publish) queues it for the screen and the
-    thread as above, or discard() drops it (the run doesn't count). On hold a request is never answered inline."""
+    thread as above, or discard() drops it (the run doesn't count). On hold a request is never answered inline.
+
+    A request called with first=True (the embedder's requests holding a focus listing's own entry: hybrid._embed) goes
+    in a line of its own that the thread asks before the rest, in the order they came, and is never the one let go
+    when the queue is full while another is there: a new listing's own vector is never behind other listings'
+    candidates. Called so again while it waits in the other line, it moves to the front line."""
 
     # Requests waiting for the thread; when there are more, the oldest that isn't a question about one listing alone
     # goes first (a later run asks again): a pair's verdict counts only once its listings have been asked about alone,
@@ -349,6 +354,7 @@ class _OffLock:
     QUEUED = 512
     KEPT = 1024  # answers waiting for a run to read them (more than a run queues, so none is lost before it is read)
     FAILED_FOR = 60.0  # seconds a request the judge failed on waits before it is asked again
+    takes_first = True  # hybrid._embed may call it with first=True
 
     def __init__(self, judge, done, inline, screen=None, lock=None, board=None):
         self.judge, self._done, self._inline = judge, done, inline
@@ -356,9 +362,10 @@ class _OffLock:
         self._lock = threading.Lock()
         self._answers = {}  # request (as text) -> (when, the judge's answer or what it failed with, board() if refused)
         self._queue = deque()  # (request as text, request) waiting for the thread
+        self._front = deque()  # the same, called with first=True: asked before everything in _queue
         self._busy = set()  # requests queued or being asked (or staged while on hold)
         self._holding = False  # on hold (hold): new requests are staged, not queued
-        self._staged = []  # (request as text, request) staged while on hold, in order
+        self._staged = []  # (request as text, request, first) staged while on hold, in order
         self._thread = None
         self.refused = 0  # requests the screen stopped
 
@@ -402,25 +409,35 @@ class _OffLock:
         with self._lock:
             self._holding = False
             staged, self._staged = self._staged, []
-            for key, request in staged:
-                self._queue.append((key, request))
-                while len(self._queue) > self.QUEUED:
-                    gone = next((item for item in self._queue if not _alone(item[1])), self._queue[0])
-                    self._queue.remove(gone)
-                    self._busy.discard(gone[0])
-            if self._queue and self._thread is None:
-                self._thread = threading.Thread(target=self._work, daemon=True)
-                self._thread.start()
+            for key, request, first in staged:
+                self._enqueue(key, request, first)
+            self._start()
+
+    def _enqueue(self, key, request, first) -> None:
+        """Queue a request (with self._lock held): first=True in the front line. When more than QUEUED wait, the
+        oldest in the other line that isn't a question about one listing alone goes (a later run asks again); only
+        with none there, the oldest in the front line."""
+        (self._front if first else self._queue).append((key, request))
+        while len(self._queue) + len(self._front) > self.QUEUED:
+            line = self._queue if self._queue else self._front
+            gone = next((item for item in line if not _alone(item[1])), line[0])
+            line.remove(gone)
+            self._busy.discard(gone[0])
+
+    def _start(self) -> None:
+        if (self._queue or self._front) and self._thread is None:
+            self._thread = threading.Thread(target=self._work, daemon=True)
+            self._thread.start()
 
     def discard(self) -> None:
         """Off hold, and every staged request dropped: never queued or sent (asked again by a later run if needed)."""
         with self._lock:
             self._holding = False
-            for key, _ in self._staged:
+            for key, _, _ in self._staged:
                 self._busy.discard(key)
             self._staged = []
 
-    def __call__(self, request):
+    def __call__(self, request, first=False):
         with self._lock:
             holding = self._holding
         if holding and self.answers_inline():
@@ -443,17 +460,18 @@ class _OffLock:
                 del self._answers[key]
             if key not in self._busy and self._holding:
                 self._busy.add(key)
-                self._staged.append((key, request))  # queued only on release(), once the run is applied
+                self._staged.append((key, request, bool(first)))  # queued only on release(), once the run is applied
             elif key not in self._busy:
                 self._busy.add(key)
-                self._queue.append((key, request))
-                while len(self._queue) > self.QUEUED:
-                    gone = next((item for item in self._queue if not _alone(item[1])), self._queue[0])
-                    self._queue.remove(gone)
-                    self._busy.discard(gone[0])
-            if self._queue and self._thread is None:
-                self._thread = threading.Thread(target=self._work, daemon=True)
-                self._thread.start()
+                self._enqueue(key, request, bool(first))
+            elif first:  # waiting in the other line: to the front line
+                item = next((item for item in self._queue if item[0] == key), None)
+                if item is not None:
+                    self._queue.remove(item)
+                    self._front.append(item)
+                else:
+                    self._staged = [(k, r, f or k == key) for k, r, f in self._staged]
+            self._start()
         raise JudgeWaiting()
 
     def busy(self) -> int:
@@ -464,9 +482,10 @@ class _OffLock:
     def forget(self) -> None:
         """Drop every request queued and every answer not yet read: they were built from a board that is gone."""
         with self._lock:
-            for key, _ in list(self._queue) + self._staged:
+            for key, *_ in list(self._queue) + list(self._front) + self._staged:
                 self._busy.discard(key)
             self._queue.clear()
+            self._front.clear()
             self._staged = []
             self._answers.clear()
 
@@ -474,10 +493,10 @@ class _OffLock:
         try:
             while True:
                 with self._lock:
-                    if not self._queue:
+                    if not self._queue and not self._front:
                         self._thread = None  # (in the same hold as the check, so no request is left unasked)
                         return
-                    key, request = self._queue.popleft()
+                    key, request = (self._front or self._queue).popleft()
                 stop = refused_at = None
                 try:
                     if self._session_lock is not None:
@@ -8600,6 +8619,9 @@ class DemoSession:
                 # they no longer hold it (then it matches no one). Outside "prefs", which are switches.
                 "holders_only": mine.badge, "holders_only_lost": self._badge_lost(mine),
                 "ready": self._ready(mine.draft), "has_profile": self._has_profile(mine),
+                # Matching still running for it: a pair of its own still waits on the Matchmaker AI, so "no match yet"
+                # isn't known (_still_matching). Only this yes or no, never a count or anything about who.
+                "still_matching": self._still_matching(mine),
                 "origin": mine.origin, "origin_app": mine.origin == "app",
                 # What Start matching still needs (agent.still_needs, the rule _ready is): fixed phrases, never words.
                 "needs": agent.still_needs(mine.draft),
@@ -8625,6 +8647,15 @@ class DemoSession:
         phone counts it (app.js canSave), so every page offers Start matching by the same rule, and the phone
         first shows a new listing's profile by it too."""
         return agent.ready(draft)
+
+    def _still_matching(self, mine: _Listing) -> bool:
+        """Is matching still running for this live listing of theirs: did the Matchmaker's last run leave a pair of it
+        waiting on the Matchmaker AI before its likeliest were judged (LLMMatcher.still_matching, the same fact that
+        holds back "include close matches?")? Then their phone and main agent say "Still matching" instead of "No
+        matches yet". A yes or no about their own listing alone: never a count, never anything about a candidate."""
+        if mine.id not in self.board or not self.board.listing(mine.id).active:
+            return False
+        return mine.id in (getattr(self.matcher, "still_matching", None) or ())
 
     def _has_profile(self, mine: _Listing) -> bool:
         """Does the phone show this listing's profile: from the first time the listing is live or its draft is ready

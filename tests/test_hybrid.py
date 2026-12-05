@@ -460,9 +460,103 @@ class Embeddings(unittest.TestCase):
         self.assertEqual(matcher.last_run["embed_failed"], 1)
         matcher = LLMMatcher(judge=everyone_matches, embedder=later)
         result = matcher.match(board, focus={"bk1"})
-        self.assertEqual(result.proposals, [])  # waiting for its vectors
-        self.assertTrue(matcher.last_run["embedding"])
-        self.assertFalse([f for f in result.followups if f.question_id == "broaden"])
+        self.assertTrue(result.proposals)  # a vector only orders: judged in board order while it is on its way
+        self.assertEqual(matcher.last_run.get("embedding", 0), 0)  # nothing over the cap waits on it
+
+
+def circles(members=30):
+    """A book club in Coimbra with many would-be members, listed first, and then, newest, two people after a language
+    exchange there: the club's candidates are the embedding backlog the newest listing must never wait behind."""
+    w, board = warden(), Marketboard()
+    club = [other("bc0", "Starting a monthly book club in Coimbra; we read one novel a month.", "book club members",
+                  "a book club", city="Coimbra", name="Beatriz", updated_at="2026-11-01T09:00:00Z")]
+    club += [other(f"bc{i}", f"Reader in Coimbra hoping to join a book club ({i}).", "a book club",
+                   "a book club member", city="Coimbra", name="Joana", updated_at="2026-11-01T09:00:00Z")
+             for i in range(1, members + 1)]
+    admit(w, board, *club)
+    admit(w, board,
+          other("lx1", "Native Portuguese speaker in Coimbra looking for a Portuguese and Japanese exchange.",
+                "a Japanese speaker learning Portuguese", "Portuguese conversation", city="Coimbra", name="Tomas",
+                updated_at="2026-12-05T09:00:00Z"),
+          other("lx2", "Japanese speaker in Coimbra learning Portuguese; happy to help with Japanese.",
+                "Portuguese conversation", "a Japanese speaker learning Portuguese", city="Coimbra", name="Aiko",
+                updated_at="2026-12-04T09:00:00Z"))
+    return w, board
+
+
+class AVectorOnlyOrders(unittest.TestCase):
+    """A vector only orders which pairs are judged first, never holds one back: with the embedder's answers still on
+    their way (a cold start with a long line of other listings' entries ahead), a new listing's first pairs are judged
+    in its first run in the order without vectors; its own entry is embedded first, in a request of its own asked at
+    the front of the line; requests still on their way are sent again unchanged; and while pairs of its wait on the
+    Matchmaker AI it is still_matching (LLMMatcher._judged, _embed)."""
+
+    def recorder(self, answer=False):
+        calls = []
+
+        def embedder(request, first=False):
+            calls.append((json.dumps(request, sort_keys=True), first, sorted(matcher_of[0].embed_labels[-1].values())))
+            if answer:
+                return stub_embedder(request)
+            raise JudgeWaiting()
+        embedder.takes_first = True
+        matcher_of = []
+        return embedder, calls, matcher_of
+
+    def test_a_new_listing_is_judged_in_its_first_run_while_vectors_are_on_their_way(self):
+        w, board = circles()
+        embedder, calls, matcher_of = self.recorder()
+        matcher = LLMMatcher(judge=everyone_matches, embedder=embedder, embed_batch=4)
+        matcher_of.append(matcher)
+        matcher.match(board, focus={"bc0", "lx1"})
+        self.assertEqual(matcher.decisions[("lx1", "lx2")]["how"], "judge")
+        self.assertTrue(matcher.decisions[("lx1", "lx2")]["proposed"])
+        self.assertTrue(len(calls) > 4)  # the backlog: the club's many candidates are still to be embedded
+
+    def test_its_own_entry_is_embedded_first_in_a_request_of_its_own(self):
+        w, board = circles()
+        embedder, calls, matcher_of = self.recorder()
+        matcher = LLMMatcher(judge=everyone_matches, embedder=embedder, embed_batch=4)
+        matcher_of.append(matcher)
+        matcher.match(board, focus={"bc0", "lx1"})
+        _, first, ids = calls[0]
+        self.assertTrue(first)
+        self.assertEqual(ids, ["bc0", "lx1"])  # the focus listings' own entries only, the newest in the first request
+        self.assertFalse(any(f for _, f, _ in calls[1:]))  # every other listing's after it, not at the front
+
+    def test_requests_on_their_way_are_sent_again_unchanged(self):
+        w, board = circles()
+        embedder, calls, matcher_of = self.recorder()
+
+        def on_its_way(request):  # (so every pair is still to be judged, and every vector still wanted)
+            raise JudgeWaiting()
+        matcher = LLMMatcher(judge=on_its_way, embedder=embedder, embed_batch=4)
+        matcher_of.append(matcher)
+        matcher.match(board, focus={"bc0", "lx1"})
+        before = [c for c, _, _ in calls]
+        calls.clear()
+        # A new candidate changes what is missing; the requests already on their way stay exactly as they were.
+        admit(w, board, other("bc99", "Another reader in Coimbra after a book club.", "a book club",
+                              "a book club member", city="Coimbra", name="Joana", updated_at="2026-11-02T09:00:00Z"))
+        matcher.match(board, focus={"bc0", "lx1"})
+        after = [c for c, _, _ in calls]
+        self.assertGreater(len(after), len(before))
+        self.assertTrue(set(before) <= set(after), "a request on its way was rebuilt, so its answer would be lost")
+
+    def test_still_matching_while_pairs_wait_and_not_after(self):
+        w, board = circles(members=3)
+
+        def on_its_way(request):
+            raise JudgeWaiting()
+        matcher = LLMMatcher(judge=on_its_way, embedder=stub_embedder)
+        result = matcher.match(board, focus={"lx1"})
+        self.assertIn("lx1", matcher.still_matching)
+        self.assertNotIn("lx1", broadened(result))
+        matcher = LLMMatcher(judge=verdicts("no", "no"), embedder=stub_embedder)
+        result = matcher.match(board, focus={"lx1"})
+        self.assertNotIn("lx1", matcher.still_matching)  # every pair judged: no match yet is known
+        self.assertIn("lx1", broadened(result))
+        self.assertEqual(LLMMatcher().still_matching, frozenset())
 
 
 class TheJudgeNeverAddsWhatTheHardRulesRefuse(unittest.TestCase):

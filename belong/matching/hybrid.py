@@ -568,6 +568,14 @@ def read_answer(answer, candidates, labels) -> tuple:
     return verdicts, hunting, +dropped
 
 
+def _finite(x) -> bool:
+    """A plain number that is finite as a float (an integer too big for one is not)."""
+    try:
+        return math.isfinite(float(x))
+    except OverflowError:
+        return False
+
+
 def read_vectors(answer, labels, parts: dict) -> tuple:
     """Read an embedder's answer strictly: ({label: {part: unit vector as a tuple of new floats}}, Counter of what was
     dropped and why (DROPS)), or None if the answer isn't an object at all. Only {"vectors": {label: {part:
@@ -598,7 +606,7 @@ def read_vectors(answer, labels, parts: dict) -> tuple:
         for part in asked:
             vec = got[part]
             if type(vec) is not list or not 1 <= len(vec) <= VECTOR_MAX \
-                    or not all(type(x) in (int, float) and math.isfinite(x) for x in vec) \
+                    or not all(type(x) in (int, float) and _finite(x) for x in vec) \
                     or (size is not None and len(vec) != size):
                 break
             norm = math.sqrt(sum(float(x) * float(x) for x in vec))

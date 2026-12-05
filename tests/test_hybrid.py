@@ -307,6 +307,12 @@ class Embeddings(unittest.TestCase):
         self.assertEqual(dropped["key"], 1)
         self.assertIsNone(read_vectors(["c1"], ["c1"], {"c1": ("entry",)}))
         self.assertEqual(read_vectors({"vectors": "all"}, ["c1"], {"c1": ("entry",)})[0], {})
+        # An integer too big for a float, and numbers whose squares overflow: dropped, never a crash.
+        huge = {"vectors": {"c1": {"entry": [10 ** 400, 1]}, "c2": {"entry": [1.7e308, 1.7e308]},
+                            "c3": {"entry": [3, 4]}}}
+        got, dropped = read_vectors(huge, ["c1", "c2", "c3"], {l: ("entry",) for l in ("c1", "c2", "c3")})
+        self.assertEqual((set(got), dropped["vector"]), ({"c3"}, 2))
+        self.assertEqual(got["c3"]["entry"], (0.6, 0.8))
 
     def test_the_parts_of_an_entry(self):
         # What it wants and what it offers: plain text of the entry's own values, in a fixed order, and nothing else

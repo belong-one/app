@@ -80,8 +80,9 @@ body { background: transparent; background-image: none; padding: 0; }
    own phone screens, by the result it is handed: a listing's profile (listings, save_listing, set_visibility, offers)
    or their matches (matches, match, answer, match_card_refresh).
 
-   A listing's profile is drawn as the phone draws it, once the listing has one (has_profile; before that one line says
-   it is coming): "Hi, I'm" and their first name, their age band, the shown details in a few first-person sentences, the
+   A listing's profile is drawn as the phone draws it, once the listing has one (has_profile; before that the card draws
+   nothing for it, and a result with no listing that has one draws nothing at all and asks the host for no height, as a
+   refused call does, and the AI is never told a card is on screen): "Hi, I'm" and their first name, their age band, the shown details in a few first-person sentences, the
    other shown details as labeled facts, hidden details only in their own red band, and any detail waiting for their tap
    in the Belong app named under it (never shown from here). Its one primary button (the first listing that can start
    gets it, any other a secondary), Start matching, or Save changes on a live listing whose changes aren't live yet,
@@ -145,8 +146,7 @@ const PROFILE_INPUT = ["listing", "person_message", "visibility", "keys"];
 const START = "Start matching", START_FAILED = "Matching didn't start. Ask your AI why.",
       START_CHANGED = "Your profile changed. Check it, then start matching.", SAVE = "Save changes",
       NOT_LIVE = "Your changes aren't live yet", LISTING_GONE = "This listing isn't on Belong anymore.",
-      NO_LISTINGS = "No listings yet.",
-      COMING = "Your profile appears once your AI knows what you're looking for and where.";
+      NO_LISTINGS = "No listings yet.";
 const GENDER_LABELS = { woman: "Female", man: "Male", nonbinary: "Other" };
 let mode = null, toolName = null, inputArgs = {};
 const profiles = new Map();
@@ -315,16 +315,11 @@ function standing(l) {
    listing whose changes aren't live yet (the phone's own button). */
 const canStart = l => (l.can_start_matching === true && !l.live) || (l.live === true && l.changes_not_live === true);
 
-/* A listing with no profile yet (the phone's own rule, has_profile): one line, as the phone shows only the chat. */
-function drawComing(l) {
-  const block = el("section", "block");
-  block.setAttribute("aria-label", "Your listing");
-  block.append(el("p", "caption none", COMING));
-  return block;
-}
+/* Whether the card draws a listing's profile: only once the listing has one (the phone's own rule, has_profile), as the
+   phone shows only the chat before that. */
+const profiled = l => l.has_profile !== false;
 
 function drawProfile(l, focusable, primary) {
-  if (l.has_profile === false) return drawComing(l);
   const fields = (Array.isArray(l.fields) ? l.fields : []).filter(f => f && typeof f.key === "string" && hasValue(f.values));
   const shown = {}, hidden = [];
   fields.forEach(f => { if (f.visibility === "shown") shown[f.key] = f; else if (f.visibility === "hidden") hidden.push(f); });
@@ -708,6 +703,12 @@ function focused() {
 }
 
 const rootEl = () => document.getElementById("matches");
+/* Nothing on screen: no frame, and the host is asked for no height. */
+function drawNothing() {
+  rootEl().replaceChildren();
+  notify("ui/notifications/size-changed", { width: document.documentElement.scrollWidth, height: 0 });
+}
+/* Draws the card; returns whether anything is on screen. */
 function render() {
   const root = document.getElementById("matches");
   const keep = focusAfter || focused();
@@ -715,20 +716,26 @@ function render() {
   const focusable = new Map();
   if (mode === "profile") {
     const primary = { left: true };
-    const drawn = profileOrder.filter(id => profiles.has(id)).map(id => drawProfile(profiles.get(id), focusable, primary));
+    const got = profileOrder.filter(id => profiles.has(id));
+    const ready = got.filter(id => profiled(profiles.get(id)));
+    if (got.length && !ready.length) {  /* no listing here has a profile yet: no card at all */
+      drawNothing();
+      return false;
+    }
+    const drawn = ready.map(id => drawProfile(profiles.get(id), focusable, primary));
     if (!drawn.length) {  /* a result with no listing still says so, so the host never shows an empty frame */
       const block = el("section", "block");
       block.append(el("p", "caption none", NO_LISTINGS));
       drawn.push(block);
     }
     place(root, drawn, focusable, keep);
-    return;
+    return true;
   }
   if (line) {  /* one fixed line in place of everything (a no the AI said, or nothing left on Belong) */
     const block = el("section", "block");
     block.append(el("p", "caption none", line));
     place(root, [block], focusable, keep);
-    return;
+    return true;
   }
   const ids = order.filter(id => cards.has(id))
     .map((id, n) => [id, n]).sort((a, b) => (RANK[cards.get(a[0]).state] ?? 5) - (RANK[cards.get(b[0]).state] ?? 5) || a[1] - b[1])
@@ -764,6 +771,7 @@ function render() {
   }
   if (stale && drawn.length) drawn.push(el("p", "caption stale", STALE));
   place(root, drawn, focusable, keep);
+  return drawn.length > 0;
 }
 
 function place(root, drawn, focusable, keep) {
@@ -987,12 +995,13 @@ window.addEventListener("message", event => {
     if (!shownAt) shownAt = Date.now();
     if (isDetail(m.params) && m.params.isError && !mode) {
       /* A refused call: nothing to draw, and the card asks the host for no height, so no empty frame is left. */
-      rootEl().replaceChildren();
-      notify("ui/notifications/size-changed", { width: document.documentElement.scrollWidth, height: 0 });
+      drawNothing();
       return;
     }
-    render();
-    if (!onScreenTold && mode) { onScreenTold = true; tellModel(null); }  /* the AI knows the card drew this result */
+    const drew = render();
+    /* The AI knows the card drew this result, and is never told a card is on screen when none is drawn. */
+    if (!drew) onScreenTold = false;
+    else if (!onScreenTold && mode) { onScreenTold = true; tellModel(null); }
     if (!forProfile()) later();  /* only matches change while the card is on screen */
   } else if (m.method === "ui/notifications/host-context-changed") {
     theme(m.params);

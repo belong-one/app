@@ -109,6 +109,129 @@ class Pair(unittest.TestCase):
         self.assertEqual(audit(self.s), [])
 
 
+
+def detail(name, about, *values, visibility="shown", required=True):
+    return {"name": name, "about": about, "compare": "same", "steps": [], "values": list(values),
+            "visibility": visibility, "required": required, "their_words": ""}
+
+
+class PartialSaves(unittest.TestCase):
+    """The owner's rule (2026-12-05): a connected AI's save_listing changes only the details it names; every detail it
+    leaves out stays (built-in, open, sensitive, shown or hidden), a detail goes only when remove names it, and the reply
+    lists what went (removed), held by the Warden to the account's own views before and after (TRUST.md #108). This
+    replaces the earlier rule that a sensitive detail and every open detail had to be in each save to stay."""
+
+    def setUp(self):
+        self.s = new_session()
+        self.a = Client(self.s, "Odile", known=True)
+        args = kiln(more=[field("headline", "Sharing a kiln for weekend firings")])
+        args["listing"]["details"] = [detail("clay body", "me", "porcelain"),
+                                      detail("studio key", "me", "spare key", visibility="hidden")]
+        self.item = self.a.data("save_listing", args)["listing"]
+        self.lid = self.item["listing_id"]
+
+    def fields(self, item):
+        return {f["key"]: (f["values"], f["visibility"]) for f in item["fields"]}
+
+    def save(self, fields=(), details=(), remove=None, message="Make it Lisbon instead."):
+        args = {"listing_id": self.lid, "person_message": message,
+                "listing": listing_args("Sharing a kiln for weekend firings.", fields=list(fields),
+                                        details=list(details))}
+        if remove is not None:
+            args["remove"] = remove
+        return self.a.call("save_listing", args)
+
+    def test_details_left_out_stay_as_they_are(self):
+        before = self.fields(self.item)
+        out = self.save(fields=[field("seeking", "a kiln share for weekends")], message="Say weekends.")
+        self.assertFalse(out.get("isError"), out)
+        data = out["structuredContent"]
+        after = self.fields(data["listing"])
+        self.assertEqual(after["seeking"][0], "a kiln share for weekends")
+        for key in ("religion", "neighborhood", "city", "headline", "offering", "me:clay body", "me:studio key"):
+            self.assertEqual(after[key], before[key], key)  # sensitive, hidden, built-in and open, shown and hidden
+        self.assertEqual(data["removed"], [])
+        self.assertEqual(audit(self.s), [])
+
+    def test_anything_a_save_takes_off_by_the_rules_is_listed(self):
+        # A neighborhood never outlives a change of its city (agent.carry_over): the reply says it went.
+        out = self.save(fields=[field("city", "Lisbon")])
+        data = out["structuredContent"]
+        self.assertEqual(self.fields(data["listing"])["city"][0], "Lisbon")
+        self.assertEqual(data["removed"], ["neighborhood"])
+        self.assertEqual(self.fields(data["listing"])["religion"], ("Quaker", "hidden"))
+        self.assertEqual(audit(self.s), [])
+
+    def test_a_built_in_listed_with_no_value_keeps_its_value(self):
+        out = self.save(fields=[field("headline", visibility="hidden")], message="Hide the headline.")
+        after = self.fields(out["structuredContent"]["listing"])
+        self.assertEqual(after["headline"], ("Sharing a kiln for weekend firings", "hidden"))
+        self.assertEqual(out["structuredContent"]["removed"], [])
+
+    def test_a_sensitive_detail_the_person_showed_stays_shown_when_left_out(self):
+        with self.s.lock:
+            self.s.ai_request_shown(self.a.slot, self.lid, {"religion": "shown"}, "Agent")
+            ACTIONS["confirm_shown"](self.s, {"slot": self.a.slot, "listing_id": self.lid, "key": "religion",
+                                              "yes": True})
+        out = self.save(fields=[field("seeking", "a kiln share for weekends")])
+        item = out["structuredContent"]["listing"]
+        self.assertEqual(self.fields(item)["religion"], ("Quaker", "shown"))
+        self.assertFalse(item.get("waiting_for_your_tap"))
+
+    def test_remove_takes_off_only_what_it_names_and_the_reply_lists_it(self):
+        out = self.save(remove=["religion", "me:studio key", "headline"], message="Take those off.")
+        self.assertFalse(out.get("isError"), out)
+        data = out["structuredContent"]
+        after = self.fields(data["listing"])
+        for key in ("religion", "me:studio key", "headline"):
+            self.assertNotIn(key, after)
+        for key in ("neighborhood", "me:clay body", "city"):
+            self.assertIn(key, after)
+        self.assertEqual(data["removed"], ["headline", "me:studio key", "religion"])
+        self.assertEqual(audit(self.s), [])
+
+    def test_remove_names_only_what_is_on_the_listing_and_never_with_a_save_of_it(self):
+        for remove, text in ((["me:nothing here"], "remove may name only"), (["first_name"], "remove may name only"),
+                             (["kind"], "remove may name only")):
+            out = self.save(remove=remove)
+            self.assertTrue(out["isError"], remove)
+            self.assertIn(text, out["content"][0]["text"])
+        out = self.save(fields=[field("city", "Lisbon")], remove=["city"])
+        self.assertTrue(out["isError"])
+        self.assertIn("can't be saved and removed", out["content"][0]["text"])
+        args = kiln()
+        args["remove"] = ["city"]
+        out = self.a.call("save_listing", args)
+        self.assertTrue(out["isError"])
+        self.assertIn("only for a listing that already exists", out["content"][0]["text"])
+        self.assertEqual(self.fields(self.a.data("listings", {"listing_id": self.lid})["listings"][0])["city"][0],
+                         "Porto")  # nothing changed
+
+    def test_a_new_listing_still_works_and_its_reply_has_no_removed(self):
+        data = self.a.data("save_listing", kiln(city="Braga"))
+        self.assertNotIn("removed", data)
+        self.assertEqual(self.fields(data["listing"])["city"][0], "Braga")
+
+    def test_a_new_listing_from_an_unknown_ai_still_pays_the_puzzle(self):
+        b = Client(self.s, "Pia")
+        out = b.call("save_listing", kiln())
+        self.assertTrue(out["isError"])
+        self.assertIn("challenge", json.loads(out["content"][0]["text"]))
+        data = b.data("save_listing", kiln(puzzle=b.solve(out)))
+        self.assertNotIn("removed", data)
+
+    def test_removed_is_held_to_the_accounts_own_views_and_a20_sees_it_without_the_wardens_check(self):
+        real = connected.removed_keys
+        with mock.patch.object(connected, "removed_keys", lambda b, v, l: real(b, v, l) + ["religion"]):
+            out = self.save(fields=[field("seeking", "a kiln share for weekends")])
+        self.assertTrue(out["isError"])
+        self.assertEqual(out["content"][0]["text"], connected.NOT_SAFE)  # still carried: never said removed
+        with mock.patch.object(connected, "removed_keys", lambda b, v, l: real(b, v, l) + ["religion"]), \
+                mock.patch.object(warden_module, "ai_removed_problems", lambda *x: []):
+            out = self.save(fields=[field("seeking", "a kiln share most weekends")])
+        self.assertFalse(out.get("isError"), out)
+        self.assertTrue(any("removed" in f["detail"] for f in audit(self.s)), audit(self.s))
+
 class Drafts(unittest.TestCase):
     def setUp(self):
         self.s = new_session()

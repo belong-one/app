@@ -128,6 +128,17 @@ PROFILE_ON_SCREEN = (" Where the person's app shows Belong's cards, the listing'
 _listing_schema = copy.deepcopy(UPDATE_LISTING_TOOL["input_schema"])
 _listing_schema["properties"].pop("separate_listing", None)
 _listing_schema["required"] = [k for k in _listing_schema["required"] if k != "separate_listing"]
+# A connected AI's save changes only what it names (demo.ai_merge): its copy of the schema says so where Belong's own
+# agents' says each save replaces the last.
+_values = _listing_schema["properties"]["fields"]["items"]["properties"]["values"]
+_values["description"] = _values["description"].replace(
+    "none removes the field (leave a field out to keep it as it is)",
+    "a field you leave out, or list with none, stays as it is (remove takes one off)")
+assert "remove takes one off" in _values["description"]
+_listing_schema["properties"]["details"]["description"] = _listing_schema["properties"]["details"]["description"].replace(
+    "Include every detail to keep: each save replaces the last.",
+    "Only the details to add or change: every detail you leave out stays as it is (remove takes one off).")
+assert "remove takes one off" in _listing_schema["properties"]["details"]["description"]
 _ID = {"type": "string", "minLength": 1, "maxLength": 64}
 _READ = {"readOnlyHint": True, "openWorldHint": False}
 _OWN = {"readOnlyHint": False, "destructiveHint": False, "openWorldHint": False}
@@ -155,16 +166,19 @@ TABLE = [
     _tool("listings", "listings:read", "The person's own listings with every detail, shown and hidden (hidden "
           "details are theirs: never repeat them to anyone else), and whether each is live." + PROFILE_ON_SCREEN,
           {"listing_id": _ID}, meta=_CARD),
-    _tool("save_listing", "listings:write", "Create or replace one of the person's listings as their own agent. "
-          "listing is a full update_listing call: a built-in detail you leave out is kept as it was, but a sensitive "
-          "detail and every open detail must be in each save to stay, and values [] removes one. person_message: the "
+    _tool("save_listing", "listings:write", "Create or change one of the person's listings as their own agent. "
+          "listing is an update_listing call that changes only the details it names: every detail you leave out, "
+          "built-in, open or sensitive, shown or hidden, stays as it is (after a change of kind, only what is about the "
+          "person). To take a detail off, name its key (as listings gives it) in remove, and only when the person asked; "
+          "the reply's removed lists every detail the save took off. person_message: the "
           "person's own words for this, unedited, never your summary. Leave out listing_id to start a new listing, "
           "once you know at least what the person is looking for; a new listing from an AI Belong doesn't know needs "
           "a compute puzzle (the reply says how). A sensitive detail is never shown by you: the person confirms it in "
           "the Belong app. On a live listing a save changes only its draft until start_matching (changes_not_live "
           "says so)." + START_RULE + PROFILE_ON_SCREEN + ASK,
           {"listing_id": _ID, "person_message": {"type": "string", "minLength": 1, "maxLength": 1000},
-           "listing": _listing_schema, "puzzle": {"type": "string", "minLength": 1, "maxLength": 200}},
+           "listing": _listing_schema, "puzzle": {"type": "string", "minLength": 1, "maxLength": 200},
+           "remove": {"type": "array", "items": {"type": "string", "minLength": 1, "maxLength": 64}, "maxItems": 40}},
           ("person_message", "listing"), _OWN, meta=_CARD),
     _tool("set_visibility", "listings:write", "Set details of a listing shown or hidden. On a draft, hiding applies "
           "at once, showing a detail that isn't sensitive too, and the person is told; a sensitive detail waits for the "
@@ -403,6 +417,20 @@ def listing_item(l: dict) -> dict:
     return item
 
 
+def _keys_on(listing) -> list:
+    """The keys of the details a listing of the person's own carries, as its draft has them (each with a value)."""
+    draft = (listing or {}).get("draft") if isinstance((listing or {}).get("draft"), dict) else {}
+    return [f.get("key") for f in draft.get("fields") or [] if isinstance(f, dict)
+            and f.get("enabled", True) is not False and f.get("value") not in (None, "", [])]
+
+
+def removed_keys(before: dict, view: dict, listing_id) -> list:
+    """save_listing's removed (TRUST.md #108): the keys of the details the listing carried before the save and doesn't
+    now, from the account's own two views alone (Warden.exit_ai_reply holds it to exactly that)."""
+    now = set(_keys_on(_listing(view, listing_id)))
+    return sorted({k for k in _keys_on(_listing(before, listing_id)) if k not in now})
+
+
 def match_item(listing: dict, i: dict) -> dict:
     out = {"match_id": i["intro_id"], "listing_id": listing["id"]}
     out.update(_pick(i, {"state": "status", "close": "close", "held": "held"}))
@@ -579,9 +607,12 @@ class Tools:
             self.session.ai_blocked(None, "A refusal outside the tools' own words.")
         return {"content": [{"type": "text", "text": text}], "isError": True}
 
-    def _replied(self, account_id, tool, view, args, extra=()) -> dict:
+    def _replied(self, account_id, tool, view, args, extra=(), before=None) -> dict:
         issued = self.session.oauth.secrets_now() if self.session.oauth is not None else frozenset()
-        out = self.session.warden.exit_ai_reply(account_id, tool, view, project(tool, view, args), issued)
+        reply = project(tool, view, args)
+        if tool == "save_listing" and before is not None and _listing(before, args.get("listing_id")) is not None:
+            reply["removed"] = removed_keys(before, view, args["listing_id"])  # a save of a listing that was there
+        out = self.session.warden.exit_ai_reply(account_id, tool, view, reply, issued, before)
         if out is None:
             self.session.ai_blocked(None, "A tool's reply outside its shape.")
             return {"content": [{"type": "text", "text": NOT_SAFE}], "isError": True}
@@ -652,8 +683,8 @@ class Tools:
                 if not quiet:
                     s.changes += 1  # something happened: the Matchmaker will look again
                 s.persist_accounts()
-            view = s.phone_state(slot, effects=False)
-            return self._replied(account_id, tool, view, args, extra or ())
+            before, view = view, s.phone_state(slot, effects=False)
+            return self._replied(account_id, tool, view, args, extra or (), before)
 
     @staticmethod
     def _own_id(view: dict, kind: str, value) -> bool:
@@ -763,7 +794,7 @@ class Tools:
                 raise DemoError(TOO_MANY_NEW)
         try:
             out = s.ai_save_listing(slot, listing_id, args["listing"], args["person_message"], label,
-                                    pay=pay if listing_id is None else None)
+                                    pay=pay if listing_id is None else None, remove=args.get("remove") or ())
         except _NeedPuzzle:
             return self._puzzle(account_id, grant["id"])
         if out["problems"]:

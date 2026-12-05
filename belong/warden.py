@@ -3098,6 +3098,11 @@ class _Fixed:
     """One of the fixed texts (AI_FIXED)."""
 
 
+class _Removed:
+    """save_listing's removed (TRUST.md #108): read only by exit_ai_reply, against the account's view before the save
+    (ai_removed_problems); ai_shape_problems never passes it on its own."""
+
+
 class _OwnExit:
     """A tool whose reply has an exit of its own (exit_chat_link): ai_shape_problems never passes it."""
 
@@ -3136,7 +3141,7 @@ AI_REPLY_SHAPES = {
     "receipts": {"receipts": _Each("receipts", _V())},
     "listings": {"note": _Const(AI_PROFILE_SHOWN), "listings": _Each("listings", _AI_LISTING),
                  "app_note": _NoteIf("used_app", AI_APP_NOTE)},
-    "save_listing": {"note": _Const(AI_PROFILE_SHOWN), "listing": _One("listings", _AI_LISTING)},
+    "save_listing": {"note": _Const(AI_PROFILE_SHOWN), "listing": _One("listings", _AI_LISTING), "removed": _Removed()},
     "set_visibility": {"note": _Const(AI_PROFILE_SHOWN), "listing": _One("listings", _AI_LISTING)},
     "offers": {"note": _Const(AI_PROFILE_SHOWN), "listing": _One("listings", _AI_LISTING)},
     "set_listing_options": {"listing": _One("listings", {"listing_id": _V("id"), "options": _V("prefs")})},
@@ -3255,6 +3260,36 @@ def ai_shape_problems(reply, spec, stack: tuple, where: str = "reply", pos=None)
             j += 1
         return []
     return [f"{where}: no shape"]
+
+
+AI_REMOVED_MAX = 200
+
+
+def _ai_keys_on(view, listing_id) -> set:
+    """The keys of the details the account's own listing carries in this view (each with a value, not switched off)."""
+    listing = next((l for l in (view or {}).get("listings") or [] if isinstance(l, dict) and l.get("id") == listing_id),
+                   None)
+    draft = listing.get("draft") if isinstance(listing, dict) and isinstance(listing.get("draft"), dict) else {}
+    return {f.get("key") for f in draft.get("fields") or [] if isinstance(f, dict) and isinstance(f.get("key"), str)
+            and f.get("enabled", True) is not False and f.get("value") not in (None, "", [])}
+
+
+def ai_removed_problems(reply, before, view) -> list:
+    """Why a save_listing reply's removed isn't what it may be ([] when it is): a list of distinct keys, each a detail the
+    reply's own listing carried in the account's view before the save and doesn't carry now. Keys only, never a value;
+    and only of a listing that was there before (a new listing has nothing removed)."""
+    removed = reply.get("removed") if isinstance(reply, dict) else None
+    listing = reply.get("listing") if isinstance(reply, dict) else None
+    listing_id = listing.get("listing_id") if isinstance(listing, dict) else None
+    if not isinstance(removed, list) or len(removed) > AI_REMOVED_MAX or \
+            not all(isinstance(k, str) for k in removed) or len(set(removed)) != len(removed):
+        return ["removed: not a list of distinct keys"]
+    if not isinstance(before, dict) or not isinstance(listing_id, str) or \
+            not any(isinstance(l, dict) and l.get("id") == listing_id for l in before.get("listings") or []):
+        return ["removed: not a listing that was there before the save"]
+    was, now = _ai_keys_on(before, listing_id), _ai_keys_on(view, listing_id)
+    return [f"removed[{n}]: not a detail the listing carried and doesn't now" for n, k in enumerate(removed)
+            if k not in was or k in now]
 
 
 def ai_shape_keeps_others_in_place(spec=None, under_other: bool = False, at: tuple = ()) -> list:
@@ -3921,18 +3956,27 @@ class Warden:
             return None
         return dict(reply)
 
-    def exit_ai_reply(self, account_id, tool, view, reply, issued=frozenset()):
+    def exit_ai_reply(self, account_id, tool, view, reply, issued=frozenset(), before=None):
         """A tool's reply to the person's own AI (SPEC §6.4, TRUST.md #107): a copy if the view it was made from is the
         account the AI's token stands for (its "holder", passed by mcp.py from the checked token) and every leaf of the
         reply is that view's own value at the place AI_REPLY_SHAPES maps it to (or a fixed text), with any list item
         that holds something shaped like a token, code or ticket left out (issued: the hashes of live ones); else
-        None and nothing goes."""
+        None and nothing goes. A save_listing reply's removed (TRUST.md #108) is read against the same account's view
+        before the save (before): only keys of details that listing carried then and doesn't now (ai_removed_problems)."""
         if not ai_holder_ok(view, account_id):
             return None
         spec = AI_REPLY_SHAPES.get(tool)
+        removed = None
+        if isinstance(reply, dict) and isinstance(spec, dict) and isinstance(spec.get("removed"), _Removed) \
+                and "removed" in reply:
+            if not ai_holder_ok(before, account_id) or ai_removed_problems(reply, before, view):
+                return None
+            removed = list(reply["removed"])
+            reply = {k: v for k, v in reply.items() if k != "removed"}
         if spec is None or ai_shape_problems(reply, spec, (view,), tool) or not _ai_still_needed_ok(reply):
             return None
-        out = _ai_without_secrets(json.loads(json.dumps(reply)), issued)
+        whole = reply if removed is None else {**reply, "removed": removed}
+        out = _ai_without_secrets(json.loads(json.dumps(whole)), issued)
         return None if out is _AI_GONE else out
 
     def _listed_strings(self) -> set:

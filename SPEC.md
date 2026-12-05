@@ -1270,8 +1270,14 @@ name, kinds and a fixed severity; an answers request kept is always a finding; `
   needs a bearer access token for this address, else `401` with the challenge that starts sign-in; an `Origin`, when
   sent, must be the server's own. `GET` and `DELETE` answer `405`.
 - **Exactly what the person's phone can do, for their own account.** `account`, `receipts`; `listings`, `save_listing`
-  (a full `update_listing` call through `agent_llm.build_draft`, the AI acting as their agent, the person's own words in
-  `person_message`), `set_visibility`, `offers`, `set_listing_options`, `start_matching`, `pause_listing`, `withdraw`;
+  (an `update_listing` call that changes only the details it names, through `agent_llm.build_draft`, the AI acting as
+  their agent, the person's own words in `person_message`: `demo.ai_merge` puts every detail the call leaves out back
+  in as it is, built-in, open or sensitive, shown or hidden, after a change of kind only what is about the person; a
+  built-in listed with no value keeps it; a detail goes only when the call's `remove` names its key, never one it also
+  saves, never the kind or an account fact, and only on a listing that exists; the reply's `removed` lists the keys of
+  every detail the save took off, held by `Warden.exit_ai_reply` (`ai_removed_problems`) to keys the listing carried
+  in the account's own view before the save and doesn't after, and audited again by A20 with its own copy; Belong's
+  own agents' `update_listing` still replaces the draft each save), `set_visibility`, `offers`, `set_listing_options`, `start_matching`, `pause_listing`, `withdraw`;
   `matches`, `match`, `answer`, `match_card_refresh` (for the match card), `questions`,
   `answer_question`, `connections`; `thread`, `send_message`, `react_to_message`; `settings`. Each runs the phone's own
   action (`server.ACTIONS`, slot from the token) or one of the few methods only an AI needs (`ai_save_listing`,
@@ -1379,8 +1385,9 @@ name, kinds and a fixed severity; an answers request kept is always a finding; `
   profile). The card tells the two screens apart only by the result it is handed (a `listing` or `listings` alone is a
   profile; `matches` or a `match` is the matches screen), else by the tool that opened it (`hostContext.toolInfo`),
   else by that call's input, and keeps to the screen it began with. A listing with no profile yet (`has_profile` false,
-  the phone's own rule) draws only "Your profile appears once your AI knows what you're looking for and where.", and a
-  result with no listing "No listings yet.". The profile is the phone's: "Hi, I'm" and the first
+  the phone's own rule) draws nothing: a result whose listings have none draws no card at all and asks the host for no
+  height (as a refused call does), and the AI is never told a card is on screen then; a result with no listing draws
+  "No listings yet.". The profile is the phone's: "Hi, I'm" and the first
   name, the age band, the shown details as first-person sentences (dating: whom they'd like to meet; else a shown
   headline, else what they're looking for and, when it differs, what they are to that person; how they'd meet; each
   open detail by its name and whose it is), every other shown detail as a labeled fact, hidden details only in their

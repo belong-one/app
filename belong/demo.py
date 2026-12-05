@@ -93,7 +93,7 @@ from dataclasses import replace
 from . import warden as warden_rules
 from . import (accounts, agent, badge_review, badges as badges_module, banned, main_agent, payments, persona_chat, plans,
                preferences, proof_check, proof_fetch, switches, usage, usernames, your_info)
-from .agent_llm import (EDIT_UNSAVED_NOTE, KEPT_IDEALLY, SINGLED_OUT_NOTE, AgentUnavailable, ClaudeAgent, build_draft,
+from .agent_llm import (ACCOUNT_KEYS, EDIT_UNSAVED_NOTE, KEPT_IDEALLY, SINGLED_OUT_NOTE, AgentUnavailable, ClaudeAgent, build_draft,
                         description_save_problems, detail_save_problems, edit_message, edit_note, listed_name_problems,
                         read_exactness)
 from .accounts import Challenges, KeyMismatch, StoreError, TooSoon, UsernameTaken
@@ -113,7 +113,7 @@ from .matching.matcher import Bounds
 from .matchmaker_openai import JudgeUnavailable, OpenAIEmbedder, OpenAIJudge
 from .schema import (AGE_BANDS, AVATAR_STYLES, DOORS, SIGN_UP_DOORS, SIGN_UP_DOORS_WITHOUT_TEXTS, FIELD_REGISTRY, FOLLOWUP_MENU, GENDERS, HIDDEN, K_CROWD, MATCH_KINDS, MAX_LISTINGS_PER_OWNER,
                      INFO_ITEMS_MAX, OPPORTUNITIES_MAX, SHOWN, Field, Listing, Person, age_band_index, age_band_on, age_span_choice, birthday_problem, canonical,
-                     ID_CHECK, OLDEST, YOUNGEST, age_on, calendar_date, display_form, field_to_json, is_detail_key,
+                     ID_CHECK, OLDEST, YOUNGEST, age_on, calendar_date, display_form, field_to_json, is_detail_key, detail_key,
                      name_problems, split_key, value_to_json,
                      strip_invisible, text_problems, vouching_problems)
 from .synth import draft_listing, generate  # only to build the demo's board of synthetic people
@@ -229,6 +229,68 @@ class _RefusedByCode(Exception):
     def __init__(self, code: str):
         super().__init__(code)
         self.code = code
+
+
+# What a connected AI's save_listing is told about remove (TRUST.md #108): fixed words, never the AI's own.
+AI_REMOVE_NEW = "remove is only for a listing that already exists: leave it out to start a new one."
+AI_REMOVE_NOT_ON = ("remove may name only details on this listing, by their keys as listings gives them (never kind, "
+                    "first_name, age_band or gender).")
+AI_REMOVE_AND_SAVE = "A detail can't be saved and removed in one call: leave it out of listing or out of remove."
+
+
+def ai_merge(args: dict, current, remove=()) -> tuple:
+    """(args, problems, kept: the keys carried over as they were): a connected AI's save_listing (connected.py), merged onto the listing as it is (current, the
+    draft without guesses), so the save changes only the details it names (SPEC §6.4). Every detail on the listing that
+    the call leaves out, built-in, sensitive or open, shown or hidden, goes into the call as it is, with the visibility
+    it has; after a change of kind only what is about the person carries over (agent.carry_over's rule for built-ins,
+    keep_details's for open details). A built-in the call lists with no value keeps the value it has (its shown or hidden
+    is still the call's to choose). A detail goes only when remove names its key (a built-in is then listed with no value,
+    which build_draft clears on purpose; an open detail is left out). Built-ins that aren't sensitive are already kept
+    by build_draft's own carry_over, so only sensitive ones are added here. The result goes through build_draft and the
+    Warden like any save; nothing here decides anything about anyone else."""
+    remove = list(dict.fromkeys(remove or ()))
+    on = {f["key"]: f for f in (current or {}).get("fields", [])
+          if isinstance(f, dict) and f.get("enabled", True) is not False and f.get("value") not in (None, "", [])}
+    if any(k not in on or k in (*ACCOUNT_KEYS, "kind") for k in remove):
+        return args, [AI_REMOVE_NOT_ON], set()
+    fields, details = args.get("fields"), args.get("details")
+    if not isinstance(fields or [], list) or not isinstance(details or [], list):
+        return args, [], set()  # build_draft refuses its form
+    # A built-in listed with no value keeps the value it has (only its shown or hidden is chosen): only remove takes one off.
+    fields = [{**f, "values": [str(v) for v in on[f["key"]]["value"]] if isinstance(on[f["key"]]["value"], (list, tuple))
+               else [str(on[f["key"]]["value"])]}
+              if isinstance(f, dict) and f.get("key") in on and not is_detail_key(f.get("key")) and not f.get("values")
+              and f.get("key") not in (*ACCOUNT_KEYS, "kind")
+              else f for f in fields or []]
+    details = list(details or [])
+    named = {f.get("key") for f in fields if isinstance(f, dict)}
+    named |= {detail_key(d.get("about"), canonical(d["name"])) for d in details
+              if isinstance(d, dict) and isinstance(d.get("name"), str)}
+    if named & set(remove):
+        return args, [AI_REMOVE_AND_SAVE], set()
+    changed = bool((current or {}).get("kind") and args.get("kind") and args.get("kind") != current.get("kind"))
+    kept = set()
+    for key, f in on.items():
+        if key in named or key in remove:
+            continue
+        about, name = split_key(key)
+        value = f.get("value")
+        values = [str(v) for v in value] if isinstance(value, (list, tuple)) else [str(value)]
+        if about:
+            if changed and about != "me":
+                continue
+            details.append({"name": f.get("name") or name, "about": about, "compare": f.get("compare", "same"),
+                            "steps": list(f.get("steps") or []), "values": values,
+                            "visibility": f.get("visibility", SHOWN), "required": f.get("required", True) is not False,
+                            "their_words": ""})
+            kept.add(key)
+        elif f.get("sensitive") and key not in ACCOUNT_KEYS:
+            fields.append({"key": key, "values": values, "visibility": f.get("visibility", HIDDEN)})
+            kept.add(key)
+    for key in remove:
+        if not is_detail_key(key):
+            fields.append({"key": key, "values": [], "visibility": on[key].get("visibility", HIDDEN)})
+    return {**args, "fields": fields, "details": details}, [], kept
 
 
 class DemoError(ValueError):
@@ -905,6 +967,7 @@ class DemoSession:
         # set (tests and the simulation), never on the live server.
         self.ai_audit = False
         self.ai_calls = []
+        self._ai_before = {}  # slot -> its phone view as a connected AI's save_listing began (the audit only)
         # With ai_audit on: everything a person's own model agent was handed, with whose turn it was (_agent_call;
         # leaks A27). Never on the live server.
         self.agent_sent = []
@@ -2796,14 +2859,17 @@ class DemoSession:
         return [f"Use another name for the detail “{r['name']}”: other people's agents use that name another "
                 "way." for r in rows if listed_name_problems([r], listed)]
 
-    def ai_save_listing(self, slot: str, listing_id, args, person_message, label: str, pay=None) -> dict:
-        """The person's AI saves a listing as their own agent: its update_listing call goes through build_draft, held to
-        every rule a model agent's save is (the person's own words in person_message count as theirs for the must rule;
-        a sensitive detail is never shown by it, only asked for: ai_request_shown). Without listing_id a new listing is
-        started, only once the save passes. No allowance is charged and nothing is held for a paused allowance: plans
-        don't limit the person's own AI. Returns {"listing_id", "problems"} (problems as the AI is told them; nothing
-        changed then). Lock held."""
+    def ai_save_listing(self, slot: str, listing_id, args, person_message, label: str, pay=None, remove=()) -> dict:
+        """The person's AI saves a listing as their own agent: its update_listing call, merged onto the listing as it is
+        (ai_merge: it changes only the details it names, and removes only those in remove), goes through build_draft,
+        held to every rule a model agent's save is (the person's own words in person_message count as theirs for the
+        must rule; a sensitive detail is never shown by it, only asked for: ai_request_shown). Without listing_id a new
+        listing is started, only once the save passes. No allowance is charged and nothing is held for a paused
+        allowance: plans don't limit the person's own AI. Returns {"listing_id", "problems"} (problems as the AI is told
+        them; nothing changed then). Lock held."""
         st = self._signed_up(slot)
+        if self.ai_audit:  # the account's view before this save, for the audit of what the reply says it removed (A20)
+            self._ai_before[slot] = copy.deepcopy(self.phone_state(slot, effects=False))
         mine = st.listing(listing_id) if listing_id else None
         if mine is not None and mine.agent_busy:
             raise DemoError("Your agent is still replying. Try again once it has.")
@@ -2812,9 +2878,15 @@ class DemoSession:
             raise DemoError("Say in a few words what the person asked for.")
         if not isinstance(args, dict):
             raise DemoError("That isn't a listing Belong can save.")
+        if remove and mine is None:
+            return {"listing_id": None, "problems": [AI_REMOVE_NEW]}
         args = {**_without_invisible(args), "separate_listing": False}
+        own_fields = list(args.get("fields") or []) if isinstance(args.get("fields"), list) else []  # as the AI sent them
         current = ({**self._without_guesses(mine), "choices": dict(mine.choices)}
                    if mine is not None and (mine.draft or mine.choices) else None)
+        args, problems, kept = ai_merge(args, current, remove)
+        if problems:
+            return {"listing_id": mine.id if mine is not None else None, "problems": problems}
         said = {"listing": (self._said(mine) if mine is not None else []) + [message], "separate": [message],
                 "answers": self._answers(mine) if mine is not None else {}}
         draft, problems, _ = build_draft(args, st.name, st.person.age_band, current, None, said=said,
@@ -2823,6 +2895,12 @@ class DemoSession:
             problems = self._ai_list_problems(draft)
         if problems:
             return {"listing_id": mine.id if mine is not None else None, "problems": problems}
+        # A sensitive detail the person showed with their own tap, carried over untouched (ai_merge), stays shown:
+        # build_draft hides any sensitive detail a call gives as shown, since only the person may show one.
+        was = {f.get("key"): f.get("visibility") for f in (current or {}).get("fields", [])}
+        for f in draft.get("fields", []):
+            if f.get("key") in kept and f.get("sensitive") and was.get(f["key"]) == SHOWN:
+                f["visibility"] = SHOWN
         if mine is None:
             self._under_listing_cap(st)  # before the puzzle and the day's allowance are spent on a save it refuses
             if pay is not None:
@@ -2834,8 +2912,7 @@ class DemoSession:
         mine.chat.append({"from": "me", "text": message, "via": label})
         kept_ideally = draft.get(KEPT_IDEALLY, [])
         draft = {k: v for k, v in draft.items() if k not in ("earlier", KEPT_IDEALLY)}
-        asked_shown = {f.get("key") for f in args.get("fields") or [] if isinstance(f, dict)
-                       and f.get("visibility") == SHOWN}
+        asked_shown = {f.get("key") for f in own_fields if isinstance(f, dict) and f.get("visibility") == SHOWN}
         agent.carry_over(draft, self._without_guesses(mine), mine.choices)
         agent.withhold_country(draft)
         mine.draft = self._account(st, mine, draft)
@@ -2868,8 +2945,10 @@ class DemoSession:
         with self.lock:
             slot = self.seat(account_id)
             view = self.phone_state(slot, effects=False) if slot is not None else None
+            before = self._ai_before.pop(slot, None) if tool == "save_listing" else None
             self.ai_calls.append({"account": account_id, "tool": tool, "args": copy.deepcopy(args),
-                                  "result": copy.deepcopy(result), "view": copy.deepcopy(view), "at": time.time()})
+                                  "result": copy.deepcopy(result), "view": copy.deepcopy(view), "at": time.time(),
+                                  "before": before})
             del self.ai_calls[:-500]
 
     def ai_blocked(self, slot: str, what: str) -> None:

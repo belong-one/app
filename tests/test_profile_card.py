@@ -366,19 +366,31 @@ console.log(JSON.stringify({ drawn: texts(root) }));
         self.assertIn("I'm restoring an old wooden sailboat. I'm based in Porto.", got["drawn"])
         self.assertIn("Matching", got["drawn"])
 
-    def test_a_listing_with_no_profile_yet_shows_one_line_as_the_phone_shows_only_the_chat(self):
+    def test_a_listing_with_no_profile_yet_draws_no_card_and_the_ai_is_never_told_one_is_on_screen(self):
+        # The owner's rule (2026-12-05): no card at all until the listing has a profile, where it once drew one line.
         got = self.card(r"""
 await opened("save_listing");
 host(result({ listing: { listing_id: "L8", live: false, can_start_matching: false, has_profile: false,
   still_needed: ["who they're looking for"], fields: [
     { key: "first_name", label: "First name", values: "Tom", visibility: "shown" }] } }));
-const one = { drawn: texts(root), button: !!find(root, e => e.tag === "button") };
+await tick();
+const sizes = posted.filter(m => m.method === "ui/notifications/size-changed").map(m => m.params.height);
+const told = posted.filter(m => m.method === "ui/update-model-context").map(m => m.params.content[0].text);
+const one = { drawn: texts(root), sizes, told };
+host(result({ listings: [
+  { listing_id: "L9", live: false, has_profile: false, fields: [] },
+  { listing_id: "L5", live: true, active: true, has_profile: true, fields: [
+    { key: "headline", label: "Headline", values: "Restoring an old wooden sailboat in Porto", visibility: "shown" }] }] }));
+const two = texts(root);
 host(result({ listings: [] }));
-console.log(JSON.stringify({ one, none: texts(root) }));
+console.log(JSON.stringify({ one, two, none: texts(root) }));
 """)
-        self.assertEqual(got["one"]["drawn"], ["Your profile appears once your AI knows what you're looking for and where."])
-        self.assertFalse(got["one"]["button"])
-        self.assertEqual(got["none"], ["No listings yet."])  # never an empty frame
+        self.assertEqual(got["one"]["drawn"], [])
+        self.assertEqual(got["one"]["sizes"], [0])  # the host is asked for no height, as for a refused call
+        self.assertFalse(any("on screen" in t for t in got["one"]["told"]))
+        self.assertIn("restoring an old wooden sailboat", " ".join(got["two"]))  # only the listing with a profile
+        self.assertEqual(got["two"].count("Your listing"), 1)
+        self.assertEqual(got["none"], ["No listings yet."])  # a result with no listing still says so
 
     def test_a_detail_waiting_for_the_persons_tap_says_where_and_offers_no_way_to_show_it_here(self):
         got = self.card(r"""

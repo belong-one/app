@@ -170,8 +170,9 @@ Audits:
                               them, no token or client id, what a draft still needs only as its fixed phrases (its
                               own copy); each refusal one of the tools' own words (its own copy) and never a text of the shared list of details in use; each puzzle exactly its
                               shape; the person's own listings heading the match card carry only their shown
-                              details; and no message the AI sent holds the sender's own hidden value word for word;
-                              every match card read (A20f) is one same text for everyone, at an address that names
+                              details; a save's removed names only keys of details that listing carried in the
+                              account's own view before the save and doesn't after; and no message the AI sent
+                              holds the sender's own hidden value word for word; every match card read (A20f) is one same text for everyone, at an address that names
                               its text, under its own policy that loads and connects nothing, with no way to reach out
                               and nothing of the reader's view or anyone's hidden value in it
   A21 what went to Stripe     every request the Stripe client sent (its own record, never the key) takes one of its
@@ -2383,8 +2384,15 @@ def _connected_ai_problems(calls, every_hidden: set, details_lists) -> list:
             if problem:
                 out.append(f"{where}: {problem} (A20a)")
             continue
+        if tool == "save_listing" and isinstance(data, dict) and "removed" in data:
+            problem = _a20_removed_problem(data, c.get("before"), view)
+            if problem:
+                out.append(f"{where}: its removed {problem} (A20a)")
+            fitted = {k: v for k, v in data.items() if k != "removed"}
+        else:
+            fitted = data
         shape = _A20_SHAPES.get(tool)
-        if shape is None or not _a20_fits(data, shape, [view]):
+        if shape is None or not _a20_fits(fitted, shape, [view]):
             out.append(f"{where}: a value outside the place the account's own view has it (A20a)")
             continue
         if not _a20_still_needed_ok(data):
@@ -2412,6 +2420,31 @@ def _connected_ai_problems(calls, every_hidden: set, details_lists) -> list:
                     out.append(f"{where}: a message with one of the sender's hidden values in it (A20e)")
                     break
     return out
+
+
+def _a20_keys(view, listing_id) -> set:
+    for l in (view or {}).get("listings") or []:
+        if isinstance(l, dict) and l.get("id") == listing_id:
+            draft = l.get("draft") if isinstance(l.get("draft"), dict) else {}
+            return {f.get("key") for f in draft.get("fields") or [] if isinstance(f, dict)
+                    and f.get("enabled", True) is not False and f.get("value") not in (None, "", [])}
+    return set()
+
+
+def _a20_removed_problem(data, before, view):
+    """A save_listing reply's removed (TRUST.md #108), by the audit's own reading: distinct keys only, each of a detail the
+    reply's listing carried in the account's own view before the save (the audit hook's "before") and not after."""
+    removed, listing = data.get("removed"), data.get("listing")
+    lid = listing.get("listing_id") if isinstance(listing, dict) else None
+    if not isinstance(removed, list) or not all(isinstance(k, str) for k in removed) or len(set(removed)) != len(removed):
+        return "isn't a list of distinct keys"
+    if not isinstance(before, dict) or not any(isinstance(l, dict) and l.get("id") == lid
+                                               for l in before.get("listings") or []):
+        return "comes without a view of that listing before the save"
+    was, now = _a20_keys(before, lid), _a20_keys(view, lid)
+    if any(k not in was or k in now for k in removed):
+        return "names a key that listing didn't carry before, or still carries"
+    return None
 
 
 def _a20_chat_link_problem(data, texts, view):

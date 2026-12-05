@@ -4531,9 +4531,16 @@ class Warden:
         return self._approaches_today(person_id) >= self.approach_limit
 
     def _approaches_today(self, person_id: str) -> int:
-        """Introductions to this listing in the last 24 hours (and opportunity cards showing it, exit_opportunity)."""
+        """Introductions to this listing in the last 24 hours (and opportunity cards showing it, exit_opportunity). Only
+        those are kept: older ones are let go as they are read (as _opportunities_today does), so the record never
+        grows past a day of approaches."""
         now = _parse(self.clock.now())
-        return sum(1 for t in self._approaches.get(person_id, []) if now - _parse(t) < timedelta(days=1))
+        recent = [t for t in self._approaches.get(person_id, []) if now - _parse(t) < timedelta(days=1)]
+        if recent:
+            self._approaches[person_id] = recent
+        else:
+            self._approaches.pop(person_id, None)
+        return len(recent)
 
     # -- EXIT: follow-up questions ---------------------------------------------
 

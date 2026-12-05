@@ -170,6 +170,10 @@ class WardenExitBlocksLeaks(unittest.TestCase):
         self.assertIsNone(w.exit_introduction(proposal(), board, board.changes))  # two in the last 24 hours
         w.clock.advance(hours=1, seconds=1)
         self.assertIsNotNone(w.exit_introduction(proposal(), board, board.changes))  # the first is now over a day old
+        self.assertEqual(len(w._approaches["pa"]), 2)  # and it is let go: only the last day's approaches are kept
+        w.clock.advance(days=2)
+        self.assertFalse(w.at_approach_limit("pa"))
+        self.assertNotIn("pa", w._approaches)
 
     def test_an_introduction_carries_when_it_was_sent(self):
         w, board = roommates_board()

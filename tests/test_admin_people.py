@@ -186,12 +186,11 @@ class Tools(unittest.TestCase):
                 self.s.get_verified(slot, via)
         self.assertFalse(self.s.slots[slot].person.verified)
         tools = ("staff_verify", "remove_verification", "set_own_limit", "admin_person", "_staff")
-        for table in (server.ACTIONS,):
+        for table in (server.ACTIONS, server.CHANNEL_PHONE_ACTIONS):
             for name, fn in table.items():
                 src = inspect.getsource(fn)
                 self.assertFalse(any(t in src for t in tools), name)
-        src = inspect.getsource(server.ACTIONS["get_verified"])
-        self.assertIn('b.get("via")', src)
+        self.assertNotIn("get_verified", server.ACTIONS)  # a phone's own ID check is the account page's (/me/plan/verify)
         self.assertEqual(DemoSession.VERIFY_VIA, ("payment", "monthly"))
 
     def test_staff_verify_matches_see_verified_and_listings_are_rechecked(self):
@@ -557,8 +556,9 @@ class Served(unittest.TestCase):
 
     def test_the_demo_has_no_person_tools(self):
         b = Browser(self.port)
-        self.assertEqual(b.get("/api/admin")[1]["people"], {"on": False, "signed_in": False})
-        for path in ("/api/admin/signin", "/api/admin/people/search", "/api/admin/banned"):
+        for path in ("/api/admin", "/api/admin/badges", "/demo/admin"):
+            self.assertEqual(b.get(path)[0], 404, path)  # the retired demo's admin panel is gone
+        for path in ("/api/admin", "/api/admin/signin", "/api/admin/people/search", "/api/admin/banned"):
             self.assertEqual(b.post(path, {"q": "odi", "password": "x"})[0], 404, path)
 
 

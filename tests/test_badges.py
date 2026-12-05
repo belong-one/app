@@ -10,7 +10,6 @@ import sqlite3
 import tempfile
 import unittest
 from dataclasses import replace
-from pathlib import Path
 from unittest import mock
 
 from belong import badges as badges_module
@@ -26,7 +25,9 @@ from belong.warden import Clock, Warden, _Watched, could_pair, held_crowd, only_
 from belong import server
 from belong import demo as server_demo
 from tests.helpers import detail, fld, person
-from tests.test_signin import Served
+from tests.test_account_site import Site
+from tests import test_admin_people
+from belong import accounts as accounts_module
 from tests.helpers import born
 
 NOW = "2026-11-17T10:00:00Z"
@@ -797,51 +798,28 @@ class Phones(unittest.TestCase):
 
 
 class AdminBadges(unittest.TestCase):
-    """/api/admin/badges: the presenter's alone (never a single-phone page), counts only, and Belong's revoke."""
-
-    def setUp(self):
-        import json
-        import threading
-        import urllib.error
-        import urllib.request
-        from http.server import ThreadingHTTPServer
-        from belong import server
-        self.server, self.json, self.urllib = server, json, (urllib.request, urllib.error)
-        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), server._Handler)
-        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
-        self.base = f"http://127.0.0.1:{self.httpd.server_address[1]}"
-
-    def tearDown(self):
-        self.httpd.shutdown()
-        self.httpd.server_close()
-
-    def call(self, path, body=None):
-        request, error = self.urllib
-        data = None if body is None else self.json.dumps(body).encode()
-        try:
-            with request.urlopen(request.Request(self.base + path, data=data)) as r:
-                return r.status, self.json.loads(r.read())
-        except error.HTTPError as e:
-            with e:
-                return e.code, self.json.loads(e.read())
+    """/staff/api/badges: Belong staff's alone (a fresh staff session on the account site), counts only, and Belong's
+    revoke. The staff routes' own server and accounts (test_admin_people.Served's, without its tests)."""
+    setUp, tearDown, browser, staff = (test_admin_people.Served.setUp, test_admin_people.Served.tearDown,
+                                       test_admin_people.Served.browser, test_admin_people.Served.staff)
 
     def test_counts_find_and_revoke(self):
-        s = self.server.SESSION
+        s, staff = self.session, self.staff()
         with s.lock:
             number = s.badges.create("s|issuer", "Kiln club", "Members.", "Kiln Club Ltd", s._real_now())
-        status, got = self.call("/api/admin/badges")
+        status, got = staff.get("/staff/api/badges")
         self.assertEqual((status, set(got)), (200, {"badges", "public"}))  # public badges: tests/test_public_badges.py
         self.assertEqual(set(got["badges"]), {"live", "ended", "revoked", "holdings"})
-        self.assertEqual(self.call("/api/admin/badges?phone=A")[0], 403)
-        self.assertEqual(self.call("/api/admin/badges?phone=A", {"revoke": number, "confirm": True})[0], 403)
-        self.assertEqual(self.call("/api/admin/badges", {"find": number})[1]["found"]["name"], "Kiln club")
-        self.assertEqual(self.call("/api/admin/badges", {"revoke": number})[0], 400)  # confirm first
+        self.assertEqual(self.browser(self.slot).get("/staff/api/badges")[0], 404)  # not staff: no such route
+        self.assertEqual(self.browser(self.slot).post("/staff/api/badges", {"revoke": number, "confirm": True})[0], 404)
+        self.assertEqual(staff.post("/staff/api/badges", {"find": number})[1]["found"]["name"], "Kiln club")
+        self.assertEqual(staff.post("/staff/api/badges", {"revoke": number})[0], 400)  # confirm first
         start = len(s.warden.receipts)
-        status, got = self.call("/api/admin/badges", {"revoke": number, "confirm": True})
+        status, got = staff.post("/staff/api/badges", {"revoke": number, "confirm": True})
         self.assertEqual((status, got["revoked"]), (200, True))
         self.assertIn("admin_badge_revoked", [r.check for r in s.warden.receipts[start:]])
         self.assertNotIn(str(number), repr([r.to_dict() for r in s.warden.receipts[start:]]))
-        self.assertIsNone(self.call("/api/admin/badges", {"find": number})[1]["found"])
+        self.assertIsNone(staff.post("/staff/api/badges", {"find": number})[1]["found"])
 
 
 class ExitsAndAudit(unittest.TestCase):
@@ -916,11 +894,6 @@ class PhoneOwn(unittest.TestCase):
         self.assertEqual(s.phone_state("A")["badges"]["offer"], offer)
         self.assertIsNone(s.phone_state("B")["badges"]["offer"])
         self.assertEqual(s.badge_replies[-1], {"kind": "offer", "reply": offer})
-        page = (Path(__file__).resolve().parent.parent / "belong" / "web" / "demo.html").read_text()
-        for line in ("Belong hasn't checked who issued this badge.",
-                     "If you match someone through a holders-only listing, you'll both know you hold this badge",
-                     "whether an invite it sent was used, but never your account, profile or listings."):
-            self.assertIn(line, page)
         self.assertEqual(len(s.warden.receipts), start)  # opening an invite is never recorded
         with self.assertRaisesRegex(DemoError, "doesn't work"):
             s.badge_preview("A", "0000000000")
@@ -1036,53 +1009,6 @@ class PhoneOwn(unittest.TestCase):
             s.badge_preview("A", code)
 
 
-class PhonePage(unittest.TestCase):
-    """demo.html (run with node): the accept screen, the gear's holders only and the menu's Badges entry."""
-
-    def run_js(self, body):
-        from tests.test_demo import _Node
-        node = _Node()
-        node.skipTest, node.assertEqual = self.skipTest, self.assertEqual
-        return node.run_js(["const esc", "const badge", "const canHoldBadges", "function badgeOffer",
-                            "function holdersRow", "function heldLine"], body)
-
-    def test_the_match_card_says_holders_only_only_when_it_applied(self):
-        out = self.run_js("""
-          console.log(JSON.stringify([heldLine({held: null}), heldLine({held: []}),
-                                      heldLine({held: [{number: 1234567, name: "Kiln <club>"}]})]));""")
-        none, bare, named = out
-        self.assertEqual(none, "")
-        self.assertIn("You matched through a holders-only listing.", bare)
-        self.assertNotIn("No.", bare)
-        self.assertIn("you both hold No. 1234567, Kiln &lt;club&gt;.", named)
-
-    def test_the_accept_screen_has_its_fixed_lines_and_one_coral_button(self):
-        out = self.run_js("""
-          const o = {number: 1234567, name: "Kiln <club>", issuer_name: "Kiln Club Ltd", description: "Members."};
-          console.log(JSON.stringify([badgeOffer("A", o, true), badgeOffer("A", o, false)]));""")
-        with_code, without = out
-        self.assertIn("Kiln &lt;club&gt;", with_code)
-        self.assertIn("Issued by Kiln Club Ltd", with_code)
-        self.assertIn("No. 1234567", with_code)
-        self.assertIn("Belong hasn't checked who issued this badge.", with_code)
-        self.assertEqual(with_code.count('class="btn sm"'), 1)  # Accept: the one coral button
-        self.assertNotIn('class="btn sm"', without)  # no code in this page any more: nothing to accept with
-
-    def test_the_gear_offers_only_badges_that_count_now(self):
-        out = self.run_js("""
-          const p = {badges: {held: [{number: 1111111, name: "Kiln club", state: "live"},
-                                     {number: 2222222, name: "Glaze", state: "pending"}]}};
-          console.log(JSON.stringify([holdersRow("A", p, {id: "L1", holders_only: null}),
-                                      holdersRow("A", {badges: {held: []}}, {id: "L1", holders_only: null}),
-                                      holdersRow("A", {badges: {held: []}}, {id: "L1", holders_only: 3333333})]));""")
-        row, none, lost = out
-        self.assertIn("Kiln club, No. 1111111", row)
-        self.assertNotIn("2222222", row)  # accepted, not counted until the next batch
-        self.assertIn("at least 20 other holders", row)
-        self.assertEqual(none, "")
-        self.assertIn("No. 3333333, no longer held", lost)
-
-
 class DashboardPage(unittest.TestCase):
     """badges.js (run with node): a badge's controls and label from its status and end date."""
 
@@ -1152,47 +1078,49 @@ class Seeded(unittest.TestCase):
         self.assertTrue(all(h[0][1] == "2026-09-12" for h in held if h))
 
 
-class Dashboard(Served):
-    """/badges and /api/badges over HTTP with kept accounts (TRUST.md #85, #86): only a Verified account reachable by a
-    passkey or a confirmed address; each issuer reaches only its own badges; counts never exact, never an account."""
+class Dashboard(Site):
+    """/badges and /me/badges, /me/badge/... over HTTP on the account site (TRUST.md #85, #86, #87): only an account
+    that may issue (on Monthly while the ID check is off, else Verified) and has a way back in; each issuer reaches only
+    its own badges; counts never exact, never an account."""
 
-    def issuer(self, label="A", name="Odile"):
-        b = self.browser()
-        b.sign_up(label, name)
-        slot = next(s for s, a in self.session.account_of.items() if self.store.get(a)["first_name"] == name)
-        return b, slot
-
-    def confirm(self, slot, address):
-        with self.session.lock:
-            self.session.set_channel_address(slot, address)
-            said = [m["body"] for m in self.session.channel.inbox(address) if m["direction"] == "in"]
-            self.session.confirm_channel(slot, re.findall(r"Your code is (\d{6})", said[-1])[-1])
-            self.session.persist_accounts()
+    def issuer(self, email="odile@example.org", name="Odile", monthly=True):
+        b, status, out = self.sign_up(email=email, name=name)
+        self.assertEqual(status, 200, out)
+        account = self.store.session(b.jar["belong_id"], self.app._real_now(), 30, 180)[0]
+        if monthly:
+            self.store._write("UPDATE accounts SET plan='monthly' WHERE id=?", (account,))
+        return self.page(b.jar), account
 
     def test_an_unverified_account_is_told_to_get_verified_first(self):
-        b, slot = self.issuer()
-        self.assertEqual(b.get("/api/badges")[1], {"phones": ["A"]})
-        status, out = b.get("/api/badges?phone=A")
-        self.assertEqual((status, out["error"]), (403, "Get verified first: only Verified accounts can issue badges."))
-        self.assertEqual(b.post("/api/get_verified", {"slot": "A", "via": "payment"})[0], 200)
-        status, out = b.get("/api/badges?phone=A")
-        self.assertEqual(status, 403)
-        self.assertIn("Add a passkey or a password first", out["error"])
-        self.confirm(slot, "odile@example.test")
-        self.assertEqual(b.get("/api/badges?phone=A"), (200, {"badges": []}))
-        self.assertEqual(self.browser().get("/api/badges?phone=A")[0], 401)  # another browser, no session
-        self.assertEqual(b.get("/api/badges?phone=B")[0], 401)
+        me, account = self.issuer(monthly=False)
+        status, out = me.get("/me/badges")
+        self.assertEqual((status, out["error"]), (403, server_demo.ISSUER_PLAN))
+        self.store._write("UPDATE accounts SET plan='monthly' WHERE id=?", (account,))
+        self.assertEqual(me.get("/me/badges"), (200, {"badges": []}))
+        self.assertEqual(self.page().get("/me/badges")[0], 401)  # another browser, no session
+        # With the ID check on, only a Verified account, and only one with a way back in (DemoSession.badge_issuer).
+        s = DemoSession(seed=7, agent=None, people=30, store=AccountStore(":memory:"), account_key=KEY)
+        try:
+            slot = _sms_account(s, "Ines")
+            with self.assertRaisesRegex(DemoError, "Get verified first: only Verified accounts can issue badges."):
+                s.badge_dashboard(s.account_of[slot])
+            s.get_verified(slot)
+            s.persist_accounts()
+            with self.assertRaisesRegex(DemoError, "Add a passkey or a password first"):
+                s.badge_dashboard(s.account_of[slot])
+            s.store.add_passkey(s.account_of[slot], "cred", b"k", 1, -8, 0, "Phone", "2026-11-15")
+            self.assertEqual(s.badge_dashboard(s.account_of[slot]), {"badges": []})
+        finally:
+            s.store.close()
 
     def test_issuing_inviting_and_accepting_over_http(self):
-        b, slot = self.issuer()
-        b.post("/api/get_verified", {"slot": "A", "via": "payment"})
-        self.confirm(slot, "odile@example.test")
-        status, out = b.post("/api/badges", {"phone": "A", "action": "create", "name": "Kiln club",
+        me, account = self.issuer()
+        status, out = me.post("/me/badges", {"action": "create", "name": "Kiln club",
                                              "description": "Members of one studio.", "issuer_name": "Kiln Club Ltd"})
         self.assertEqual(status, 200, out)
         number = out["number"]
-        status, out = b.post("/api/badges", {"phone": "A", "action": "invite_new", "number": number,
-                                             "label": "Spring", "single_use": True})
+        status, out = me.post("/me/badges", {"action": "invite_new", "number": number, "label": "Spring",
+                                             "single_use": True})
         self.assertEqual(status, 200, out)
         code, link = out["code"], out["link"]
         self.assertRegex(code, r"^[0-9A-Z]{5}-[0-9A-Z]{5}$")
@@ -1201,141 +1129,111 @@ class Dashboard(Served):
         row = out["badges"][0]
         self.assertEqual((row["holders"], row["invites"][0]["uses"]), ("Fewer than 5", "Not used yet"))
         # Someone else, on their own browser, opens the code and accepts it.
-        m = self.browser()
-        m.sign_up("A", "Mads")
-        status, out = m.post("/api/badge_preview", {"slot": "A", "code": code})
+        m, mads = self.issuer(email="mads@example.org", name="Mads", monthly=False)
+        status, out = m.post("/me/badge/preview", {"code": code})
         self.assertEqual(status, 200, out)
-        self.assertEqual(out["phones"]["A"]["badges"]["offer"]["issuer_name"], "Kiln Club Ltd")
-        status, out = m.post("/api/badge_accept", {"slot": "A", "code": code})
-        self.assertEqual(out["phones"]["A"]["badges"]["held"][0]["state"], "pending")
-        self.assertEqual(m.post("/api/badge_accept", {"slot": "A", "code": code})[0], 400)  # single use, used
+        self.assertEqual(out["badge"]["issuer_name"], "Kiln Club Ltd")
+        status, out = m.post("/me/badge/accept", {"code": code})
+        self.assertEqual(status, 200, out)
+        self.assertEqual(out["account"]["badges"]["held"][0]["state"], "pending")
+        self.assertEqual(m.post("/me/badge/accept", {"code": code})[0], 400)  # single use, used
         # The issuer's dashboard after the daily update: floored, the invite only "Used", never who.
-        with self.session.lock:
-            self.session.run_badge_daily()
-        status, out = b.get("/api/badges?phone=A")
+        with self.app.lock:
+            self.app.run_badge_daily()
+        status, out = me.get("/me/badges")
         self.assertEqual((out["badges"][0]["holders"], out["badges"][0]["invites"][0]["uses"]), ("Fewer than 5", "Used"))
-        mads = next(a for a in self.session.account_of.values() if self.store.get(a)["first_name"] == "Mads")
         self.assertNotIn(mads, json.dumps(out))
-        self.assertEqual(self.session.badge_replies[-1], {"kind": "counts", "reply": out})
-        # Another Verified issuer can't touch it: "No such badge."
-        c, cslot = self.issuer("B", "Ines")
-        c.post("/api/get_verified", {"slot": "B", "via": "payment"})
-        self.confirm(cslot, "ines@example.test")
-        status, out = c.post("/api/badges", {"phone": "B", "action": "end", "number": number, "confirm": True})
+        self.assertNotIn("Mads", json.dumps(out))
+        self.assertEqual(self.app.badge_replies[-1], {"kind": "counts", "reply": out})
+        # Another issuer can't touch it: "No such badge."
+        c, _ = self.issuer(email="ines@example.org", name="Ines")
+        status, out = c.post("/me/badges", {"action": "end", "number": number, "confirm": True})
         self.assertEqual((status, out["error"]), (400, "No such badge."))
-        status, out = b.post("/api/badges", {"phone": "A", "action": "end", "number": number})
+        status, out = me.post("/me/badges", {"action": "end", "number": number})
         self.assertEqual(status, 400)  # confirm first
-        self.assertTrue(self.session._leak_report()["ok"])
-
-    def test_an_issuer_cant_take_off_its_last_way_back_in(self):
-        # TRUST.md #85: an account issuing live badges keeps a passkey or a confirmed address, so clearing the address
-        # and logging out never deletes it and ends every holder's badge.
-        b, slot = self.issuer()
-        b.post("/api/get_verified", {"slot": "A", "via": "payment"})
-        self.confirm(slot, "odile@example.test")
-        status, out = b.post("/api/badges", {"phone": "A", "action": "create", "name": "Kiln club",
-                                             "description": "Members of one studio.", "issuer_name": "Kiln Club Ltd"})
-        number = out["number"]
-        for address in ("", "someone.else@example.test"):
-            status, out = b.post("/api/channel_address", {"slot": "A", "address": address})
-            self.assertEqual((status, out.get("error")), (400, server_demo.ISSUER_REACH), address)
-        status, out = b.post("/api/account/logout", {"slot": "A"})
-        self.assertEqual((status, out["account_deleted"]), (200, False))
-        account = next(iter(self.store._db.execute("SELECT id FROM accounts")))[0]
-        self.assertTrue(self.session.badges.issues_live(account))
-        # Once its badges have ended, it may.
-        with self.session.lock:
-            seated = self.session.seat(account)
-            self.session.badges.end(account, number, self.session._real_now())
-            self.session.badges.daily(self.session._real_now())
-            self.session.set_channel_address(seated, "")
-
-    def test_the_presenter_runs_the_badge_batch_and_a_phone_page_cant(self):
-        b, slot = self.issuer()
-        number = self.session.badges.create("s|issuer", "Kiln club", "Members.", "Kiln Club Ltd",
-                                            self.session._real_now())
-        _, code = self.session.badges.invite_new("s|issuer", number, "Spring", self.session._real_now())
-        with self.session.lock:
-            self.session.badge_batches()  # the first batch since the start, so the next is 15 minutes away
-        self.assertEqual(b.post("/api/badge_accept", {"slot": "A", "code": code})[0], 200)
-        status, out = b.post("/api/badge_batch?phone=A", {})
-        self.assertEqual(status, 403)
-        self.assertEqual(b.get("/api/state?phone=A")[1]["phones"]["A"]["badges"]["held"][0]["state"], "pending")
-        status, out = b.post("/api/badge_batch", {})
-        self.assertEqual(status, 200, out)
-        self.assertEqual(out["phones"]["A"]["badges"]["held"][0]["state"], "live")
+        self.assertTrue(self.app._leak_report()["ok"])
 
     def test_failed_codes_are_capped_per_connection_across_accounts(self):
-        # TRUST.md #87: 30 failed codes an hour from one connection, whichever accounts they come from, and a reset
-        # doesn't clear the count.
+        # TRUST.md #87: 30 failed codes an hour from one connection, whichever accounts they come from (the connection's
+        # address is the server's, never the request's own).
         from belong.badges import ATTEMPTS_PER_ADDRESS, ATTEMPTS_PER_HOUR
-        number = self.session.badges.create("s|issuer", "Kiln club", "Members.", "Kiln Club Ltd",
-                                            self.session._real_now())
-        _, code = self.session.badges.invite_new("s|issuer", number, "Spring", self.session._real_now())
+        number = self.app.badges.create("s|issuer", "Kiln club", "Members.", "Kiln Club Ltd", self.app._real_now())
+        _, code = self.app.badges.invite_new("s|issuer", number, "Spring", self.app._real_now())
         people = ATTEMPTS_PER_ADDRESS // ATTEMPTS_PER_HOUR
-        for n in range(people):
-            b = self.browser()
-            b.sign_up("A", f"Ana{'abcdefgh'[n]}")
-            for _ in range(ATTEMPTS_PER_HOUR):
-                self.assertEqual(b.post("/api/badge_preview", {"slot": "A", "code": "AAAAA-AAAAA", "_peer": "x"})[0],
-                                 400)
-        with self.session.lock:
-            self.session.reset()
-        late = self.browser()
-        late.sign_up("A", "Lotte")
-        status, out = late.post("/api/badge_preview", {"slot": "A", "code": code})
+        with mock.patch.object(server, "LIMITS", accounts_module.Limits(per_peer=100)):
+            for n in range(people):
+                b, _ = self.issuer(email=f"ana{n}@example.org", name=f"Ana{'abcdefgh'[n]}", monthly=False)
+                for _ in range(ATTEMPTS_PER_HOUR):
+                    self.assertEqual(b.post("/me/badge/preview", {"code": "AAAAA-AAAAA", "_peer": "x"})[0], 400)
+            late, _ = self.issuer(email="lotte@example.org", name="Lotte", monthly=False)
+        status, out = late.post("/me/badge/preview", {"code": code})
         self.assertEqual((status, out.get("error")), (400, "That code doesn't work."))
 
-    def test_the_page_is_served(self):
-        b = self.browser()
-        status, page = b.get("/demo/badges")
-        self.assertEqual(status, 200)
-        self.assertIn("Badge dashboard", page)
-        self.assertIn("script-src 'self';", b.last_headers["Content-Security-Policy"])  # its script is a file
-        self.assertIn('<script src="/demo/badges.js"></script>', page)
-        status, script = b.get("/demo/badges.js")
-        self.assertEqual(status, 200)
-        self.assertIn("Memo (optional)", script)
-        self.assertEqual(script.count('class="btn" type="submit"'), 1)  # one coral button: Create badge
-        self.assertNotRegex(script, r"\son[a-z]+=")  # no inline handlers, which that policy wouldn't run
 
-    def test_without_kept_accounts_it_says_so(self):
-        with mock.patch.object(server, "SESSION", DemoSession(seed=7, agent=None, people=30)):
-            self.assertEqual(self.browser().get("/api/badges?phone=A")[0], 503)
+def _sms_account(s, name: str, n: int = 1) -> str:
+    """An account opened through the text-message door on a slot of its own, as a sign-up does: its slot."""
+    from belong.demo import _Slot
+    slot = s.new_slot_id()
+    s.slots[slot] = _Slot(slot)
+    number = f"+120255501{n:02d}"  # set aside for fiction (doors.MADE_UP_NUMBERS)
+    code = s.sms_start(slot, number)["code"]
+    s.sign_up(slot, "sms", name, born(34), "woman", {"number": number, "code": code})
+    return slot
+
+
+class IssuerReach(unittest.TestCase):
+    """An account issuing live badges keeps a way back in (DemoSession.badges_keep_reach, which /me/passkey/remove and the
+    channel's address change call; TRUST.md #85): an account a password or Google signs in to always has one, so this
+    is for one that only a passkey or a confirmed address reaches."""
+
+    def setUp(self):
+        self.s = DemoSession(seed=7, agent=None, people=30, store=AccountStore(":memory:"), account_key=KEY)
+        self.s.run_inline = True
+        self.slot = _sms_account(self.s, "Odile")
+        self.account = self.s.account_of[self.slot]
+        self.s.get_verified(self.slot)
+        self.s.persist_accounts()
+
+    def tearDown(self):
+        self.s.store.close()
+
+    def create(self):
+        return self.s.badge_issue(self.account, {"action": "create", "name": "Kiln club",
+                                                 "description": "Members of one studio.",
+                                                 "issuer_name": "Kiln Club Ltd"}, "http://localhost")["number"]
+
+    def test_an_issuer_cant_remove_its_last_passkey(self):
+        s = self.s
+        s.store.add_passkey(self.account, "cred", b"k", 1, -8, 0, "Phone", "2026-11-15")
+        self.create()
+        with self.assertRaisesRegex(DemoError, re.escape(server_demo.ISSUER_REACH)):
+            s.badges_keep_reach(self.account, 0, False)  # what removing its one passkey would leave
+        s.badges_keep_reach(self.account, 1, False)  # another passkey left: fine
+        s.store.end_all(self.account)
+        self.assertFalse(s.release(self.account))  # signed out everywhere, it stays: its passkey is a way back in
+        self.assertTrue(s.badges.issues_live(self.account))
+
+    def test_an_issuer_cant_take_off_its_last_way_back_in(self):
+        # An account issuing live badges keeps a passkey or a confirmed address, so clearing the address and logging
+        # out never deletes it and ends every holder's badge.
+        s = self.s
+        address = "odile@example.test"
+        s.set_channel_address(self.slot, address)
+        said = [m["body"] for m in s.channel.inbox(address) if m["direction"] == "in"]
+        s.confirm_channel(self.slot, re.findall(r"Your code is (\d{6})", said[-1])[-1])
+        s.persist_accounts()
+        number = self.create()
+        for other in ("", "someone.else@example.test"):
+            with self.assertRaisesRegex(DemoError, re.escape(server_demo.ISSUER_REACH)):
+                s.set_channel_address(self.slot, other)
+        s.store.end_all(self.account)
+        self.assertFalse(s.release(self.account))
+        self.assertTrue(s.badges.issues_live(self.account))
+        # Once its badges have ended, it may.
+        s.badges.end(self.account, number, s._real_now())
+        s.badges.daily(s._real_now())
+        s.set_channel_address(s.seat(self.account), "")
 
 
 if __name__ == "__main__":
     unittest.main()
-
-
-from tests.test_signin import Passkeys as _Passkeys  # noqa: E402
-from tests.passkey_helpers import Authenticator  # noqa: E402
-from tests.test_signin import HAVE_CRYPTOGRAPHY  # noqa: E402
-
-
-@unittest.skipUnless(HAVE_CRYPTOGRAPHY, "the cryptography package isn't installed here (CI installs it)")
-class IssuerPasskey(Served):
-    """The issuer's last passkey (server's /api/passkey/remove, DemoSession.badges_keep_reach; TRUST.md #85), with the
-    passkey tests' own helpers (not their tests)."""
-    browser, origin, account, add, confirm = (_Passkeys.browser, _Passkeys.origin, _Passkeys.account, _Passkeys.add,
-                                              _Passkeys.confirm)
-
-    def test_an_issuer_cant_remove_its_last_passkey(self):
-        b = self.browser()
-        b.sign_up("A", "Odile")
-        auth = Authenticator()
-        out = self.add(b, auth)[1]
-        cred = out["phones"]["A"]["signin"]["passkeys"][0]["id"]
-        b.post("/api/get_verified", {"slot": "A", "via": "payment"})
-        account = self.account(b)
-        self.assertEqual(b.get("/api/badges?phone=A")[0], 200)
-        status, out = b.post("/api/badges", {"phone": "A", "action": "create", "name": "Kiln club",
-                                             "description": "Members of one studio.", "issuer_name": "Kiln Club Ltd"})
-        self.assertEqual(status, 200, out)
-        self.confirm(b, auth)
-        status, out = b.post("/api/passkey/remove", {"slot": "A", "id": cred})
-        self.assertEqual((status, out.get("error")), (409, server_demo.ISSUER_REACH))
-        self.assertEqual(len(self.store.passkeys_of(account)), 1)
-        status, out = b.post("/api/account/logout", {"slot": "A"})
-        self.assertEqual((status, out["account_deleted"]), (200, False))
-        self.assertTrue(self.session.badges.issues_live(account))

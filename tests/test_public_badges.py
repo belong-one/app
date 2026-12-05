@@ -1385,6 +1385,13 @@ class Applying(unittest.TestCase):
         self.assertNotIn("data:image", json.dumps(got))
         self.assertEqual(admin_applications_problems({"proof": 1, "checking": 0, "held": 0, "closed": 0}),
                          ["an application count isn't floored"])
+        # Only the floor's own words: "fewer than 3" would say there are at most two.
+        from belong.leaks import _a30_floored
+        for words in ("fewer than 3", "fewer than 200", "fewer than 020"):
+            bad = {**got["applications"], "held": words}
+            self.assertEqual(admin_applications_problems(bad), ["an application count isn't floored"], words)
+            self.assertFalse(_a30_floored(bad), words)
+        self.assertTrue(_a30_floored(got["applications"]))
         with open("belong/web/admin.js", encoding="utf-8") as f:
             js = f.read()
         handlers = js[js.index("$(\"public-list\").addEventListener(\"click\""):js.index("// Belong staff's person tools")]

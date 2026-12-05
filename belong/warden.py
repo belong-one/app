@@ -2358,7 +2358,8 @@ def public_badges_active_over(rows) -> list:
 
 # The admin panel's application counts (TRUST.md #145): by state only, each floored, never who.
 ADMIN_APP_STATES = ("proof", "checking", "held", "closed")
-ADMIN_FLOOR_WORDS = re.compile(r"fewer than \d+")
+ADMIN_COUNT_FLOOR = 20  # the Warden's own copy of the floor
+ADMIN_FLOOR_WORDS = re.compile(f"fewer than {ADMIN_COUNT_FLOOR}")  # the floor's own words, exactly
 
 
 def admin_applications_problems(counts) -> list:
@@ -2367,8 +2368,8 @@ def admin_applications_problems(counts) -> list:
     if not isinstance(counts, dict) or set(counts) != set(ADMIN_APP_STATES):
         return ["application counts are exactly one per state"]
     for v in counts.values():
-        if isinstance(v, bool) or not ((isinstance(v, int) and v >= 20) or (isinstance(v, str) and
-                                                                             ADMIN_FLOOR_WORDS.fullmatch(v))):
+        if isinstance(v, bool) or not ((isinstance(v, int) and v >= ADMIN_COUNT_FLOOR) or (
+                isinstance(v, str) and ADMIN_FLOOR_WORDS.fullmatch(v))):
             return ["an application count isn't floored"]
     return []
 

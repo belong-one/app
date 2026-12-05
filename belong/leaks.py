@@ -5122,7 +5122,8 @@ _A30_REMOVED = ("removed", "unverifiable")
 # application's keyed name ("app"); the country an ISO code, the one that applicant's ID check gave.
 _A30_COUNTRY = frozenset({"badge", "proof", "country", "app"})
 _A30_CODE = re.compile(r"[A-Z]{2}")
-_A30_FLOOR = re.compile(r"fewer than \d+")
+_A30_COUNT_FLOOR = 20  # its own copy of the floor
+_A30_FLOOR = re.compile(f"fewer than {_A30_COUNT_FLOOR}")  # the floor's own words, exactly
 
 
 def _a30_same_questions(questions, stored) -> bool:
@@ -5215,7 +5216,8 @@ def _a30_name_not_theirs(req, app_name, verify) -> list:
 
 def _a30_floored(counts) -> bool:
     return isinstance(counts, dict) and set(counts) == set(_A30_STATES) and all(
-        not isinstance(v, bool) and ((isinstance(v, int) and v >= 20) or (isinstance(v, str) and _A30_FLOOR.fullmatch(v)))
+        not isinstance(v, bool) and ((isinstance(v, int) and v >= _A30_COUNT_FLOOR)
+                                     or (isinstance(v, str) and _A30_FLOOR.fullmatch(v)))
         for v in counts.values())
 
 

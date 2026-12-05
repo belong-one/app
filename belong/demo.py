@@ -578,7 +578,10 @@ class Chat(list):
         return got[1]
 
     def seqs(self) -> list:
-        return [self.seq_of(e) for e in self]
+        out = [self.seq_of(e) for e in self]
+        if len(self._seqs) > len(self):  # entries taken out (del, pop, remove, a slice): their records go with them
+            self._seqs = {id(e): self._seqs[id(e)] for e in self}
+        return out
 
 
 class _MainChat(Chat):
@@ -608,9 +611,11 @@ class _MainChat(Chat):
             for x in e:
                 self._stamp(x)
         else:
-            seq = self.seq_of(self[i])  # in the old entry's place in the order things were said
+            old = self[i]
+            seq = self.seq_of(old)  # in the old entry's place in the order things were said
             e = self._kept(e)
             super().__setitem__(i, e)
+            self._seqs.pop(id(old), None)  # the old entry's record goes with it
             self._seqs[id(e)] = (e, seq)
 
 

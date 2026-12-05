@@ -411,6 +411,32 @@ class RewordAfterYes(unittest.TestCase):
                                     "Free")
 
 
+class ChatNumbers(unittest.TestCase):
+    """A chat numbers each entry without changing it; an entry taken out or replaced takes its record with it, so
+    nothing said and removed stays held for the session's life."""
+
+    def test_removed_and_replaced_entries_leave_no_record(self):
+        from belong.demo import Chat, _MainChat
+        for kind in (Chat, _MainChat):
+            with self.subTest(kind=kind.__name__):
+                chat = kind([{"from": "agent", "text": f"line {n}"} for n in range(4)])
+                first = chat.seqs()
+                gone = chat.pop()
+                del chat[0]
+                chat.remove(chat[0])
+                self.assertEqual(chat.seqs(), first[2:3])
+                self.assertEqual(len(chat._seqs), 1)
+                self.assertNotIn(id(gone), chat._seqs)
+                old = chat[0]
+                chat[0] = {"from": "agent", "text": "instead"}
+                if kind is _MainChat:
+                    self.assertEqual(chat.seqs(), first[2:3])  # in the old entry's place
+                else:
+                    chat.seqs()
+                self.assertEqual([v[0] for v in chat._seqs.values()], [chat[0]])
+                self.assertIsNot(chat[0], old)
+
+
 class Notifications(unittest.TestCase):
     def test_the_repairman_is_asked_and_saying_yes_makes_a_match(self):
         s = DemoSession(seed=7, agent=None, matchmaker=nearly_for("a repair customer"))

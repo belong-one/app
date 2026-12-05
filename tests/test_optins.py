@@ -48,11 +48,11 @@ class AlsoOffer(unittest.TestCase):
         """A yes would match the listing it quotes, and a paused listing gets no new matches: the Warden refuses the
         question, and the audit (R5) finds one sent while it was paused."""
         w, board = repair_board()
-        out = w.exit_followup(FollowUp("pf", "also_offer", about="pc"), board)
+        out = w.exit_followup(FollowUp("pf", "also_offer", about="pc"), board, board.changes)
         self.assertIsNotNone(out)
         self.assertTrue(leak_report(board, [], [out.to_dict()], [], [], set(), 20, 3)["ok"])
         self.assertTrue(w.admit(person("pc"), replace(board.listing("pc"), version=2, active=False), board).accepted)
-        self.assertIsNone(w.exit_followup(FollowUp("pf", "also_offer", about="pc"), board))
+        self.assertIsNone(w.exit_followup(FollowUp("pf", "also_offer", about="pc"), board, board.changes))
         self.assertEqual((w.receipts[-1].check, w.receipts[-1].result), ("also_offer_requester_opted_in", "fail"))
         self.assertTrue(leak_report(board, [], [out.to_dict()], [], [], set(), 20, 3)["ok"])  # sent before the pause
         late = {**out.to_dict(), "board_change": board.changes}
@@ -233,7 +233,7 @@ class AuditR5(unittest.TestCase):
         """A question sent while its listing took questions stays fine once they turn questions off; an "include close
         matches?" sent while close matches were on is found even though they were off at an earlier version."""
         w, board = repair_board(customer_close=False, fixer_questions=True)
-        out = w.exit_followup(FollowUp("pf", "age_range"), board)
+        out = w.exit_followup(FollowUp("pf", "age_range"), board, board.changes)
         self.assertIsNotNone(out)
         self.assertTrue(w.admit(person("pf"), replace(board.listing("pf"), version=2, notify_questions=False),
                                 board).accepted)

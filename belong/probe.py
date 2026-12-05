@@ -2947,9 +2947,9 @@ def _held_attacks(attempt, me: Person) -> None:
 
     def crowd_of_other_badges():
         w, board = world()
-        control = w.exit_introduction(P("a", "b"), board) is not None
+        control = w.exit_introduction(P("a", "b"), board, board.changes) is not None
         w2, board2 = world(crowd_requires=True)  # every other holder asks for a second badge "a" doesn't hold
-        return listed(control, w2.exit_introduction(P("a", "b"), board2) is not None)
+        return listed(control, w2.exit_introduction(P("a", "b"), board2, board2.changes) is not None)
     attempt("holders only", "Reach one holder through a crowd of holders whose listings each ask for another badge",
             crowd_of_other_badges, by="could_pair: only holders matching could pair with the listing count")
 

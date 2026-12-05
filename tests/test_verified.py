@@ -139,7 +139,7 @@ class WardenExit(unittest.TestCase):
         verified people only: A's yes is checked against the board as it is now, B's deleted listing read as it was
         last and B as they are now, so the two never connect."""
         w, board = board_of(("picky", True, True), ("sure", True, False))
-        intro = w.exit_introduction(P("picky", "sure"), board)
+        intro = w.exit_introduction(P("picky", "sure"), board, board.changes)
         self.assertIsNotNone(intro)
         w.record_decision(intro.intro_id, "sure", True, board)
         sure = person("sure", verified=True, door=schema.ID_CHECK)

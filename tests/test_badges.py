@@ -398,11 +398,11 @@ class Matching(unittest.TestCase):
             return w2, board2
         w2, board2 = mixed()
         self.assertFalse(could_pair(board2.listing("a"), board2.person("a"), board2.listing("h0"), board2.person("h0")))
-        self.assertIsNone(w2.exit_introduction(P("a", "b"), board2))
+        self.assertIsNone(w2.exit_introduction(P("a", "b"), board2, board2.changes))
         self.assertEqual((w2.receipts[-1].check, w2.receipts[-1].result), ("holders_only_met", "fail"))
         w2, board2 = mixed()
         with mock.patch("belong.warden.held_crowd", lambda *a: True):
-            forced = w2.exit_introduction(P("a", "b"), board2)
+            forced = w2.exit_introduction(P("a", "b"), board2, board2.changes)
         self.assertIsNotNone(forced)
         report = leak_report(board2, [forced.to_dict()], [], [], [], set(), K_CROWD, 15,
                              held_pairs={forced.intro_id: [T]})

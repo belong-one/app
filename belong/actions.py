@@ -35,6 +35,8 @@ ACTIONS = {
     # phone offers that change in the other parts.
     "save_draft": lambda s, b: s.keep_change(b.get("slot"), b.get("draft") or {}, b.get("listing_id")),
     "offers": lambda s, b: s.answer_offers(b.get("slot"), b.get("listing_id"), b.get("keys")),
+    # Their own tap past what their agent still asks before Start matching (schema.ASK_FIRST): its questions come off.
+    "skip_questions": lambda s, b: s.skip_questions(b.get("slot"), b.get("listing_id")),
     "submit": lambda s, b: s.submit(b.get("slot"), b.get("listing") or {}, b.get("listing_id")),
     "answer": lambda s, b: s.answer_followup(b.get("slot"), b.get("question_id"), b.get("answer") or {},
                                              b.get("listing_id")),
@@ -86,7 +88,7 @@ UNLOCKED = {ACTIONS["agent"], ACTIONS["info_message"], ACTIONS["main_message"]}
 # /me/plan/...), never the name or username (the account page's), and never a private badge's steps (/me/badge/...).
 APP_PHONE_ACTIONS = frozenset({
     "new_listing", "open_listing", "delete_listing", "set_active", "set_prefs", "settings", "prefill", "agent",
-    "save_draft", "offers", "visibility", "confirm_shown", "submit", "answer", "decide", "message", "react",
+    "save_draft", "offers", "skip_questions", "visibility", "confirm_shown", "submit", "answer", "decide", "message", "react",
     "tab_settings", "info_message", "info_edit", "info_visibility", "info_remove", "info_accept", "info_dismiss", "main_message",
     "dismiss_suggestion", "start_suggested", "suggest_ask", "dismiss_opportunity", "app_opened", "take_opportunity", "opportunity_ask",
     "set_birthday", "set_avatar", "badge_public_leave", "badge_public_place", "badge_public_active"})

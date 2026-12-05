@@ -261,6 +261,12 @@ class StartMatchingByOneRule(unittest.TestCase):
         drafts = [agent.draft_from_message(m, "Ines", "30-34", words=words()) for m in (
             "Looking for a climbing partner in Osaka.", "Looking for a climbing partner.", "Looking to meet a man in Tokyo.",
             "Looking for someone special in Berlin.", "I review CVs, online only.", "hello")]
+        # Everything else there, and the agent's questions still to ask (agent.asks_first): never ready while it has
+        # some, ready once it has none.
+        for asks in (["What size of boat?"], []):
+            asking = save("other", ("seeking", "a sailing crew"), ("offering", "a sailor"), ("format", "Online"))[0]
+            asking["ask_first"] = asks
+            drafts.append(asking)
         drafts.append(save("other", ("seeking", "a sailing crew"), ("offering", "a sailor"), ("format", "Online"))[0])
         drafts.append(save("other", ("seeking", "a sailing crew"), ("offering", "a sailor"), ("format", "In person"))[0])
         drafts.append(save("other", ("seeking", "a sailing crew"), ("city", "Graz"))[0])  # what they are to them: missing
@@ -283,6 +289,7 @@ class StartMatchingByOneRule(unittest.TestCase):
         server = [DemoSession._ready(d) for d in drafts]
         self.assertEqual(server, phone)
         self.assertEqual(server[-5:], [False, False, False, False, True])
+        self.assertEqual(server[6:8], [False, True])  # the agent's questions hold it on both sides
         self.assertIn(True, server)
         self.assertIn(False, server)
 

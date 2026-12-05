@@ -135,7 +135,13 @@ function canSave(c, l) {
   const d = c.draft;
   if (!d || (d.kind === "dating" && !lookingFor(c, l).genders.length)) return false;
   const items = checklist(c, l);
-  return (items[0].done && items[1].done) || l.listed;
+  // While the draft's agent still has questions (checklist's "asks" item), Start matching isn't offered.
+  return (items[0].done && items[1].done && !items.some(i => i.asks)) || l.listed;
+}
+// The questions the draft's agent still asks first (schema.ASK_FIRST), as agent.asks_first reads them (checklist reads
+// the same, written out, so it runs on its own).
+function asksFirst(d) {
+  return d && Array.isArray(d.ask_first) ? d.ask_first.filter(q => typeof q === "string" && q.trim()) : [];
 }
 function checklist(c, l) {
   const d = c.draft, { shown, hidden } = draftValues(c);
@@ -150,6 +156,13 @@ function checklist(c, l) {
     ? [{ done: lf.genders.length > 0, label: "Interested in", ask: "I'm interested in ", need: true }, where,
        { done: !!lf.ages, label: "Their age", ask: "Ideally aged ", optional: true }]   // (else the listing's default ages: agent.still_needs)
     : [looking, where];
+  // What the draft's agent still asks before matching could find the right people (schema.ASK_FIRST, agent.asks_first),
+  // only while it has some and the listing isn't live yet (a live listing's Save changes never waits for it:
+  // agent.save_needs): answering them, saying they don't matter, or skipping them (askFirstHtml) is what's left to do,
+  // and Start matching waits for it (agent.still_needs' NEED_ANSWERS; canSave). A change here is made there too. Last,
+  // so the essentials keep their places.
+  if (d && Array.isArray(d.ask_first) && d.ask_first.some(q => typeof q === "string" && q.trim()) && !(l && l.listed))
+    essentials.push({ done: false, label: "Your agent's questions", ask: "", need: true, asks: true });
   if (d && Array.isArray(d.suggestions)) return [...essentials.map(i => ({ ...i, quiet: true })),
                                                  ...d.suggestions.map(x => ({ done: false, label: x.label, ask: x.ask }))];
   if (d && d.by === "quick") return essentials;
@@ -720,6 +733,14 @@ function showRequestsHtml(l) {
       <button class="btn secondary sm" data-act="confirm-shown" data-lid="${esc(l.id)}" data-key="${esc(r.key)}" data-yes="1">Show it</button>
       <button class="btn ghost sm" data-act="confirm-shown" data-lid="${esc(l.id)}" data-key="${esc(r.key)}" data-yes="0">Not now</button></div></div>`).join("")}</div>`;
 }
+// What the draft's agent still asks before Start matching (its checklist item): the questions, in the agent's color, and
+// the person's own way past them (skip_questions), which works with or without their agent. Never coral.
+function askFirstHtml(l) {
+  const asks = asksFirst(l.draft);
+  if (!asks.length || l.listed) return "";
+  return `<div class="offers-band"><div class="offers" role="group" aria-label="Your agent's questions"><div class="offer" style="border:0"><div class="grow body-s text-ai">${asks.map(esc).join("<br>")}</div>
+      <button class="btn ghost sm" data-act="skip-questions" data-lid="${esc(l.id)}">Skip questions</button></div></div></div>`;
+}
 function listingProfileHtml(l, top) {
   const c = { draft: l.draft };
   const fade = ui.justShown === l.id ? " drop-in" : "";
@@ -757,7 +778,7 @@ function listingProfileHtml(l, top) {
     ${hidden.length ? `<div class="hidden-band${fade}"><div class="row"><span class="label grow">Other people never see this</span>${badge("ai", "Hidden")}</div>
         ${hidden.map(hiddenRow).join("")}
         <div class="hidden-note" style="margin-top: var(--space-2)">Used for matching, never shown</div></div>` : ""}
-    ${draft ? `<div class="profile-details"><div class="progress-row"><span class="caption secondary">${done === total ? "Ready to start matching" : `${done} of ${total} complete`}</span>
+    ${draft ? `${askFirstHtml(l)}<div class="profile-details"><div class="progress-row"><span class="caption secondary">${done === total ? "Ready to start matching" : `${done} of ${total} complete`}</span>
         <div class="progress" role="progressbar" aria-label="Profile complete" aria-valuemin="0" aria-valuemax="${total}" aria-valuenow="${done}"><span style="width:${total ? Math.round(100 * done / total) : 0}%"></span></div></div>
       <div class="row" style="margin-top: var(--space-4)">${saving ? savingLine("Starting matching") : `<span class="grow"></span>`}<button class="btn secondary sm" data-primary id="start-${esc(l.id)}" data-act="submit" data-lid="${esc(l.id)}" ${saving ? `aria-busy="true" ` : ""}${ready && !busy && !saving ? "" : "disabled"}>Start matching</button></div></div>`
       : l.unsaved || saving ? `<div class="profile-details"><div class="row">${saving ? savingLine("Saving your changes") : `<span class="caption secondary grow">Matching sees your changes once you save them.</span>`}<button class="btn secondary sm" data-primary id="save-${esc(l.id)}" data-act="submit" data-lid="${esc(l.id)}" ${saving ? `aria-busy="true" ` : ""}${ready && !busy && !saving ? "" : "disabled"}>Save changes</button></div></div>` : ""}`;
@@ -1484,6 +1505,10 @@ function chatItems(carded, asked, inOverview) {
   inOverview = inOverview || (() => false);
   const out = [], tab = (P && P.tab) || {};
   for (const l of listings()) {
+    // The agent's questions before Start matching, with the person's own way past them (askFirstHtml), also while a
+    // new listing has no profile yet (they hold it), unless the listing's card in the chat already has them.
+    if (askFirstHtml(l) && !carded(l.id))
+      out.push({ key: "asks:" + l.id, label: "questions", of: m => m.lid === l.id || m.led === l.id, html: () => askFirstHtml(l) });
     if (!hasProfile(l)) continue;
     const of = m => m.lid === l.id || m.led === l.id || (m.from === "agent" && Array.isArray(m.listings) && m.listings.includes(l.id));
     const held = carded(l.id), open = held && !!ui.chatOpen[l.id];
@@ -2305,6 +2330,7 @@ const ACTS = {
   "submit": el => submitListing(el.dataset.lid),
   "offers": el => { const l = L(el.dataset.lid); if (!l) return; const k = el.dataset.keys;
     act("offers", { listing_id: l.id, keys: k === "*" ? (l.offers || []).map(o => o.key) : k ? [k] : [] }); },
+  "skip-questions": el => act("skip_questions", { listing_id: el.dataset.lid }),
   "confirm-shown": el => act("confirm_shown", { listing_id: el.dataset.lid, key: el.dataset.key, yes: el.dataset.yes === "1" }),
   "send": el => el.dataset.id === "main" ? sendConcierge() : sendThread(el.dataset.id),
   "react-open": el => { const k = el.dataset.key; ui.reactOpen = ui.reactOpen === k ? null : k; const [cid, n] = k.split(":"); ui.focusNext = ui.reactOpen ? `rp-${cid}-${n}-0` : `rb-${cid}-${n}`; render(); },

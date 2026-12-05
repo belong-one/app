@@ -49,7 +49,7 @@ from pathlib import Path
 from .agent_llm import UPDATE_LISTING_TOOL
 from .demo import MESSAGE_MAX, REACTIONS, DemoError
 from .doors import DoorError
-from .schema import NEED_WHO_TO_MEET
+from . import agent
 from .warden import (AI_APP_NOTE, AI_BLOCKED, AI_CARD_MIME, AI_CARDS_SHOWN, AI_CHANGES_NOTE, AI_CONNECTED_NOTE,
                      AI_DATA_NOTICE, AI_MATCHING_NOTE, AI_NOTE, AI_NOTE_PLAIN, AI_PROFILE_SHOWN, AI_PUZZLE_TEXT,
                      ai_card_uri)
@@ -123,8 +123,12 @@ _APP_ONLY = {"ui": {"resourceUri": AI_CARD_URI, "visibility": ["app"]}}
 # agent.still_needs; still_needed in a reply names what is missing in schema.START_NEEDS's phrases).
 START_RULE = (" To start matching, a listing needs, shown: seeking (who they're looking for) and offering (who they "
               "are to that person, from that person's side), and a city or country unless its format says it can meet "
-              "online; a dating listing needs who they'd like to meet (wants_gender) instead of the two phrases. "
-              "still_needed in the reply names what is missing.")
+              "online; a dating listing needs who they'd like to meet (wants_gender) instead of the two phrases. And "
+              "ask_first must be empty: put there what you still need to ask the person before matching could find "
+              "the right people for this request (your judgment), ask them, and save it empty once they've answered "
+              "or said it doesn't matter, anyone or anything is fine, or to start anyway. A built-in wish "
+              "(wants_gender, wants_age) is kept only when the person said it: quote their words for it in "
+              "wish_words. still_needed in the reply names what is missing.")
 # What the listing tools' descriptions say about the card (the replies say it too, in AI_PROFILE_SHOWN's fixed words).
 PROFILE_ON_SCREEN = (" Where the person's app shows Belong's cards, the listing's profile is on screen there once "
                      "has_profile is true: never write it out as a table, say one short line.")
@@ -840,13 +844,10 @@ class Tools:
 
     @staticmethod
     def _start_needs(listing: dict) -> list:
-        """What Start matching still needs, by the phone's own rule (app.js canSave, agent.ready): a draft that
+        """What Start matching still needs, by the phone's own rule (agent.save_needs, as app.js canSave): a draft that
         isn't ready can't start; a live listing may be saved without them, except a dating one nobody can match (no
         one it would like to meet)."""
-        needs = [n for n in listing.get("needs") or [] if isinstance(n, str)]
-        if listing.get("listed"):
-            return [n for n in needs if n == NEED_WHO_TO_MEET]
-        return needs
+        return agent.save_needs(listing.get("needs"), bool(listing.get("listed")))
 
     @staticmethod
     def _known(grant: dict) -> bool:

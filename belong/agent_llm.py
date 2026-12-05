@@ -75,13 +75,13 @@ from .agent import (_BY_KIND, _COMMON, _KIND_NAMES, CLEARED, COUNTRY_ANSWERED, C
                     asked_about,
                     carries, carry_over, city_country, detail_field, detail_row, field_options, fill_account_gender,
                     fill_gaps,
-                    ground_exactness, ground_wishes, keep_edit, mentions_sensitive, part_value, ready, said_words, still_needs,
-                    wants_text)
+                    asks_first, ground_built_in_wishes, ground_exactness, ground_wishes, keep_edit,
+                    mentions_sensitive, part_value, ready, said_words, still_needs, wants_text, wishes_read)
 from . import places, usage
 from .matching.intent import ages_text, default_age_range, parse_intent
-from .schema import (ABOUTS, AGE_MAX, AGE_MIN, COMPARES, FIELD_REGISTRY, FREE_TEXT_MAX, GENDERS, HEADLINE_MAX, HIDDEN,
+from .schema import (ABOUTS, AGE_MAX, AGE_MIN, ASK_FIRST, ASK_FIRST_MAX, COMPARES, FIELD_REGISTRY, FREE_TEXT_MAX, GENDERS, HEADLINE_MAX, HIDDEN,
                      LIST_CAPS, LIST_LONG_RUN, LIST_LONG_RUN_CHARS, LIST_PHRASE_KEYS, LIST_PHRASE_WORDS, LIST_PREFIX,
-                     LIST_TEXT_MAX, LIST_UNSPACED_CHARS, NEED_PLACE, STRICT_EXACTNESS,
+                     LIST_TEXT_MAX, LIST_UNSPACED_CHARS, NEED_ANSWERS, NEED_PLACE, STRICT_EXACTNESS,
                      LIST_UNSPACED_SCRIPTS, LIST_VALUE_WORDS, PRIVATE_FIELDS, PRIVATE_VALUE_MAX, SENSITIVE_FIELD, SHOWN,
                      STEPS_MAX, STEPS_MIN, Field, age_span_choice, canonical, detail_problems, display_form,
                      is_detail_key, meeting_format, name_problems, sensitive_categories, shown_claim_problems, split_key,
@@ -263,6 +263,26 @@ UPDATE_LISTING_TOOL = {
                                "thing together). false whenever each is something different for the other, and for "
                                "dating. Set it on every save while it's true.",
             },
+            "ask_first": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "Your judgment, for this request: what you still need to ask the person before "
+                               "matching could find the right people for it, as the short plain questions you'll "
+                               f"ask (at most {ASK_FIRST_MAX}, each under {FREE_TEXT_MAX} characters). While it isn't "
+                               "empty, Start matching isn't offered. [] once they've answered, once they say it "
+                               "doesn't matter, anyone or anything is fine, or to start anyway, and whenever what "
+                               "they said is already enough to find the right people.",
+            },
+            "wish_words": {
+                "type": "object",
+                "description": "Dating only: the few words (at most 12) of their own messages, copied as they typed "
+                               "them, that say who they're interested in (wants_gender) and the ages (wants_age). A "
+                               "value they haven't said in words of their own is taken off. \"\" for one they "
+                               "haven't said, and both \"\" when it isn't dating.",
+                "properties": {"wants_gender": {"type": "string"}, "wants_age": {"type": "string"}},
+                "required": ["wants_gender", "wants_age"],
+                "additionalProperties": False,
+            },
             "singles_out": {
                 "type": "boolean",
                 "description": "Your judgment, from their words and the context: true when what they ask for "
@@ -273,7 +293,8 @@ UPDATE_LISTING_TOOL = {
             },
         },
         "required": ["kind", "intent_text", "exactness", "fields", "details", "suggestions", "separate_listing",
-                     "new_listing", "about_me", "about_me_hidden", "same_role", "singles_out"],
+                     "new_listing", "about_me", "about_me_hidden", "same_role", "ask_first", "wish_words",
+                     "singles_out"],
         "additionalProperties": False,
     },
 }
@@ -445,16 +466,30 @@ pick between options they've said they're open to. Matching needs \
 the kind of match, and where (country, and city if relevant) only if they'll meet in person only: anyone \
 who can meet online is matched with others online wherever they live (a place still helps them meet \
 people nearby). Never wait for these to save: save what you know, then ask for whichever is missing. \
-For dating, always \
-record two things: who they're interested in ("wants_gender": woman, man and/or nonbinary; all three for \
-anyone. They see these as Female, Male and Other, and all three as Anyone: when you ask or tell them, use those \
-words, never woman, man or nonbinary) and those people's ages in years ("wants_age", written lo-hi, e.g. "30-39"). Work the ages out from whatever they said, using their age band (below): "around my \
+For dating, \
+record two things once they've said them, never before: who they're interested in ("wants_gender": woman, man \
+and/or nonbinary; all three only when they said anyone. They see these as Female, Male and Other, and all three as \
+Anyone: when you ask or tell them, use those words, never woman, man or nonbinary) and those people's ages in years \
+("wants_age", written lo-hi, e.g. "30-39"). For each, copy the few words of their own messages that say it into \
+wish_words: a value with no words of theirs behind it is taken off, so never fill one in while you're still asking \
+about it. Work the ages out from whatever they said, using their age band (below): "around my \
 age" is about one age band either side of theirs (age band 35-39: "30-49"), "early 30s" is "30-33", \
 "late 20s to mid 30s" is "27-36", "a bit younger" is the band below theirs and their own, "40 or \
 older" is "40-99". Belong checks a range exactly against the age each person turns this year: lo-hi \
 meets people turning lo+1 to hi this year (one starting at 18 also meets people turning 18), so write the years they \
 mean exactly; a one-year range meets nobody. Ask only for what they gave nothing about; until they give ages they're \
 open to people one age band either side of their own.
+- Before matching starts, judge whether you know enough to find the right people for this request, whatever its \
+kind. A request so broad that thousands of people would fit it (little more than a kind of match and a city) \
+usually needs a question or two first, about what matters most for this request: what they'd like to do or share, \
+the level, the budget, the condition, when. Put each question you still need answered in ask_first, on every save, \
+and ask them in your reply to that same save (one or two at a time): while ask_first isn't empty, Start matching \
+isn't offered and their profile isn't on their screen. Empty it once they've answered, or once they say it doesn't \
+matter, anyone or anything is fine, or to start anyway: they can always start (their phone also lets them skip your \
+questions, which empties it). Leave it empty when what they said \
+is already enough: "a bridge club in Leeds for a strong player, Tuesday evenings" needs nothing more, while "a \
+used telescope in Ghent" may need what kind and their budget, and "an accordion teacher" may need their level, when, \
+and online or in person. Never ask what they've already told you.
 - Their first name, age band and gender are account facts, known from their account (below): never ask for any of them, and \
 never write them yourself. Belong puts their gender on a dating listing by itself; it's shown by default, because \
 that's how people interested in their gender find them. They can keep it hidden if they ask (list "gender" as \
@@ -997,6 +1032,9 @@ PLACE_PART_KNOWN = (" The world city list does have a city called '{part}' ({cou
                     "in (not a region or state of that name), save it as the city with its country; if unsure, ask.")
 PLACE_COUNTRY_UNKNOWN = ("'{country}' isn't a country the world city list knows, so no distance to anyone can be "
                          "worked out: save the country's English name instead.")
+BUILT_IN_UNSAID = ("'{name}' wasn't kept: nothing they typed says it, and wish_words.{key} doesn't quote words of "
+                   "theirs that do. Don't fill it in yourself: ask them, and save it with their words once they've "
+                   "said it.")
 WISH_IDEALLY = ("'{name}' was saved as ideally, not as a must: none of its values is in anything they typed. Keep it "
                 "as it is, and ask them whether it must be met. If they say it must, save it as a must with "
                 "their_words copied from their answer. If they say it needn't be, keep it as ideally and don't ask "
@@ -1201,6 +1239,25 @@ def _split_city(city: str, texts: list, country=None) -> tuple:
     return lead, None, rest, None
 
 
+ASK_FIRST_SHAPE = (f"ask_first must be a list of at most {ASK_FIRST_MAX} short plain questions, each 1-{FREE_TEXT_MAX} "
+                   "characters with no contact details")
+
+
+def ask_first_problems(raw) -> tuple:
+    """(the questions, problems) of an update_listing call's ask_first: what its agent still needs to ask the person
+    before matching could find the right people for this request (its judgment, for any kind). Code only bounds the
+    shape: a list of at most ASK_FIRST_MAX texts, each held to schema.text_problems (1-FREE_TEXT_MAX characters, plain,
+    no contact details); a blank one is dropped, and the same question twice is kept once. Anything else is a problem
+    the agent can fix, never a guess."""
+    if not isinstance(raw, list) or not all(isinstance(q, str) for q in raw):
+        return [], [ASK_FIRST_SHAPE]
+    asks = list(dict.fromkeys(" ".join(q.split()) for q in raw if q.strip()))
+    problems = [] if len(asks) <= ASK_FIRST_MAX else [ASK_FIRST_SHAPE]
+    for q in asks:
+        problems += [f"ask_first: {p}" for p in text_problems(q, FREE_TEXT_MAX)]
+    return (asks if not problems else []), problems
+
+
 def build_draft(args: dict, first_name: str, age_band: str, current=None, in_use=None, refused=(), edit=None,
                 said=None, start=..., gender="") -> tuple:
     """Check one update_listing call. Returns (draft or None, problems, notes).
@@ -1240,6 +1297,14 @@ def build_draft(args: dict, first_name: str, age_band: str, current=None, in_use
     after one: a save that left a wish out never makes the person's own must, put back as it was, a guess again. Left
     out, it is `current`.
 
+    ask_first: what the agent says it still needs to ask the person before matching could find the right people for
+    this request (ask_first_problems bounds its shape). Kept on the draft (schema.ASK_FIRST) while it isn't empty, and
+    agent.still_needs holds Start matching while it is there. A call that leaves it out keeps the draft's own.
+
+    Built-in wishes (agent.DATING_ONLY) count only when said: with `said` given (and not in an edit turn), one the
+    person's words don't support is taken off (agent.ground_built_in_wishes: the same value as `start`'s, the few words
+    the call quotes as theirs in wish_words, or matching's reading of their words), with a note (BUILT_IN_UNSAID).
+
     gender: the person's gender from the ID check. It goes on a dating draft by itself (agent.fill_account_gender),
     whatever the call wrote: the call may only choose it shown or hidden, and a different value it gives is replaced
     and pointed out."""
@@ -1267,6 +1332,11 @@ def build_draft(args: dict, first_name: str, age_band: str, current=None, in_use
     for f in raw_fields or []:
         if f.get("key") in EDITABLE_KEYS:
             fields_in[f["key"]] = f
+    if ASK_FIRST in args:
+        asks, ask_problems = ask_first_problems(args.get(ASK_FIRST))
+        problems += ask_problems
+    else:
+        asks = asks_first(current)  # left out: the draft's own stays
 
     values, visibility = {"first_name": first_name, "age_band": age_band}, {}
     chose = {k for k, f in fields_in.items() if f.get("visibility") in (SHOWN, HIDDEN)}  # a visibility of its own
@@ -1374,6 +1444,15 @@ def build_draft(args: dict, first_name: str, age_band: str, current=None, in_use
         start = current if start is ... else start
         words, was = said_words(texts), (start or {}).get("fields")
         draft["fields"], ideally = ground_wishes(draft["fields"], words, their_words, was, answers)
+        # A built-in wish (who they'd like to meet, those people's ages) only when they said it: never one their agent
+        # filled in while it still asks, which would make the draft look ready and pick whom it looks for.
+        quotes = args.get("wish_words") if isinstance(args.get("wish_words"), dict) else {}
+        # The draft the turn began from, and the one an earlier save of this turn left (its values grounded then, so a
+        # later save that leaves one out or restates it unquoted keeps it).
+        kept = list(was or []) + list((current or {}).get("fields") or [])
+        draft["fields"], unsaid = ground_built_in_wishes(draft["fields"], words, quotes, kept,
+                                                          wishes_read(texts, age_band))
+        notes += [BUILT_IN_UNSAID.format(name=_named(key), key=key) for key in unsaid]
         # At exactness 0.8 or more every wish shuts out who doesn't show it, "ideally" ones too: held to the same rules,
         # or the listing is made less exact.
         asked = draft["exactness"]
@@ -1579,8 +1658,9 @@ def build_draft(args: dict, first_name: str, age_band: str, current=None, in_use
             missing.append("the kind is hidden, so matching reads the description, and it doesn't clearly say "
                            "this is dating: keep 'kind' shown, or say so in intent_text")
         if "wants_gender" not in merged:
-            missing.append("who they're interested in: set wants_gender (woman, man and/or nonbinary, shown to them "
-                           "as Female, Male and Other; all three for Anyone)")
+            missing.append("who they're interested in: ask them, then set wants_gender (woman, man and/or nonbinary, "
+                           "shown to them as Female, Male and Other; all three for Anyone) with their words for it in "
+                           "wish_words")
         if "wants_age" not in merged:
             missing.append(f"the ages they'd like, in years: set wants_age (e.g. 30-39); work out wording like "
                            f"'around my age' or 'early 30s' from their age band {age_band}, and ask only if they "
@@ -1626,6 +1706,8 @@ def build_draft(args: dict, first_name: str, age_band: str, current=None, in_use
         understood += ", interested in " + wants_text(merged.get("wants_gender"), merged.get("wants_age"))
     draft.update({"understood": understood, "notes": notes, "missing": missing, "complete": not missing, "by": "claude",
                   "suggestions": _suggestions(args.get("suggestions")), "separate": args.get("separate_listing") is True})
+    if asks:
+        draft[ASK_FIRST] = asks  # what the agent still asks first: agent.still_needs holds Start matching meanwhile
     if new_listing(args) is not None:
         draft[NEW_LISTING] = new_listing(args)  # which new listing of the turn it is (builds_on, turn_drafts)
     about = _about_me(args.get("about_me"))
@@ -1758,6 +1840,8 @@ PROVIDER_REFUSED_SAVED = "I've saved what I could to your listing, but I can't h
 SAVED_READY = "I've drafted your listing."
 SAVED_NOT_READY = ("I've saved that. Tell me a bit more about what you're looking for and where, and I'll put your "
                    "profile together.")
+# A turn that saved with its agent's questions (ask_first) the only thing left: the reply asks them, as the save said to.
+SAVED_ASKS = "I've saved that. Before I start matching: {questions}"
 NOTHING_SAID = "Sorry, could you say that another way?"
 # A turn in which every save was refused by the full-name floor and the model wrote nothing: the person is told which
 # words stopped it (the pairs it found in what the agent wrote, refused_pairs) and that what they wrote stays (it is in
@@ -1788,7 +1872,12 @@ def quiet_reply(draft, edit=False, problems=()) -> str:
         if pairs:
             return NOT_SAVED_NAME.format(pairs="”, “".join(pairs))
         return NOTHING_SAID
-    return SAVED_READY if ready(draft) else SAVED_NOT_READY
+    if ready(draft):
+        return SAVED_READY
+    asks = asks_first(draft)
+    if asks and still_needs(draft) == [NEED_ANSWERS]:
+        return SAVED_ASKS.format(questions=" ".join(asks))
+    return SAVED_NOT_READY + (" " + " ".join(asks) if asks else "")
 
 
 def request_key(args) -> str:
@@ -2070,6 +2159,15 @@ def _summary(draft: dict) -> str:
         out += " Notes: " + " ".join(draft["notes"])
     if draft.get("missing"):
         out += " Still missing (ask about these next, one or two at a time): " + "; ".join(draft["missing"]) + "."
+    # Whether matching can start, and why not (agent.still_needs, the rule behind Start matching on every path).
+    needs, asks = still_needs(draft), asks_first(draft)
+    if needs:
+        out += (" Start matching can't open yet. Still needed: " + "; ".join(needs) + ". (On a listing already live, "
+                "Save changes still works, unless it's dating with nobody they'd like to meet.)")
+    if asks:
+        out += (" You said you still need to ask them: " + " ".join(asks) + " Ask these in this reply (one or two at a "
+                "time). Once they've answered, or said it doesn't matter, anyone or anything is fine, or to start "
+                "anyway, save again with ask_first empty (and their answers on the profile).")
     # Whether their phone shows the profile (app.js shows a new listing's the first time it's ready, agent.ready).
     out += (" Their profile now has what matching needs, so their phone shows it to them: keep your reply brief, and "
             "don't describe how it looks." if ready(draft) else

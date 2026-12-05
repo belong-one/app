@@ -9,8 +9,8 @@ import random
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
 
-from .schema import (AGE_BAND_BOUNDS, AGE_BANDS, AGE_MAX, AGE_MIN, ANY, FIELD_REGISTRY, FORMATS, NEED_OFFERING,
-                     NEED_PLACE, NEED_SEEKING, NEED_WHO_TO_MEET,
+from .schema import (AGE_BAND_BOUNDS, AGE_BANDS, AGE_MAX, AGE_MIN, ANY, ASK_FIRST, FIELD_REGISTRY, FORMATS,
+                     NEED_ANSWERS, NEED_OFFERING, NEED_PLACE, NEED_SEEKING, NEED_WHO_TO_MEET,
                      FREE_TEXT_MAX, GENDERS, HIDDEN, MATCH_KINDS, SENSITIVE_FIELD, SENSITIVE_WORDS, SHOWN,
                      LIST_UNSPACED_SCRIPTS, STRICT_EXACTNESS, TRAVEL, WITHIN, Field, Listing, age_span, canonical, detail_key,
                      display_form, genders_text, is_detail_key, mentions_sensitive, only_said, plain_place, said,
@@ -1647,7 +1647,9 @@ def dating_wants(draft) -> dict | None:
 def still_needs(draft) -> list:
     """What this draft still needs before it can go live, as schema.START_NEEDS's fixed phrases, in that order ([] when
     it can): what it's for (dating: who they'd like to meet; anything else: both phrases, who they're looking for and
-    what they are to them, since matching compares the two), and where unless it can meet online. The one rule behind
+    what they are to them, since matching compares the two), where unless it can meet online, and answers to what its
+    agent still needs to ask the person while it says it has questions left (ASK_FIRST, asks_first: the agent's own
+    judgment of whether it knows enough to find the right people for this request, for any kind). The one rule behind
     ready (so DemoSession._ready, which tells the phone whether a draft is ready and has its profile) and what the
     person's own AI is told and refused with (connected.Tools._start_needs, the one place the server holds Start
     matching to it). The phone's canSave checks the same things in its own script, on the draft as edited on screen,
@@ -1668,7 +1670,18 @@ def still_needs(draft) -> list:
     online = shown.get("format") in ("Online", "In person or online")
     if not (shown.get("city") or shown.get("country") or online):
         needs.append(NEED_PLACE)
+    if asks_first(draft):
+        needs.append(NEED_ANSWERS)
     return needs
+
+
+def asks_first(draft) -> list:
+    """What the draft's agent said it still needs to ask the person before matching could find the right people for
+    this request (ASK_FIRST: the questions as it saved them, agent_llm.ask_first_problems held them to their shape), or
+    [] (none, or a draft no agent asked anything on: the offline rules agent's). Never sent to anyone but the person's
+    own phone, with their own draft."""
+    asks = (draft or {}).get(ASK_FIRST)
+    return [a for a in asks if isinstance(a, str) and a.strip()] if isinstance(asks, list) else []
 
 
 def ready(draft) -> bool:
@@ -1676,6 +1689,16 @@ def ready(draft) -> bool:
     app.js canSave mirrors on screen), for when the phone first shows a new listing's profile (its profile appearing), for what a
     model agent is told after a save (agent_llm._summary), and for the person's own AI (connected.py)."""
     return bool(draft) and not still_needs(draft)
+
+
+def save_needs(needs, listed: bool) -> list:
+    """Of what a draft still needs (still_needs' phrases), what holds its own button: Start matching for a draft holds to
+    all of it; Save changes on a live listing to none of it, except who they'd like to meet on dating (nobody could be
+    matched without it). The one rule for every path that offers that button: the phone's canSave (in its own script),
+    the main agent's start_matching (DemoSession._main_start_matching) and the person's own AI (connected.Tools.
+    _start_needs)."""
+    needs = [n for n in needs or () if isinstance(n, str)]
+    return [n for n in needs if n == NEED_WHO_TO_MEET] if listed else needs
 
 
 def empty_draft(first_name: str, age_band: str) -> dict:
@@ -2565,6 +2588,10 @@ def _listed(words: list) -> str:
     return words[0] if len(words) == 1 else ", ".join(words[:-1]) + " and " + words[-1]
 
 
+# The short line the person's chat shows after their own tap past their agent's questions (DemoSession.skip_questions).
+SKIPPED_LINE = "You skipped your agent's questions."
+
+
 def change_line(changes: list) -> str:
     """The short line the person's chat shows when their agent is told about a change they made: which parts, never
     their values (an old hidden value never stays on screen)."""
@@ -2809,6 +2836,77 @@ def ground_wishes(rows, words: set, their_words=None, before=None, answers=None)
             ideally.append(f.key)
         out.append(row)
     return out, ideally
+
+
+def _same_value(a, b) -> bool:
+    """The same built-in value, one or several, whatever the order or case."""
+    as_set = lambda v: {canonical(str(x)) for x in (v if isinstance(v, (list, tuple)) else [v]) if str(x).strip()}
+    return a not in (None, "", []) and as_set(a) == as_set(b)
+
+
+def quoted(text, words: set) -> bool:
+    """Are these few words (at most THEIR_WORDS_MAX) the person's own: every word of them that says something
+    (_wording), in some form (_word_said), in what they typed (words: said_words), and at least one such word (a quote of
+    only one- or two-letter words, which any message has, says nothing)? A word rule only checks they are theirs, never
+    what they mean: their agent quotes them as what says a wish."""
+    if not isinstance(text, str) or not 0 < len(_text_words(text)) <= THEIR_WORDS_MAX:
+        return False
+    return _in_words(text, words, False)  # never grammar-sized words alone (_wording): alone, they say nothing
+
+
+def wishes_read(texts, age_band=None) -> dict:
+    """What matching's own reading of a dating description (matching.intent.dating_wants, relative_years) reads in what
+    the person typed, message by message: {"wants_gender": every gender it reads them as wanting ("anyone" is all of
+    them), "wants_age": every age range in years it reads, (lo, hi), "around my age" read from their age band}."""
+    genders, ages = set(), set()
+    for t in texts or ():
+        if isinstance(t, str):
+            who, years = _dating_wants(t, guess=False)
+            genders |= set(who)
+            for span in (years, relative_years(t, age_band) if age_band else None):
+                if span:
+                    ages.add(tuple(span))
+    return {"wants_gender": genders, "wants_age": ages}
+
+
+def _read_says(key, value, read) -> bool:
+    """Does matching's reading of their words (wishes_read) say this built-in value: every gender of it, or that very
+    age range?"""
+    if key == "wants_gender":
+        said_genders = (read or {}).get("wants_gender") or set()
+        values = value if isinstance(value, (list, tuple)) else [value]
+        return bool(said_genders) and {canonical(str(v)) for v in values} <= said_genders
+    if key == "wants_age":
+        span = age_span(value)
+        return span is not None and tuple(span) in ((read or {}).get("wants_age") or set())
+    return False
+
+
+def ground_built_in_wishes(rows, words: set, their_words=None, before=None, read=None) -> tuple:
+    """A built-in wish (DATING_ONLY: who they'd like to meet, those people's ages) only when the person said it: an agent
+    that fills one in on its own (all three genders, say, while it still asks) would make a draft look ready and pick
+    whom it looks for. Each one a save gives stays only by one of three fixed rules, else its value is taken off: the
+    draft the turn began from, or the one an earlier save of this turn left (each grounded by these rules when saved),
+    already had that same value (before: their rows; what the person set on their profile themselves, or a value said
+    earlier); or the few words their agent quotes as theirs for it (their_words: key ->
+    text) are all in what they typed (quoted: a word rule checks only that they are theirs); or matching's own reading
+    of their words says it (read: wishes_read). It only ever takes a value off; shown or hidden stays as it was.
+    Returns (rows, the keys taken off)."""
+    was = {}
+    for r in before or ():
+        if isinstance(r, dict):
+            was.setdefault(r.get("key"), []).append(r.get("value"))
+    their_words = their_words or {}
+    out, dropped = [], []
+    for row in rows:
+        key = row.get("key") if isinstance(row, dict) else None
+        value = row.get("value") if key in DATING_ONLY else None
+        if value not in (None, "", []) and not any(_same_value(value, v) for v in was.get(key, ())) \
+                and not quoted(their_words.get(key), words) and not _read_says(key, value, read):
+            row = {**row, "value": None}
+            dropped.append(key)
+        out.append(row)
+    return out, dropped
 
 
 def asked_about(keys, rows, before=None, answers=None) -> set:

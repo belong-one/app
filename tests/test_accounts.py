@@ -15,7 +15,7 @@ from belong.clients import KNOWN_AIS
 from belong.demo import SMS_NOTE, DemoError, DemoSession
 from belong.doors import DoorError, solve, zero_bits
 from belong.matching.marketboard import Marketboard
-from belong.schema import DOORS, ID_CHECK, SHOWN, SIGN_UP_DOORS
+from belong.schema import DOORS, HIDDEN, ID_CHECK, SHOWN, SIGN_UP_DOORS
 from belong.warden import EntryResult, Warden, account_problem
 from tests.helpers import fld, listing, person, warden
 from tests.helpers import born
@@ -453,6 +453,28 @@ class GettingVerified(unittest.TestCase):
         self.assertNotEqual(mine.id, lid)
         self.assertTrue(mine.draft)
         self.assertNotIn(mine.id, s.board)
+
+    def test_a_relisted_listing_keeps_what_is_its_own(self):
+        """Its replacement keeps the person's choices (a hidden one for a detail not written yet included: hidden stays
+        hidden), its agent's conversation, what they said and told it about themselves, and the questions answered."""
+        s = session()
+        by_text(s, "A")
+        lid = live_listing(s, "A")
+        old = s.slots["A"].listing(lid)
+        old.choices["me:shoe size"] = HIDDEN  # not on the draft yet
+        old.agent_conversation.append({"role": "user", "content": "hi"})
+        old.said_before, old.about_me, old.about_me_hidden = ["earlier words"], [{"k": 1}], [{"k": 2}]
+        old.asked.add(("also_offer", "x"))
+        refuse = lambda self, person, listing, board: EntryResult(False, ["listing_schema"], ["a reason"])
+        with mock.patch.object(Warden, "recheck_account", refuse):
+            with self.assertRaises(DemoError):
+                s.get_verified("A", document="FR-9")
+        mine = s.slots["A"].listings[0]
+        self.assertNotEqual(mine.id, lid)
+        self.assertEqual(mine.choices.get("me:shoe size"), HIDDEN)
+        self.assertEqual(mine.agent_conversation, [{"role": "user", "content": "hi"}])
+        self.assertEqual((mine.said_before, mine.about_me, mine.about_me_hidden), (["earlier words"], [{"k": 1}], [{"k": 2}]))
+        self.assertIn(("also_offer", "x"), mine.asked)
 
 
 class TheWardensRecheck(unittest.TestCase):

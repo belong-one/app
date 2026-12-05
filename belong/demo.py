@@ -2397,6 +2397,16 @@ class DemoSession:
         again.draft, again.chat, again.prefs, again.own_prefs = mine.draft, mine.chat, mine.prefs, mine.own_prefs
         again.badge = mine.badge  # never dropped: that would open the listing to everyone without asking
         again.has_profile = mine.has_profile
+        # What belongs to the listing rather than its live id goes with it: their choices of shown or hidden (a hidden
+        # one for a detail not written yet included: hidden stays hidden), the agent's conversation the chat shows,
+        # what they said (where a must comes from), what they told it about themselves, the questions already
+        # answered, and where it came from.
+        again.choices = dict(mine.choices)
+        again.agent_conversation = mine.agent_conversation
+        again.said_before, again.ideally_since = list(mine.said_before), dict(mine.ideally_since)
+        again.about_me, again.about_me_hidden = list(mine.about_me), list(mine.about_me_hidden)
+        again.asked = set(mine.asked)
+        again.origin, again.from_opportunity = mine.origin, mine.from_opportunity
         again.entry = None
         st.listings[st.listings.index(mine)] = again
         if st.current == mine.id:

@@ -285,6 +285,20 @@ env.ctx.ResizeObserver = class { constructor(f) {} observe(el) { env.ctx.__watch
         self.assertEqual(out["first"], 5)
         self.assertEqual(out["read"], [])
 
+    # ---- where a chat log is scrolled ----
+    def test_a_new_line_never_pulls_someone_reading_further_up_but_their_own_message_does(self):
+        out = self.run_page("""const log = () => env.ctx.document.querySelector("[data-log]");
+  log().scrollTop = 0;   // reading further up (the log is 1000 high in a 500 box)
+  const v = JSON.parse(JSON.stringify(env.view())); v.phone.main_chat.push({ from: "agent", text: "Which harbor?" }); v.version = "v2";
+  env.view = () => v; await env.advance(6000);
+  out.arrived = env.app().includes("Which harbor?"); out.reading = log().scrollTop;
+  env.onAct = () => ({ delay: 1000, body: v });
+  env.type("comp-main", "Bergen"); env.click("send-main"); await env.advance(10);
+  out.sent = log().scrollTop;""", self.ada)
+        self.assertTrue(out["arrived"])
+        self.assertEqual(out["reading"], 0)
+        self.assertEqual(out["sent"], 1000)
+
 
 if __name__ == "__main__":
     unittest.main()

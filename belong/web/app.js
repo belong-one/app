@@ -1888,11 +1888,13 @@ function render() {
     const k = el.dataset.scroll, was = scrolls[k];
     if (ui.resetScroll === k) { el.scrollTop = 0; return; }
     if (el.hasAttribute && el.hasAttribute("data-log")) {
+      // Something new pulls the log down only for someone already at its end, or for their own message just sent:
+      // someone reading further up stays where they are.
       const n = el.childElementCount, grew = was && n > (logCounts[k] || 0); logCounts[k] = n;
-      el.scrollTop = !was || was.bottom || grew ? el.scrollHeight : was.top; keepBottom(el);
+      el.scrollTop = !was || was.bottom || (grew && ui.toBottom) ? el.scrollHeight : was.top; keepBottom(el);
     } else if (was) el.scrollTop = was.top;
   });
-  ui.resetScroll = null; ui.justShown = null;
+  ui.resetScroll = null; ui.justShown = null; ui.toBottom = false;
   let target = ui.focusNext ? $(ui.focusNext) : fid ? $(fid) : null;
   if (!target && !ui.focusNext && (inCard || inPrompts) && chatFirst() && !ui.page) target = $("comp-main");
   ui.focusNext = null;
@@ -2032,7 +2034,7 @@ async function sendConcierge() {
   const text = (ui.drafts.main || "").trim();
   if (!text || (P && P.main_busy) || ui.cSending || assembling()) { const el = $("comp-main"); if (el && el.focus) el.focus(); return; }
   const ctx = cContext(), before = ((P && P.main_chat) || []).length;
-  ui.drafts.main = ""; ui.filledPrompt = null; ui.cSending = { text, mine: mineInConcierge(), count: mineInConcierge }; ui.focusNext = "comp-main"; render();
+  ui.drafts.main = ""; ui.filledPrompt = null; ui.cSending = { text, mine: mineInConcierge(), count: mineInConcierge }; ui.focusNext = "comp-main"; ui.toBottom = true; render();
   const mine = epoch;
   const out = await act("main_message", { text, context: ctx ? ctx.id : null }, { turn: true });
   if (mine !== epoch) return;
@@ -2058,7 +2060,7 @@ const joinTyped = (a, b) => [a, b].filter(x => x && String(x).trim()).join("\n")
 async function sendThread(id) {
   const text = (ui.drafts[id] || "").trim();
   if (!text || ui.tSending[id]) return;
-  ui.drafts[id] = ""; ui.tSending[id] = { text, mine: mineInThread(id), count: () => mineInThread(id) }; ui.focusNext = "comp-" + id; render();
+  ui.drafts[id] = ""; ui.tSending[id] = { text, mine: mineInThread(id), count: () => mineInThread(id) }; ui.focusNext = "comp-" + id; ui.toBottom = true; render();
   const mine = epoch;
   const ok = await act("message", { intro_id: id, text });
   if (mine !== epoch) return;

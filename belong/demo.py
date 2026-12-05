@@ -243,7 +243,8 @@ def ai_merge(args: dict, current, remove=()) -> tuple:
     draft without guesses), so the save changes only the details it names (SPEC §6.4). Every detail on the listing that
     the call leaves out, built-in, sensitive or open, shown or hidden, goes into the call as it is, with the visibility
     it has; after a change of kind only what is about the person carries over (agent.carry_over's rule for built-ins,
-    keep_details's for open details). A built-in the call lists with no value keeps the value it has (its shown or hidden
+    so never a sensitive one, which the person has to give and show again for the new request; keep_details's for open
+    details). A built-in the call lists with no value keeps the value it has (its shown or hidden
     is still the call's to choose). A detail goes only when remove names its key (a built-in is then listed with no value,
     which build_draft clears on purpose; an open detail is left out). Built-ins that aren't sensitive are already kept
     by build_draft's own carry_over, so only sensitive ones are added here. The result goes through build_draft and the
@@ -285,6 +286,8 @@ def ai_merge(args: dict, current, remove=()) -> tuple:
                             "their_words": ""})
             kept.add(key)
         elif f.get("sensitive") and key not in ACCOUNT_KEYS:
+            if changed:
+                continue  # agent.carry_over's rule: a sensitive detail never outlives a change of kind
             fields.append({"key": key, "values": values, "visibility": f.get("visibility", HIDDEN)})
             kept.add(key)
     for key in remove:

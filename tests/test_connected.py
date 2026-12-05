@@ -178,6 +178,24 @@ class PartialSaves(unittest.TestCase):
         self.assertEqual(self.fields(item)["religion"], ("Quaker", "shown"))
         self.assertFalse(item.get("waiting_for_your_tap"))
 
+    def test_a_sensitive_detail_never_carries_over_a_change_of_kind(self):
+        # Shown for one request is never shown for another (agent.carry_over): after a change of kind a sensitive
+        # detail the save leaves out goes, and the reply says so.
+        with self.s.lock:
+            self.s.ai_request_shown(self.a.slot, self.lid, {"religion": "shown"}, "Agent")
+            ACTIONS["confirm_shown"](self.s, {"slot": self.a.slot, "listing_id": self.lid, "key": "religion",
+                                              "yes": True})
+        args = {"listing_id": self.lid, "person_message": "Make it dating instead.",
+                "listing": listing_args("Someone to date.", kind="dating",
+                                        fields=[field("gender", "woman"), field("wants_gender", "man")])}
+        out = self.a.call("save_listing", args)
+        self.assertFalse(out.get("isError"), out)
+        data = out["structuredContent"]
+        self.assertEqual(data["listing"]["kind"], "dating")
+        self.assertNotIn("religion", self.fields(data["listing"]))
+        self.assertIn("religion", data["removed"])
+        self.assertEqual(audit(self.s), [])
+
     def test_remove_takes_off_only_what_it_names_and_the_reply_lists_it(self):
         out = self.save(remove=["religion", "me:studio key", "headline"], message="Take those off.")
         self.assertFalse(out.get("isError"), out)

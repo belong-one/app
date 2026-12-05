@@ -1272,8 +1272,8 @@ name, kinds and a fixed severity; an answers request kept is always a finding; `
 - **Exactly what the person's phone can do, for their own account.** `account`, `receipts`; `listings`, `save_listing`
   (an `update_listing` call that changes only the details it names, through `agent_llm.build_draft`, the AI acting as
   their agent, the person's own words in `person_message`: `demo.ai_merge` puts every detail the call leaves out back
-  in as it is, built-in, open or sensitive, shown or hidden, after a change of kind only what is about the person; a
-  built-in listed with no value keeps it; a detail goes only when the call's `remove` names its key, never one it also
+  in as it is, built-in, open or sensitive, shown or hidden, after a change of kind only what is about the person and
+  never a sensitive detail (`agent.carry_over`'s rule), which then goes and is listed in `removed`; a built-in listed with no value keeps it; a detail goes only when the call's `remove` names its key, never one it also
   saves, never the kind or an account fact, and only on a listing that exists; the reply's `removed` lists the keys of
   every detail the save took off, held by `Warden.exit_ai_reply` (`ai_removed_problems`) to keys the listing carried
   in the account's own view before the save and doesn't after, and audited again by A20 with its own copy; Belong's

@@ -748,7 +748,7 @@ class _Slot:
         # Their birthday (YYYY-MM-DD), as they typed it at sign-up or as their ID check read it: a private account fact
         # that gives their age band and the age they turn this year (schema.age_facts, for the year in force:
         # refresh_age_bands), the age kept on the person on the board only to check a stated dating age range (TRUST.md
-        # #171). The birthday itself is never on the board, never on a listing, never sent to an agent, the Matchmaker or
+        # #172). The birthday itself is never on the board, never on a listing, never sent to an agent, the Matchmaker or
         # anyone else; only their own phone shows it. None for an account kept before birthdays (its stored age band stands) and for synthetic
         # people.
         self.birth_date = None
@@ -1244,9 +1244,9 @@ class DemoSession:
         # for a week", the daily limits and message times are real days. The demo's clock is simulated and moves on with
         # every Matchmaker run (_advance_demo_clock).
         self.clock = self.wall if self.real else Clock()
-        # The year in force (TRUST.md #171, _year_in_force), moved only by refresh_age_bands, so the board never mixes
+        # The year in force (TRUST.md #172, _year_in_force), moved only by refresh_age_bands, so the board never mixes
         # years. Each move is logged (board change, year), and every birthday as it takes effect (board change, person
-        # id, birthday), in memory only, for the audit (leaks A34).
+        # id, birthday), in memory only, for the audit (leaks A35).
         self._catch_up_clock()
         self._ages_year = self._year_in_force()
         self.ages_years = [(0, self._ages_year)]
@@ -1371,7 +1371,7 @@ class DemoSession:
         """A line in the presenter's log. slots: every phone it concerns (with kept accounts, a browser's view shows it
         only if it may see them all: presenter_view). pairs: for a payload listing pairs, the phones of each pair, so a
         browser's view shows only the pairs it may see in full. presenter_only: never in a browser's view at all (an
-        introduction the Warden held back: TRUST.md #171)."""
+        introduction the Warden held back: TRUST.md #172)."""
         event = {"n": len(self.events), "kind": kind, "title": title, "text": text, "payload": payload,
                  "receipts": receipts or [], "slots": list(slots), "time": self.clock.now()}
         if presenter_only:
@@ -1391,7 +1391,7 @@ class DemoSession:
     def _for_phone(receipts: list, refused: bool = False) -> list:
         """The receipts a phone may be given of what the Warden just did. None of them of an introduction it refused
         (refused), whatever it refused it for: an introduction is only proposed once every rule matching applies has
-        passed, a stated dating age range among them (TRUST.md #171), so even the receipts of one held back (at a daily
+        passed, a stated dating age range among them (TRUST.md #172), so even the receipts of one held back (at a daily
         limit, say) would tell that a pair reached the Warden, and with it that someone's age fits. And none when it
         refused something for verified people only (verified_only_met), since even its refusal would tell someone who
         isn't verified that a listing for verified people only was paired with theirs, which they must never learn
@@ -2095,7 +2095,7 @@ class DemoSession:
 
     def _log_birthday(self, person_id: str, birthday) -> None:
         """A birthday took effect for this person (sign-up, the ID check's date, one added later, a test person): kept in
-        memory for the audit (leaks A34), never on the board."""
+        memory for the audit (leaks A35), never on the board."""
         if birthday:
             self.birthday_log.append((self.board.changes, person_id, birthday))
 
@@ -2152,7 +2152,7 @@ class DemoSession:
         """When the year in force moves on (_year_in_force: the year of the session's one clock, real time for real
         accounts, TRUST.md #131; the demo's clock otherwise, first caught up with the real year), everyone's age band and the age they turn this year move with it, worked out
         from their birthday (schema.age_facts: both move for everyone on 1 January, so the day says nothing about a
-        birthday's month and day), in this order (TRUST.md #171):
+        birthday's month and day), in this order (TRUST.md #172):
           1. a seated account whose band moved: its person, drafts and live listings through the same Warden-checked
              path as any change of an account fact (_band_moved, _facts_changed);
           2. a simulated test person whose band moved: its listing's age band rewritten and re-checked by the Warden
@@ -4999,7 +4999,7 @@ class DemoSession:
         # A close match is news only to its recipient: the other person's phone gets nothing of it, sent or held
         # back, not even the receipts of the Warden's checks (the public log still has them, with no content). And an
         # introduction held back reaches neither phone, nor any browser's view of the log, whatever it was held back
-        # for: it would tell that a pair reached the Warden, which for dating means both ages fitted (TRUST.md #171).
+        # for: it would tell that a pair reached the Warden, which for dating means both ages fitted (TRUST.md #172).
         for s, listing in owners:
             if not p.close or listing.id == p.close:
                 self.slots[s].receipts += self._for_phone(receipts, refused=intro is None)
@@ -5012,7 +5012,7 @@ class DemoSession:
             if "approach_limit" in failed:
                 # Only the listing that is at its limit pauses, and only while it still is: so pausing it changes
                 # nothing the Warden wouldn't refuse anyway. Pausing the other listing too would hold back its other
-                # pairs only when this pair got this far, which for dating means both ages fitted (TRUST.md #171).
+                # pairs only when this pair got this far, which for dating means both ages fitted (TRUST.md #172).
                 self.at_limit.update({x: self.clock.now() for x in (p.person_a, p.person_b)
                                       if self.warden.at_approach_limit(x)})
             self._event("blocked", f"Introduction {self._name(p.person_a)} + {self._name(p.person_b)} held back",
@@ -5108,7 +5108,7 @@ class DemoSession:
             # Only the phones' matches, not everyone's; listings introduced a lot today rank a little lower. A pair
             # already introduced is never read as a pair again (known): not judged, counted or proposed (TRUST.md #169).
             # "Include close matches?" is withheld only from a listing with an introduction its person knows of (seen):
-            # one capped, held back or sent one way to the other person looks like no match yet (TRUST.md #171).
+            # one capped, held back or sent one way to the other person looks like no match yet (TRUST.md #172).
             seen = frozenset(lid for intro in self.intros.values() for lid in (intro.person_a, intro.person_b)
                              if self._knows(intro, lid))
             run = _Run(quiet=quiet, focus=frozenset(focus), load=self._introductions_today(), seen=seen,
@@ -5274,7 +5274,16 @@ class DemoSession:
         fresh = [p for p in mine
                  if frozenset((p.person_a, p.person_b)) not in self.introduced_pairs
                  and not stale(p.person_a, p.person_b) and not self._still_held(p)]
-        followups = [fu for fu in result.followups if not stale(fu.person_id, fu.about)]
+        # "Include close matches?" was weighed against every pair of its listing the run read (whether any is still on
+        # its way to the judge): one of those listings changed since, and on the board as it is that pair is new to the
+        # judge, so the question waits for the next run like any other output of the older board.
+        weighed = {}
+        for pair in getattr(run.matcher, "decisions", None) or {}:
+            if isinstance(pair, tuple) and len(pair) == 2:
+                weighed.setdefault(pair[0], set()).add(pair[1])
+                weighed.setdefault(pair[1], set()).add(pair[0])
+        followups = [fu for fu in result.followups if not stale(fu.person_id, fu.about)
+                     and not (fu.question_id == "broaden" and stale(*weighed.get(fu.person_id, ())))]
         self._event("inside", "Matchmaker ran",
                     f"Read all {len(run.board.listings())} listings, including hidden details. "
                     f"Proposed {len(result.proposals)} pairs; {len(fresh)} new ones involve the demo phones. "
@@ -5289,7 +5298,7 @@ class DemoSession:
 
         # At most PER_RUN introductions per listing in one run, counting only those the Warden let out: a pair held
         # back never takes another pair's place, since that it got as far as the Warden says, for dating, that both
-        # ages fitted (TRUST.md #171).
+        # ages fitted (TRUST.md #172).
         per = {}
         for p in fresh:
             if per.get(p.person_a, 0) >= PER_RUN or per.get(p.person_b, 0) >= PER_RUN:
@@ -9214,7 +9223,7 @@ class DemoSession:
                             [r.get("reply") for r in self.ai_replies], [c.get("result") for c in self.ai_calls]]}
 
     def _ages_audit(self) -> dict:
-        """What the audit's dating age check reads (leaks A34): each move of the year in force and each birthday as it
+        """What the audit's dating age check reads (leaks A35): each move of the year in force and each birthday as it
         took effect, by board change (kept in memory, never on the board)."""
         return {"years": list(self.ages_years), "birthdays": list(self.birthday_log)}
 

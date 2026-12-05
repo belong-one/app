@@ -76,7 +76,7 @@ class TheBand(unittest.TestCase):
         self.assertEqual(age_band_on("1991-03-05", "2026-12-31"), "30-34")
         self.assertEqual(age_band_on("1991-03-05", "2027-01-01"), "35-39")  # 35 on 1 January
         # Born on 1 January: the band of their age on 31 December last year, like everyone born that year, so a band
-        # never sets 1 January apart (TRUST.md #171).
+        # never sets 1 January apart (TRUST.md #172).
         self.assertEqual(age_band_on("1991-01-01", "2026-01-01"), "30-34")
         self.assertEqual(age_band_on("2008-01-01", "2026-01-01"), "18-24")
         self.assertIsNone(age_band_on("2008-01-02", "2026-01-01"))  # 17
@@ -551,13 +551,13 @@ if __name__ == "__main__":
 
 
 def a34(s):
-    return [f for f in s._leak_report()["findings"] if f["audit"] == "A34"]
+    return [f for f in s._leak_report()["findings"] if f["audit"] == "A35"]
 
 
 class TheAgeThisYear(unittest.TestCase):
-    """The age each person turns this year (Person.age_years, TRUST.md #171): from the birthday their band comes from,
+    """The age each person turns this year (Person.age_years, TRUST.md #172): from the birthday their band comes from,
     for the year of the board's one clock, moving with it on 1 January; never on a phone, a view or the presenter's
-    panel; and A34 rebuilds it on its own."""
+    panel; and A35 rebuilds it on its own."""
 
     def test_age_and_band_come_from_the_birth_year_alone(self):
         from datetime import date, timedelta

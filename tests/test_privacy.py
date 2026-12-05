@@ -486,7 +486,7 @@ class NoRevealAnywhere(unittest.TestCase):
 
 
 class AgesOnTheBoard(unittest.TestCase):
-    """The age each person turns this year (TRUST.md #171) reaches the board only with their band at entry, through a
+    """The age each person turns this year (TRUST.md #172) reaches the board only with their band at entry, through a
     re-check, or in the Warden's one yearly batch, and it always agrees with the band."""
 
     def test_an_age_that_contradicts_the_band_never_enters(self):

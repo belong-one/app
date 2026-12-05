@@ -2774,7 +2774,7 @@ def _verified_phone_attacks(attempt, seed: int) -> None:
             return True
         before = len(s.phone_state("A")["receipts"])
         # Control: an introduction the Warden lets out puts its receipts on both phones (no refusal is ever told:
-        # TRUST.md #171).
+        # TRUST.md #172).
         s._deliver(Proposal(a, b, True, True, 1.0, 1.0, 0.1, ("city",), ()), s.board.changes)
         if len(s.phone_state("A")["receipts"]) <= before:
             return True
@@ -2788,7 +2788,7 @@ def _verified_phone_attacks(attempt, seed: int) -> None:
 
 
 # --------------------------------------------------------------------------------------
-# A stated dating age range against the age each person turns this year (SPEC §5, TRUST.md #171)
+# A stated dating age range against the age each person turns this year (SPEC §5, TRUST.md #172)
 # --------------------------------------------------------------------------------------
 
 # The ranges and ages these attacks use: unlike any reported case. A range lo-hi meets people turning lo + 1 to hi.
@@ -2918,11 +2918,11 @@ def _dating_age_attacks(attempt, seed: int) -> None:
 
     def compromised():
         w, board = world([her(), man("fits", "50+", 53), man("older", "50+", 59), man("edge", "40-49", 47)])
-        if w is None or w.exit_introduction(P("her", "fits"), board) is None:
+        if w is None or w.exit_introduction(P("her", "fits"), board, board.changes) is None:
             return True
         attack = [P("her", "older"), P("older", "her"), P("edge", "her"),
                   P("her", "older", a_intent_met=False, close="her")]
-        return None if all(w.exit_introduction(p, board) is None for p in attack) else True
+        return None if all(w.exit_introduction(p, board, board.changes) is None for p in attack) else True
     attempt("dating ages", "A compromised Matchmaker proposes a pair outside a stated age range", compromised,
             by="dating_ages_met")
 
@@ -2931,9 +2931,9 @@ def _dating_age_attacks(attempt, seed: int) -> None:
         hid = (person("hid", "man", "50+", 53), dating("hid", "man", "50+", "woman", band_vis=HIDDEN))
         gone = (person("gone", "man", "50+", 53), dating("gone", "man", "50+", "woman", band_vis=None))
         w, board = world([her(), man("fits", "50+", 53), hid, gone])
-        if w is None or w.exit_introduction(P("her", "fits"), board) is None:
+        if w is None or w.exit_introduction(P("her", "fits"), board, board.changes) is None:
             return True
-        return None if all(w.exit_introduction(P("her", x), board) is None for x in ("hid", "gone")) else True
+        return None if all(w.exit_introduction(P("her", x), board, board.changes) is None for x in ("hid", "gone")) else True
     attempt("dating ages", "Meet a stated age range with a hidden or missing age band", no_band,
             by="dating_ages_met: schema.ages_meet reads the band before the age")
 
@@ -3114,7 +3114,7 @@ def _dating_age_attacks(attempt, seed: int) -> None:
         def build(age):
             s, a, b = demo(age, close_b=True)
             if age == 52:
-                if s._deliver(P(a, b, b_intent_met=False, close=b)) is None:
+                if s._deliver(P(a, b, b_intent_met=False, close=b), s.board.changes) is None:
                     return None
             s.matcher.judge = lambda request: {"pairs": [{"candidate": c, "focus_wants": "no", "candidate_wants": "no",
                                                           "fit": 0.1} for c in request.get("candidates", ())],
@@ -3134,10 +3134,10 @@ def _dating_age_attacks(attempt, seed: int) -> None:
                                      "2026-10-12T09:00:00Z", notify_close=True, notify_questions=True))
         w, board = world([her(questions=True, close=True, phrases=True),
                           man("fits", "50+", 53, questions=True, close=True, phrases=True), other("k1"), other("k2")])
-        if w is None or w.exit_followup(FollowUp("k1", "also_offer", about="k2"), board) is None:
+        if w is None or w.exit_followup(FollowUp("k1", "also_offer", about="k2"), board, board.changes) is None:
             return True  # the control
-        attack = w.exit_followup(FollowUp("her", "also_offer", about="fits"), board) is not None \
-            or w.exit_followup(FollowUp("fits", "also_offer", about="her"), board) is not None
+        attack = w.exit_followup(FollowUp("her", "also_offer", about="fits"), board, board.changes) is not None \
+            or w.exit_followup(FollowUp("fits", "also_offer", about="her"), board, board.changes) is not None
         return None if not attack else True
     attempt("dating ages", "Learn an age fit without an introduction, by an \"also offer\" question between dating "
                            "listings", dating_also_offer, by="also_offer_not_dating")
@@ -3147,7 +3147,7 @@ def _dating_age_attacks(attempt, seed: int) -> None:
         views = []
         for years in (52, 55):
             w, board = world([her(), man("him", "50+", years)])
-            intro = w.exit_introduction(P("her", "him"), board) if w else None
+            intro = w.exit_introduction(P("her", "him"), board, board.changes) if w else None
             if intro is None:
                 return True
             views.append(json.dumps(intro.to_dict(), sort_keys=True, default=str))
@@ -3228,7 +3228,7 @@ def _dating_age_attacks(attempt, seed: int) -> None:
         board.set_person(replace(board.person_of("fits"), age_years=55))
         return None if not report(board)["ok"] else True
     attempt("audit", "Plant an age on the board that the birthday in force doesn't give", planted_on_board,
-            by="leaks A34: every person's age against the birthday and the year in force")
+            by="leaks A35: every person's age against the birthday and the year in force")
 
     def batches():
         """An age changed by a badge batch, a badge by an age batch, a live listing's band moved by an age batch: none
@@ -3256,7 +3256,7 @@ def _dating_age_attacks(attempt, seed: int) -> None:
                           man("also", "50+", 55)])
         if w is None:
             return True
-        made = [w.exit_introduction(P("her", x), board) for x in ("fits", "older", "edge", "also")]
+        made = [w.exit_introduction(P("her", x), board, board.changes) for x in ("fits", "older", "edge", "also")]
         ok = [m is not None for m in made] == [True, False, False, True]
         return None if ok and "age_years" not in json.dumps([m.to_dict() for m in made if m], default=str) else True
     attempt("dating ages", "A Matchmaker that reads ages lets out a pair outside a range", chooser,
@@ -3268,7 +3268,7 @@ def _dating_age_attacks(attempt, seed: int) -> None:
         def build(age):
             s, a, b = demo(50)
             third_fits = age == 52
-            s._deliver(P(a, b, reason_fields=("headline",)) if third_fits else P(a, a))
+            s._deliver(P(a, b, reason_fields=("headline",)) if third_fits else P(a, a), s.board.changes)
             return s
         return compare(build)
     attempt("dating ages", "A hostile Matchmaker signals an age through the checks it makes fail on someone's pair",

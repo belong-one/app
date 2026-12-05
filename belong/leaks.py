@@ -280,17 +280,6 @@ Audits:
                               is off) and is in nothing else that went out, phones included; a badge's by_place only a
                               yes or no, yes only on a made badge not proven by answers, and no place asked or shown
                               for a badge whose proof doesn't depend on where it is held
-  A34 dating ages             a stated dating age range is checked against the age each person turns this year (its own
-                              copy of the rule, nothing from the Warden or schema.ages_meet): every person's record on
-                              the board, at every change it changed, carries exactly the age its birthday in force then
-                              gives for the year in force then (or, with no birthday, none or one its band allows); the
-                              year moves only forward, each move with an ages_changed receipt in that year; every
-                              introduction (close matches included), "also offer" question and opportunity, read at
-                              its own board change, holds each shown range both ways (a hidden or missing band fails
-                              first; no birthday: the whole band); no "also offer" question and no opportunity
-                              involves a dating listing; no "include close matches?" went to a listing with an
-                              introduction it knew of at that change. Findings name only a check and ids: never an
-                              age, birthday, year or range
   A33 one browser's view      with kept accounts, the view one browser is sent beside its phones (the demo's panel,
                               filtered to it) carries no matching internals and no count of anyone else: no Matchmaker
                               state or last run (its decided counts, its run's stats), no count of the board's
@@ -302,6 +291,17 @@ Audits:
                               any of them in between (each change rebuilt from the board's own events, not an endpoint
                               comparison), by the session's own record of the board each was made from and first sent
                               at (made_at; stale_delivery_problems)
+  A35 dating ages             a stated dating age range is checked against the age each person turns this year (its own
+                              copy of the rule, nothing from the Warden or schema.ages_meet): every person's record on
+                              the board, at every change it changed, carries exactly the age its birthday in force then
+                              gives for the year in force then (or, with no birthday, none or one its band allows); the
+                              year moves only forward, each move with an ages_changed receipt in that year; every
+                              introduction (close matches included), "also offer" question and opportunity, read at
+                              its own board change, holds each shown range both ways (a hidden or missing band fails
+                              first; no birthday: the whole band); no "also offer" question and no opportunity
+                              involves a dating listing; no "include close matches?" went to a listing with an
+                              introduction it knew of at that change. Findings name only a check and ids: never an
+                              age, birthday, year or range
 """
 from __future__ import annotations
 
@@ -1101,9 +1101,9 @@ def leak_report(board, introductions: list, followups: list, receipts: list,
     for problem in _broaden_seen_problems(introductions, followups, close_passed, close_passed_after):
         find("R5", problem)
 
-    # A34: a stated dating age range, from the board as it was when each went out, and every person's age on it
+    # A35: a stated dating age range, from the board as it was when each went out, and every person's age on it
     for problem in _dating_age_problems(board, introductions, followups, opportunities, receipts, ages):
-        find("A34", problem)
+        find("A35", problem)
 
     if channel is not None:
         for problem in _channel_problems(channel, board, introductions, followups, connections, details_lists, k_crowd,
@@ -1651,55 +1651,55 @@ def _change_of(d: dict):
     return c if isinstance(c, int) and not isinstance(c, bool) and c >= 1 else None
 
 
-# A34: its own copy of the dating age rule (never schema.ages_meet, never the Warden's dating_ages_met).
-_A34_YOUNGEST, _A34_OLDEST = 18, 99
+# A35: its own copy of the dating age rule (never schema.ages_meet, never the Warden's dating_ages_met).
+_A35_YOUNGEST, _A35_OLDEST = 18, 99
 
 
-def _a34_band_ages(band) -> range:
+def _a35_band_ages(band) -> range:
     """The ages someone in this band turns this year: the band's lowest age plus one to its highest plus one, the first
     band from 18 and the last up to 99; none for anything that isn't a band."""
     if band not in AGE_BANDS:
         return range(0)
     i = AGE_BANDS.index(band)
     lo, hi = AGE_BAND_BOUNDS[i]
-    return range(_A34_YOUNGEST if i == 0 else lo + 1, (_A34_OLDEST if i == len(AGE_BANDS) - 1 else hi + 1) + 1)
+    return range(_A35_YOUNGEST if i == 0 else lo + 1, (_A35_OLDEST if i == len(AGE_BANDS) - 1 else hi + 1) + 1)
 
 
-def _a34_fits(span, years, band) -> bool:
+def _a35_fits(span, years, band) -> bool:
     """Does someone with this shown band and this age this year (None: no birthday, the whole band) meet the range?"""
     if band not in AGE_BANDS or not (isinstance(span, tuple) and len(span) == 2):
         return False
     lo, hi = span
-    every = lambda a: lo <= max(a - 1, _A34_YOUNGEST) and a <= hi  # noqa: E731
-    allowed = _a34_band_ages(band)
+    every = lambda a: lo <= max(a - 1, _A35_YOUNGEST) and a <= hi  # noqa: E731
+    allowed = _a35_band_ages(band)
     if years is None:
         return all(every(a) for a in allowed)
     return type(years) is int and years in allowed and every(years)
 
 
-def _a34_dating(listing) -> bool:
+def _a35_dating(listing) -> bool:
     return listing is not None and _shown(listing, "kind") == "dating"
 
 
-def _a34_pair_ok(a, a_years, b, b_years) -> bool:
+def _a35_pair_ok(a, a_years, b, b_years) -> bool:
     """Each listing that shows kind dating and a range holds the other person by it."""
     for x, y, y_years in ((a, b, b_years), (b, a, a_years)):
-        if not _a34_dating(x):
+        if not _a35_dating(x):
             continue
         span = age_span(_shown(x, "wants_age"))
-        if span is not None and not _a34_fits(span, y_years, _shown(y, "age_band")):
+        if span is not None and not _a35_fits(span, y_years, _shown(y, "age_band")):
             return False
     return True
 
 
-def _a34_age_of(birthday, year):
+def _a35_age_of(birthday, year):
     m = re.fullmatch(r"(\d{4})-\d{2}-\d{2}", str(birthday)[:10]) if isinstance(birthday, str) else None
     if m is None or type(year) is not int:
         return "unreadable"
-    return min(max(year - int(m.group(1)), _A34_YOUNGEST), _A34_OLDEST)
+    return min(max(year - int(m.group(1)), _A35_YOUNGEST), _A35_OLDEST)
 
 
-def _a34_in_force(entries, change):
+def _a35_in_force(entries, change):
     """The value in force at this change: the last entry logged before it (an entry is logged at the board's change
     count before what it moves is written, so it holds from the next change on), or None."""
     got = None
@@ -1733,15 +1733,15 @@ def _dating_age_problems(board, introductions: list, followups: list, opportunit
         for e in ages.get("birthdays") or ():
             if isinstance(e, tuple) and len(e) == 3 and type(e[0]) is int:
                 births.setdefault(e[1], []).append((e[0], e[2]))
-        for change, person in board.person_events():
+        for change, _, person in board.person_events():
             has = getattr(person, "age_years", None)
-            birthday = _a34_in_force(births.get(getattr(person, "id", None), ()), change)
-            year = _a34_in_force(years, change)
+            birthday = _a35_in_force(births.get(getattr(person, "id", None), ()), change)
+            year = _a35_in_force(years, change)
             if birthday is not None:
-                if has != _a34_age_of(birthday, year):
+                if has != _a35_age_of(birthday, year):
                     out.append(f"person {getattr(person, 'id', '')} at change {change}: the age on the board is not "
                                f"the one their birthday gives for the year in force")
-            elif has is not None and (type(has) is not int or has not in _a34_band_ages(person.age_band)):
+            elif has is not None and (type(has) is not int or has not in _a35_band_ages(person.age_band)):
                 out.append(f"person {getattr(person, 'id', '')} at change {change}: an age their age band can't hold")
 
     every = {l.person_id: l for l in board.listings(include_withdrawn=True)}
@@ -1763,7 +1763,7 @@ def _dating_age_problems(board, introductions: list, followups: list, opportunit
         live = live_at(change)
         pa, pb = intro.get("person_a"), intro.get("person_b")
         a, b = live.get(pa), live.get(pb)
-        if a is not None and b is not None and not _a34_pair_ok(a, years_of(pa, change), b, years_of(pb, change)):
+        if a is not None and b is not None and not _a35_pair_ok(a, years_of(pa, change), b, years_of(pb, change)):
             out.append(f"introduction {intro.get('intro_id')} at change {change} fails the dating age rule")
     for n, fu in enumerate(followups):
         if not isinstance(fu, dict) or fu.get("question_id") != "also_offer":
@@ -1775,9 +1775,9 @@ def _dating_age_problems(board, introductions: list, followups: list, opportunit
             continue  # R5 reports what it quotes
         sources = [l for l in live.values() if l.owner != asked.owner and l.notify_close
                    and _shown(l, "seeking") == fu.get("offer_add") and _shown(l, "offering") == fu.get("seek_add")]
-        if _a34_dating(asked) or (sources and all(_a34_dating(l) for l in sources)):
+        if _a35_dating(asked) or (sources and all(_a35_dating(l) for l in sources)):
             out.append(f"question {n} at change {change}: an \"also offer\" question involves a dating listing")
-        elif sources and not any(_a34_pair_ok(asked, years_of(asked.person_id, change), l,
+        elif sources and not any(_a35_pair_ok(asked, years_of(asked.person_id, change), l,
                                               years_of(l.person_id, change)) for l in sources):
             out.append(f"question {n} at change {change} fails the dating age rule")
     versions = {(v.person_id, v.version): v for v in board.history()}
@@ -1788,7 +1788,7 @@ def _dating_age_problems(board, introductions: list, followups: list, opportunit
         mine = op.get("mine") if isinstance(op.get("mine"), dict) else {}
         kind = mine.get("kind")
         kind = kind.get("value") if isinstance(kind, dict) else kind
-        if _a34_dating(theirs) or kind == "dating":
+        if _a35_dating(theirs) or kind == "dating":
             out.append(f"opportunity {n}: an opportunity involves a dating listing")
     return out
 
@@ -2783,7 +2783,7 @@ def _might_pair(x, x_person, y, y_person) -> bool:
     record), verified people only holds, every shown wish that says something is met
     exactly by the other's own shown detail of that name, and for dating the other's shown gender is wanted (or every
     gender is) and every age their shown band can hold meets the shown wanted ages by the exact age rule's worst case
-    (A34's own copy: _a34_fits with no age; both must be shown)."""
+    (A35's own copy: _a35_fits with no age; both must be shown)."""
     if not _might_meet(x, y) or not _holders_allowed(x, _tokens_of(x_person), y, _tokens_of(y_person)):
         return False
     for a, b, other in ((x, y, y_person), (y, x, x_person)):
@@ -2805,7 +2805,7 @@ def _might_pair(x, x_person, y, y_person) -> bool:
             if not (set(GENDERS) <= wanted or shown(b, "gender") in wanted):
                 return False
             span, band = age_span(shown(a, "wants_age")), shown(b, "age_band")
-            if span is None or not _a34_fits(span, None, band):
+            if span is None or not _a35_fits(span, None, band):
                 return False
     return True
 
@@ -4045,7 +4045,7 @@ def _a28_found(text: str, forms: set) -> bool:
 
 
 def _carries_age(obj, depth: int = 0) -> bool:
-    """A28's structural walk: anything that could carry the age someone turns this year (TRUST.md #171): a dict key
+    """A28's structural walk: anything that could carry the age someone turns this year (TRUST.md #172): a dict key
     "age_years", an object (not a dict) with an age_years attribute, or a schema.Person, anywhere inside. Searching text
     for a bare number is unworkable (every count and time has numbers), so this looks for where an age would be kept;
     what was sent to the Matchmaker AI is read entry by entry by A8 and A32."""

@@ -637,7 +637,7 @@ if __name__ == "__main__":
 
 class ExactAges(unittest.TestCase):
     """A stated range is checked against the age each person turns this year, from the birthday their band comes from
-    (Person.age_years), kept hidden: only bands are shown (SPEC §5, TRUST.md #171). "lo-hi" meets people turning lo + 1
+    (Person.age_years), kept hidden: only bands are shown (SPEC §5, TRUST.md #172). "lo-hi" meets people turning lo + 1
     to hi this year, both ways, after the Matchmaker AI's verdict; neither a wide net nor a close match widens it."""
 
     def test_the_rule_on_a_birthday_both_edges(self):
@@ -728,7 +728,7 @@ class ExactAges(unittest.TestCase):
         hidden = replace_field(L("him"), "age_band", HIDDEN)
         self.assertFalse(dating_ages_met(L("her"), Pp("her"), hidden, Pp("him")))
         proposal = Proposal("her", "old", True, True, 1.0, 1.0, 0.1, ("city",), ())
-        self.assertIsNone(w.exit_introduction(proposal, board))
+        self.assertIsNone(w.exit_introduction(proposal, board, board.changes))
         self.assertEqual(w.receipts[-1].check, "dating_ages_met")
 
     def test_two_ages_inside_one_band_are_judged_and_scored_alike(self):

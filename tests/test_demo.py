@@ -461,7 +461,7 @@ class Notifications(unittest.TestCase):
         repair_people(s, questions=False)
         s.run_matchmaker()
         # Only "Want to include close matches?", which has its own switch: the close match went one way to Mia, so to
-        # Ken it looks like no match yet (TRUST.md #171). No question from anyone else.
+        # Ken it looks like no match yet (TRUST.md #172). No question from anyone else.
         self.assertEqual([q["question_id"] for q in s.phone_state("B")["listings"][0]["followups"]], ["broaden"])
 
     def test_changing_your_name_updates_live_listings(self):

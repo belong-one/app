@@ -187,7 +187,7 @@ def age_band_on(birthday, today) -> Optional[str]:
     from a birthday by. The band is that of their age on 31 December last year (today's year minus their birth year,
     less one), the same for everyone born in one year, so every band moves on the same day for everyone (1 January)
     and never on the person's own birthday, and a band never sets apart someone born on 1 January: the day a band
-    changes says nothing about the month and day they were born (TRUST.md #137, #171). None when either isn't a date
+    changes says nothing about the month and day they were born (TRUST.md #137, #172). None when either isn't a date
     or their age today is under YOUNGEST (someone YOUNGEST today is in the first band); an age past OLDEST is the last
     band."""
     born, now = calendar_date(birthday), calendar_date(today)
@@ -232,7 +232,7 @@ def _span_ok(span) -> bool:
 
 def ages_meet(span, age_years, band) -> bool:
     """A stated dating age range (span: (lo, hi) years, as age_span reads it) against one person (SPEC §5, TRUST.md
-    #171): met only if every age they are during this calendar year lies inside it, so "lo-hi" meets people turning
+    #172): met only if every age they are during this calendar year lies inside it, so "lo-hi" meets people turning
     lo + 1 to hi this year (a range starting at YOUNGEST also meets people turning YOUNGEST). In this order:
       1. their shown age band (band) must be a band, read before anything else: a hidden or missing band never meets a
          stated range, whatever their age;
@@ -543,7 +543,7 @@ class Person:
     # Warden in fixed batches (Warden.held_changed); read only by holders only (Listing.holders_only): never on a
     # listing, never shown, never in an output or a request to the Matchmaker AI.
     held: tuple = ()
-    # The age they turn this calendar year (SPEC §5, TRUST.md #171): the year in force on the board's one clock minus
+    # The age they turn this calendar year (SPEC §5, TRUST.md #172): the year in force on the board's one clock minus
     # their birth year, clamped to YOUNGEST..OLDEST (age_facts), from the same birthday their age band comes from, so
     # it always agrees with it. None without a birthday (an account kept from before birthdays, a synthetic person, a
     # fixture): then a stated range must hold the whole band. An account fact like held, never stored, always worked

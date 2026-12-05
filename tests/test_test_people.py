@@ -444,9 +444,9 @@ if __name__ == "__main__":
 
 class TheNewYear(unittest.TestCase):
     def test_test_people_move_with_the_year_and_stay_on_the_board(self):
-        """Across 1 January a test person's band and age move like an account's (TRUST.md #171): one whose band moves
+        """Across 1 January a test person's band and age move like an account's (TRUST.md #172): one whose band moves
         has its listing re-checked by the Warden with the new band and stays on the board; one whose band stays has
-        only its age moved, in the Warden's one yearly batch; the audit (A34) rebuilds both on its own."""
+        only its age moved, in the Warden's one yearly batch; the audit (A35) rebuilds both on its own."""
         import secrets
         from belong.accounts import AccountStore
         from belong.warden import Clock
@@ -466,13 +466,13 @@ class TheNewYear(unittest.TestCase):
             self.assertEqual((s.board.person("test1").age_band, s.board.person("test1").age_years), ("35-39", 36))
             self.assertEqual(s.board.listing("test1").get("age_band").value, "35-39")
             self.assertEqual((s.board.person("test2").age_band, s.board.person("test2").age_years), ("35-39", 37))
-            self.assertEqual([f for f in s._leak_report()["findings"] if f["audit"] == "A34"], [])
+            self.assertEqual([f for f in s._leak_report()["findings"] if f["audit"] == "A35"], [])
         finally:
             s.store.close()
 
     def test_an_introduction_held_back_with_a_test_person_reaches_neither_the_phone_nor_the_browser(self):
         """Held back (here at the daily limit), it would tell that a pair reached the Warden, which for dating means
-        both ages fitted (TRUST.md #171): no receipt of it on the real person's phone, and no line of it in their
+        both ages fitted (TRUST.md #172): no receipt of it on the real person's phone, and no line of it in their
         browser's view of the log, even with nobody seated on the other side. The presenter's own log keeps it."""
         s = probe._real_world(5)
         try:

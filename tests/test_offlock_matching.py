@@ -110,14 +110,14 @@ class Gate:
     def held(self):
         real, gate = LLMMatcher.match, self
 
-        def match(m, board, focus=None, load=None, known=(), publish=True):
+        def match(m, board, focus=None, load=None, known=(), publish=True, seen=None):
             gate.calls += 1
             if publish:
-                return real(m, board, focus, load, known, publish)
+                return real(m, board, focus, load, known, publish, seen)
             if not gate.after:
                 gate.entered.set()
                 assert gate.go.wait(20)
-            out = real(m, board, focus, load, known, publish)
+            out = real(m, board, focus, load, known, publish, seen)
             if gate.after:  # its requests made and staged, the run not yet applied
                 gate.entered.set()
                 assert gate.go.wait(20)
@@ -194,15 +194,15 @@ class Responsive(unittest.TestCase):
 
     def test_the_run_is_computed_off_the_lock(self):
         s, *_ = world()
-        seen = []
+        calls = []
         real = LLMMatcher.match
 
-        def match(m, board, focus=None, load=None, known=(), publish=True):
-            seen.append((publish, s.lock.locked(), board is s.board, board.read_only))
-            return real(m, board, focus, load, known, publish)
+        def match(m, board, focus=None, load=None, known=(), publish=True, seen=None):
+            calls.append((publish, s.lock.locked(), board is s.board, board.read_only))
+            return real(m, board, focus, load, known, publish, seen)
         with mock.patch.object(LLMMatcher, "match", match):
             beat(s)
-        self.assertEqual(seen, [(False, False, False, True)])
+        self.assertEqual(calls, [(False, False, False, True)])
 
 
 class Requests(Site):
@@ -438,8 +438,8 @@ class HeldRequests(unittest.TestCase):
         embedder.calls.clear()
         real = LLMMatcher.match
 
-        def fails_after(m, board, focus=None, load=None, known=(), publish=True):
-            real(m, board, focus, load, known, publish)
+        def fails_after(m, board, focus=None, load=None, known=(), publish=True, seen=None):
+            real(m, board, focus, load, known, publish, seen)
             raise RuntimeError("the compute failed after making its requests")
         with mock.patch.object(LLMMatcher, "match", fails_after):
             with self.assertRaises(RuntimeError):

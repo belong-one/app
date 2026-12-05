@@ -58,7 +58,7 @@ def board_of(*listings):
     w, board = warden(), Marketboard()
     for l in listings:
         band = l.get("age_band").value
-        # Each with a birthday: the age they turn this year is the band's first (schema.band_ages; TRUST.md #171).
+        # Each with a birthday: the age they turn this year is the band's first (schema.band_ages; TRUST.md #172).
         result = w.admit(Person(l.person_id, True, band, "t", gender_on(l), age_years=band_ages(band)[0]), l, board)
         assert result.accepted, (l.person_id, result.problems)
     return w, board

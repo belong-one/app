@@ -1409,7 +1409,7 @@ def verified_only_met(a: Listing, a_person, b: Listing, b_person) -> bool:
 
 
 def dating_ages_met(a: Listing, a_person, b: Listing, b_person) -> bool:
-    """A stated dating age range (SPEC §5, TRUST.md #171), both ways: a listing that shows kind dating and a range
+    """A stated dating age range (SPEC §5, TRUST.md #172), both ways: a listing that shows kind dating and a range
     ("wants_age", schema.age_span) is paired only with someone whose age this year (Person.age_years, from the board,
     never the Matchmaker's word) meets it exactly (schema.ages_meet), which fails a hidden or missing shown age band
     first, and holds the whole band by its worst case for someone with no birthday. True for every other pair, so its
@@ -1629,14 +1629,14 @@ def age_write(board_record: Person, person, live: bool) -> "Person | None":
 def intro_known_to(intro, person_id: str, passed_on) -> bool:
     """Does this listing's person know of this introduction: it's theirs, and not a close match for the other person
     that hasn't been passed on (passed_on: the intro ids passed on). "Include close matches?" is withheld only by one
-    they know of (TRUST.md #171)."""
+    they know of (TRUST.md #172)."""
     return person_id in (intro.person_a, intro.person_b) and \
         (not intro.one_way_to or intro.one_way_to == person_id or intro.intro_id in passed_on)
 
 
 def also_offer_dating(me: Listing, them: Listing) -> bool:
     """Is either listing of an "also offer" question one that shows kind dating? Such a question is never asked: it
-    would tell an age fit without an introduction (TRUST.md #171)."""
+    would tell an age fit without an introduction (TRUST.md #172)."""
     return "dating" in (me.shown().get("kind"), them.shown().get("kind"))
 
 
@@ -4372,7 +4372,7 @@ class Warden:
         return done
 
     def ages_changed(self, people, board: Marketboard) -> list:
-        """A batch of yearly age moves (SPEC §5, TRUST.md #171): when the year in force moves on, everyone on the board
+        """A batch of yearly age moves (SPEC §5, TRUST.md #172): when the year in force moves on, everyone on the board
         whose only change is the age they turn this year (Person.age_years), and anyone with no live listing whose age
         band moved with it. Each is put on the board (Marketboard.set_person) only if all of these hold: they are on it;
         their record is the board's in every fact but age_years, held and age_band; the new age is an int in 18..99, at
@@ -4706,7 +4706,7 @@ class Warden:
         doesn't need the opt-in to questions. Instead: about nobody, only while close matches are
         off, only to a listing with no match yet that it knows of, and only ever once per listing. An introduction
         counts only if its person knows of it: a close match that went one way to the other person and wasn't passed
-        on is no match for this one, so the question never tells them it exists (TRUST.md #171)."""
+        on is no match for this one, so the question never tells them it exists (TRUST.md #172)."""
         pid = followup.person_id
         subject = {"p": pid}
         if not self._receipt("followup_no_subject", not followup.about, subject):

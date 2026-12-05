@@ -9,7 +9,7 @@ every one.
      the opt-ins. The judge never adds a pair these bounds refuse, and these bounds never make a pair. A stated dating
      age range is read here on shown age bands only (could anyone in the band meet it); the exact age each person turns
      this year (Person.age_years) is applied only after the judge's verdict, to a pair that would otherwise be proposed
-     (matcher.ages_ok), so the judge never gets it and which pairs it is asked about never depends on it (TRUST.md #171).
+     (matcher.ages_ok), so the judge never gets it and which pairs it is asked about never depends on it (TRUST.md #172).
   2. The judge, a callable injected from outside this package (plain data in, plain data out), decides every pair that
      passes them: does each offer what the other wants, from their shown phrases, topics, open details and
      descriptions. Per direction "match", "close" or "no"; a fit in [0, 1] for ranking; and per listing whether it
@@ -1370,7 +1370,7 @@ class LLMMatcher:
             a_wants, b_wants = b_wants, a_wants
         proposal = self._proposal(run, *pair, (a_wants, b_wants, fit), hard)
         if proposal is not None and not ages_ok(run, *pair):
-            return None  # a stated dating age range, exactly, after the verdict (TRUST.md #171)
+            return None  # a stated dating age range, exactly, after the verdict (TRUST.md #172)
         return proposal if proposal is not None and not proposal.close else None
 
     def sent_embeddings(self) -> list:

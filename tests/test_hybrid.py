@@ -1348,7 +1348,7 @@ class TheJudgeSeesPairsWhateverTheirWords(unittest.TestCase):
 
 class StatedAgesAfterTheVerdict(unittest.TestCase):
     """A stated dating age range is read before the judge on shown bands only, and checked exactly, on the age each
-    person turns this year, only after its verdict (matcher.ages_ok; TRUST.md #171)."""
+    person turns this year, only after its verdict (matcher.ages_ok; TRUST.md #172)."""
 
     def board(self, his_years, close=False, exactness=0.6):
         from belong.schema import SHOWN, Field, Listing, Person

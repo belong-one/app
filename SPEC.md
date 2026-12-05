@@ -33,7 +33,7 @@ never changes them. The birthday is a private account fact: only the age band wo
 (`schema.age_band_on`: the band of their age on 31 December last year, the same for everyone born in one year, so bands
 move for everyone on 1 January and never on a birthday, whose month and day the change would give away), and the age
 they turn this year (`schema.age_facts`, `Person.age_years`, kept hidden) is used only to check a stated dating age
-range (§5, TRUST.md #171). Both are worked out for the year of the board's one clock (real time for real accounts; the
+range (§5, TRUST.md #172). Both are worked out for the year of the board's one clock (real time for real accounts; the
 demo's clock in the demo, never behind the real year) and move when it does (`DemoSession.refresh_age_bands`: a moved band through the Warden's
 re-check of every live listing, an age alone in the Warden's one yearly batch, `Warden.ages_changed`; an account kept
 from before birthdays adds its own once, `DemoSession.set_birthday`); the birthday itself is never on a listing, never
@@ -628,7 +628,7 @@ and places also drop every accent (`schema.plain_place`). Values are stored as w
   `schema.band_could_meet`), so the judge never gets the age and which pairs it is asked about never depends on it. A
   hidden or missing band never meets a stated range; someone with no birthday must fit it with their whole band. Neither
   a wide net nor a close match widens a stated range, and "also offer" is never asked between dating listings
-  (TRUST.md #171). Everything else is "other". **Whether what one looks for is what the other offers is the
+  (TRUST.md #172). Everything else is "other". **Whether what one looks for is what the other offers is the
   Matchmaker AI's verdict** (§8.3), read from what both show (their "looking for" / "you are" phrases, topics, open
   details, same-named ones whose values are words included) and their descriptions: code holds no rule about words,
   no list of activities, roles, synonyms or social words, and no word decides, proposes or refuses a pair. Every

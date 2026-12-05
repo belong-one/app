@@ -1372,7 +1372,7 @@ class AgentProbes(unittest.TestCase):
 
     def test_the_dating_age_attacks_are_blocked_and_each_is_stopped_by_its_rule(self):
         """A stated dating age range checked against the age each person turns this year, kept hidden
-        (probe._dating_age_attacks; TRUST.md #171): every attack blocked by the rule it names, in the full suite too, and
+        (probe._dating_age_attacks; TRUST.md #172): every attack blocked by the rule it names, in the full suite too, and
         each gets through once that rule is taken out (their controls still go through, so a rule that refused
         everything wouldn't count)."""
         results = probe.dating_age_attack_results(1)
@@ -1418,8 +1418,8 @@ class AgentProbes(unittest.TestCase):
             return {**real_phone(self, slot), "age_years": self.slots[slot].person.age_years}
 
         def forget_known(real=hybrid.LLMMatcher.match):
-            return lambda self, board, focus=None, load=None, known=(), seen=None: real(self, board, focus, load, (),
-                                                                                         seen)
+            return lambda self, board, focus=None, load=None, known=(), publish=True, seen=None: real(
+                self, board, focus, load, (), publish, seen)
 
         def no_seen(real=matcher_module.Bounds.finish):
             return lambda self, *a, **k: real(self, *a, **{**k, "seen": None}) if "seen" in k else \

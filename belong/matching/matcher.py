@@ -105,7 +105,7 @@ def _dating_met(ap: ParsedIntent, av: ShownView, bv: ShownView) -> bool:
 
 
 def ages_ok(run: "Reading", a: str, b: str) -> bool:
-    """A stated dating age range, both ways, exactly (SPEC §5, TRUST.md #171): for each of the two that is dating and
+    """A stated dating age range, both ways, exactly (SPEC §5, TRUST.md #172): for each of the two that is dating and
     states a range, the other's age this year (run.ages, Person.age_years from the board) must meet it by
     schema.ages_meet, which fails a hidden or missing shown age band before it reads the age. Applied only after the
     Matchmaker AI's verdict, to a pair that would otherwise be proposed (hybrid.LLMMatcher.match, proposal_for), never
@@ -381,7 +381,7 @@ class Bounds:
         seen: the listings with an introduction their person knows of (the demo passes them), or None. Given,
         "include close matches?" is withheld only from those: a pair the Matchmaker AI approved that was capped, held
         back, or went one way to the other person looks exactly like "no match yet", so the question never tells that
-        someone passed a stated age range (TRUST.md #171). None (the simulation and tests): any candidate or earlier
+        someone passed a stated age range (TRUST.md #172). None (the simulation and tests): any candidate or earlier
         match withholds it, as before."""
         listings, followups = run.listings, list(run.followups)
         has_match = {pid for p in candidates for pid in (p.person_a, p.person_b)} | set(matched)

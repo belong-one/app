@@ -294,8 +294,12 @@ class Rules(unittest.TestCase):
                                 t["name"])
             else:
                 self.assertEqual(t["annotations"], {"readOnlyHint": True, "openWorldHint": False}, t["name"])
-        for name in ("answer", "send_message", "set_visibility"):
-            self.assertIn(connected.NEVER_BY_OTHERS, connected.BY_NAME[name]["description"])
+        for name in connected.WRITES:  # every write, not only those that reach someone else
+            self.assertTrue(connected.BY_NAME[name]["description"].endswith(connected.NEVER_BY_OTHERS), name)
+            self.assertEqual(connected.BY_NAME[name]["description"].count(connected.NEVER_BY_OTHERS), 1, name)
+        # The AI acts for the person, never as a party to a connection.
+        self.assertEqual(connected.BY_NAME["connections"]["description"],
+                         "The people the person is connected with: both said yes.")
         for name in ("answer", "send_message", "start_matching", "answer_question", "react_to_message"):
             self.assertTrue(connected.BY_NAME[name]["annotations"]["openWorldHint"], name)
         self.assertNotIn("account:manage", {t["scope"] for t in connected.TABLE})

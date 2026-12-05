@@ -131,6 +131,28 @@ class Connected(unittest.TestCase):
         self.assertNotIn("connected_note", got)
         self.assertEqual(a20(s), [])
 
+    def test_an_answer_not_shaped_as_its_question_asks_is_refused_and_the_question_stays(self):
+        """An empty answer, mixed keys or a yes that isn't true or false never counts as a no: it is refused with the
+        tools' own words and the question is still there to answer."""
+        s = new_session(people=0)
+        c = Client(s, "Mia", known=True)
+        lid = c.data("save_listing", kiln(city="Braga"))["listing"]["listing_id"]
+        c.data("start_matching", {"listing_id": lid})
+        with s.lock:
+            s.run_matchmaker()
+        q = next(q for q in c.data("questions")["questions"] if q["answer_type"] == "yes_no")
+        for bad in ({}, {"yes": True, "min": 20}, {"min": 20, "max": 30}, {"yes": 1}):
+            out = c.call("answer_question", {"listing_id": lid, "question_id": q["question_id"], "answer": bad})
+            self.assertTrue(out["isError"], bad)
+            self.assertEqual(out["content"][0]["text"], connected.BAD_ARGS)
+            self.assertIn(q["question_id"], [x["question_id"] for x in c.data("questions")["questions"]], bad)
+        self.assertFalse(connected._answer_fits({"answer": {"type": "age_range"}}, {"min": 20.5, "max": 30}))
+        self.assertTrue(connected._answer_fits({"answer": {"type": "age_range"}}, {"min": 20, "max": 30}))
+        out = c.call("answer_question", {"listing_id": lid, "question_id": q["question_id"], "answer": {"yes": False}})
+        self.assertFalse(out.get("isError"), out)
+        self.assertNotIn(q["question_id"], [x["question_id"] for x in c.data("questions")["questions"]])
+        self.assertEqual(a20(s), [])
+
 
 class Drafts(unittest.TestCase):
     """One account whose AI drafts and changes listings."""

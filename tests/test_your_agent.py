@@ -64,6 +64,15 @@ class FirstSignIn(unittest.TestCase):
         s.verify("A", "Ines", born(34), "woman")  # signing in again doesn't greet again
         self.assertEqual(len(s.phone_state("A")["main_chat"]), 1)
 
+    def test_the_greetings_promise_a_tap_only_where_the_code_waits_for_one(self):
+        """Both openings say what reaches another person waits for their tap, and name the one tool that acts at once
+        (send_message, outside main_agent.REACHES_OTHERS): never a tap promised for a message that sends when asked."""
+        at_once = {t["name"] for t in main_agent.MAIN_TOOLS} - main_agent.REACHES_OTHERS
+        self.assertIn("send_message", at_once)
+        for words in (main_agent.MAIN_CHAT_START, main_agent.greeting("Ines"), main_agent.greeting("")):
+            self.assertIn("waits here for your tap", words)
+            self.assertIn("except a message to someone you're connected with, which I send when you ask", words)
+
     def test_signing_up_through_a_door_greets_them_the_same_way(self):
         """An unverified account, opened through the door, gets the same first greeting as one opened through the ID
         check, once."""

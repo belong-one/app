@@ -1341,7 +1341,8 @@ class DemoSession:
             if len(self._wire_before) > 10_000:
                 self._wire_before = set()
             self._embed_wire_before = getattr(self, "_embed_wire_before", set()) | {
-                json.dumps(r, ensure_ascii=False, sort_keys=True) for r in old.embed_payloads}
+                json.dumps(r, ensure_ascii=False, sort_keys=True)
+                for r in [*old.embed_payloads, *(x["request"] for x in getattr(self, "_embed_backlog", ()))]}
             if len(self._embed_wire_before) > 10_000:
                 self._embed_wire_before = set()
         self.matcher, self.matchmaker_status = self._make_matchmaker()
@@ -1349,6 +1350,10 @@ class DemoSession:
         self._wire_from = model.sent_dropped + len(model.sent) if isinstance(model, OpenAIJudge) else 0
         embed = getattr(self._embedder, "judge", None)
         self._embed_wire_from = embed.sent_dropped + len(embed.sent) if isinstance(embed, OpenAIEmbedder) else 0
+        # The embedding requests this Matchmaker kept, as the audit reads them however many it lets go (_embed_take).
+        self._embed_taken, self._embed_backlog, self._embed_audited, self._embed_lost = 0, [], set(), 0
+        self._embed_read = set()  # digests of every whole kept request (labels and board change too) an audit had
+        self._embed_of = self.matcher
         # Without kept accounts: phones A and B, plus a phone for each synthetic person taken over. With them
         # (attach_store): only the accounts signed in since, each seated on a random slot of its own (seat), and the
         # people taken over.
@@ -5129,6 +5134,7 @@ class DemoSession:
             if run.off:
                 run.matcher.publish()
                 published = True
+            self._embed_take()  # before the Matchmaker can let this run's embedding requests go
             return self._apply_run(run)
         finally:
             run.done = True
@@ -9039,6 +9045,7 @@ class DemoSession:
                   embed_requests=embed_requests, embed_wire=list(embed_wire),
                   embed_wire_checked=None if embed_checked is None else (list(embed_checked[0]), set(embed_checked[1])),
                   embed_wire_texts=embed_texts if embed_texts == () else list(embed_texts),
+                  embed_earlier=set(getattr(self, "_embed_audited", ())), embed_lost=getattr(self, "_embed_lost", 0),
                   suggestions=list(self.outputs["suggestions"]), opportunities=list(self.outputs["opportunities"]),
                   asks=list(self.outputs["asks"]),
                   close_passed=dict(self.close_passed), close_passed_after=dict(self.close_passed_after),
@@ -9228,8 +9235,19 @@ class DemoSession:
 
     def _embed_sent(self) -> tuple:
         """For the leak audit (A32): the same as _judge_sent, for the embedder, and the texts each request in its own
-        record went out as ([(request, texts)])."""
+        record went out as ([(request, texts)]), with two differences. The requests are every one the Matchmaker keeps
+        and every one it has let go since the last audit that no audit has had yet (_embed_take), and the embedder's own
+        record is compared with them, and with those earlier audits had (_embed_audited, as digests), whatever the
+        Matchmaker has let go; only while one was let go before it was taken (_embed_lost) is it not. Lock held: what
+        it returns is the audit's from here on (each request it hands over counts as audited)."""
+        self._embed_take()
         sent = self.matcher.sent_embeddings()
+        if hasattr(self, "_embed_backlog"):
+            now = {self._embed_digest(x) for x in sent}
+            sent += [x for x in self._embed_backlog if self._embed_digest(x) not in now]
+            self._embed_audited |= {self._embed_digest(x["request"]) for x in sent}
+            self._embed_read |= {self._embed_digest(x) for x in sent}
+            self._embed_backlog = []
         embed = getattr(self._embedder, "judge", None)
         if not isinstance(embed, OpenAIEmbedder):
             return sent, (), None, ()
@@ -9239,7 +9257,36 @@ class DemoSession:
         went = [(r, t) for r, t in zip(sent_out[start:], inputs[start:])
                 if not before or json.dumps(r, ensure_ascii=False, sort_keys=True) not in before]
         wire = [r for r, _ in went]
-        return sent, ([] if self.matcher.embed_dropped else wire), (wire, set(self.warden.embed_passed)), went
+        return sent, wire, (wire, set(self.warden.embed_passed)), went
+
+    @staticmethod
+    def _embed_digest(value) -> bytes:
+        return hashlib.sha256(json.dumps(value, ensure_ascii=False, sort_keys=True).encode()).digest()
+
+    def _embed_take(self) -> None:
+        """Lock held: every embedding request the Matchmaker kept since the last call, taken from its record before it
+        lets them go (hybrid.PAYLOADS_KEPT; called after every run and when the audit reads), so the audit is handed
+        each request once at least, entry by entry, however many go out between two audits: one no audit has had yet
+        is held here (_embed_backlog, each kept request, with its labels and board change, once) until the next audit
+        has it. One let go before it was taken
+        is counted (_embed_lost): then the audit can't compare what went out with what was kept (leaks embed_lost)."""
+        m = self.matcher
+        if not isinstance(m, LLMMatcher) or not hasattr(self, "_embed_taken"):
+            return
+        if getattr(self, "_embed_of", None) is not m:  # another Matchmaker's record: read from its start
+            self._embed_of, self._embed_taken = m, 0
+        start = self._embed_taken - m.embed_dropped
+        if start < 0:
+            self._embed_lost += -start
+            start = 0
+        held = {self._embed_digest(x) for x in self._embed_backlog}
+        for request, labels, change in zip(m.embed_payloads[start:], m.embed_labels[start:], m.embed_changes[start:]):
+            sent = {"request": request, "labels": dict(labels), "board_change": change}
+            digest = self._embed_digest(sent)
+            if digest not in held and digest not in self._embed_read:
+                held.add(digest)
+                self._embed_backlog.append(sent)
+        self._embed_taken = m.embed_dropped + len(m.embed_payloads)
 
     def _judge_sent_count(self) -> tuple:
         """How many requests the Matchmaker AI's judge and embedder have been sent, by both records (the audit runs

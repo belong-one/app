@@ -170,6 +170,31 @@ class TheAuditOfWhatTheAIIsSent(unittest.TestCase):
         self.assertTrue(unkept([]))
         self.assertEqual(unkept([kept]), [])
 
+    def test_a_request_an_earlier_audit_read_is_still_kept_once_let_go(self):
+        """A request the Matchmaker has let go is still one the audit read when an earlier audit was handed it
+        (embed_earlier, by digest): its texts and its place in the embedder's record raise no false alarm, while another
+        request's digest excuses nothing. While requests were let go before any audit had them (embed_lost), the texts
+        are still read against their own request."""
+        import hashlib
+        from belong.leaks import _embed_texts
+        w, board = mirror_makers()
+        request = {"listings": {"c1": {"description": board.listing("tm2").intent_text}}}
+        other = {"listings": {"c1": {"description": board.listing("tm1").intent_text}}}
+
+        def digest(r):
+            return hashlib.sha256(json.dumps(r, ensure_ascii=False, sort_keys=True).encode()).digest()
+
+        def found(earlier, texts=None, lost=0):
+            report = leak_report(board, [], [], [], [], set(), 20, 15, embed_requests=[], embed_wire=[request],
+                                 embed_wire_texts=[(request, texts or _embed_texts(request))], embed_earlier=earlier,
+                                 embed_lost=lost)
+            return [f["detail"] for f in report["findings"] if f["audit"] == "A32"]
+        self.assertEqual(found({digest(request)}), [])
+        self.assertEqual(len(found({digest(other)})), 2)  # neither in the record nor its texts
+        self.assertEqual(len(found(None)), 2)
+        self.assertEqual(found(None, lost=1), [])
+        self.assertTrue(found({digest(request)}, texts=[t + " more" for t in _embed_texts(request)], lost=1))
+
     def test_read_against_the_board_as_it_was_when_sent(self):
         """Someone hiding a detail after a request went out raises no false alarm; the same text in a request built
         after it is a finding."""

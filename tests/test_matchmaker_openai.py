@@ -648,6 +648,42 @@ class TheDemoWithTheMatchmakerAI(unittest.TestCase):
         findings = s.room_state()["leak_report"]["findings"]
         self.assertTrue([f for f in findings if f["audit"] == "A32"], findings)
 
+    def test_the_embedders_record_is_audited_whatever_the_matchmaker_lets_go(self):
+        """Once the Matchmaker lets old embedding requests go (hybrid.PAYLOADS_KEPT), the audit is still handed each
+        one (DemoSession._embed_take) and still compares the embedder's own record with them (A32): no false alarm for
+        a request it let go, and still a finding for texts of a request nobody kept."""
+        from belong.leaks import _embed_texts
+
+        def yes(request):
+            return {"pairs": [{"candidate": c, "focus_wants": "match", "candidate_wants": "match", "fit": 0.95}
+                              for c in request["candidates"]], "hunts_one_person": []}
+        e, stub, _ = embedder(vectors)
+        s = DemoSession(seed=7, agent=None, matchmaker=yes, embedder=e)
+        s.run_inline = True
+        climbers(s)
+        s.run_matchmaker()
+        first = len(stub.calls)
+        s.matcher.payloads_kept = 1  # from now on only the last request is kept
+        s.agent_message("B", "Looking for a climbing partner in Osaka. I'm free weekends, I'm an intermediate climber "
+                             "and I also like jazz and coffee.")
+        s.submit("B", fill(s.slots["B"].draft, hidden={"religion": "Buddhist"}))
+        s.run_matchmaker()  # B's new version: one more request, and every earlier one let go
+        self.assertGreater(len(stub.calls), first)
+        self.assertGreaterEqual(s.matcher.embed_dropped, first)
+        report = s.room_state()["leak_report"]
+        self.assertTrue(report["ok"], report["findings"])
+        self.assertEqual(report["checked"]["embed_wire"], len(stub.calls))  # compared, though most were let go
+        self.assertEqual(report["checked"]["embed_wire_texts"], len(stub.calls))
+        self.assertEqual(report["checked"]["embed_requests"], len(stub.calls))
+        report = s.room_state()["leak_report"]  # and again, once those are an earlier audit's
+        self.assertTrue(report["ok"], report["findings"])
+        unkept = {"listings": {"c1": {"description": "a request no Matchmaker made"}}}
+        e.sent.append(unkept)
+        e.sent_inputs.append(_embed_texts(unkept))
+        s.changes += 1  # the audit runs again
+        findings = s.room_state()["leak_report"]["findings"]
+        self.assertTrue([f for f in findings if f["audit"] == "A32" and "not kept" in f["detail"]], findings)
+
     def test_a_stub_judges_the_phones_pairs_and_every_check_still_runs(self):
         asked = []
 

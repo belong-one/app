@@ -82,8 +82,10 @@ Audits:
                               what its listing showed, nothing of anyone's first name, id or hidden
                               text outside that listing's own shown text), each entry JSON that reads
                               back as itself; every request the embedder's own record says went out
-                              was kept (while none were let go) and passed the Warden's check
-                              (embed_wire_checked); and the texts that record says each request
+                              was kept, here or read by an earlier audit (embed_earlier: a request
+                              let go since is still one an audit read; not read only while some were
+                              let go before any audit had them, embed_lost), and passed the Warden's
+                              check (embed_wire_checked); and the texts that record says each request
                               went out as are exactly the entries and their parts as this code
                               renders them with its own copy of the rule (the whole entry as JSON;
                               what it wants, as plain text: looking_for, topics, then each "them" and
@@ -662,7 +664,8 @@ def leak_report(board, introductions: list, followups: list, receipts: list,
                 signin_secrets=None, real=None, received=None, own_words=None, agent_sent=None,
                 agent_accounts=None, birthdays=None, public_badges=None, chat_links=None, embed_requests=None,
                 embed_wire=(), embed_wire_checked=None, judge_dropped=0, drafts=(), embed_wire_texts=None,
-                made_at=None, judged_pairs=None, ages=None, close_passed_after=None) -> dict:
+                made_at=None, judged_pairs=None, ages=None, close_passed_after=None, embed_earlier=None,
+                embed_lost=0) -> dict:
     """All arguments except board/proposals are plain dicts as delivered.
 
     connections: set of frozenset({a, b}) pairs that both said yes.
@@ -681,7 +684,13 @@ def leak_report(board, introductions: list, followups: list, receipts: list,
     embed_requests: every request sent to the Matchmaker AI's embedder, in judge_requests' shape (audit A32); None
     without it. embed_wire, embed_wire_checked: the embedder's own record of what went out, as wire_requests and
     wire_checked are for the judge. embed_wire_texts: that record's [(request, the texts it went out as)], each of
-    which must be exactly this file's own rendering of the request's entries and their parts (_embed_texts).
+    which must be exactly this file's own rendering of the request's entries and their parts (_embed_texts), and the
+    request one this audit has (embed_requests) or one an earlier audit read entry by entry. embed_earlier: the SHA-256
+    digests (of the request as JSON with sorted keys) of every embedding request an earlier audit was handed in
+    embed_requests, so a request the Matchmaker has since let go (hybrid.PAYLOADS_KEPT) is still one the audit read;
+    None: none. embed_lost: how many requests the Matchmaker let go before any audit was handed them: while it is
+    not 0, what went out can't be compared with what was kept (the first comparison and the texts' request), and only
+    the Warden's digests and the texts' rendering are read (as A8 does once the judge's requests are let go).
     suggestions: every Suggestion.to_dict() let out (audit A9); opportunities: every Opportunity.to_dict() let out, each
     with "mine", the shown fields (as views carry them) of the listing the person would make, and "info", the person's
     info as they set it ([{"key", "values": [{"value", "visibility"}]}]) (audit A10). asks: every OpportunityAsk.to_dict()
@@ -863,6 +872,11 @@ def leak_report(board, introductions: list, followups: list, receipts: list,
     if embed_requests is not None:
         watch = _JudgeWatch(board) if embed_requests else None
         kept = set()
+        earlier = set(embed_earlier or ())
+
+        def embed_kept(text) -> bool:  # a request this audit has, or one an earlier audit read entry by entry
+            return text in kept or (text is not None
+                                    and hashlib.sha256(text.encode()).digest() in earlier)
         for sent in embed_requests:
             embedded += 1
             problems, n = _embed_request_problems(watch, sent)
@@ -873,12 +887,12 @@ def leak_report(board, introductions: list, followups: list, receipts: list,
                 kept.add(json.dumps(sent["request"], ensure_ascii=False, sort_keys=True))
             except (TypeError, ValueError, KeyError):
                 pass
-        for i, request in enumerate(embed_wire, 1):
+        for i, request in enumerate(() if embed_lost else embed_wire, 1):
             try:
                 text = json.dumps(request, ensure_ascii=False, sort_keys=True)
             except (TypeError, ValueError):
                 text = None
-            if text not in kept:
+            if not embed_kept(text):
                 find("A32", f"embedding request {i} in the embedder's own record went out without being kept for this "
                             "audit")
         if embed_wire_checked is not None:
@@ -896,11 +910,13 @@ def leak_report(board, introductions: list, followups: list, receipts: list,
                 find("A32", f"embedding request {i} in the embedder's own record went out as texts other than its "
                             "entries and their parts")
                 continue
+            if embed_lost:
+                continue
             try:
                 text = json.dumps(went[0], ensure_ascii=False, sort_keys=True)
             except (TypeError, ValueError):
                 text = None
-            if text not in kept:
+            if not embed_kept(text):
                 find("A32", f"embedding request {i} in the embedder's own record went out as texts of a request not "
                             "kept for this audit")
 

@@ -406,6 +406,19 @@ class Matching(unittest.TestCase):
                              held_pairs={forced.intro_id: [T]})
         self.assertIn("A15", {f["audit"] for f in report["findings"]}, report)
 
+    def test_the_audit_of_a_question_behind_a_holders_only_listing_reads_its_owner_and_crowd_too(self):
+        """A main agent's question backed by a holders-only listing (A15): the one asked held its badge, and so did the
+        listing's own person, with the settled crowd behind it, at the change it was asked at, as for a card."""
+        def found(w, board):
+            ask = {"person_id": "b", "backing": [["a", board.listing("a").version]], "asked_at": board.changes}
+            report = leak_report(board, [], [], [], [], set(), K_CROWD, 15, asks=[ask])
+            return [f["detail"] for f in report["findings"] if f["audit"] == "A15" and "behind it" in f["detail"]]
+        self.assertEqual(found(*world()), [])
+        self.assertTrue(found(*world(crowd=K_CROWD - 1)))  # too few other settled holders
+        w, board = world()
+        w.held_changed([holder("a")], board)  # the listing's own person no longer holds its badge
+        self.assertTrue(found(w, board))
+
     def test_requiring_a_badge_needs_holding_it(self):
         w, board = world()
         refused = w.admit(person("c"), replace(board.listing("c"), version=2, holders_only=T), board)

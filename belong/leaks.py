@@ -2713,9 +2713,16 @@ def _held_problems(board, introductions: list, followups: list, opportunities, a
         mine = _held_then(board, own, change) if own is not None and change is not None else frozenset()
         for entry in ask["backing"]:
             theirs = versions.get(tuple(entry)) if isinstance(entry, list) and len(entry) == 2 else None
-            if theirs is not None and theirs.holders_only and theirs.holders_only not in mine:
+            if theirs is None or not theirs.holders_only:
+                continue
+            token = theirs.holders_only
+            if token not in mine or change is None or token not in _held_then(board, theirs.person_id, change):
                 out.append(f"question to {ask.get('person_id')}: behind it is a holders-only listing whose badge they "
                            f"didn't hold")
+            elif not _crowd_then(board, theirs, {ask.get("person_id"), theirs.owner}, change,
+                                 _earliest_day(board, change), k_crowd):
+                out.append(f"question to {ask.get('person_id')}: behind it is a holders-only listing with fewer than "
+                           f"{k_crowd} other settled holders")
 
     tokens = {l.holders_only for l in board.history() if isinstance(l.holders_only, str) and l.holders_only}
     for l in board.history():

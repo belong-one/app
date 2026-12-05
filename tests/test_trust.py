@@ -305,6 +305,10 @@ class AgentProbes(unittest.TestCase):
                 mock.patch.object(warden_module, "answer_receipt", lambda passed_on: ("verified_only_met", passed_on))],
             # The same kind of match, read from what both listings show, at every Warden exit that pairs two people:
             # without it, a compromised Matchmaker's word that both intents are met pairs a date with another kind.
+            # A question quotes only a listing that is live now: without that, a yes to it matches a paused listing.
+            ("Quote a paused listing's request in a question, so a yes would match it",): [
+                mock.patch.object(warden_module, "may_quote", lambda me, them: them is not None
+                                  and them.owner != me.owner and them.notify_close is True)],
             ("Introduce a dating listing to a listing of another kind, both said to be met",): [
                 mock.patch.object(warden_module, "same_kind", lambda a, b: True)],
             ("Cite something a reason has no sentence for (an age band both show) as the only reason",): [

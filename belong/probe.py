@@ -657,6 +657,9 @@ def attack_suite(body: dict) -> dict:
             lambda: warden.exit_introduction(P(person_a=paused, person_b=b, reason_fields=_shared_reasons(board, paused, b)), board, board.changes))
     attempt("compromised matchmaker", "Ask a paused listing a question",
             lambda: warden.exit_followup(FollowUp(paused, "age_range"), board, board.changes))
+    paused_close = on_board("pausedclose", active=False, notify_close=True)
+    attempt("compromised matchmaker", "Quote a paused listing's request in a question, so a yes would match it",
+            lambda: warden.exit_followup(FollowUp(keen, "also_offer", about=paused_close), board, board.changes))
     def across_kinds():
         # A date and a listing of another kind, both said to be met: the Warden reads each kind from what it shows.
         live = [l for l in board.listings() if l.active and not l.verified_only and not l.holders_only]

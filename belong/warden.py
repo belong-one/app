@@ -1465,6 +1465,12 @@ def held_settled(person, token: str, cutoff: str) -> bool:
                                            and isinstance(e[1], str) and e[1] <= cutoff for e in held)
 
 
+def may_quote(me: Listing, them) -> bool:
+    """May a "Could you also help with that?" question to me quote them: another person's listing that opted in to close
+    matches and is live now (a yes would match them, and a paused listing gets no new matches)."""
+    return them is not None and them.owner != me.owner and them.notify_close is True and them.active is True
+
+
 def match_kind(listing: Listing):
     """The kind of match a listing is for, as the Warden reads it from what it shows alone (its own copy of how matching
     reads a kind, never looser): the shown kind if it is one of MATCH_KINDS, else "other" when it shows both phrases
@@ -4551,8 +4557,7 @@ class Warden:
         subject = {"p": followup.person_id, "about": followup.about}
         me = board.listing(followup.person_id)
         them = board.listing(followup.about) if followup.about in board else None
-        ok = them is not None and them.owner != me.owner and them.notify_close
-        if not self._receipt("also_offer_requester_opted_in", ok, subject):
+        if not self._receipt("also_offer_requester_opted_in", may_quote(me, them), subject):
             return None
         # A yes would match them, and the question quotes the other listing: verified people only holds both ways.
         met = verified_only_met(me, board.person(me.person_id), them, board.person(them.person_id))

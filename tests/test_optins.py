@@ -44,6 +44,21 @@ class AlsoOffer(unittest.TestCase):
         self.assertNotIn("Mia", out.question_text)
         self.assertNotIn("pc", str(out.to_dict()))  # who asked is never sent
 
+    def test_no_question_quotes_a_paused_listing(self):
+        """A yes would match the listing it quotes, and a paused listing gets no new matches: the Warden refuses the
+        question, and the audit (R5) finds one sent while it was paused."""
+        w, board = repair_board()
+        out = w.exit_followup(FollowUp("pf", "also_offer", about="pc"), board)
+        self.assertIsNotNone(out)
+        self.assertTrue(leak_report(board, [], [out.to_dict()], [], [], set(), 20, 3)["ok"])
+        self.assertTrue(w.admit(person("pc"), replace(board.listing("pc"), version=2, active=False), board).accepted)
+        self.assertIsNone(w.exit_followup(FollowUp("pf", "also_offer", about="pc"), board))
+        self.assertEqual((w.receipts[-1].check, w.receipts[-1].result), ("also_offer_requester_opted_in", "fail"))
+        self.assertTrue(leak_report(board, [], [out.to_dict()], [], [], set(), 20, 3)["ok"])  # sent before the pause
+        late = {**out.to_dict(), "board_change": board.changes}
+        r5 = [f for f in leak_report(board, [], [late], [], [], set(), 20, 3)["findings"] if f["audit"] == "R5"]
+        self.assertEqual(len(r5), 1, r5)
+
     def test_no_question_without_both_opt_ins(self):
         for kw in ({"customer_close": False}, {"fixer_questions": False}):
             w, board = repair_board(**kw)

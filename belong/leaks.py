@@ -1023,8 +1023,11 @@ def leak_report(board, introductions: list, followups: list, receipts: list,
     for fu in followups:
         if fu["question_id"] != "also_offer":
             continue
-        # Checked against every version a listing has had: the question quotes the one live when it was sent.
-        sources = [l for l in board.history() if l.notify_close and l.owner != getattr(listings.get(fu["person_id"]), "owner", None)
+        # Checked against the listings on the board when it was sent (every version a listing has had, for a question
+        # that says no board change): the question quotes one live then, opted in to close matches and not paused.
+        asked, change = listing_then(fu)
+        pool = boards_then[change].values() if change is not None else board.history()
+        sources = [l for l in pool if l.notify_close and l.active and l.owner != getattr(asked or listings.get(fu["person_id"]), "owner", None)
                    and _shown(l, "seeking") == fu["offer_add"] and _shown(l, "offering") == fu["seek_add"]
                    and (_shown(l, "pay") or "") == fu["pay"]
                    and fu["phrase"] in (_as_quoted(_shown(l, "headline")), f"looking for {_shown(l, 'seeking')}")]
@@ -1681,7 +1684,7 @@ def _verified_problems(board, introductions: list, followups: list, opportunitie
         asked = live.get(fu.get("person_id"))
         if asked is None:
             continue  # asked of no listing: R5 reports what it quotes
-        sources = [l for l in live.values() if l.notify_close and l.owner != asked.owner
+        sources = [l for l in live.values() if l.notify_close and l.active and l.owner != asked.owner
                    and _shown(l, "seeking") == fu.get("offer_add") and _shown(l, "offering") == fu.get("seek_add")
                    and (_shown(l, "pay") or "") == fu.get("pay")
                    and fu.get("phrase") in (_as_quoted(_shown(l, "headline")), f"looking for {_shown(l, 'seeking')}")]

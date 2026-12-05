@@ -424,6 +424,21 @@ class Rules(unittest.TestCase):
         self.assertEqual({r["kind"] for r in s.ai_replies}, {"redirect", "token"})
         self.assertEqual(leaks._ai_reply_problems(s.ai_replies), [])  # every shape still read by the audit
 
+    def test_the_audit_holds_each_return_to_its_own_requests_state(self):
+        """A return to an AI carries back exactly the state its request sent, or none when it sent none (A19)."""
+        s = new_session(people=20)
+        s.ai_audit = False
+        Client(s, "Pia")
+        record = next(r for r in s.ai_replies if r["kind"] == "redirect")
+        self.assertIsNone(record["state"])  # this AI sent none
+        self.assertEqual(leaks._ai_reply_problems([record]), [])
+        code, iss = record["reply"].split("?", 1)[1].split("&")
+        with_state = f"{record['redirect_uri']}?{code}&state=abc123&{iss}"
+        self.assertTrue(leaks._ai_reply_problems([{**record, "reply": with_state}]))  # a state it never sent
+        self.assertEqual(leaks._ai_reply_problems([{**record, "reply": with_state, "state": "abc123"}]), [])
+        self.assertTrue(leaks._ai_reply_problems([{**record, "reply": with_state, "state": "other"}]))
+        self.assertTrue(leaks._ai_reply_problems([{**record, "state": "abc123"}]))  # the state it sent left out
+
     def test_rate_limits(self):
         limits = connected.Limits(clock=lambda: 100.0)
         self.assertTrue(all(limits.allow([("any", "a")]) for _ in range(120)))

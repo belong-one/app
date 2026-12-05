@@ -2711,7 +2711,8 @@ class DemoSession:
         out = self.warden.exit_ai_redirect(url, pending.redirect_uri, pending.issuer)
         if out is None:
             raise DemoError("Belong couldn't finish connecting.")
-        self._ai_record("redirect", out, redirect_uri=pending.redirect_uri, issuer=pending.issuer)
+        self._ai_record("redirect", out, redirect_uri=pending.redirect_uri, issuer=pending.issuer,
+                        state=pending.state)
         line = f"Connected {label}" + (f", which calls itself {view['self_named']}" if view["self_named"] else "")
         self._ai_told(account_id, "ai_connected", line)
         slot = self.seats.get(account_id)
@@ -2734,15 +2735,17 @@ class DemoSession:
         out = self.warden.exit_ai_redirect(url, pending.redirect_uri, pending.issuer)
         if out is None:
             raise DemoError("Belong couldn't finish that.")
-        self._ai_record("redirect", out, redirect_uri=pending.redirect_uri, issuer=pending.issuer)
+        self._ai_record("redirect", out, redirect_uri=pending.redirect_uri, issuer=pending.issuer,
+                        state=pending.state)
         return out
 
-    def ai_error_redirect(self, url: str, redirect_uri: str, issuer: str):
+    def ai_error_redirect(self, url: str, redirect_uri: str, issuer: str, state=None):
         """An authorize request refused back to a known AI's own address, as Warden.exit_ai_redirect lets it out (None:
-        the refusal shows on Belong's own page instead). Lock held."""
+        the refusal shows on Belong's own page instead). state: what the AI sent with its request, kept with the record
+        for the audit (A19: the return carries it back exactly). Lock held."""
         out = self.warden.exit_ai_redirect(url, redirect_uri, issuer)
         if out is not None:
-            self._ai_record("redirect", out, redirect_uri=redirect_uri, issuer=issuer)
+            self._ai_record("redirect", out, redirect_uri=redirect_uri, issuer=issuer, state=state)
         return out
 
     def ai_token(self, form: dict, issuer: str, peer=None) -> dict:

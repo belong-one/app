@@ -1879,7 +1879,9 @@ def _ai_plain(text, most: int) -> bool:
         not any(rx.search(text) for _, rx in _AI_NEVER) and not re.search(r"[A-Za-z0-9_-]{43,}", text)
 
 
-def _ai_redirect_problem(url, redirect_uri, issuer) -> str | None:
+def _ai_redirect_problem(url, redirect_uri, issuer, state=None) -> str | None:
+    """What's wrong with one return to an AI, or None. state: what the AI sent with its request (None: it sent none),
+    which the return must carry back exactly, or not at all when it sent none."""
     from urllib.parse import parse_qsl
     if not (isinstance(url, str) and isinstance(redirect_uri, str) and url.startswith(redirect_uri)):
         return "doesn't go to the address the AI registered"
@@ -1901,6 +1903,8 @@ def _ai_redirect_problem(url, redirect_uri, issuer) -> str | None:
         return "carries more than code, state and iss (or an error)"
     if values["iss"] != issuer:
         return "names another issuer"
+    if values.get("state") != state:
+        return "carries a state other than the one the AI sent"
     return None
 
 
@@ -1932,7 +1936,7 @@ def _ai_reply_problems(replies) -> list:
             if not rows_ok:
                 out.append(f"{where} isn't exactly a list of connections")
         elif kind == "redirect":
-            problem = _ai_redirect_problem(reply, r.get("redirect_uri"), r.get("issuer"))
+            problem = _ai_redirect_problem(reply, r.get("redirect_uri"), r.get("issuer"), r.get("state"))
             if problem:
                 out.append(f"{where} {problem}")
         elif kind == "token":

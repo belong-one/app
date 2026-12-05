@@ -3443,7 +3443,7 @@ class _Handler(BaseHTTPRequestHandler):
             return self._auth_page(400, error=str(e))
         except oauth.RedirectError as e:
             with APP.lock:
-                url = APP.ai_error_redirect(e.url, params.get("redirect_uri"), issuer)
+                url = APP.ai_error_redirect(e.url, params.get("redirect_uri"), issuer, params.get("state"))
             if url is None:
                 return self._auth_page(400, error=oauth.BAD_REQUEST)
             self.send_response(302)

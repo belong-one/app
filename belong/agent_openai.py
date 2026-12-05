@@ -143,7 +143,7 @@ class OpenAIAgent:
         system = SYSTEM_PROMPT + who_line(first_name, age_band, gender) + profile_so_far(current)
         replies, draft, attempted, saved, checked, singled, refused = [], None, False, [], None, False, set()
         rounds, refused_rounds, model = 0, 0, model or self._start(use)
-        fresh, errored = 0, False  # where the reply starts (agent_llm.fresh_from)
+        fresh, errored, last_refused = 0, False, False  # where the reply starts (agent_llm.fresh_from)
         last_problems = []  # the last refused save's (agent_llm.quiet_reply)
         while rounds < MAX_TOOL_ROUNDS + (checked is not None):  # the save check is one round more
             rounds += 1
@@ -151,7 +151,8 @@ class OpenAIAgent:
             message = choice.get("message") or {}
             if choice.get("finish_reason") == "content_filter" or message.get("refusal"):
                 conversation.append({"role": "assistant", "content": "I can't help with that one."})
-                return honest(refused_reply(draft), attempted, draft is not None, singled, bool(edit)), draft
+                return honest(refused_reply(draft), attempted, draft is not None, singled, bool(edit),
+                              last_refused), draft
             tool_calls = message.get("tool_calls") or []
             entry = {"role": "assistant", "content": message.get("content") or ""}
             if tool_calls:
@@ -198,12 +199,13 @@ class OpenAIAgent:
             # Every call of this round refused (unreadable arguments, or the draft's fixed checks said no): a step up
             # after TOOL_ERRORS_TO_ESCALATE such rounds in a row (models.py).
             model, refused_rounds = self._after_round(use, model, conversation, len(tool_calls), refused_rounds)
-            fresh, errored = fresh_from(outcomes, errored, fresh, replies)
+            fresh, errored = fresh_from(outcomes, errored, fresh, replies, bool(saved))
+            last_refused = not outcomes[-1] if outcomes else last_refused
             draft = turn_drafts(saved)
         if checked is not None and not attempted:
             del conversation[checked:]  # nothing to save: the check leaves no trace
         reply = said_once(replies[fresh:]) or quiet_reply(draft, bool(edit), last_problems)
-        return honest(reply, attempted, draft is not None, singled, bool(edit)), draft
+        return honest(reply, attempted, draft is not None, singled, bool(edit), last_refused), draft
 
     def _after_round(self, use: str, model: str, conversation: list, calls: int, refused_rounds: int) -> tuple:
         """(the model for the next round, refused rounds in a row) after a round with `calls` tool calls, whose results

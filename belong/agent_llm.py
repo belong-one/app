@@ -1804,24 +1804,28 @@ def singles_out(args) -> bool:
     return isinstance(args, dict) and args.get("singles_out") is True
 
 
-def fresh_from(outcomes: list, errored: bool, fresh: int, replies: list) -> tuple:
+def fresh_from(outcomes: list, errored: bool, fresh: int, replies: list, saved_any: bool = False) -> tuple:
     """Where a turn's reply starts, and whether a save was refused so far, after one round of saves (outcomes: for each
     update_listing call of the round, whether it saved). The words a model wrote before it saw a save work, after an
     earlier one this turn was refused, speak of the refusal ("I couldn't save that"), so the reply is only what it
-    wrote after that (or, if nothing, the reply true to what it saved: quiet_reply). Returns (fresh, errored)."""
-    if any(outcomes) and errored:
+    wrote after that (or, if nothing, the reply true to what it saved: quiet_reply). The other way round too: words
+    written alongside a save that was refused, after a save this turn went through (saved_any), may confirm the change
+    that wasn't saved, so the reply starts after them as well (honest then adds the note). Returns (fresh, errored)."""
+    if (any(outcomes) and errored) or (outcomes and not outcomes[-1] and saved_any):
         fresh = len(replies)
     return fresh, errored or not all(outcomes)
 
 
-def honest(reply: str, attempted: bool, saved: bool, singled_out: bool = False, edit: bool = False) -> str:
+def honest(reply: str, attempted: bool, saved: bool, singled_out: bool = False, edit: bool = False,
+           last_refused: bool = False) -> str:
     """Never let a reply suggest a change was made when no draft was actually saved. When the model refused a save
     because it judged the request singles out one person (singled_out), the person is told so in fixed words,
     whatever the model's own reply says, and even when it went on to save something else in the same reply. After a
-    kept change (edit), a save that never went through says the rest of the profile wasn't updated."""
+    kept change (edit), a save that never went through says the rest of the profile wasn't updated. last_refused: the
+    turn's last update_listing call was refused, so that change wasn't saved even if an earlier one was."""
     if singled_out:
         return f"{reply}\n\n{SINGLED_OUT_NOTE}".strip()
-    if attempted and not saved and not reply.startswith(NOT_SAVED_START):  # it says itself
+    if attempted and (not saved or last_refused) and not reply.startswith(NOT_SAVED_START):  # it says itself
         return f"{reply}\n\n{EDIT_UNSAVED_NOTE if edit else UNSAVED_NOTE}".strip()
     return reply
 
@@ -2085,14 +2089,15 @@ class ClaudeAgent:
              said=None, gender="") -> tuple:
         system = SYSTEM_PROMPT + who_line(first_name, age_band, gender) + profile_so_far(current)
         replies, draft, attempted, saved, checked, singled, refused = [], None, False, [], None, False, set()
-        rounds, fresh, errored = 0, 0, False
+        rounds, fresh, errored, last_refused = 0, 0, False, False
         last_problems = []  # the last refused save's (quiet_reply)
         while rounds < MAX_TOOL_ROUNDS + (checked is not None):  # the save check is one round more
             rounds += 1
             response = self._call(system, with_list(conversation, in_use))
             if response.stop_reason == "refusal":
                 conversation.append({"role": "assistant", "content": "I can't help with that one."})
-                return honest(refused_reply(draft), attempted, draft is not None, singled, bool(edit)), draft
+                return honest(refused_reply(draft), attempted, draft is not None, singled, bool(edit),
+                              last_refused), draft
             conversation.append({"role": "assistant", "content": response.content})
             if checked is None:  # after the save check, only its save counts: the reply was already written
                 replies += [b.text for b in response.content if b.type == "text" and b.text.strip()]
@@ -2126,12 +2131,13 @@ class ClaudeAgent:
                     saved.append(new_draft)
                     results.append({"type": "tool_result", "tool_use_id": block.id, "content": _summary(new_draft)})
             conversation.append({"role": "user", "content": results})
-            fresh, errored = fresh_from(outcomes, errored, fresh, replies)
+            fresh, errored = fresh_from(outcomes, errored, fresh, replies, bool(saved))
+            last_refused = not outcomes[-1] if outcomes else last_refused
             draft = turn_drafts(saved)
         if checked is not None and not attempted:
             del conversation[checked:]  # nothing to save: the check leaves no trace
         reply = said_once(replies[fresh:]) or quiet_reply(draft, bool(edit), last_problems)
-        return honest(reply, attempted, draft is not None, singled, bool(edit)), draft
+        return honest(reply, attempted, draft is not None, singled, bool(edit), last_refused), draft
 
     def info_respond(self, conversation: list, user_text: str, first_name: str, so_far: str, save) -> str:
         """The person's chat with their agent about their own info (your_info.py, SPEC §6.1): append their message, let

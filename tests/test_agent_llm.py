@@ -1468,3 +1468,25 @@ class ToolCallsReadStrictly(unittest.TestCase):
             self.assertEqual(place_missing, NEED_PLACE in still_needs(draft), country)
             self.assertEqual(draft["complete"], agent.ready(draft), country)
             self.assertEqual(place_missing, country == "hidden")
+
+    def test_words_beside_a_refused_correction_never_confirm_it(self):
+        """A turn that saved, then had a correction refused: what the model wrote beside the refused call, before it
+        saw the result, is not the reply, and the reply says that change wasn't saved, in both providers."""
+        french = "Done, I've added that you speak French."
+        client = ScriptedClient(reply(text("Saved your listing."), tool(CLIMBER, "t1")),
+                                reply(text(french), tool(INVALID, "t2")), reply())
+        message, draft = ClaudeAgent(client=client).respond([], "climbing; add French", "Yuki", "25-29")
+        self.assertIsNotNone(draft)
+        self.assertNotIn(french, message)
+        self.assertIn("wasn't able to save", message)
+        post = ScriptedPost(oa_tool(CLIMBER, "c1", t="Saved your listing."), oa_tool(INVALID, "c2", t=french),
+                            oa_text(""))
+        message, draft = OpenAIAgent(api_key="test", post=post).respond([], "climbing; add French", "Yuki", "25-29")
+        self.assertIsNotNone(draft)
+        self.assertNotIn(french, message)
+        self.assertIn("wasn't able to save", message)
+        # Fixed in a later save: that one stands, and its words are the reply.
+        client = ScriptedClient(reply(tool(CLIMBER, "t1")), reply(tool(INVALID, "t2")), reply(tool(CLIMBER, "t3")),
+                                reply(text("All saved now.")))
+        message, _ = ClaudeAgent(client=client).respond([], "climbing", "Yuki", "25-29")
+        self.assertEqual(message, "All saved now.")

@@ -7,11 +7,9 @@ no network beyond this computer."""
 from __future__ import annotations
 
 import json
-import os
 import re
 import unittest
 from pathlib import Path
-from unittest import mock
 from urllib.parse import parse_qs, urlsplit
 
 from belong import connected, connector_demo
@@ -99,15 +97,13 @@ class Page(unittest.TestCase):
 class Served(Flow):
     def test_it_is_off_on_the_server(self):
         """The connector demo played an AI connecting through Belong's OAuth, and that OAuth now opens real accounts on
-        the account site, so the demo is never pointed at it: every path of it answers as an unknown one, with or
-        without the demo's password (TRUST.md #127). Its page and the played replies stay in the repository."""
-        for password in ("", "secret-demo"):
-            with mock.patch.dict(os.environ, {"BELONG_PASSWORD": password}):
-                b = self.page()
-                for path in ("/connector", "/chat", "/connector/callback", "/demo/connector"):
-                    self.assertEqual(b.get(path)[0], 404, path)
-                for path in ("/api/connector/think", "/api/connector/phone"):
-                    self.assertEqual(b.post(path, {})[0], 404, path)
+        the account site, so the demo is never pointed at it: every path of it answers as an unknown one (TRUST.md #127).
+        Its page and the played replies stay in the repository."""
+        b = self.page()
+        for path in ("/connector", "/chat", "/connector/callback", "/demo/connector"):
+            self.assertEqual(b.get(path)[0], 404, path)
+        for path in ("/api/connector/think", "/api/connector/phone"):
+            self.assertEqual(b.post(path, {})[0], 404, path)
 
 
 class Gone(unittest.TestCase):
@@ -116,7 +112,7 @@ class Gone(unittest.TestCase):
         for name in ("_CHAT", "CHAT_ACTIONS", "chat_session", "chat_state"):
             self.assertFalse(hasattr(server, name), name)
         self.assertFalse((WEB / "chat.html").exists())
-        self.assertNotIn("/connector", server.FILES)
+        self.assertNotIn("/connector", server.PRODUCT_FILES)
         for page in sorted(WEB.glob("*.html")) + sorted(WEB.glob("*.js")):
             self.assertNotIn("/api/chat/", page.read_text(), page.name)
             self.assertNotIn("session=chat", page.read_text(), page.name)

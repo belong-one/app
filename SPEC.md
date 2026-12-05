@@ -58,7 +58,7 @@ account fact; it never decides anything with it:
 
 | Door | Who uses it | What it costs, and its key |
 |---|---|---|
-| `sms` | Everyone: the app, the message channel while it is on, and Belong's sign-in page for a person's own AI | A code by text message, checked once. Belong keeps only a keyed hash of the number, never the number, in one form ("+" and the country code, or 00 for the "+"; anything needing a guess refused); one account per number; codes limited per number (whoever asks, always more than one phone may ask for) and per phone a day, wrong codes too; a code waits per number and asker. A number is never a way to sign in. |
+| `sms` | Everyone: the app and Belong's sign-in page for a person's own AI | A code by text message, checked once. Belong keeps only a keyed hash of the number, never the number, in one form ("+" and the country code, or 00 for the "+"; anything needing a guess refused); one account per number; codes limited per number (whoever asks, always more than one phone may ask for) and per phone a day, wrong codes too; a code waits per number and asker. A number is never a way to sign in. |
 
 `schema.DOORS` also keeps `known_client` and `proof_of_work`, the ways accounts were opened before, so those accounts
 still enter; neither opens an account now. The compute puzzle (`doors.ProofOfWork`, hashcash: a challenge Belong signs,
@@ -196,19 +196,19 @@ phone-label sessions below are the demo's.
 
 `python3 -m belong serve` keeps **accounts** between restarts in one SQLite database (`BELONG_DB`, else
 `out/belong.db`; folder 0700, files 0600), opened by the server alone: the first name, birthday, age band, gender, door,
-verified or not, plan, settings and confirmed channel address, with the number and identity document as
+verified or not, plan, settings and any address confirmed while the message channel ran (kept as it was), with the number and identity document as
 keyed hashes, and the person's connected AIs (renewal tokens only as hashes) (`BELONG_ACCOUNT_KEY`, kept apart from the database; a local server makes `out/account.key`). Listings,
 matches, messages, Your info and the main agent's chat still start again on a restart. Each server has its own
 database: the online server holds the only real accounts, a local one test accounts only.
 
 A sign-up signs that **browser** in: a random token in an HttpOnly, SameSite=Strict cookie per phone label (A, B,
-and c1, c2, ... for accounts made through the message channel; `__Host-` and Secure over https), of which only the SHA-256 is kept, for
+and c1, c2, ... for accounts opened on an AI's sign-in page; `__Host-` and Secure over https), of which only the SHA-256 is kept, for
 30 days from the last visit and at most 180 days (admin numbers `session_days`, `session_max_days`). Log out ends that
 session, "Log out of every device" all of them (and disconnects the account's AIs), and an account nobody can sign back
-into (no session, passkey, confirmed address or live connection of an AI) is deleted. Delete account removes the account, its sessions and passkeys, and withdraws every
+into (no session, passkey, password, Google or live connection of an AI; an address kept from the retired message channel is none) is deleted. Delete account removes the account, its sessions and passkeys, and withdraws every
 listing through the Warden. A phone link is never a key: the web app acts only on the signed-in account's own slot, no server reply carries a
-presenter's view (the session's own `DemoSession.presenter_view` filters one browser's view, for tests and the probe),
-and a kept account's channel inbox opens only with its session. Only Belong's own
+presenter's view (the session's own `DemoSession.presenter_view` filters one browser's view, for tests and the probe).
+Only Belong's own
 pages may act (host allowlist `BELONG_HOSTS`, Sec-Fetch-Site or Origin checked), and new accounts are capped an hour,
 in all (`accounts_per_hour`, `accounts_max`) and per connection. Without a store (tests) the
 demo keeps phones A and B in memory as before. TRUST.md #75 to #83.
@@ -234,7 +234,7 @@ signed up stays signed in after a reload or a restart. The sign-in screen offers
 "Create your account"; Settings lists the account's passkeys (name, added, last used; rename, remove, add), "Log out
 of every device" and Delete account, each with its consequences said first, and where passkeys can't work it says why
 (no `cryptography` package, or not https or localhost). Steps that need the passkey again start with a confirmation.
-Log out says first when it would delete the account (no passkey, no confirmed address). Without kept accounts (tests)
+Log out says first when it would delete the account (no passkey, no password or Google). Without kept accounts (tests)
 none of this shows and Log out only leaves the phone. On the VM the database is
 `/var/lib/belong/belong.db` and its key is in the root-only `/etc/belong/env`, made once by `deploy/setup.sh`; a local
 server keeps its own throwaway `out/belong.db`.
@@ -243,7 +243,7 @@ server keeps its own throwaway `out/belong.db`.
 
 Every kept account has a **username**: letters A-Z and a-z, digits and _, 3 to 20 characters, capitals kept as typed,
 unique ignoring case (the account store's `username_key`, a unique index). It is chosen at sign-up on every door (the
-app's text message and ID check, and the message channel's sign-up link), checked before the door's proof is used: its
+app's text message and ID check, and an AI's sign-in page), checked before the door's proof is used: its
 shape, then one sentence ("That username isn't available.") for a name in use or held back, a reserved name (Belong's
 names and staff roles, read through look-alikes, digits for letters, spaced and doubled letters), a shape of one of
 Belong's ids or a run of 7 or more digits, or a word that isn't allowed. While it is typed the page asks
@@ -251,7 +251,7 @@ Belong's ids or a run of 7 or more digits, or a word that isn't allowed. While i
 answers only "available", "not_available" or "invalid" (the shape), rate-limited per address (IPv6 by /64) and
 browser. **Only the person sees it**: it is read from the store only for the account's own phone
 (`server.Browser.phone_view`: `username`, `username_needed`, `username_next_change`), never kept in a session's state,
-a listing, the board, a receipt, a channel message, the presenter's log or anything sent to an agent or the Matchmaker's AI.
+a listing, the board, a receipt, the presenter's log or anything sent to an agent or the Matchmaker's AI.
 Settings shows it with "Change": at most one change every 30 days (the first pick isn't one); the old name is held
 back 30 days for that account alone to take back (a take-back isn't a change), and a deleted account's for nobody, as
 keyed hashes (`username_holds`). A change is written in the main chat. A kept account made before usernames opens on
@@ -297,7 +297,7 @@ by the Warden in its batches (`Warden.held_changed`, one `held_changed` receipt 
 
 **The badge dashboard** (`/badges` on the account site with `GET`/`POST /me/badges`; `belong/web/badges.html` and `badges.js`; `DemoSession.badge_dashboard`, `badge_issue`;
 the account page's "Issue badges" opens it): for one of the browser's own signed-in accounts, which must be Verified
-(on Monthly while the ID check is off) and reachable by a passkey, a password, Google or a confirmed channel address
+(on Monthly while the ID check is off) and reachable by a passkey, a password, Google or an address confirmed while the message channel ran
 (`badge_issuer`; else it says what to do first), and which can't take off its last one while it issues a live badge
 (`badges_keep_reach`). Create badges (name, issuer name, description,
 an optional end day), edit their wording (pausing every holding until its holder keeps it, at most 3 edits a month), end
@@ -317,7 +317,7 @@ now, or anyone (a listing's state carries `holders_only` and `holders_only_lost`
 holders-only listing carries `held` on the phone (`DemoSession._held_line`): "You matched through
 a holders-only listing: you both hold" the badge's number and name, from the reader's own live holding in the wording
 they agreed to, or only the first part while theirs is paused, leaving or gone; `held` is null on every other match.
-Its channel message says only "You matched through a holders-only listing." (`channel.HELD_LINE`; TRUST.md #97). A simulated person
+A simulated person
 taken over keeps their listing's requirement, mapped back from its token. Only an account on Belong's app holds badges
 in this step. Belong revokes a whole badge from `/staff` (`/staff/api/badges`: counts, find by number, revoke
 after a confirmation).
@@ -1192,7 +1192,7 @@ name, kinds and a fixed severity; an answers request kept is always a finding; `
   the chat with its buttons (`decide`, `take_opportunity`, `submit`, `answer` stay the person's taps); the reply is then
   the tool's own fixed words, that the card waits for their tap (`main_agent.HELD`). Belong's other questions (close
   matches, an age range) are the listing's own preferences, answered with their answer (`answer_followup`), re-checked
-  by the Warden and live at once on a live listing. Where the chat draws no cards (the message channel, the demo's
+  by the Warden and live at once on a live listing. Where the chat draws no cards (the demo's
   phone), the tools that only put a card on screen are refused in fixed words (`main_agent.DRAWS_CARDS`).
 - **It shows anything on request.** `show_cards` puts a card of a fixed kind (`main_agent.SHOW_KINDS`: profile,
   listings, listing, matches, questions, opportunities, connections, receipts, settings) under its reply, as
@@ -1430,77 +1430,12 @@ name, kinds and a fixed severity; an answers request kept is always a finding; `
   into one tool call (`/api/connector/think`, `connector_demo.py`), and it solves the compute puzzle for each new listing
   itself (README).
 
-### 6.3 The message channel (off by default; simulated in the demo)
+### 6.3 The message channel (retired)
 
-Belong is a standard with the app as one front end; the message channel is another: a person could use Belong entirely
-by sending it messages from an address (`belong/channel.py`, called by `DemoSession`), meant to carry text messages or
-messaging apps later. **It is off unless the server runs with `BELONG_CHANNEL=on`** (`switches.channel_on`,
-`DemoSession.channel_on`; never on for real accounts; TRUST.md #136). While it is off, none of its routes answers
-(`/api/channel`, `/api/channel/...`, `/demo/channel`, and the phone actions `channel_address`, `channel_confirm` and
-`channel_settings` answer 404 as unknown routes do), no phone, page, AI tool, website or trust page offers it or shows an
-address for it (a phone's state has no `channel`; a page's parts between `<!--#channel-->` markers are cut by
-`switches.strip_channel`), an address typed at sign-up is refused, and nothing is sent or read. An account's email
-address is the name it signs in with (§2, "Signing in"), not this channel. When it is on, in the demo it is simulated:
-inboxes in memory, nothing sent, no message provider; an inbound message is a plain dict
-`{from, to, subject, body, auth}`, where `auth` stands for the receiving server's SPF, DKIM and DMARC results.
-
-- **The same methods as the app.** The channel acts only through the methods a phone's taps call (`main_message`,
-  `agent_message`, `submit`, `answer_followup`, `decide`, `send_message`, `sign_up`, `verify`), so every Warden check
-  and hard rule applies unchanged. Every message about the person's account is written from their own `phone_state`.
-- **Only a message its sender's domain vouches for** is read (`channel.authenticated`: DMARC passed, aligned to the
-  From address's domain, SPF or DKIM passing). A forged one gets no action and no reply, so nobody can make Belong
-  write to someone else.
-- **Sign-up through the channel.** A message from an address with no account gets one reply with a link to sign up
-  (first name, age, gender): through a code by text message (the `sms` door, `channel.Channel.sms_start`, `signup`: an
-  unverified account), or straight through the ID check (a verified account). Until one passes there is no account:
-  nothing goes live and nobody is matched. What they wrote is kept (at most `HELD_MAX` messages) and goes to their main
-  agent once they have one. An address with no account behind it (or with the channel off for it) gets at most
-  `UNVERIFIED_PER_DAY` (3) messages in any 24 hours, in fixed words; Belong reads at most `INBOUND_PER_DAY` messages
-  from one address a day.
-- **App accounts.** The app's sign-up (and later Settings, "Messages") can take an address; it counts once the code
-  Belong sends to it is typed on the phone that added it (`confirm`, at most `CONFIRM_TRIES` wrong codes), so linking
-  needs both the phone and the inbox, and nothing done in the inbox alone links it. A claim nobody confirmed changes
-  nothing for anyone else: messages from that address are read as from any address without an account, the phone
-  can't read its messages or write as it, and the claim lapses with its code (`TOKEN_DAYS`). Of an address's few fixed
-  messages a day, at most `CONFIRM_PER_DAY` are codes someone asked for. An address belongs to at most one account, and
-  adding one that another account has sends nothing and says the same as any other, so nobody learns whose it is. An
-  account can ask to link an address at most `ADDRESS_CHANGES_PER_DAY` times a day. Settings also has the channel and
-  its updates for that address, on or off.
-- **Talking.** A message to `hello@` goes to the person's main agent; Belong's reply carries its answer, and each
-  listing it starts gets its own message from that listing's reply address (`l-<token>@`). A message to a listing's
-  address goes to that listing's own agent; "start" (alone) starts matching or saves changes through `submit` and the
-  entry check; a plain yes or no answers the one question waiting on it. The listing message shows the profile as the
-  phone does, shown details, then hidden ones under "Hidden, used for matching, never shown": hidden details are shown
-  to their owner in Belong's messages to that owner, never to anyone else.
-- **Matches.** A new introduction is sent as the phone shows it (the other person's shown details and the Warden's
-  reason) from that introduction's own reply address (`i-<token>@`). A match is answered only by "yes" or "no" alone
-  (or through the main agent's `answer_match` tool, which needs their clear words). After both said yes, replies to
-  that address are messages (`send_message`), and the other person's messages come back from the same address; each
-  sees only Belong's relay address, never the other's real one, and the messages show in the app's Found chat too.
-- **Reply addresses** carry 128-bit random tokens. A token works only for a message from the address of the person it
-  was made for; anything else is ignored without a reply. Once what it is about isn't theirs any more (a deleted
-  listing, a match that closed) it takes no action, and its own person gets only a fixed note back.
-- **What they wrote** is their reply alone (`own_text`): quoted text in its usual forms (">" lines, an "On ... wrote:"
-  header over up to three lines, an "Original Message" line, a From:/Sent:/To: block) and a signature ("-- ", a last
-  "Sent from ...") are cut off, so "yes" with a signature under it is still just "yes". A message to relay that still
-  holds the writer's own address or one of Belong's isn't relayed (they're told why). Automatic messages
-  (Auto-Submitted, RFC 3834) are never read or answered.
-- **Always the confirmed address, as it is then.** Every message about an account goes to its confirmed address read
-  when the message goes (`_to`); if it changed while an agent worked, nothing is sent.
-- **Updates.** Belong sends matches, questions, being connected and messages without being written to first only to
-  an account with message updates on (on for someone who signed up through the channel, off for an app account until
-  they turn it on); since it sends only what the phone already shows, close matches and questions follow the listing's
-  own choices. The account's address and its two choices (the channel on or off for it; updates on or off) are on their
-  own phone only (`phone_state["channel"]`).
-- **Audited.** Every message sent is kept and read by the independent audit (`leaks.py`, A13), against who held the
-  address when that message went (the links' own record, from and until which message).
-- **The demo's channel page** (`/demo/channel`, `belong/web/channel.html`, only while the channel is on): one address's
-  own messages at a time, as threads with Belong (newest first), A and B through their own phone (`?phone=`, only once
-  its address is confirmed), and writing to Belong as that address with a simulated sender check (passes or forged). A
-  draft message's hidden details are drawn in the fixed hidden look.
-- Hidden details are never shown at any stage, through the channel or anywhere else (§6). **Not built yet:** real
-  sending. Message providers keep the messages they carry, hidden details in a person's own listing messages included
-  (TRUST.md §5).
+The message channel (a person using Belong entirely by sending it messages from an address) is gone: its code, its
+page, its routes and its switch. Nothing sends or reads a channel message, and its old paths answer 404 as unknown ones
+do. An address an account confirmed while it ran is kept in that account's row as it was; nothing is sent to it. An
+account's email address is the name it signs in with (§2, "Signing in").
 
 ## 7. Warden agent checks (fixed rules, no AI judgment)
 

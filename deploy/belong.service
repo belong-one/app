@@ -1,15 +1,16 @@
-# systemd service for the hosted demo on a VM (README, "Run it online"). Installed by deploy/setup.sh.
-# The demo listens on 127.0.0.1:8000 only; Caddy (deploy/Caddyfile) is the only way in, over HTTPS.
+# systemd service for the hosted server on a VM (README, "Run it online"). Installed by deploy/setup.sh.
+# It listens on 127.0.0.1:8000 only; Caddy (deploy/Caddyfile) is the only way in, over HTTPS.
 [Unit]
-Description=Belong demo
+Description=Belong
 After=network.target
 
 [Service]
 User=belong
 WorkingDirectory=/opt/belong
 ExecStart=/usr/bin/python3 -u -m belong serve --port 8000
-# Refuses to start without BELONG_PASSWORD (in /opt/belong/.env), so it's never open by mistake.
-Environment=BELONG_REQUIRE_PASSWORD=1
+# The hosted server: Secure cookies on every name but loopback, and no start without BELONG_ACCOUNT_KEY (README, "Run it
+# online"). It was BELONG_REQUIRE_PASSWORD while the demo had a password; the server still honors that name for one release.
+Environment=BELONG_HOSTED=1
 # Caddy on this machine is the only way in, so its forwarded https header is believed (from loopback only).
 Environment=BELONG_BEHIND_PROXY=1
 # Public badges as they really work (the owner's choice): Belong's AI reviews each new badge, and checks each

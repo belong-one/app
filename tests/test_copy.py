@@ -215,7 +215,6 @@ class TheName(unittest.TestCase):
         marks = [(page.name, tag, attrs) for page in _pages()
                  for tag, attrs in _wordmarks(page.read_text(encoding="utf-8"))]
         self.assertGreaterEqual(len(marks), 6, marks)
-        self.assertLessEqual({"nav.js", "trust.html"}, {page for page, _, _ in marks}, marks)
         logos = {"/ds/logo/belong-wordmark-ink.svg", "/ds/logo/belong-wordmark-small-ink.svg"}
         cream = "/ds/logo/belong-wordmark-small-cream.svg"  # only as the dark theme's twin (tests/test_dark_mode.py)
         for page, tag, attrs in marks:

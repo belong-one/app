@@ -233,3 +233,8 @@ the person.
 <!--#include _guarantees.md-->
 
 <!--#include _sees.md-->
+
+## Credits
+
+Belong's world city list is built from [GeoNames](https://www.geonames.org) data (cities15000 and countryInfo),
+licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).

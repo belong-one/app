@@ -596,7 +596,31 @@ class Endpoints(unittest.TestCase):
             self.assertFalse(hasattr(DemoSession, gone), gone)
         self.assertFalse(hasattr(server, "ANONYMOUS"))  # the retired demo's sign-up from a phone's title screen
         self.assertFalse(hasattr(server, "CHAT_ACTIONS"))  # the old connector mockup's own session is gone
-        self.assertIn("sms", server.CHANNEL_POSTS)
+        self.assertFalse(hasattr(server, "CHANNEL_POSTS"))  # the message channel and its sign-up link are gone
+
+    def test_kept_accounts_take_only_made_up_numbers(self):
+        """While texts are simulated (the code shows on screen), a server that keeps accounts takes only numbers set aside
+        for fiction (doors.MADE_UP_NUMBERS), for the code and for the sign-up, so nobody can put a real person's number
+        on an account or ask whether it has one (TRUST.md #82)."""
+        import secrets
+        from belong.accounts import AccountStore
+        from belong.demo import _Slot
+        s = DemoSession(seed=7, people=0, real=True, agent=None, store=AccountStore(":memory:"),
+                        account_key=secrets.token_bytes(32))
+        self.addCleanup(s.store.close)
+        self.assertTrue(s.doors.sms.made_up_only)
+        real, made_up = "+447911123456", "+15550100"
+        with s.lock:
+            slot = s.new_slot_id()
+            s.slots[slot] = _Slot(slot)
+            with self.assertRaisesRegex(DemoError, "made-up number"):
+                s.sms_start(slot, real)
+            with self.assertRaisesRegex(DemoError, "made-up number"):
+                s.sign_up(slot, "sms", "Bea", born(30), "woman", {"number": real, "code": "123456"})
+            self.assertEqual(s.store.count(), 0)
+            code = s.sms_start(slot, made_up)["code"]  # the control: a number set aside for fiction opens one
+            s.sign_up(slot, "sms", "Bea", born(30), "woman", {"number": made_up, "code": code})
+        self.assertEqual(s.store.count(), 1)
 
     def test_the_actions_open_an_account_through_the_door(self):
         s = session()
@@ -604,28 +628,6 @@ class Endpoints(unittest.TestCase):
         s.sign_up("B", "sms", "Ken", born(40), "man", {"number": "+447700900123", "code": sent["code"]})
         s.get_verified("B")
         self.assertTrue(s.slots["B"].person.verified)
-
-
-class ByChannel(unittest.TestCase):
-    def test_the_sign_up_link_opens_an_account_through_the_text_message_door(self):
-        from belong import channel as M
-        s = session()
-        s.channel.receive({"from": "ren@post.example", "to": M.BELONG_ADDRESS, "subject": "", "body": "Hello",
-                        "auth": M.simulated_auth("ren@post.example", "pass")})
-        token = s.channel.pending["ren@post.example"]["token"]
-        with self.assertRaises(M.ChannelError):
-            s.channel.sms_start("f" * 32, "+447700900123")  # only for a link Belong gave out
-        code = s.channel.sms_start(token, "+447700900123")["code"]
-        with self.assertRaises(DemoError):
-            s.channel.signup(token, "Ren", born(29), "man", "+447700900123", "000000" if code != "000000" else "1")
-        self.assertEqual(set(s.slots), {"A", "B"})  # nothing made
-        slot = s.channel.signup(token, "Ren", born(29), "man", "+447700900123", code)
-        p = s.slots[slot].person
-        self.assertEqual((p.verified, p.door, p.age_band, p.gender), (False, "sms", "25-29", "man"))
-        self.assertEqual(s.channel.accounts["ren@post.example"], slot)
-        # The same number can't open another account, in the app or through the message channel.
-        with self.assertRaisesRegex(DemoError, "already has an account"):
-            by_text(s, "A", number="+447700900123")
 
 
 if __name__ == "__main__":

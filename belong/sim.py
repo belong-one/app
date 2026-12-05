@@ -634,7 +634,7 @@ def payments_pass(seed: int = 7) -> dict:
     # A new account straight through the ID check, from its own browser.
     token = secrets.token_urlsafe(32)
     s.payments.start_signup(token, {"name": "Rafaela", "age_band": "30-34", "gender": "woman",
-                                    "username": "qz7_signuppass", "channel_address": None}, origin, back)
+                                    "username": "qz7_signuppass"}, origin, back)
     cs = last(fake.checkouts)
     fake.pay(cs)
     s.payments.confirm(ref(cs), set(), origin, back, token=token)

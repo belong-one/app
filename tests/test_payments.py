@@ -280,8 +280,7 @@ class UnderWay(unittest.TestCase):
     def test_a_new_accounts_verified_check_never_opened_is_ended(self):
         s, fake = world()
         tok = "tok" * 10
-        s.payments.start_signup(tok, {"name": "Ann", "age_band": "30-39", "gender": "woman", "username": None,
-                                      "channel_address": None}, ORIGIN, BACK)
+        s.payments.start_signup(tok, {"name": "Ann", "age_band": "30-39", "gender": "woman", "username": None}, ORIGIN, BACK)
         cs = last(fake.checkouts)
         fake.pay(cs)
         s.payments.confirm(ref_of(s, cs), (), ORIGIN, BACK, token=tok)
@@ -692,7 +691,7 @@ class SignUp(unittest.TestCase):
     def test_a_new_account_opens_only_from_its_browser(self):
         s, fake = world()
         token = secrets.token_urlsafe(32)
-        facts = {"name": "Odile", "age_band": "30-34", "gender": "woman", "username": "odile_ab12", "channel_address": None}
+        facts = {"name": "Odile", "age_band": "30-34", "gender": "woman", "username": "odile_ab12"}
         r = s.payments.start_signup(token, facts, ORIGIN, BACK)
         cs = last(fake.checkouts)
         fake.pay(cs)

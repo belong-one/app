@@ -73,7 +73,8 @@ the files 0600):
 
 Deleted rows are overwritten on disk (secure_delete) and the write-ahead log is emptied after every delete. A save
 only ever updates a row that is there, so a late save can't bring a deleted account back. An account nobody can sign
-back into (no password, no Google, no live session, no passkey, no confirmed address, no live connection of an AI)
+back into (no password, no Google, no live session, no passkey, no live connection of an AI; an address confirmed
+while the message channel ran is no way in now)
 is deleted (orphans); one
 left so by a token event (a connection revoked, reused or run out) only after GRACE_DAYS, never at once, so nobody
 holding an old token can delete an account.
@@ -106,11 +107,10 @@ from .schema import AVATAR_STYLES, calendar_date
 
 SCHEMA_VERSION = "18"
 KEY_CHECK = b"belong account key check"
-# Labels a browser gives its phones: A, B, and c1, c2, ... for accounts made through the message channel. Local to one browser; a label
-# never names an account.
+# Labels a browser gives its phones: A, B, and c1, c2, ... for accounts opened on an AI's sign-in page (server.Browser.next_label).
+# Local to one browser; a label never names an account.
 LABEL = re.compile(r"[A-Za-z0-9]{1,8}")
 APP_LABELS = ("A", "B")
-CHANNEL_LABEL = re.compile(r"c[1-9][0-9]{0,6}")
 TAKE_OVER_ID = re.compile(r"[A-Za-z0-9]{1,16}")
 COOKIE_HEADER_MAX = 8 * 1024
 COOKIE_PAIRS_MAX = 64
@@ -123,11 +123,11 @@ SETTINGS_KEYS = ("always_close", "always_questions", "always_verified", "tab_sug
                  "said_handover_app", "said_web_start")
 DOOR_NAMES = ("known_client", "proof_of_work", "sms", "id_check")
 PLAN_NAMES = ("free", "monthly")
-FRONTS = ("app", "channel", "ai")  # where an account was opened: the app, the message channel, an AI's sign-in page
+FRONTS = ("app", "channel", "ai")  # where an account was opened: the app, the message channel (retired), an AI's sign-in page
 # A connection of an AI (oauth_grants) stops after this many days without use, and this many after it was made.
 GRANT_IDLE_DAYS = 90
 GRANT_MAX_DAYS = 365
-# An account a token event left with no way back in (no session, passkey, address or live connection) is deleted
+# An account a token event left with no way back in (no session, passkey, password, Google or live connection) is deleted
 # this many days later if it is still so.
 GRACE_DAYS = 30
 
@@ -522,7 +522,7 @@ RETIRED_TABLES = ("public_badge_quota",)
 # derived facts are (payments.document_country). Never one of FACTS and never in what get() returns: read only through
 # id_country(), for the country step of Belong's proof check of public badge applications (proof_check.py).
 COUNTRY = re.compile(r"[A-Z]{2}")
-# Version 6 gave the message channel's columns (channel.py) and its way in their own names, keeping what they hold:
+# Version 6 gave the message channel's columns (the channel is retired; what they hold is kept) and its way in their own names, keeping what they hold:
 # old name -> new name, and the front of an account opened through it -> "channel".
 RENAMED = (("email", "channel_address"), ("email_on", "channel_on"), ("email_updates", "channel_updates"))
 # The sign-in columns (version 5; signin.py has the rules): never in FACTS, so a save from a phone or the account page
@@ -978,14 +978,6 @@ class AccountStore:
         out = {k: row[k] for k in row.keys() if k not in UNSHOWN_COLUMNS}
         out["settings"] = json.loads(out["settings"])
         return out
-
-    def find_by_channel(self, address) -> str | None:
-        """The account whose confirmed address this is (in channel.address form), or None."""
-        if not isinstance(address, str) or not address:
-            return None
-        with self._lock:
-            row = self._db.execute("SELECT id FROM accounts WHERE channel_address=?", (address,)).fetchone()
-        return row["id"] if row else None
 
     def save(self, account_id: str, facts: dict, now) -> bool:
         """An account's facts as they are now: only ever an UPDATE of a row that is there, so a late save never brings
@@ -1523,18 +1515,19 @@ class AccountStore:
                                     (account_id, *self._grant_cutoffs(now), *args)).fetchone()[0]
 
     def reachable(self, account_id: str, now, days: int, max_days: int, hosts=None) -> bool:
-        """Can anyone ever sign back in to this account: a live session, a passkey, a confirmed address, or a live
-        connection of an AI (with hosts: made at an address this server still answers to)?"""
+        """Can anyone ever sign back in to this account: a password, Google, a live session, a passkey, or a live
+        connection of an AI (with hosts: made at an address this server still answers to)? An address confirmed while
+        the message channel ran is kept but signs nobody in, so it never counts."""
         row = self.get(account_id)
         if row is None:
             return False
-        return bool(row["channel_address"]) or self._signs_in(account_id) or bool(self.passkeys_of(account_id)) or \
+        return self._signs_in(account_id) or bool(self.passkeys_of(account_id)) or \
             self.live_sessions(account_id, now, days, max_days) > 0 or self.live_grants(account_id, now, hosts) > 0
 
     def _unreachable_sql(self, now, days: int, max_days: int, hosts) -> tuple:
         seen_after, made_after = self._cutoffs(now, days, max_days)
         sql, args = self._grant_live_sql(hosts)
-        return ("channel_address IS NULL AND password_hash IS NULL AND google_key IS NULL "
+        return ("password_hash IS NULL AND google_key IS NULL "
                 "AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.account_id=a.id AND s.last_seen_at>? AND "
                 "s.created_at>?) "
                 "AND NOT EXISTS (SELECT 1 FROM passkeys p WHERE p.account_id=a.id) "
@@ -1553,7 +1546,7 @@ class AccountStore:
 
     def purge(self, now, days: int, max_days: int, hosts=None) -> list:
         """Expired sessions and connections deleted; returns the accounts nobody can ever sign back into (no live
-        session, no passkey, no confirmed address, no live connection of an AI), for the caller to delete through the
+        session, no passkey, no password or Google, no live connection of an AI), for the caller to delete through the
         same path as Delete account. An account whose last connection just ran out starts the GRACE_DAYS clock rather
         than going at once; one on the clock goes once it has run, or comes off it if it became reachable again. The
         clause on live connections is in this SQL itself, so nothing here can delete an account one still holds."""
@@ -2057,10 +2050,9 @@ def parse_cookies(header) -> dict:
 
 def cookie_name(kind: str, secure: bool, label: str = "") -> str:
     """account (a label's session), take (a simulated person taken over), pre (one per browser, before signing in),
-    channel (one per browser: whose messages it wrote, server.Browser.channel_binding), signup (one per browser: the new account
-    its ID check through Stripe is for, payments.PendingSignups). Over https with the __Host- prefix:
-    Secure, Path=/ and no Domain forced, so a sibling host can't plant one."""
-    base = {"account": "belong_a_", "take": "belong_t_", "pre": "belong_pre", "channel": "belong_c",
+    signup (one per browser: the new account its ID check through Stripe is for, payments.PendingSignups). Over https
+    with the __Host- prefix: Secure, Path=/ and no Domain forced, so a sibling host can't plant one."""
+    base = {"account": "belong_a_", "take": "belong_t_", "pre": "belong_pre",
             "signup": "belong_signup"}[kind] + label
     return ("__Host-" if secure else "") + base
 

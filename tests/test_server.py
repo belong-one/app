@@ -1,5 +1,4 @@
-"""The web server (belong/server.py): loopback only unless told otherwise, the demo's password (asked alone, at
-/demo/login) on what is left of the demo (the trust page and the message channel, until they move), a bad
+"""The web server (belong/server.py): loopback only unless told otherwise, the retired demo's paths unknown, a bad
 Content-Length refused before any read on every route, and the real accounts' Matchmaker running on the ticker's beat
 only when something changed (or once a minute anyway)."""
 from __future__ import annotations
@@ -22,29 +21,26 @@ from belong.accounts import AccountStore
 from belong.demo import DemoSession
 
 
-class Password(unittest.TestCase):
-    """The hosted demo asks for its password alone (/demo/login), then a cookie proves it."""
+class Routes(unittest.TestCase):
+    """What is left after the demo: the account site alone. The demo's pages, its password, the trust page and the
+    message channel are gone, so their paths answer 404 as unknown ones do."""
 
     def setUp(self):
-        server._failures.clear()
         self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), server._Handler)
         threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
         self.base = f"http://127.0.0.1:{self.httpd.server_address[1]}"
-        self.env = mock.patch.dict(os.environ, {"BELONG_PASSWORD": "tide-42"})
-        self.env.start()
 
     def tearDown(self):
-        self.env.stop()
         self.httpd.shutdown()
         self.httpd.server_close()
-        server._failures.clear()
 
-    def request(self, path, data=None, cookie=None):
+    def request(self, path, data=None):
         """(status, headers, body) without following redirects."""
         class NoRedirect(urllib.request.HTTPRedirectHandler):
             def redirect_request(self, *a, **k):
                 return None
-        req = urllib.request.Request(self.base + path, data=data, headers={"Cookie": cookie} if cookie else {})
+        req = urllib.request.Request(self.base + path, data=data,
+                                     headers={"Sec-Fetch-Site": "same-origin"} if data is not None else {})
         try:
             with urllib.request.build_opener(NoRedirect).open(req) as r:
                 return r.status, r.headers, r.read().decode()
@@ -52,74 +48,33 @@ class Password(unittest.TestCase):
             with e:
                 return e.code, e.headers, e.read().decode()
 
-    def sign_in(self, password, next_path="/demo/trust"):
-        return self.request("/demo/login", urllib.parse.urlencode({"password": password, "next": next_path}).encode())
-
-    def test_no_password_set_means_open(self):
-        with mock.patch.dict(os.environ, {"BELONG_PASSWORD": ""}):
-            self.assertTrue(server._authorized(""))
-            self.assertEqual(self.request("/api/state")[0], 200)
-
-    def test_pages_send_you_to_sign_in_and_actions_are_refused(self):
-        status, headers, _ = self.request("/demo/trust")
-        self.assertEqual((status, headers["Location"]), (303, "/demo/login?next=/demo/trust"))
-        # The retired demo's old page paths and its pages are unknown now: 404, password or not.
-        for path in ("/trust", "/demo", "/demo/welcome", "/demo/inspector", "/api/demo"):
-            self.assertEqual(self.request(path)[0], 404, path)
-        for path in ("/api/state", "/api/trust/receipts"):
-            self.assertEqual(self.request(path)[0], 401, path)
-        self.assertEqual(self.request("/api/reset", b"{}")[0], 404)  # the presenter's tools are gone
-        self.assertEqual(self.request("/api/probe/attacks", b"{}")[0], 401)
-        self.assertEqual(self.request("/ds/tokens.css")[0], 200)  # the sign-in page's own styles
-        status, headers, _ = self.request("/ds/logo/belong-icon.svg")  # the logo and its icon, on the sign-in page too
+    def test_the_retired_demo_is_unknown(self):
+        for path in ("/trust", "/demo", "/demo/welcome", "/demo/inspector", "/api/demo", "/demo/trust",
+                     "/demo/trust/TRUST.md", "/api/trust/receipts", "/api/trust/attestation", "/demo/login",
+                     "/demo/channel", "/demo/nav.js", "/api/state", "/api/state?phone=A", "/api/channel",
+                     "/api/channel?address=ren@example.com", "/login"):
+            status, headers, _ = self.request(path)
+            self.assertEqual(status, 404, path)
+            self.assertIsNone(headers["Set-Cookie"], path)
+        for path in ("/demo/login", "/api/reset", "/api/probe/attacks", "/api/channel/send", "/api/channel/signup",
+                     "/api/channel_address", "/api/username/check"):
+            self.assertEqual(self.request(path, b"{}")[0], 404, path)
+        self.assertFalse(hasattr(server, "COOKIE"))  # no demo password, so no cookie for it
+        self.assertFalse(hasattr(server, "SESSION"))  # and no session but the account site's
+        self.assertEqual(self.request("/ds/tokens.css")[0], 200)  # the design system's files are still served
+        status, headers, _ = self.request("/ds/logo/belong-icon.svg")
         self.assertEqual((status, headers["Content-Type"]), (200, "image/svg+xml"))
         self.assertEqual(self.request("/ds/logo/../tokens.css")[0], 404)
 
-    def test_the_sign_in_page_asks_for_the_password_alone(self):
-        status, _, page = self.request("/demo/login?next=/demo/trust")
-        self.assertEqual(status, 200)
-        self.assertIn('type="password"', page)
-        self.assertNotIn("username", page.lower())
-        self.assertIn('value="/demo/trust"', page)
-
-    def test_the_right_password_sets_a_cookie_that_doesnt_contain_it(self):
-        status, headers, _ = self.sign_in("tide-42", "/demo/trust")
-        self.assertEqual((status, headers["Location"]), (303, "/demo/trust"))
-        cookie = headers["Set-Cookie"]
-        self.assertNotIn("tide-42", cookie)
-        self.assertIn("HttpOnly", cookie)
-        self.assertIn("SameSite=Lax", cookie)
-        jar = cookie.split(";")[0]
-        self.assertEqual(self.request("/api/state", cookie=jar)[0], 200)
-        self.assertEqual(self.request("/demo/trust", cookie=jar)[0], 200)
-
-    def test_a_wrong_password_or_cookie_gets_nothing(self):
-        status, headers, page = self.sign_in("tide-4")
-        self.assertEqual(status, 401)
-        self.assertIsNone(headers["Set-Cookie"])
-        self.assertIn("That password isn't right.", page)
-        self.assertEqual(self.request("/api/state", cookie=f"{server.COOKIE}=tide-42")[0], 401)
-        self.assertEqual(self.request("/api/state", cookie=f"{server.COOKIE}=")[0], 401)
-
-    def test_never_sent_to_another_site_after_signing_in(self):
-        # Nor to the account site: the demo's sign-in leads only to the demo's own paths, the trust page by default.
-        for target in ("//evil.example", "https://evil.example", "/\\evil.example", "/", "/me/state", "/demox",
-                       "/demo"):
-            self.assertEqual(self.sign_in("tide-42", target)[1]["Location"], "/demo/trust", target)
-
-    def test_the_icon_comes_without_the_cookie(self):
-        # A phone fetches the home screen icon on its own, without the cookie.
+    def test_the_icon_comes_without_a_cookie(self):
+        # A phone fetches the home screen icon on its own, without any cookie.
         with urllib.request.urlopen(self.base + "/apple-touch-icon.png") as r:
             self.assertEqual((r.status, r.headers["Content-Type"]), (200, "image/png"))
             self.assertEqual(r.read()[:8], b"\x89PNG\r\n\x1a\n")
-        html = (server.WEB / "login.html").read_text()
-        self.assertIn('<link rel="apple-touch-icon" href="/apple-touch-icon.png">', html)
 
-    def test_a_bad_length_is_refused_before_reading_and_probes_run_a_few_at_once(self):
-        """Security review F05: a negative or garbled Content-Length gets 400 at once, never a read that waits; a
-        probe past PROBE_SLOTS running gets 503."""
+    def test_a_bad_length_is_refused_before_reading(self):
+        """Security review F05: a negative or garbled Content-Length gets 400 at once, never a read that waits."""
         import http.client
-        cookie = self.sign_in("tide-42")[1]["Set-Cookie"].split(";")[0]
         port = self.httpd.server_address[1]
         app = DemoSession(people=0, real=True, verify=False, agent=None, store=AccountStore(":memory:"),
                           account_key=secrets.token_bytes(32))
@@ -129,7 +84,7 @@ class Password(unittest.TestCase):
         for path, headers in (("/auth/signin", {"Origin": f"http://127.0.0.1:{port}"}),
                               ("/me/do/agent", {"Sec-Fetch-Site": "same-origin"}),
                               ("/staff/api/numbers", {"Sec-Fetch-Site": "same-origin"}),
-                              ("/api/channel/send", {"Cookie": cookie, "Sec-Fetch-Site": "same-origin"})):
+                              ("/api/channel/send", {"Sec-Fetch-Site": "same-origin"})):
             for bad in ("-5", "abc", "1e3"):
                 c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
                 c.putrequest("POST", path)
@@ -137,67 +92,11 @@ class Password(unittest.TestCase):
                     c.putheader(k, v)
                 c.putheader("Content-Length", bad)
                 c.endheaders()
-                # refused at once (the sign-in routes say 413, as for a body past their own cap), never a read that waits
-                self.assertIn(c.getresponse().status, (400, 413) if path.startswith("/auth/") else (400,), (path, bad))
+                # refused at once (the sign-in routes say 413, as for a body past their own cap; an unknown path 404,
+                # its body never read), never a read that waits
+                expected = (400, 413) if path.startswith("/auth/") else (404,) if path.startswith("/api/") else (400,)
+                self.assertIn(c.getresponse().status, expected, (path, bad))
                 c.close()
-        taken = [server._PROBE_SLOTS.acquire(blocking=False) for _ in range(server.PROBE_SLOTS)]
-        try:
-            self.assertTrue(all(taken))
-            self.assertEqual(self.request("/api/probe/attacks", b"{}", cookie)[0], 503)
-        finally:
-            for _ in taken:
-                server._PROBE_SLOTS.release()
-
-    def test_guessing_is_limited(self):
-        for _ in range(server.LOGIN_LIMIT):
-            self.sign_in("wrong")
-        status, headers, page = self.sign_in("tide-42")  # even the right one waits out the minute
-        self.assertEqual(status, 429)
-        self.assertIsNone(headers["Set-Cookie"])
-
-
-class StateRoutes(unittest.TestCase):
-    """The trust page's read of which Matchmaker runs; the channel page's one phone, and never the whole demo."""
-
-    def setUp(self):
-        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), server._Handler)
-        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
-        self.base = f"http://127.0.0.1:{self.httpd.server_address[1]}"
-        self.env = mock.patch.dict(os.environ, {"BELONG_PASSWORD": ""})
-        self.env.start()
-
-    def tearDown(self):
-        self.env.stop()
-        self.httpd.shutdown()
-        self.httpd.server_close()
-
-    def get(self, path):
-        try:
-            with urllib.request.urlopen(self.base + path) as r:
-                return r.status, json.loads(r.read())
-        except urllib.error.HTTPError as e:
-            with e:
-                return e.code, json.loads(e.read())
-
-    def test_one_phone_only(self):
-        status, body = self.get("/api/state?phone=A")
-        self.assertEqual((status, list(body)), (200, ["phones"]))
-        self.assertEqual(list(body["phones"]), ["A"])
-        self.assertEqual(self.get("/api/state?phone=zzz")[0], 404)
-        self.assertEqual(self.get("/api/state"), (200, {"phones": {}}))  # never every phone, never a presenter's view
-        with self.assertRaises(urllib.error.HTTPError) as gone:  # the inspector's question is gone with it
-            urllib.request.urlopen(self.base + "/api/demo")
-        gone.exception.close()
-        self.assertEqual(gone.exception.code, 404)
-
-    def test_which_matchmaker_runs_for_the_trust_page(self):
-        """Only whether the Matchmaker AI runs and which model: never what it was sent or answered."""
-        status, body = self.get("/api/trust/matchmaker")
-        self.assertEqual((status, body), (200, {"ai": True, "model": "", "embeddings": ""}))  # a stand-in judge
-        with mock.patch.object(server.SESSION, "matchmaker_state",
-                               lambda: {"ai": True, "model": "OpenAI gpt-5", "usage": {"prompt_tokens": 9},
-                                        "last_run": {"pairs": 3}}):
-            self.assertEqual(self.get("/api/trust/matchmaker")[1], {"ai": True, "model": "OpenAI gpt-5", "embeddings": ""})
 
 
 @mock.patch("belong.__main__.load_dotenv", lambda: None)  # never read the real .env in tests
@@ -212,13 +111,6 @@ class Listening(unittest.TestCase):
                 mock.patch.dict(os.environ, {"BELONG_HOST": "0.0.0.0", "PORT": "8080"}):
             main(["serve"])
             serve.assert_called_once_with(8080, "0.0.0.0")
-
-
-    def test_hosted_never_starts_without_a_password(self):
-        with mock.patch.object(server, "serve") as serve, \
-                mock.patch.dict(os.environ, {"BELONG_REQUIRE_PASSWORD": "1", "BELONG_PASSWORD": ""}):
-            self.assertEqual(main(["serve"]), 2)
-            serve.assert_not_called()
 
 
 class MatchingOnTheBeat(unittest.TestCase):

@@ -16,7 +16,12 @@ class DeployFiles(unittest.TestCase):
         self.assertIn("EnvironmentFile=/etc/belong/env", lines)  # no leading "-": without it the service won't start
         self.assertIn("RestartPreventExitStatus=78", lines)
         self.assertIn("Environment=BELONG_BEHIND_PROXY=1", lines)
-        self.assertIn("Environment=BELONG_REQUIRE_PASSWORD=1", lines)
+        self.assertIn("Environment=BELONG_HOSTED=1", lines)  # Secure cookies and the account key's check
+        self.assertNotIn("Environment=BELONG_REQUIRE_PASSWORD=1", lines)  # the old name: honored one more release only
+        self.assertNotIn("BELONG_PASSWORD", (DEPLOY / "setup.sh").read_text())  # no demo password any more
+        docker = (DEPLOY.parent / "Dockerfile").read_text()
+        self.assertIn("BELONG_HOSTED=1", docker)
+        self.assertNotIn("BELONG_REQUIRE_PASSWORD", docker)
         self.assertIn("ReadWritePaths=/opt/belong /var/lib/belong", lines)
 
     def test_setup_makes_the_key_once_and_keeps_the_database_apart(self):

@@ -1,10 +1,11 @@
-"""Real accounts and the demo are apart (DemoSession(real=True), server.APP and server.SESSION, separation_problems;
+"""Real accounts and the demo are apart (DemoSession(real=True), server.APP alone, separation_problems;
 TRUST.md #127, #128): no synthetic people with real accounts, only seated accounts' listings on their board, matched by
 the Matchmaker AI behind the same Warden checks as the demo, as each person's own agent OpenAI's model (with
 OPENAI_API_KEY) or the rules and never Claude, separate stores, keys and Matchmakers, and a token of one never works on
 the other. Sessions over stores in memory; stand-in judges and embedders; no network."""
 from __future__ import annotations
 
+import json
 import os
 import secrets
 import unittest
@@ -132,13 +133,14 @@ class RealSession(unittest.TestCase):
         account = store.create({"first_name": "Ines", "age_band": "30-34", "gender": "woman", "door": "sms",
                                 "verified": False, "plan": "free", "settings": {}, "front": "app",
                                 "channel_address": "ines@example.org"}, "2026-11-01T00:00:00Z")
+        store.set_password(account, "scrypt$x", "2026-11-01T00:00:00Z")  # a way in: the old address alone isn't one now
         s = DemoSession(people=0, real=True, verify=False, store=store, account_key=key)
         with s.lock:
             slot = s.seat(account)
             s.update_profile(slot, "Inês")
             s.persist_accounts()
         self.assertEqual(store.get(account)["channel_address"], "ines@example.org")  # never cleared by a save
-        self.assertEqual(s.channel.accounts, {})  # never linked to an inbox
+        self.assertNotIn("ines@example.org", json.dumps(s.phone_state(slot)))  # never shown or used: no channel now
         store.close()
 
 
@@ -146,26 +148,20 @@ class TwoSessions(unittest.TestCase):
     def test_the_server_refuses_to_start_on_a_mix(self):
         app, demo = real(), DemoSession(people=30, agent=None, store=AccountStore(":memory:"),
                                         account_key=secrets.token_bytes(32))
-        self.assertEqual(server.separation_problems(app, demo), [])
-        self.assertTrue(server.separation_problems(demo, demo))
-        shared = DemoSession(people=0, real=True, verify=False)
-        shared.store = demo.store
-        self.assertIn("the account site and the demo share a store", server.separation_problems(shared, demo))
+        self.assertEqual(server.separation_problems(app), [])
+        self.assertIn("the account site's session isn't one of real accounts", server.separation_problems(demo))
+        self.assertIn("the account site's session has synthetic people", server.separation_problems(demo))
         app.llm = object()
-        self.assertIn("real accounts have an agent other than OpenAI's", server.separation_problems(app, demo))
-        app.matcher = demo.matcher
-        self.assertIn("the account site and the demo share a Matchmaker", server.separation_problems(app, demo))
+        self.assertIn("real accounts have an agent other than OpenAI's", server.separation_problems(app))
         app.store.close()
         demo.store.close()
 
-    def test_the_module_sessions_are_apart(self):
+    def test_the_server_has_one_session_of_real_accounts(self):
         self.assertTrue(server.APP.real)
-        self.assertFalse(server.SESSION.real)
-        self.assertIsNot(server.APP, server.SESSION)
         self.assertEqual(server.APP.personas, {})
-        # The server builds no synthetic people at all: what is left of the demo (the trust page and the message
-        # channel) runs on a session with none. Synthetic people exist only in tests and simulation runs.
-        self.assertEqual(server.SESSION.personas, {})
+        # The server builds no synthetic people at all, and no session but the account site's: the demo, its trust
+        # page and its message channel are gone. Synthetic people exist only in tests and simulation runs.
+        self.assertFalse(hasattr(server, "SESSION"))
         self.assertFalse(hasattr(server, "PEOPLE"))
 
     def test_a_demo_token_never_works_on_the_account_site(self):

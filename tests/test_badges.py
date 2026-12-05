@@ -609,18 +609,14 @@ class Phones(unittest.TestCase):
         self.assertTrue(s._leak_report()["ok"])
 
     def test_a_yes_the_warden_didnt_count_reads_as_waiting_everywhere(self):
-        # TRUST.md #92: losing a badge changes nothing anyone sees. A yes the Warden didn't count reads on both phones,
-        # in Found and in mail exactly like a yes still waiting for the other person, never as connected.
-        from tests.test_channel import confirmed
+        # TRUST.md #92: losing a badge changes nothing anyone sees. A yes the Warden didn't count reads on both phones
+        # and in Found exactly like a yes still waiting for the other person, never as connected.
 
         def run(lose: bool, answers=("A", "B")):
             s = self.session()
             s.warden.k_crowd = 0  # this is about the yes, not the holder floor
             s.verify("A", "Ana", born(30), "woman")
             s.verify("B", "Bo", born(30), "man")
-            for slot, address in (("A", "ana@example.com"), ("B", "bo@example.com")):
-                confirmed(s, slot, address)
-                s.set_channel_prefs(slot, {"updates": True})
             la, lb = self.listed(s, "A", "Ana"), self.listed(s, "B", "Bo")
             number, code = self.issued(s)
             _, more = s.badges.invite_new("s|issuer", number, "More", s._real_now())
@@ -642,25 +638,21 @@ class Phones(unittest.TestCase):
                 mine = next(x for x in s.phone_state(slot)["listings"] if x["id"] == lid)
                 item = next(i for i in mine["intros"] if i["intro_id"] == iid)
                 seen[slot] = {k: v for k, v in item.items() if k != "held"}  # B's own holding differs, A's doesn't
-            kinds = [m["kind"] for m in s.channel.sent]
-            return s, iid, seen, kinds
+            return s, iid, seen
 
-        s, iid, seen, kinds = run(False)
+        s, iid, seen = run(False)
         self.assertEqual({v["status"] for v in seen.values()}, {"connected"})  # the control: both still hold
-        self.assertIn("connected", kinds)
-        s, iid, seen, kinds = run(True)
+        s, iid, seen = run(True)
         self.assertFalse(s.warden.is_connected(iid))
         self.assertEqual({v["status"] for v in seen.values()}, {"waiting"})
-        self.assertNotIn("connected", kinds)
         self.assertFalse(any("thread" in v for v in seen.values()))
         with self.assertRaisesRegex(DemoError, "both said yes"):
             s.send_message("A", iid, "Hello")
         # What each sees is exactly what they'd see had the other simply not answered yet.
-        _, _, a_only, a_kinds = run(True, answers=("A",))
-        _, _, b_only, b_kinds = run(True, answers=("B",))
+        _, _, a_only = run(True, answers=("A",))
+        _, _, b_only = run(True, answers=("B",))
         self.assertEqual(seen["A"], a_only["A"])
         self.assertEqual(seen["B"], b_only["B"])
-        self.assertEqual(set(kinds), set(a_kinds) | set(b_kinds))  # and mail sends nothing it wouldn't then
 
     def test_a_refusal_for_holders_only_reaches_no_phone(self):
         r = [{"check": "proposal_mutual", "result": "pass"}, {"check": "holders_only_met", "result": "fail"}]
@@ -1182,9 +1174,9 @@ def _sms_account(s, name: str, n: int = 1) -> str:
 
 
 class IssuerReach(unittest.TestCase):
-    """An account issuing live badges keeps a way back in (DemoSession.badges_keep_reach, which /me/passkey/remove and the
-    channel's address change call; TRUST.md #85): an account a password or Google signs in to always has one, so this
-    is for one that only a passkey or a confirmed address reaches."""
+    """An account issuing live badges keeps a way back in (DemoSession.badges_keep_reach, which /me/passkey/remove calls;
+    TRUST.md #85): an account a password or Google signs in to always has one, so this is for one that only a passkey
+    reaches. An address confirmed while the message channel ran signs nobody in, so it is never a way back in."""
 
     def setUp(self):
         self.s = DemoSession(seed=7, agent=None, people=30, store=AccountStore(":memory:"), account_key=KEY)
@@ -1207,32 +1199,25 @@ class IssuerReach(unittest.TestCase):
         s.store.add_passkey(self.account, "cred", b"k", 1, -8, 0, "Phone", "2026-11-15")
         self.create()
         with self.assertRaisesRegex(DemoError, re.escape(server_demo.ISSUER_REACH)):
-            s.badges_keep_reach(self.account, 0, False)  # what removing its one passkey would leave
-        s.badges_keep_reach(self.account, 1, False)  # another passkey left: fine
+            s.badges_keep_reach(self.account, 0)  # what removing its one passkey would leave
+        s.badges_keep_reach(self.account, 1)  # another passkey left: fine
         s.store.end_all(self.account)
         self.assertFalse(s.release(self.account))  # signed out everywhere, it stays: its passkey is a way back in
         self.assertTrue(s.badges.issues_live(self.account))
 
-    def test_an_issuer_cant_take_off_its_last_way_back_in(self):
-        # An account issuing live badges keeps a passkey or a confirmed address, so clearing the address and logging
-        # out never deletes it and ends every holder's badge.
+    def test_an_address_kept_from_the_message_channel_is_no_way_back_in(self):
+        """Nothing signs in with an address confirmed while the message channel ran, so it neither opens the badge
+        dashboard nor keeps a signed-out account from being deleted."""
         s = self.s
-        address = "odile@example.test"
-        s.set_channel_address(self.slot, address)
-        said = [m["body"] for m in s.channel.inbox(address) if m["direction"] == "in"]
-        s.confirm_channel(self.slot, re.findall(r"Your code is (\d{6})", said[-1])[-1])
+        s.slots[self.slot].kept_channel = ("odile@example.org", True, False)
         s.persist_accounts()
-        number = self.create()
-        for other in ("", "someone.else@example.test"):
-            with self.assertRaisesRegex(DemoError, re.escape(server_demo.ISSUER_REACH)):
-                s.set_channel_address(self.slot, other)
+        self.assertEqual(s.store.get(self.account)["channel_address"], "odile@example.org")
+        with self.assertRaisesRegex(DemoError, "Add a passkey or a password first"):
+            s.badge_issuer(self.account)
         s.store.end_all(self.account)
-        self.assertFalse(s.release(self.account))
-        self.assertTrue(s.badges.issues_live(self.account))
-        # Once its badges have ended, it may.
-        s.badges.end(self.account, number, s._real_now())
-        s.badges.daily(s._real_now())
-        s.set_channel_address(s.seat(self.account), "")
+        self.assertFalse(s.store.reachable(self.account, s._real_now(), 30, 180))
+        self.assertTrue(s.release(self.account))  # signed out everywhere with only that address: deleted
+        self.assertIsNone(s.store.get(self.account))
 
 
 if __name__ == "__main__":

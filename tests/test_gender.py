@@ -87,9 +87,11 @@ class SignUp(unittest.TestCase):
         self.assertIn('<option value="woman">Female</option><option value="man">Male</option>'
                       '<option value="nonbinary">Other</option>', signup)
         self.assertEqual(set(re.findall(r'<option value="(\w+)">(?:Male|Female|Other)</option>', signup)), set(GENDERS))
-        # The screens are nearly text-free (the owner's choice): what Belong receives is said on the trust page.
-        trust = (root / "belong" / "web" / "trust.html").read_text()
-        self.assertIn("Your account holds three facts: whether you're verified, your age band and your gender", trust)
+        # The screens are nearly text-free (the owner's choice): what Belong keeps of an account is said on the
+        # website's "What Belong can see" (site/_sees.md), the ID check's facts only while it is on.
+        sees = (root / "site" / "_sees.md").read_text()
+        self.assertIn("<!--#verify-->the ID check's facts<!--#/verify--><!--#noverify-->an account's stated facts"
+                      "<!--#/noverify-->", sees)
         self.assertNotIn("two facts", signup)
 
 
@@ -307,7 +309,7 @@ class ShownAsFemaleMaleOther(unittest.TestCase):
         self.assertEqual(agent.LABELS["wants_gender"], "Interested in")
         self.assertEqual(preferences.scope_words({**preferences.empty_scope(), "genders": ["woman"]}), "Gender Female.")
         root = Path(__file__).resolve().parent.parent / "belong" / "web"
-        pages = {name: (root / name).read_text() for name in ("app.js", "authorize.html", "channel.html")}
+        pages = {name: (root / name).read_text() for name in ("app.js", "authorize.html")}
         pages["signin.html"] = (root.parent.parent / "site" / "signin.html").read_text()
         for name, text in pages.items():  # never woman, man or nonbinary as a shown label or option
             self.assertNotRegex(text, r">\s*(Woman|Man|Non-binary|Nonbinary)\s*<", name)

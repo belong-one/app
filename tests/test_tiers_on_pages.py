@@ -1,6 +1,6 @@
 """Accounts, verification and plans on the pages (SPEC §2, §5): the Warden's badge on matches (what a phone is sent, and
 the match card's words), a listing's verified people only off by default, the connector demo, a real client of
-Belong's sign-in page, the mail page's sign-up link, and each account's tier never on a phone. The retired demo
+Belong's sign-in page, and each account's tier never on a phone. The retired demo
 phone's sign-up, plan screen and paused chats went with it; the web app's are in tests/test_webapp_page.py,
 tests/test_webapp_phone.py and tests/test_site_pages.py."""
 from __future__ import annotations
@@ -13,14 +13,13 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from belong.demo import SMS_NOTE, DemoSession
+from belong.demo import DemoSession
 from belong.schema import BADGE, SHOWN
 from tests.helpers import born
 
 WEB = Path(__file__).resolve().parent.parent / "belong" / "web"
 CONNECTOR = (WEB / "connector.html").read_text()
 CARD = (WEB / "match-card.html").read_text()
-CHANNEL_PAGE = (WEB / "channel.html").read_text()
 NUMBER = {"A": "+44 7700 900123", "B": "+44 7700 900456"}
 # A coral primary: a .btn that is neither secondary, ghost nor destructive.
 PRIMARY = re.compile(r'<button class="btn(?![^"]*\b(?:secondary|ghost|destructive)\b)[^"]*"[^>]*>([^<]*)<')
@@ -141,41 +140,6 @@ class Connector(unittest.TestCase):
         for gone in ('door: "known_client"', 'door: "proof_of_work"', "DEMO_CLIENT", "client_sign_in",
                      "door_challenge", "/api/chat/", "sign_up", "sms_start"):
             self.assertNotIn(gone, CONNECTOR)
-
-
-class ChannelSignUp(unittest.TestCase):
-    """The sign-up link's page: a code by text message (the demo shows it, labeled), or the ID check; no coral."""
-
-    def test_both_ways_and_the_code_shown_as_the_demos(self):
-        block = re.findall(r"<script>(.*?)</script>", CHANNEL_PAGE, flags=re.S)[0]  # the page's pure helpers
-        state = re.search(r"\nlet signupWay = .*?;\n", CHANNEL_PAGE).group(0)
-        form = CHANNEL_PAGE[CHANNEL_PAGE.index("function idcheckHtml() {"):CHANNEL_PAGE.index("// What's typed on the sign-up page so far")]
-        out = node(block + "\nlet idcheck = null, box = null;" + state + form + """
-idcheck = "t"; const sms = idcheckHtml();
-smsSent = { code: "123456", note: "%s" }; const sent = idcheckHtml();
-signupWay = "verified"; const verified = idcheckHtml();
-box = { prices: { verification_usd: 3 } }; const paid = idcheckHtml();
-process.stdout.write(JSON.stringify([sms, sent, verified, paid]));""" % SMS_NOTE)
-        sms, sent, verified, paid = out
-        for page in out:
-            self.assertIn('data-way="sms">Text message</button>', page)
-            self.assertIn('data-way="verified">Get verified</button>', page)
-            self.assertEqual(PRIMARY.findall(page), [])
-        self.assertIn('id="id-number" type="tel"', sms)
-        self.assertRegex(sms, r'type="submit" disabled>Create account')
-        self.assertIn(SMS_NOTE, sent)
-        self.assertIn('id="id-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6"', sent)
-        self.assertIn("Belong gets only that you're verified, your birthday and your gender.", verified)
-        self.assertNotIn("id-number", verified)
-        # The ID check's fee, as on the phone (the session's own number, from the inbox), simulated as it says.
-        self.assertIn("Get verified for $3</button>", paid)
-        self.assertIn("for $3. Belong gets only", paid)
-        self.assertIn("Simulated: nothing is charged", paid)
-        from belong import server
-        s = DemoSession(seed=7, agent=None, people=30)
-        s.plan_numbers["verification_fee_usd"] = 5
-        self.assertEqual(server.inbox(s, "ren@post.example")["prices"], {"verification_usd": 5})
-        self.assertIn('call("/api/channel/sms", { token: idcheck,', CHANNEL_PAGE)
 
 
 if __name__ == "__main__":

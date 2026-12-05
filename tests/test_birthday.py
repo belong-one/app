@@ -174,8 +174,7 @@ class SigningUp(unittest.TestCase):
     def test_pages_ask_a_birthday_with_a_date_input(self):
         root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         for rel, field in (("site/signin.html", 'id="up-birthday" type="date"'),
-                           ("belong/web/authorize.html", 'id="birthday" type="date"'),
-                           ("belong/web/channel.html", 'id="id-birthday" type="date"')):
+                           ("belong/web/authorize.html", 'id="birthday" type="date"')):
             with open(os.path.join(root, rel), encoding="utf-8") as f:
                 page = f.read()
             self.assertIn(field, page, rel)

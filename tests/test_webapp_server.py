@@ -14,7 +14,7 @@ from belong.schema import HIDDEN, SHOWN
 from tests.test_account_site import Site
 
 # Names that are never the web app's: the retired demo's (the presenter's tools, signing up and verifying on a demo
-# phone), and the account page's own routes (paying, a plan, the name and username, the channel, a badge's steps).
+# phone), and the account page's own routes (paying, a plan, the name and username, the retired channel's, a badge's steps).
 DEMO_ONLY = {"reset", "match", "attack", "badge_batch", "take_over", "hand_back", "sign_up", "signup_puzzle", "verify",
              "sms_start", "get_verified", "pay_gender"}
 ACCOUNT_PAGE = {"subscribe", "end_plan", "pay_return", "set_username", "update_profile", "channel_address",

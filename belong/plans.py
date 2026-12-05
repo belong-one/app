@@ -43,7 +43,7 @@ NUMBERS = {
     "accounts_per_hour": (60, 1, 1000),
     "accounts_max": (2000, 10, 100_000),
     # Accounts opened on an AI's sign-in page (oauth.py) have caps of their own, so filling them never stops the app's
-    # sign-ups (whose caps above count only the app's and the message channel's).
+    # sign-ups (whose caps above count only the app's).
     "ai_accounts_per_hour": (20, 1, 1000),
     "ai_accounts_max": (500, 10, 100_000),
     # Public badges (badges.py, "Public badges"): different people who ask for a public badge before Belong reviews and

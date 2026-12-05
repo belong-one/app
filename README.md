@@ -50,23 +50,13 @@ their region, and plain Python.
 - **Chatting with a synthetic person.** If you match with one of the synthetic people, they say hello
   and reply to your messages, written by the AI model (OpenAI's `OPENAI_CHAT_MODEL`, gpt-6-luna by
   default) from only what they'd know, sometimes with a reaction. No key: short built-in replies.
-- **The message channel (off by default, simulated).** With `BELONG_CHANNEL=on` (below), people can use Belong
-  entirely by sending it messages from an address (`belong/channel.py`, SPEC §6.3; meant for text messages or messaging
-  apps later): sign up by writing to Belong (a link to sign up with a code by text message, or the ID check), talk to
-  their agent, start matching by replying "start", answer a match with "yes" or "no", and message people they're
-  connected with through Belong's relay address. Nothing is really sent: each address has an inbox in memory. The
-  demo's channel page, `/demo/channel`, shows one address's own messages at a time:
-  pick phone A, B or any address, write to Belong as it (with a "Sender check" of passes or forged), and answer in a
-  thread. Someone registered in the app adds their address at sign-up or in Settings, and it counts once they type the
-  code Belong sends to it. A forged message is ignored; TRUST.md #58 to #64 say what Belong's channel messages can and
-  can't contain, and #136 what off means.
 - **Your own AI.** Belong is an OAuth 2.1 authorization server and an MCP server for a person's own AI:
   add `https://NAME/mcp` as a custom connector (on this computer, `http://localhost:8000/mcp`); the AI
   sends you to Belong's page (`/oauth/authorize`) to sign in or sign up and press Connect, then calls
   Belong's tools, exactly what your phone can do for your own account (SPEC §6.4): listings (drafts through
   the same rules as Belong's own agents), matches and answers, questions, connections and messages, settings.
   Settings, Connected AIs lists and disconnects it. These paths (and `/puzzle`, where your browser can solve
-  the compute puzzle a new listing from an AI that isn't known needs) are open without the demo password.
+  the compute puzzle a new listing from an AI that isn't known needs) are open to anyone.
   The quickest check on this computer: `python3 -m belong serve`, then `python3 tools/mcp_try.py` (it
   registers, opens Belong's page in your browser, catches the code on 127.0.0.1, swaps it for tokens, lists
   the tools, reads your account and starts a listing, solving the puzzle itself). With the MCP Inspector:
@@ -101,7 +91,7 @@ their region, and plain Python.
   before usernames are asked for one when the app opens. `belong/usernames.py`; words that aren't allowed in
   usernames, first names and badges: `belong/banned.py`. TRUST.md #98 to #102.
 - **Badges.** `/badges` is the badge dashboard: a Verified account (signed in, with a
-  passkey, a password, Google or a confirmed channel address) creates private badges and makes invite links and codes for them (single
+  passkey, a password or Google) creates private badges and makes invite links and codes for them (single
   use, a use limit or an expiry day; switch off, replace, remove whoever holds it through one). It shows each badge's
   holder count floored, once a day, never who. An invite's code is opened and accepted through the account site's
   `/me/badge/preview` and `/me/badge/accept` (the web app doesn't show private badges yet); a listing can then ask for that badge ("Holders only"), and a match through it
@@ -304,13 +294,6 @@ switch is turned on. `tools/build_site.py` reads the same variable for the publi
 `<!--#verify-->`, `<!--#noverify-->`, `belong/switches.py`). The tests and `python3 -m belong run` exercise text
 messages and the ID check with it on, and `tests/test_verify_off.py` the default (TRUST.md #122).
 
-**The message channel** (`belong/channel.py`) is off unless the server's environment has `BELONG_CHANNEL=on` (exactly
-"on", the same way). Off is the default: its routes (`/api/channel`, `/api/channel/...`, `/demo/channel` and the
-phone actions `channel_address`, `channel_confirm`, `channel_settings`) answer 404, no page, phone, AI tool, website or
-trust page offers it or shows an address for it (marked parts: `<!--#channel-->`, `<!--#nochannel-->`), and nothing is
-sent or read. It is never on for real accounts. An account's email address is still what it signs in with. The tests
-exercise the channel with it on, and `tests/test_channel_off.py` the default (TRUST.md #136).
-
 **The Matchmaker AI** matches everyone, real accounts and simulation runs alike, when `OPENAI_API_KEY` is set (Belong staff's
 page says "Matchmaker AI: OpenAI ...; embeddings: text-embedding-3-small", or "Matching is off:
 ..." when it can't run: then nothing is matched). Its settings: `OPENAI_MATCHMAKER_MODEL` (else `OPENAI_MODEL`; else
@@ -346,7 +329,7 @@ is charged: pay with the test card `4242 4242 4242 4242` (any future date, any C
 the ID page. Webhooks need `STRIPE_WEBHOOK_SECRET`; locally, run `stripe listen --forward-to
 localhost:8000/api/stripe/webhook` and copy the `whsec_...` it prints. Without it the return page's own check does
 what a person's flow needs, but a cancellation in Stripe's dashboard or a failed renewal isn't seen until they come
-back. The hosted demo needs its public address added as a webhook endpoint in Stripe's dashboard
+back. The hosted server needs its public address added as a webhook endpoint in Stripe's dashboard
 (`https://<host>/api/stripe/webhook`) with these events by name: `checkout.session.completed`,
 `checkout.session.expired`, `customer.subscription.updated`, `customer.subscription.deleted`,
 `invoice.payment_failed`, `identity.verification_session.verified`, `identity.verification_session.requires_input`,
@@ -359,7 +342,7 @@ everything below stays simulated.
 
 **What is simulated.** Without Stripe keys: the ID check (no document is read) and payments ($3 to get verified, $9 a
 month: nothing is charged). Always: text messages (no message is sent: the phone shows the code, labeled "Demo only:
-no text message is sent") and, when it is on, the message channel (nothing is sent). Connecting your own AI is real OAuth (below). The compute puzzle, the one-account-per-number and
+no text message is sent"). Connecting your own AI is real OAuth (below). The compute puzzle, the one-account-per-number and
 per-document rules, the daily allowances and every limit are real code, kept in memory, so a restart
 forgets them, except what the accounts' database holds (one account per number and document). The server keeps
 the admin panel's numbers (`out/admin.json`) and the accounts ("Run it online", Accounts); listings, matches and
@@ -367,12 +350,16 @@ messages start again on a restart.
 
 ## Run it online
 
-Either way the demo password (`BELONG_PASSWORD`) is asked for on a sign-in page before anything else, and the
-hosted demo won't start without one. It stays one shared demo session (TRUST.md §5, limit 17).
+Either way it runs the account site alone: there is no demo and no demo password any more (TRUST.md §5, limit 17).
+Each part has its own sign-in. The hosted server runs with `BELONG_HOSTED=1` (set by [the service
+file](deploy/belong.service) and the [Dockerfile](Dockerfile)): its cookies are Secure on every name but loopback, and it
+won't start without `BELONG_ACCOUNT_KEY`. Until this release that setting was called `BELONG_REQUIRE_PASSWORD`; the
+server still honors the old name for one release, so a VM whose service file still sets it never starts as if it weren't
+hosted.
 
 ### On a VM (Debian 12 or Ubuntu 24.04, e.g. Google Compute Engine)
 
-The demo keeps listening only on the VM itself; [Caddy](deploy/Caddyfile) is the way in, over HTTPS
+The server keeps listening only on the VM itself; [Caddy](deploy/Caddyfile) is the way in, over HTTPS
 with an automatic certificate, and [systemd](deploy/belong.service) keeps it running.
 
 1. Let web traffic reach the VM: on Google Cloud, edit the VM and tick *Allow HTTP traffic* and
@@ -381,13 +368,13 @@ with an automatic certificate, and [systemd](deploy/belong.service) keeps it run
    then upload it (the browser SSH window has *Upload file*) and `mkdir belong && tar -xzf belong.tar.gz -C belong && cd belong`.
 3. `sudo sh deploy/setup.sh ADDRESS`, where ADDRESS is a domain pointing at the VM, or, without one,
    its external IP with dashes plus `.sslip.io` (e.g. `34-1-2-3.sslip.io`).
-4. `sudo nano /opt/belong/.env`: put in `OPENAI_API_KEY=...` and `BELONG_PASSWORD=...`, then
-   `sudo systemctl restart belong`. Open `https://ADDRESS`.
+4. `sudo nano /opt/belong/.env`: put in `OPENAI_API_KEY=...`, then `sudo systemctl restart belong`. Open
+   `https://ADDRESS`.
 
 `sudo journalctl -u belong` shows the server's own output (startup and errors, never requests).
 
 **Passkeys** check their signatures with one package, installed once on the VM:
-`sudo apt install python3-cryptography` (setup.sh installs it too). Without it the demo still runs and says passkeys
+`sudo apt install python3-cryptography` (setup.sh installs it too). Without it the server still runs and says passkeys
 aren't available. Passkeys only work over https at the site's own name (or at `http://localhost:8000` on your own
 computer), never at an IP address, and a passkey made at one address can't sign in at another: changing the site's
 address loses every passkey.
@@ -399,6 +386,13 @@ deploy replaces. Their key, where the database is and the site's name are in `/e
 start which database it opened (`sudo journalctl -u belong`). If it stops with exit code 78, the key is missing or
 doesn't match the database: put the old key back, or delete both the database and `/etc/belong/env` and run setup.sh
 again to start with no accounts. Backups or disk snapshots of the VM hold copies of the database.
+
+**After merging the change that retires the demo's password** (the deploy replaces only the code, never the service
+file or `.env`): on the VM, in a folder where the new code is unpacked (step 2),
+`sudo cp deploy/belong.service /etc/systemd/system/` (or run step 3 again), then `sudo systemctl daemon-reload && sudo systemctl restart belong`, so the service
+sets `BELONG_HOSTED=1`; and take `BELONG_PASSWORD` and `BELONG_DEMO_HOSTS` out of `/opt/belong/.env` and
+`/etc/belong/env` (the server ignores them now). Until the service file is replaced, the old `BELONG_REQUIRE_PASSWORD=1`
+still makes it the hosted server.
 
 **Before merging the change that brings accounts**, on the VM (an update alone doesn't install the service file or
 the folders): upload the new code and run `sudo sh deploy/setup.sh ADDRESS` again (step 3). It installs
@@ -424,35 +418,32 @@ When GitHub Actions can't run (its free minutes used up for the month), merge as
 own computer with `sh tools/deploy.sh` (the same upload, with the deploy key at `~/.ssh/belong_deploy`). It sends
 `main` as it is on GitHub, never the folder's own changes, so run the tests yourself before merging.
 
-### The account site (app.belong.one) and what is left of the demo
+### The account site (app.belong.one)
 
-One server, two parts that share nothing (TRUST.md #127, #128). **The account site** is the product: `/` is the web app
+One server, the account site alone (TRUST.md #127, #128). **The account site** is the product: `/` is the web app
 once signed in (`web/app.html`, its own `app.js` and `app.css`; its data from `GET /me/phone`, its actions through
 `POST /me/do/<action>`, exactly what a person's own phone can do: TRUST.md #134), `/account` a redirect to the website's account page (`site/account.html`), `/auth/...`
 the sign-in routes the website's Sign in page (belong.one/signin.html) calls, `/staff` Belong staff's page, and
 `/oauth/...` and `/mcp` a person's own AI. The web app's tour plays fixed files from `belong/web/tour/` (`tour.json`,
 `tour.js`, and the narration in `voice/*.mp3`, generated once from `voice/script.json`), listed one by one in
 `server.TOUR_FILES`. It holds real accounts only, matched by the Matchmaker AI through the same Warden checks as the demo; each person's own agent is OpenAI's model
-when `OPENAI_API_KEY` is set (else the rules; never Claude: TRUST.md #132); it runs on real time (#131) and needs no demo
-password. **What is left of the demo** (the trust page, and the channel's inboxes when it is on) lives under `/demo`, on a
-session with no synthetic people, behind `BELONG_PASSWORD`, until it moves; the two-phone demo, its presenter panel,
-the inspector and its Take over, the landing page and the demo's admin panel are retired, and their old paths answer 404.
+when `OPENAI_API_KEY` is set (else the rules; never Claude: TRUST.md #132); it runs on real time (#131). The demo is
+retired: the two-phone demo, its presenter panel, the inspector and its Take over, the landing page, the demo's admin
+panel, the trust page, the message channel and the demo's password are gone, and their old paths answer 404. What
+Belong can see is said on the website (`site/_sees.md`), and the probes and attestation run from the tests.
 The connector demo is off.
 
 **On this computer:** `python3 -m belong serve` (the web app at http://localhost:8000/ once signed in, the account page at
-http://localhost:8100/account.html on the website, the trust page at
-http://localhost:8000/demo/trust), and for the sign-in and account pages `python3 tools/build_site.py --app http://localhost:8000`
+http://localhost:8100/account.html on the website), and for the sign-in and account pages `python3 tools/build_site.py --app http://localhost:8000`
 then `python3 -m http.server 8100 -d out/site` (http://localhost:8100/signin.html; the app answers that origin by default).
-Locally both parts share one name; on the VM they don't. The web app opens on one chat with the person's agent, full screen; the menu's Dashboard item opens the dashboard (wide windows get the desktop one, narrower than 1024 px the phone's layout, and its rail's last button switches light and dark) and its Chat item goes back. Settings' Tour row starts the tour of the dashboard (it runs in the browser and sends nothing, plays on the dashboard alone and pauses on a narrower window; nothing offers it by itself, and `localStorage["belong.tour"]` remembers that it was seen).
+The web app opens on one chat with the person's agent, full screen; the menu's Dashboard item opens the dashboard (wide windows get the desktop one, narrower than 1024 px the phone's layout, and its rail's last button switches light and dark) and its Chat item goes back. Settings' Tour row starts the tour of the dashboard (it runs in the browser and sends nothing, plays on the dashboard alone and pauses on a narrower window; nothing offers it by itself, and `localStorage["belong.tour"]` remembers that it was seen).
 
 **Before merging this change**, on the VM, in this order:
 1. DNS: an `A` record for `app.belong.one` pointing at the VM's static IP. (`belong.one` itself stays on GitHub Pages.)
-2. `/etc/caddy/Caddyfile`, first line: `app.belong.one, demo.34-66-86-34.sslip.io, 34-66-86-34.sslip.io {` (drop
-   `belong.one`, which no longer points at the VM), then `sudo systemctl reload caddy`. sslip.io answers any name under
-   the IP, so the demo's own name needs no DNS.
-3. `/etc/belong/env` (root only): `BELONG_HOSTS=app.belong.one,34-66-86-34.sslip.io,demo.34-66-86-34.sslip.io` (the
-   first name is the one the account page shows for adding Belong to an AI), `BELONG_DEMO_HOSTS=demo.34-66-86-34.sslip.io`
-   (the trust page answers only there; with none set the hosted server has none), and for Continue with Google
+2. `/etc/caddy/Caddyfile`, first line: `app.belong.one, 34-66-86-34.sslip.io {` (drop `belong.one`, which no longer
+   points at the VM), then `sudo systemctl reload caddy`.
+3. `/etc/belong/env` (root only): `BELONG_HOSTS=app.belong.one,34-66-86-34.sslip.io` (the first name is the one the
+   account page shows for adding Belong to an AI), and for Continue with Google
    `GOOGLE_CLIENT_ID=...` and `GOOGLE_CLIENT_SECRET=...`. `BELONG_SITE_ORIGIN` defaults to `https://belong.one` and
    `BELONG_RP_ID` (passkeys) to `belong.one`. Then `sudo systemctl restart belong`; it prints whether Google is on and how
    many accounts have no password and no Google (a count only).
@@ -474,8 +465,7 @@ must be added again at `https://app.belong.one/mcp`. There is no password reset 
 ### Use Belong from your own AI
 
 Belong's MCP server runs on the account site at `https://NAME/mcp` (NAME is the first name in `BELONG_HOSTS`:
-`app.belong.one`), open to anyone: no demo password on `/mcp`, the discovery documents (`/.well-known/...`),
-`/oauth/*` and `/puzzle`. Every person signs in on Belong's own page, the same ways as on the website (email and
+`app.belong.one`), open to anyone: `/mcp`, the discovery documents (`/.well-known/...`), `/oauth/*` and `/puzzle`. Every person signs in on Belong's own page, the same ways as on the website (email and
 password, Continue with Google, a passkey, or this browser's session), or makes a new account there. Listings still reset when the server restarts; an
 account and its connected AIs stay.
 
@@ -530,30 +520,29 @@ connection made at the old name keeps working there while it is listed).
 ### Or on Google Cloud Run
 
 The [Dockerfile](Dockerfile) runs the same server in a container. Google builds it from this
-folder (`.gcloudignore` keeps `.env` and `.git` out), and the OpenAI key and a demo password come
-from Secret Manager at run time. Everyone has to share the one demo, so it runs as one instance.
+folder (`.gcloudignore` keeps `.env` and `.git` out), and the OpenAI key and the account key come
+from Secret Manager at run time. It runs as one instance, since listings live in its memory.
 
 ```bash
 gcloud services enable run.googleapis.com cloudbuild.googleapis.com artifactregistry.googleapis.com secretmanager.googleapis.com
-# The key from your .env, and a password you choose (typed, not shown, not saved in history):
+# The key from your .env:
 grep '^OPENAI_API_KEY=' .env | cut -d= -f2- | tr -d '\r\n "' | gcloud secrets create openai-api-key --data-file=-
-read -s "PW?Demo password: " && printf %s "$PW" | gcloud secrets create belong-password --data-file=- && unset PW
 # The account key the server needs to start (64 hex characters, made here, never shown or saved):
 python3 -c 'import secrets; print(secrets.token_hex(32), end="")' | gcloud secrets create belong-account-key --data-file=-
 # Let Cloud Run read them:
 SA="$(gcloud projects describe "$(gcloud config get-value project)" --format='value(projectNumber)')-compute@developer.gserviceaccount.com"
-for s in openai-api-key belong-password belong-account-key; do gcloud secrets add-iam-policy-binding $s --member="serviceAccount:$SA" --role=roles/secretmanager.secretAccessor; done
-# Build and deploy (run again to update; each deploy starts the demo fresh). The first deploy prints the service's
+for s in openai-api-key belong-account-key; do gcloud secrets add-iam-policy-binding $s --member="serviceAccount:$SA" --role=roles/secretmanager.secretAccessor; done
+# Build and deploy (run again to update; each deploy starts listings fresh). The first deploy prints the service's
 # address; put its name (without https://) in BELONG_HOSTS and deploy again, or every page answers 421:
 HOST=belong-XXXXXXXXXX-uc.a.run.app
 gcloud run deploy belong --source . --region us-central1 --allow-unauthenticated \
   --min-instances 1 --max-instances 1 \
-  --set-secrets OPENAI_API_KEY=openai-api-key:latest,BELONG_PASSWORD=belong-password:latest,BELONG_ACCOUNT_KEY=belong-account-key:latest \
+  --set-secrets OPENAI_API_KEY=openai-api-key:latest,BELONG_ACCOUNT_KEY=belong-account-key:latest \
   --set-env-vars BELONG_HOSTS=$HOST
 ```
 
-`--allow-unauthenticated` lets the page load at all; the demo password is what keeps people out.
-`--max-instances 1` keeps everyone on the same demo; `--min-instances 1` keeps it from being reset
+`--allow-unauthenticated` lets the page load at all; each part has its own sign-in.
+`--max-instances 1` keeps everyone on the same listings; `--min-instances 1` keeps it from being reset
 when idle, at the cost of one instance kept warm. To take it down:
 `gcloud run services delete belong --region us-central1`.
 
@@ -651,13 +640,13 @@ belong/                                    [open] = published as open source
                           keys, signatures through cryptography)
   plans.py         the numbers behind plans and doors, their ranges and fixed words  §2
   usage.py         counting the tokens a person's agents use, for their plan   §2
-  server.py        web server (loopback only unless hosted; optional password)
+  server.py        web server (loopback only unless hosted)
   actions.py       the actions a person's own phone can call (/me/do, the AI's tools, /me/badge)
-  web/             app.html and app.js (the web app), trust.html, channel.html (the channel's inboxes),
+  web/             app.html and app.js (the web app),
                    admin.html (Belong staff's page), badges.html (the badge dashboard), authorize.html (sign-in for your own AI), puzzle.html
                    (a new listing's compute puzzle, in the person's browser), match-card.html (the match
                    card inside a person's AI, MCP Apps), connector.html and connector-callback.html (the
-                   /connector demo), nav.js (menu)
+                   /connector demo, off)
     ds/            the Belong design system: tokens.css (generated by
                    tools/make_tokens_css.py), belong.css (components), fonts
 tests/             privacy, entry, isolation, matching (and its order), demo, trust

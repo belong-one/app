@@ -108,21 +108,6 @@ Audits:
                               "You're both in X." for two differently named shown cities, one shown
                               country, centers under 1 km apart. Where a city is comes from the
                               published world city list (places.tsv), read here by its own code
-  A13 channel messages        (the message channel, SPEC §6.3) every message Belong sent through it comes from
-                              Belong's own domain; one to an address with no account behind it (sign-up,
-                              confirmation, a notice) says nothing about anyone and an address gets at most the day's
-                              few in any 24 hours; every other goes only to the person who held that address when it
-                              went (the links' own record, message by message); one about a match goes only to a
-                              person who knows of it, calls it close only if it is one-way to them, an introduction
-                              carries the other person's badge in its exact words as their record said (A14's rule),
-                              and a relayed message only between two connected people, from the other one, and is a
-                              message they really sent, which, if it came through the channel, holds neither its
-                              writer's own address nor one of Belong's. No channel message says another person's
-                              hidden text, another person's first name, or a text of several words shown by someone
-                              its recipient has no match with, except what its recipient may see (their own listings
-                              and words, the shared list, what the other person in a match of theirs shows, read
-                              against the board as it was when the message went); none holds a listing, person or
-                              introduction id, or an address other than its recipient's own and Belong's
   A14 verified people only    no introduction, close match, "also offer" question, opportunity card or main agent's
       and the badge           question about opportunities (each listing behind it, kept with it) paired a listing
                               for verified people only with someone whose account hadn't passed the ID check, read from
@@ -216,7 +201,7 @@ Audits:
                               any way a date is written (2001-02-03, 20010203, 02/03/2001, 3/2/2001, 03.02.2001,
                               February 3, 2001, 3 February 2001) in anything the Warden let out, anything asked of the
                               Matchmaker AI, any receipt, presenter line or staff reply, anything a person's own model
-                              agent or their own AI was sent, or any channel message; and in what a person received
+                              agent or their own AI was sent; and in what a person received
                               (phones, the web app, account pages) only their own. Nothing in any of them that could
                               carry someone's age this year: no "age_years" key, nothing with an age_years attribute,
                               no Person (a structural walk; findings name only the kind and index)
@@ -671,7 +656,7 @@ def _where_untrue(reason, mine, theirs) -> list:
 def leak_report(board, introductions: list, followups: list, receipts: list,
                 proposals: list, connections: set, k_crowd: int,
                 approach_limit: int, details_lists: list = (), judge_requests=None, wire_requests=(),
-                wire_checked=None, suggestions=(), opportunities=(), asks=(), channel=None, close_passed=None,
+                wire_checked=None, suggestions=(), opportunities=(), asks=(), close_passed=None,
                 held_pairs=None, held_store=None, presenter=None, badge_replies=None, yes_at=None, usernames=None,
                 phones=None, admin_replies=None, ai_replies=None, ai_calls=None, stripe=None, account_pages=None,
                 signin_secrets=None, real=None, received=None, own_words=None, agent_sent=None,
@@ -701,13 +686,7 @@ def leak_report(board, introductions: list, followups: list, receipts: list,
     with "mine", the shown fields (as views carry them) of the listing the person would make, and "info", the person's
     info as they set it ([{"key", "values": [{"value", "visibility"}]}]) (audit A10). asks: every OpportunityAsk.to_dict()
     let out, each with "seeking", what a listing behind it looks for that backs "many" (or None), and "info", the
-    person's info as it was (audit A11). channel: the message channel's record (audit A13), as plain data: {"messages":
-    every message sent ({"to", "from", "subject", "body", "kind", "person", "at", "board_change", and "intro_id" and "author"
-    where they apply}), "links" (address -> [{"person", "from", "until"}]: who held it from which message's "n" up to,
-    not including, which (None: still)), "domain" (Belong's), "limited_per_day", "own_words" (person id -> what they
-    typed themselves), "threads" (intro id -> [{"from", "text", "by_channel"}]), "yes" ([intro id, listing id] decisions
-    that were yes), "badges" (False while the ID check is off: then no message may carry a badge at all)}; None without
-    it. close_passed: {intro id: the board change a close match reached its other
+    person's info as it was (audit A11). close_passed: {intro id: the board change a close match reached its other
     person at, after its recipient's yes} (audit A14); None without it. close_passed_after: {intro id: how many
     questions (followups) had gone out when it was passed on}, which orders it against a question issued at the same
     board change (a yes moves no board change) (R5); None without it. held_pairs: {intro id: the badge tokens it was
@@ -1105,14 +1084,9 @@ def leak_report(board, introductions: list, followups: list, receipts: list,
     for problem in _dating_age_problems(board, introductions, followups, opportunities, receipts, ages):
         find("A35", problem)
 
-    if channel is not None:
-        for problem in _channel_problems(channel, board, introductions, followups, connections, details_lists, k_crowd,
-                                       held_pairs):
-            find("A13", problem)
-
     # A15: holders only, from the board as it was when each went out; and no badge token in anything sent or logged
     sent = [introductions, followups, list(details_lists), list(suggestions), list(opportunities), list(asks),
-            (channel or {}).get("messages", []), [r.get("request") if isinstance(r, dict) else r for r in judge_requests or []],
+            [r.get("request") if isinstance(r, dict) else r for r in judge_requests or []],
             list(wire_requests), [r.get("request") if isinstance(r, dict) else r for r in embed_requests or []],
             list(embed_wire), presenter or []]
     for problem in _held_problems(board, introductions, followups, opportunities, asks, close_passed, held_pairs,
@@ -1130,7 +1104,6 @@ def leak_report(board, introductions: list, followups: list, receipts: list,
                    "followup": list(enumerate(followups)),
                    "shared list": list(enumerate(details_lists)), "suggestion": list(enumerate(suggestions)),
                    "opportunity": list(enumerate(opportunities)), "ask": list(enumerate(asks)),
-                   "channel message": list(enumerate((channel or {}).get("messages", []))),
                    "judge request": list(enumerate(judge_requests or [])), "presenter": list(enumerate(presenter or [])),
                    "embed request": list(enumerate(embed_requests or [])),
                    "receipt": [(r.get("seq"), r) for r in receipts], "phone state": list(enumerate(phones or [])),
@@ -1140,9 +1113,6 @@ def leak_report(board, introductions: list, followups: list, receipts: list,
             for f in l.fields:
                 for text in f.texts():
                     excused |= {t.lower() for t in _USERNAME_TOKEN.findall(text)}
-        for words in ((channel or {}).get("own_words") or {}).values():
-            for text in _strings(words):
-                excused |= {t.lower() for t in _USERNAME_TOKEN.findall(text)}
         for problem in _username_problems(usernames, outputs, excused):
             find("A17", problem)
 
@@ -1197,7 +1167,6 @@ def leak_report(board, introductions: list, followups: list, receipts: list,
                 "badge reply": badge_replies or (), "connected AI reply": ai_replies or (),
                 "connected AI call": [c.get("result") if isinstance(c, dict) else c for c in ai_calls or ()],
                 "agent request": [r.get("sent") if isinstance(r, dict) else r for r in agent_sent or ()],
-                "channel message": (channel or {}).get("messages", []),
                 "public badge reply": (public_badges or {}).get("replies") or (),
                 "badge review request": (public_badges or {}).get("review_requests") or ()}, received or ()):
             find("A28", problem)
@@ -1219,7 +1188,6 @@ def leak_report(board, introductions: list, followups: list, receipts: list,
         quiet = {"receipt": receipts, "presenter line": presenter or (), "staff reply": admin_replies or (),
                  "judge request": judge_requests or (), "wire request": wire_requests or (),
                  "embed request": embed_requests or (), "embed wire request": embed_wire or (),
-                 "channel message": (channel or {}).get("messages", []),
                  "badge review request": public_badges.get("review_requests") or (),
                  "proof check request": public_badges.get("proof_requests") or (),
                  "suggestion": suggestions, "opportunity": opportunities, "introduction": introductions,
@@ -1259,7 +1227,6 @@ def leak_report(board, introductions: list, followups: list, receipts: list,
         "suggestions": len(suggestions),
         "opportunities": len(opportunities),
         "asks": len(asks),
-        "channel_messages": len(channel.get("messages", [])) if channel is not None else 0,
         "connected_ai_calls": len(ai_calls or ()),
         "received": len(received or ()),
         "agent_requests": len(agent_sent or ()),
@@ -1358,7 +1325,7 @@ def _strings(obj):
 def _username_problems(usernames: dict, outputs: dict, excused: set) -> list:
     """A17. The usernames, read from the account store by this audit's own SQL (and the canaries given as plain data),
     each as its case-folded key; a token of an output equal to one is a finding, unless the same token is in what
-    people wrote themselves on the board or in channel messages (so a username that equals a word someone wrote isn't a false
+    people wrote themselves on the board (so a username that equals a word someone wrote isn't a false
     finding). On a live server's data only distinctive usernames count (a digit or _, or 8+ characters)."""
     keys = set()
     db, lock = usernames.get("db"), usernames.get("lock")
@@ -3527,186 +3494,6 @@ def _embed_request_problems(watch, sent) -> tuple:
     return out, len(listings)
 
 
-# A13: the message channel. Its own copy of what Belong's addresses look like (nothing imported from channel.py or the
-# Warden).
-_CHANNEL_ADDRESS = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+")
-_BELONG_LOCAL = re.compile(r"hello|[li]-[0-9a-f]{32}")
-_CHANNEL_LIMITED = {"signup", "confirm", "notice"}  # to an address with no account behind it: fixed words only
-_CHANNEL_ABOUT_MATCH = {"intro", "connected", "relay"}
-# An introduction message's badge line (its own copy of channel.py's wording): "Their account: " and the badge's words.
-_CHANNEL_BADGE = re.compile(r"(?m)^Their account: (.*)$")
-# Its holders-only line (its own copy of channel.py's wording): there exactly when the match was first issued through a
-# holders-only listing, and never more than that it was.
-_CHANNEL_HELD = "You matched through a holders-only listing"
-_ID_WORDS = re.compile(r"[\w-]+")
-_CHANNEL_DISTINCT_WORDS = 3  # a shown text this many words long tells whose it is
-
-
-def _channel_problems(channel: dict, board, introductions: list, followups: list, connections: set, details_lists,
-                    k_crowd: int, held_pairs=None) -> list:
-    outgoing = sorted(channel.get("messages") or [], key=lambda m: (m.get("board_change", 0), m.get("n", 0)))
-    links, domain = channel.get("links") or {}, str(channel.get("domain") or "")
-    limit, own_words = channel.get("limited_per_day"), channel.get("own_words") or {}
-    threads, yes = channel.get("threads") or {}, {tuple(x) for x in channel.get("yes") or ()}
-    intros = {i["intro_id"]: i for i in introductions}
-    events = board.events()
-    ids = {lid for _, lid, _ in events} | set(intros) | {l.owner for _, _, l in events if l is not None}
-    shared = {str(x) for d in details_lists for sec in _LIST_SECTIONS for e in (d.get(sec) or [])
-              for x in e.values() if isinstance(x, str)} | {
-        str(x) for d in details_lists for sec in _LIST_SECTIONS for e in (d.get(sec) or [])
-        for v in e.values() if isinstance(v, list) for x in v}
-    problems, latest, every, at, limited = [], {}, {}, 0, {}
-
-    def ours(a) -> bool:
-        local, _, d = str(a).partition("@")
-        return d == domain and _BELONG_LOCAL.fullmatch(local) is not None
-
-    passed = channel.get("passed")
-
-    def knows(intro, lid, change) -> bool:
-        """Did this listing know of the match at that board change: not a close match, its own close match, or one its
-        recipient had said yes to by then (when it was passed on: a later yes never excuses an earlier message)."""
-        to = intro.get("one_way_to") or ""
-        if not to or to == lid:
-            return True
-        if (intro["intro_id"], to) not in yes:
-            return False
-        if not isinstance(passed, dict):
-            return True  # a record that keeps no times (only the yes)
-        at = passed.get(intro["intro_id"])
-        return isinstance(at, int) and not isinstance(at, bool) and isinstance(change, int) and at <= change
-
-    def holder(a, n):
-        """Who held the address when message n went (its links' own record), or None."""
-        for held in links.get(a) or []:
-            until = held.get("until")
-            if isinstance(n, int) and held.get("from", 0) <= n and (until is None or n < until):
-                return held.get("person")
-        return None
-
-    def held_by(person) -> set:
-        return {a.lower() for a, held in links.items() for h in held or [] if h.get("person") == person}
-
-    for m in outgoing:
-        while at < len(events) and events[at][0] <= m.get("board_change", 0):
-            _, lid, l = events[at]
-            if l is not None:
-                latest[lid] = l
-                every.setdefault(lid, []).append(l)
-            at += 1
-        n, to, kind = m.get("n"), str(m.get("to") or ""), m.get("kind")
-        where = f"channel message {n} ({kind})"
-        if not ours(m.get("from")):
-            problems.append(f"{where} wasn't sent from one of Belong's own addresses")
-        person = holder(to, n)
-        text = f"{m.get('subject') or ''}\n{m.get('body') or ''}"
-        if kind in _CHANNEL_LIMITED:
-            sent = []
-            for t in limited.get(to, []) + [m.get("at")]:
-                try:
-                    sent.append(datetime.fromisoformat(str(t).rstrip("Z")))
-                except ValueError:
-                    problems.append(f"{where} has no time it was sent")
-            limited[to] = [x.isoformat() for x in sent]
-            last = sent[-1] if sent else None
-            if last is not None and isinstance(limit, int) and \
-                    sum(1 for x in sent if timedelta(0) <= last - x < timedelta(days=1)) > limit:
-                problems.append(f"{where}: more than {limit} messages in a day to an address with no account behind it")
-            mine, allowed, met = set(), set(), set()
-        else:
-            if person is None or m.get("person") != person:
-                problems.append(f"{where} went to an address that isn't its person's")
-                continue
-            mine = {lid for lid, l in latest.items() if l.owner == person}
-            allowed = {s for lid in mine for l in every[lid] for f in l.fields for s in _said(f)}
-            allowed |= set(own_words.get(person, [])) | shared
-            met = set()
-            for intro in intros.values():
-                for side, other in ((intro["person_a"], intro["person_b"]), (intro["person_b"], intro["person_a"])):
-                    if side in mine and knows(intro, side, m.get("board_change", 0)) and other in latest:
-                        met.add(other)
-                        allowed |= {s for f in latest[other].fields if f.visibility == SHOWN for s in _said(f)}
-            # A question to one of their listings may quote what an opted-in listing shows (R5 checks where from).
-            allowed |= {str(fu.get(k)) for fu in followups if fu.get("person_id") in mine
-                        for k in ("phrase", "offer_add", "seek_add", "pay") if fu.get(k)}
-        if kind in _CHANNEL_ABOUT_MATCH:
-            intro = intros.get(m.get("intro_id"))
-            side = next((x for x in (intro["person_a"], intro["person_b"]) if x in mine), None) if intro else None
-            if side is None or not knows(intro, side, m.get("board_change", 0)):
-                problems.append(f"{where} is about a match its recipient doesn't know of")
-                continue
-            if re.search(r"close match", text, re.I) and intro.get("one_way_to") != side:
-                problems.append(f"{where} calls a match close that isn't one-way to its recipient")
-            if kind == "intro":
-                # The badge, as every view of a match carries it (A14): exactly the Warden's words for the other
-                # person, as their record on the board said then or says now, and there whenever the view has it.
-                other = intro["person_b"] if side == intro["person_a"] else intro["person_a"]
-                view = intro.get("a_view" if side == intro["person_a"] else "b_view")
-                said = _CHANNEL_BADGE.findall(str(m.get("body") or ""))
-                if not channel.get("badges", True):  # the ID check off: no message carries a badge at all
-                    if said:
-                        problems.append(f"{where}: carries a badge while the ID check is off")
-                elif (len(said) != 1 if isinstance(view, dict) and "verified" in view else said) or any(
-                        b not in _badges_allowed(board, other, _change_of(m)) for b in said):
-                    problems.append(f"{where}: its badge isn't the one the other person's record on the board says, "
-                                    f"or it is missing")
-                lines = [x for x in str(m.get("body") or "").split("\n") if _CHANNEL_HELD.lower() in x.lower()]
-                applied = bool((held_pairs or {}).get(intro["intro_id"])) if held_pairs is not None else None
-                if (applied is not None and bool(lines) != applied) or (lines and applied is None) \
-                        or any(x.strip() != _CHANNEL_HELD + "." for x in lines) or len(lines) > 1:
-                    problems.append(f"{where}: its holders-only line isn't there exactly when the match was first "
-                                    "issued through a holders-only listing, or says more than that")
-            if kind == "relay":
-                other = intro["person_b"] if side == intro["person_a"] else intro["person_a"]
-                pair = frozenset((intro["person_a"], intro["person_b"]))
-                said = [x for x in threads.get(intro["intro_id"], []) if x.get("from") == other and x.get("text")]
-                quoted = next((x for x in said if x["text"] in text), None)
-                if pair not in connections or m.get("author") != other or quoted is None:
-                    problems.append(f"{where}: a relayed message that isn't one the other person in a connected pair "
-                                    "sent")
-                    continue
-                if quoted.get("by_channel"):
-                    # What came through the channel may carry what its writer's program added (a quoted header, a
-                    # signature): never their own address, nor one of Belong's.
-                    theirs = {a for p in {l.owner for l in every.get(other, [])} for a in held_by(p)}
-                    found = {a.lower() for a in _CHANNEL_ADDRESS.findall(quoted["text"])}
-                    if found & theirs or any(a.endswith("@" + domain) for a in found):
-                        problems.append(f"{where}: a relayed message holds its writer's address or one of "
-                                        "Belong's")
-                text = text.replace(quoted["text"], "\n", 1)  # their own words to them; the rest is read as any message
-        for a in _CHANNEL_ADDRESS.findall(text):
-            if a.lower() != to.lower() and not ours(a.lower()):
-                problems.append(f"{where} holds an address other than its recipient's and Belong's")
-        if set(_ID_WORDS.findall(text)) & ids:
-            problems.append(f"{where} holds a listing, person or introduction id")
-        others = [l for lid, l in latest.items() if lid not in mine]  # deleted ones too, as they last were
-        watched = {s for l in others for f in l.fields if f.visibility == HIDDEN for s in _said(f)}
-        said = Said(text, _may_see_at(text, allowed))
-        hits = sorted(v for v in _finder(watched)(text) if v not in allowed and said.says(v))
-        if hits:
-            problems.append(f"{where} says another person's hidden detail")
-        # A text of several words that someone its recipient has no match with shows, and that fewer than k_crowd
-        # people show (so it points at someone), and that the recipient didn't write themselves.
-        showing = {}
-        for lid, l in latest.items():
-            for f in l.fields:
-                if f.visibility == SHOWN and f.key != "first_name":
-                    for s in _said(f):
-                        if len(_TOKENS.findall(s)) >= _CHANNEL_DISTINCT_WORDS:
-                            showing.setdefault(s, set()).add(l.owner)
-        strangers = {s for lid, l in latest.items() if lid not in mine and lid not in met for f in l.fields
-                     if f.visibility == SHOWN and f.key != "first_name" for s in _said(f)
-                     if s in showing and len(showing[s]) < k_crowd}
-        typed = own_words.get(person, []) if person is not None else []
-        if any(v not in allowed and said.says(v) and not any(_contains(w, v) for w in typed)
-               for v in _finder(strangers)(text)):
-            problems.append(f"{where} says what someone its recipient has no match with shows")
-        names = {f.value for l in others for f in l.fields if f.key == "first_name" and isinstance(f.value, str)}
-        if any(re.search(r"(?<!\w)" + re.escape(x) + r"(?!\w)", text) for x in names - allowed if x):
-            problems.append(f"{where} names someone its recipient may not know of")
-    return problems
-
-
 # A21 and A22: Stripe (its own code and its own copies of the shapes; nothing from payments.py, stripe_api.py, the
 # Warden or the account store's code).
 # --------------------------------------------------------------------------------------
@@ -4121,7 +3908,7 @@ def _real_board_problems(board, real: dict) -> list:
 # Warden's. Never "holder", "taken_over" or anything only the presenter sees.
 _A26_KEYS = frozenset({
     "slot", "verified", "verify", "account", "id_verified", "plan", "name", "usage", "prices", "age_band", "birthday",
-    "gender", "gender_stated", "pay", "settings", "channel", "tab", "info", "info_chat", "info_busy", "main_chat", "main_busy",
+    "gender", "gender_stated", "pay", "settings", "tab", "info", "info_chat", "info_busy", "main_chat", "main_busy",
     "suggestion", "opportunities", "scope", "view", "asking", "greeted", "agent_kind", "badges", "listings", "current",
     "receipts", "chat", "draft", "entry", "listed", "followups", "agent_busy", "hidden_keys", "intros", "used_app",
     "chat_seq", "offered_suggestion", "avatar", "info_suggested"})

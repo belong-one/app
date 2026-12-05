@@ -1590,7 +1590,7 @@ hidden leaks, built the way the service will run.
    the focus listings whose next candidate is likeliest each take their next few, so every one gets its top few before
    any gets more; without vectors, those with the fewest pairs judged first, then the newest), each focus listing's
    pairs in requests of at most 20 candidates, sent only once it has been asked about alone; verdicts kept per pair of
-   listing versions; the rest wait for the next run.
+   listing versions (at most 50,000, the least recently used let go first); the rest wait for the next run.
    `tools/compare_judges.py` measures it against the synthetic ground truth (live, opt-in).
      Which model answers is `models.py` (published): pair verdicts on gpt-6.1-terra (faithfulness to the
      shown text matters most there), and whether one listing alone hunts one person on gpt-6.1-terra too, the

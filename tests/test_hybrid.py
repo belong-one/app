@@ -1059,6 +1059,28 @@ class Cost(unittest.TestCase):
         matcher.ask_pair(board, board.listing("bk1"), "bk2")
         self.assertEqual(len(matcher.payloads), sent + 1)  # and that verdict is kept
 
+    def test_a_full_cache_lets_the_least_recently_used_verdict_go(self):
+        """The verdicts kept are bounded, and at the bound only the least recently used goes: the others stay, so
+        nothing judged recently is paid for again."""
+        from unittest import mock
+        w, board = binders()
+        matcher = LLMMatcher(judge=everyone_matches)
+        ask = lambda a, b: matcher.ask_pair(board, board.listing(a), b)  # noqa: E731
+        with mock.patch("belong.matching.hybrid.CACHE_MAX", 2):
+            ask("bk1", "bk2")
+            ask("bk1", "bk3")
+            sent = len(matcher.payloads)
+            ask("bk1", "bk2")  # kept, and now the most recently used
+            self.assertEqual(len(matcher.payloads), sent)
+            ask("bk2", "bk3")  # one more: bk1 and bk3's verdict goes, the least recently used
+            self.assertEqual(len(matcher._cache), 2)
+            sent = len(matcher.payloads)
+            ask("bk1", "bk2")
+            ask("bk2", "bk3")
+            self.assertEqual(len(matcher.payloads), sent)  # both still kept
+            ask("bk1", "bk3")
+            self.assertEqual(len(matcher.payloads), sent + 1)  # asked again
+
     def test_include_close_matches_once_everything_is_judged(self):
         """"Include close matches?" goes to a listing with close matches off and no match once every pair of its is
         judged; a match the judge makes takes it away, and so does a pair still waiting."""

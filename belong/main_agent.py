@@ -670,8 +670,19 @@ def looking_at(phone: dict, context) -> str:
     return "They are looking at: nothing in particular."
 
 
+# What the person is told about a live listing of theirs with no match, the same words as their phone's: fixed, so it
+# says nothing about anyone, whatever the board holds or the Matchmaker AI is doing.
+STILL_MATCHING = "Still matching"
+
+
 def listing_status(l: dict) -> str:
     return ("live" if l.get("active") else "paused") if l.get("listed") else "draft"
+
+
+def live_without_match(l: dict) -> bool:
+    """A live listing (listed, not paused) with no match open on their phone: it reads "Still matching". Read only from
+    the listing's own state and its own matches, never from anything about who else is on the board."""
+    return listing_status(l) == "live" and not any(i.get("status") != "closed" for i in l.get("intros") or [])
 
 
 def _value(v) -> str:
@@ -712,6 +723,8 @@ def _listing_lines(l: dict) -> list:
         out.append("  Start matching still needs: " + _line(", ".join(map(str, l["needs"])), 300))
     if l.get("unsaved"):
         out.append("  it has changes matching doesn't see until they tap Save changes")
+    if live_without_match(l):
+        out.append("  no match yet: say \"Still matching\", never that it has no matches")
     for q in l.get("followups") or []:
         kind = "an age range" if (q.get("answer") or {}).get("type") == "age_range" else "yes or no"
         out.append(f"  Belong's question {_line(q.get('question_id'), 40)} ({kind}): {_line(q.get('question_text'), 300)}")
@@ -924,6 +937,8 @@ def show_card(phone: dict, kind: str, listing_id=None) -> tuple:
         return put("Here are your listings.", f"their {len(listings)} listing(s), each opening in place.")
     if kind == "matches":
         found = [i for l in scope for i in l.get("intros", []) if not (i.get("close") and "close_matches" in hide)]
+        if not found and any(live_without_match(l) for l in scope):  # live with no match: the fixed words
+            return nothing(f"{STILL_MATCHING} for {title}." if title else f"{STILL_MATCHING} for your listings.")
         if not found:
             return nothing(f"There are no matches for {title} yet." if title else "You have no matches yet.")
         return put("Here are your matches.", f"{len(found)} match card(s){' for ' + title if title else ''}, each with "

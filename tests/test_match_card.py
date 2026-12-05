@@ -349,11 +349,12 @@ host({ jsonrpc: "2.0", id: call.id, result: { structuredContent: { listings: [LI
 await tick();
 console.log(JSON.stringify({ empty, first, slower, after: texts(root), back: timers[timers.length - 1].ms }));
 """)
-        self.assertIn("No matches yet.", got["empty"])
+        self.assertIn("Still matching.", got["empty"])  # a live listing with none: the fixed words
+        self.assertNotIn("No matches yet.", got["empty"])
         self.assertEqual(got["first"], 1)  # it checks even while there is no match
         self.assertEqual(got["slower"], 60000)
         self.assertIn("Ada", got["after"])
-        self.assertNotIn("No matches yet.", got["after"])
+        self.assertNotIn("Still matching.", got["after"])
         self.assertEqual(got["back"], 30000)
 
     def test_a_card_from_one_match_keeps_to_it(self):
@@ -481,6 +482,7 @@ await tick();
 console.log(JSON.stringify({ before, after: texts(root) }));
 """)
         self.assertNotIn("No matches yet.", got["before"])  # its pending ones only: none of those isn't none at all
+        self.assertNotIn("Still matching.", got["before"])
         for name in ("Cai", "Sharing a kiln"):
             self.assertIn(name, got["after"])
         for name in ("Dov", "Eli", "a ladder"):
@@ -525,8 +527,9 @@ host({ jsonrpc: "2.0", method: "ui/notifications/tool-result", params: { isError
   content: [{ type: "text", text: "No such match." }] } });
 console.log(JSON.stringify({ refused, again: texts(root) }));
 """)
-        self.assertNotIn("No matches yet.", got["refused"])
-        self.assertNotIn("No matches yet.", got["again"])
+        for said in ("No matches yet.", "Still matching."):
+            self.assertNotIn(said, got["refused"])
+            self.assertNotIn(said, got["again"])
 
     def test_it_stops_on_teardown_and_writes_only_text(self):
         got = self.run_card(r"""
@@ -620,7 +623,7 @@ console.log(JSON.stringify({ drawn: texts(root), polls: timers.filter(t => t.ms 
         got = self.run_card(r"""
 await ready();
 host(result({ listings: [LISTING], matches: [], questions: [
-  { listing_id: "l1", question_id: "broaden", question: "No matches yet. Want to include close matches?", answer_type: "yes_no" },
+  { listing_id: "l1", question_id: "broaden", question: "Want to include close matches?", answer_type: "yes_no" },
   { listing_id: "l1", question_id: "age_range", question: "Which ages?", answer_type: "age_range" },
   { listing_id: "l9", question_id: "broaden", question: "Not this card's", answer_type: "yes_no" }] }));
 const drawn = texts(root);
@@ -635,7 +638,7 @@ host({ jsonrpc: "2.0", id: message.id, result: {} });
 await tick(); await tick();
 console.log(JSON.stringify({ drawn, cls, call: call.params, text: message.params.content[0].text, after: texts(root) }));
 """)
-        self.assertIn("No matches yet. Want to include close matches?", got["drawn"])
+        self.assertIn("Want to include close matches?", got["drawn"])
         self.assertIn("Ask your AI", got["drawn"])  # an age range is for their AI
         self.assertNotIn("Not this card's", got["drawn"])
         self.assertEqual(got["cls"].split(), ["btn", "secondary", "sm"])
@@ -709,7 +712,7 @@ host(result({ listings: [{ listing_id: "d1", live: true, active: true, fields: [
   { key: "country", label: "Country", values: "Portugal" }] }], matches: [] }));
 console.log(JSON.stringify({ drawn: texts(root) }));
 """)
-        self.assertEqual(got["drawn"], ["Interested in: Male in Lisbon, Portugal", "Matching", "No matches yet."])
+        self.assertEqual(got["drawn"], ["Interested in: Male in Lisbon, Portugal", "Matching", "Still matching."])
 
     def test_rows_fit_a_phone_width_column(self):
         """Long lines never set the card's width (grid tracks of minmax(0, 1fr), blocks with min-width 0), so Yes, No

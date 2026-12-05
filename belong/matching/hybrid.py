@@ -47,8 +47,12 @@ every one.
      (counterpart_order) and none dropped.
      Embedding requests are built, labeled, kept and audited exactly like the judge's (embed_payloads,
      sent_embeddings; leaks.py, A32), and their answer is read strictly (read_vectors). A vector only orders: it never
-     proposes or refuses a pair. Without an embedder (or one that failed this run), candidates go in board order, those
-     updated in the last day first.
+     proposes or refuses a pair, and never holds one back. Without an embedder (or one that failed this run), candidates
+     go in board order, those updated in the last day first; a focus listing whose own vectors are still on their way
+     has its candidates in that same order meanwhile, and a candidate whose vectors are on their way comes after the
+     scored ones, until a later run has them. Each focus listing's own entry is embedded before any other listing's,
+     the newest first, in requests of its own that an embedder with takes_first asks first; a request still on its way
+     is sent again unchanged while its listings are, so its answer is read when it comes (_embed).
   7. Cost: verdicts are kept per pair of listing versions (what the judge saw of each) and asked again only when one
      changes, or any other listing of the request it came from changes or goes; vectors are kept per listing version,
      in a mapping handed in from outside this package (vector_store.CompactVectors: 32-bit floats) or a plain dict.
@@ -60,10 +64,16 @@ every one.
      last_run.
   8. Pairs wait, never decided otherwise: with no judge, a request the judge fails on or leaves unanswered, a pair over
      the run's cap, a judge still getting its answer elsewhere (it raises JudgeWaiting, as the demo's does while a model
-     answers off its lock), or a vector still on its way, the pair is neither proposed nor refused, and its listings
-     aren't asked "include close matches?" meanwhile (they may yet have a match). A later run asks again. The one
-     exception is the cap alone: a listing whose pairs wait only on it, with at least one full request's worth of
-     verdicts (its likeliest, judged first), is asked all the same (_likeliest_judged).
+     answers off its lock), or, over the cap, a pair ordered without a vector still on its way ("embedding"), the pair is
+     neither proposed nor refused, and its listings aren't asked "include close matches?" meanwhile (they may yet have a
+     match). A later run asks again. The one exception is the cap alone: a listing whose pairs wait only on it, with at
+     least one full request's worth of verdicts (its likeliest, judged first), is asked all the same
+     (_likeliest_judged). Nothing a person sees says whether pairs of theirs wait: a live listing with no match reads
+     the same fixed words whatever the board holds. A judge with takes_first asks first each listing's question alone
+     (sent once per version, so only for a new or changed listing) and the pair requests holding a listing whose
+     current version hasn't had a pair request answered or on its way yet (_judged's is_new; a failed or refused one
+     leaves it new): new or changed, a fact about that listing alone,
+     never about what its candidates are or say.
 
 This file has no network: the judge and the embedder are whatever the caller passes in (outside this package, e.g. a
 model reached over an API).
@@ -651,7 +661,10 @@ class LLMMatcher:
     embedder(request) -> answer: plain data both ways. request = {"listings": {label: entry}} (the same entries the
     judge is sent); answer = {"vectors": {label: {part: [numbers]}}}, one vector for each of the entry's parts
     (embed_parts; read_vectors). Only orders which candidates are judged
-    first; it may raise (JudgeWaiting: those listings' pairs wait; anything else: board order this run).
+    first; it may raise (JudgeWaiting: those listings are ordered without their vectors this run; anything else: board
+    order this run). An embedder with a true takes_first attribute is also called with first=True for a request
+    holding a focus listing's own entry, so it can ask that request before the others (the request itself is the
+    same).
 
     Kept for the audit and the presenter panel, never sent anywhere from here: payloads (every request sent, exactly
     as sent, at most PAYLOADS_KEPT, older ones counted in payloads_dropped and their pairs of listing ids, nothing
@@ -660,11 +673,18 @@ class LLMMatcher:
     leaks.leak_report reads them), the same for embedding requests (embed_payloads, embed_labels, embed_changes,
     embed_dropped; sent_embeddings()), run_payloads (the last run's requests), last_run (the last run's counts: pairs,
     judgeable, kept, requests, hunt_requests, sent, over_cap, failed and failed_requests, waiting and
-    waiting_requests, unanswered, no_judge, embedding (pairs waiting for a vector), embed_requests, embed_failed,
+    waiting_requests, unanswered, no_judge, embedding (pairs over the cap ordered without a vector still on its way),
+    embed_requests, embed_failed,
     vectors_kept, from_judge (proposals), hunting, and dropped by DROPS) and decisions ({pair: how it was decided
     ("judge", "kept", "bounds" (refused by the structured bounds), or waiting: "no_judge", "cap", "failed",
     "waiting", "unanswered", "embedding"; or "hunting" (not asked: its focus listing seems to hunt one person)), the
-    judge's verdict, whether it was proposed, and to whom if a close match})."""
+    judge's verdict, whether it was proposed, and to whom if a close match}).
+
+    A judge with a true takes_first attribute is called with first=True for a listing's question alone (asked once per
+    version of it) and for a pair request holding a listing whose current version hasn't had a pair request answered or
+    on its way before
+    (_judged's is_new): new or changed, which depends on that listing alone, never on what its candidates are or say; so
+    it can ask that request before older ones."""
 
     def __init__(self, judge=None, embedder=None, bounds: Bounds = None, max_pairs_per_run: int = MAX_PAIRS_PER_RUN,
                  max_per_request: int = MAX_PER_REQUEST, embed_batch: int = EMBED_BATCH,
@@ -691,6 +711,8 @@ class LLMMatcher:
         self._cache = OrderedDict()  # least recently used first (_remember, _reused)
         self._judged_for = {}  # pair -> the focus listing whose request it was last judged in (_judged)
         self._vectors = {} if vectors is None else vectors  # (id, entry) -> {part: unit vector} (embed_parts)
+        self._embed_batches = []  # embedding requests still on their way: each a tuple of (id, (id, entry)) (_embed)
+        self._pairs_sent = {}  # listing id -> its (id, entry) when pair requests holding it were first sent (_judged)
         self._asked = {}  # listing id -> its (id, entry) when the judge was asked about it alone, and answered
         self._hunting = {}  # listing id -> its (id, entry) when the judge said it hunts one particular person
         self._secrets = None  # (board, its change, version, Redactor, ids, what the Redactor takes out)
@@ -795,9 +817,12 @@ class LLMMatcher:
         holds it alone (no candidates), so what one listing says can never get another flagged."""
         return labels[:1] if len(labels) == 1 else []
 
-    def _send(self, focus: str, cands: list, entries: dict, ids: frozenset, stats: Counter, dropped: Counter):
+    def _send(self, focus: str, cands: list, entries: dict, ids: frozenset, stats: Counter, dropped: Counter,
+              first: bool = False):
         """One request: the focus listing and its candidates, or (no candidates) the focus listing alone, to ask
-        whether it seems to hunt one particular person. Returns ({candidate id: (focus_wants, candidate_wants, fit)},
+        whether it seems to hunt one particular person. first: its question alone, or a pair request holding a listing
+        new or changed (_judged's is_new), so a judge with takes_first is called with first=True (the request itself is the same).
+        Returns ({candidate id: (focus_wants, candidate_wants, fit)},
         {ids said to hunt one particular person}), None if the judge failed or answered nothing readable, or _WAITING
         if its answer isn't there yet."""
         order = [focus, *cands]
@@ -813,7 +838,10 @@ class LLMMatcher:
         stats["requests" if cands else "hunt_requests"] += 1
         stats["sent"] += len(cands)
         try:
-            answer = self.judge(_copy(request))
+            if first and getattr(self.judge, "takes_first", False):
+                answer = self.judge(_copy(request), first=True)
+            else:
+                answer = self.judge(_copy(request))
         except JudgeWaiting:  # the answer is on its way: these pairs wait for a later run
             stats["waiting_requests"] += 1
             return _WAITING
@@ -835,17 +863,42 @@ class LLMMatcher:
             return None
         return {to_id[label]: v for label, v in verdicts.items()}, {to_id[label] for label in hunting}
 
-    def _embed(self, pids: list, entries: dict, keys: dict, ids: frozenset, stats: Counter, dropped: Counter) -> tuple:
+    def _embed(self, pids: list, entries: dict, keys: dict, ids: frozenset, stats: Counter, dropped: Counter,
+               first=()) -> tuple:
         """Vectors for these listings: ({id: {part: unit vector}}, ids whose vectors are still on their way), or
         (None, set()) with no embedder or one that failed this run (then candidates go in board order). Each listing's
         vectors are kept per version of its entry, so only new or changed listings are sent, embed_batch to a request,
-        each request labeled like the judge's and kept for the audit (A32)."""
+        each request labeled like the judge's and kept for the audit (A32).
+
+        first: the focus listings, newest first: their own entries go before every other listing's, in requests of
+        their own, asked first (an embedder with takes_first, the demo's queue, puts them at the front of its line), so
+        a new listing's own vector is never behind another listing's candidates. A request still on its way is sent
+        again exactly as it was while every listing in it is on the board unchanged (so its answer, when it comes, is
+        read, and no answer is wasted when what is missing changes); one with a listing that changed or went is let go
+        and the others in it go in new requests."""
         if self.embedder is None:
             return None, set()
-        missing = [pid for pid in pids if keys[pid] not in self._vectors]
-        pending = set()
-        for i in range(0, len(missing), self.embed_batch):
-            part = missing[i:i + self.embed_batch]
+        current = {pid for pid in entries if pid in keys}
+        missing = {pid for pid in pids if keys[pid] not in self._vectors}
+        tops = [pid for pid in dict.fromkeys(first) if pid in missing]
+        top_set = set(tops)
+        batches, placed = [], set()
+        for batch in self._embed_batches:  # still on their way: the same requests while every listing is unchanged
+            if all(pid in current and keys[pid] == key and key not in self._vectors for pid, key in batch) \
+                    and any(pid in missing for pid, _ in batch):
+                batches.append([pid for pid, _ in batch])
+                placed.update(pid for pid, _ in batch)
+        rest = [pid for pid in pids if pid in missing and pid not in top_set and pid not in placed]
+        tops = [pid for pid in tops if pid not in placed]
+        new = [tops[i:i + self.embed_batch] for i in range(0, len(tops), self.embed_batch)] + \
+              [rest[i:i + self.embed_batch] for i in range(0, len(rest), self.embed_batch)]
+        batches += new
+        rank = {pid: i for i, pid in enumerate(dict.fromkeys(first))}
+        # The order they are asked in: each request with a focus listing's own entry first, by its newest one.
+        batches.sort(key=lambda b: min((rank[pid] for pid in b if pid in rank), default=len(rank)))
+        takes_first = bool(getattr(self.embedder, "takes_first", False))
+        pending, still = set(), []
+        for part in batches:
             labels = self._labels(ids, len(part))
             to_id = dict(zip(labels, part))
             request = {"listings": {label: _copy(entries[pid]) for label, pid in to_id.items()}}
@@ -855,23 +908,30 @@ class LLMMatcher:
                 self._staged["embeddings"].append((request, dict(to_id), self._change))
             stats["embed_requests"] += 1
             try:
-                answer = self.embedder(_copy(request))
-            except JudgeWaiting:  # on its way: these listings' pairs wait
+                if takes_first and any(pid in rank for pid in part):
+                    answer = self.embedder(_copy(request), first=True)
+                else:
+                    answer = self.embedder(_copy(request))
+            except JudgeWaiting:  # on its way: ordered without these vectors meanwhile (a vector only orders)
                 pending.update(part)
+                still.append(tuple((pid, keys[pid]) for pid in part))
                 continue
             except Exception:  # the embedder's failure: board order this run
                 stats["embed_failed"] += 1
+                self._embed_batches = still
                 return None, set()
             read = read_vectors(answer, labels, {label: tuple(embed_parts(request["listings"][label]))
                                                   for label in labels})
             if read is None:
                 dropped["answer"] += 1
                 stats["embed_failed"] += 1
+                self._embed_batches = still
                 return None, set()
             got, why = read
             dropped.update(why)
             if set(got) != set(labels):  # a listing without its vectors: board order this run
                 stats["embed_failed"] += 1
+                self._embed_batches = still
                 return None, set()
             length = len(next(iter(got.values()))["entry"])
             if self._vectors and len(next(iter(self._vectors.values()))["entry"]) != length:
@@ -880,6 +940,7 @@ class LLMMatcher:
                 self._vectors.clear()
             for label, vec in got.items():
                 self._vectors[keys[to_id[label]]] = vec
+        self._embed_batches = still
         stats["vectors_kept"] = len(self._vectors)
         return {pid: self._vectors[keys[pid]] for pid in pids if keys[pid] in self._vectors}, pending
 
@@ -911,6 +972,7 @@ class LLMMatcher:
             self._keep_request(request, labels, change)
         for request, labels, change in staged["embeddings"]:
             self._keep_embedding(request, labels, change)
+        self._pairs_sent.update(staged["pairs_sent"])
         if staged["finished"]:
             self.decisions, self.last_run, self.run_payloads = staged["decisions"], staged["last_run"], \
                 staged["run_payloads"]
@@ -977,7 +1039,7 @@ class LLMMatcher:
         "no"."""
         self._publish, saved = bool(publish), self.run_payloads
         if not publish:
-            self._staged = {"requests": [], "embeddings": [], "finished": False}
+            self._staged = {"requests": [], "embeddings": [], "pairs_sent": {}, "finished": False}
         try:
             return self._match(board, focus, load, known, seen)
         finally:
@@ -1032,6 +1094,11 @@ class LLMMatcher:
                                "proposed": proposal is not None, "close": proposal.close if proposal else ""}
         stats["hunting"] = len(hunting & set(run.listings))
         last_run = {**{k: n for k, n in stats.items()}, "dropped": dict(dropped)}
+        # "No match yet" isn't known for a listing until its likeliest pairs are judged (_likeliest_judged): those
+        # still waiting aren't asked "include close matches?" (below).
+        unsettled = frozenset()
+        if self.judge is not None and waiting:
+            unsettled = frozenset((waiting - self._likeliest_judged(waiting, verdicts, decisions)) & set(run.listings))
         if self._publish:
             self.decisions, self.last_run = decisions, last_run
         else:
@@ -1041,10 +1108,9 @@ class LLMMatcher:
             result = MatchResult(proposals=result.proposals, followups=[
                 fu for fu in result.followups if fu.question_id not in ("broaden", "also_offer")])
         elif waiting:  # "no match yet" isn't known until a listing's likeliest pairs are judged (_likeliest_judged)
-            asked = self._likeliest_judged(waiting, verdicts, decisions)
             result = MatchResult(proposals=result.proposals, followups=[
                 fu for fu in result.followups
-                if not (fu.question_id == "broaden" and fu.person_id in waiting - asked)])
+                if not (fu.question_id == "broaden" and fu.person_id in unsettled)])
         return result
 
     def _likeliest_judged(self, waiting: set, verdicts: dict, decisions: dict) -> set:
@@ -1069,7 +1135,12 @@ class LLMMatcher:
     def _judged(self, board: Marketboard, run: Reading, hard: dict, judgeable: set, stats: Counter,
                 dropped: Counter) -> tuple:
         """The judge's verdicts for this run: ({pair: (a's wants, b's wants, fit, hard)}, {pair: how it was decided or
-        why it waits}, {ids that seem to hunt one particular person})."""
+        why it waits}, {ids that seem to hunt one particular person}). A judge with takes_first is asked first each
+        listing's question alone (once per version) and each pair request holding a listing this run matches whose
+        current version has had no pair request answered or on its way before (is_new; a failed or refused one leaves it new: new or changed, a fact about that listing alone,
+        never about what its candidates are or say), so a new listing's requests never wait behind other listings'
+        older ones. Once a run has sent pair requests holding it, its later ones take their turn (in a run off the
+        session lock, from publish())."""
         version, redactor, ids = self._redactor(board)
         entries, keys = {}, {}
 
@@ -1089,6 +1160,11 @@ class LLMMatcher:
 
         def pair_of(f, b):
             return (f, b) if f < b else (b, f)
+
+        def is_new(pid) -> bool:
+            """No pair request holding this version of it answered or on its way before this run: new or changed (its own entry alone)."""
+            entry_of(pid)
+            return self._pairs_sent.get(pid) != keys[pid]
 
         # One group per focus listing (the first listing, in board order, whose candidates hold the pair).
         groups, assigned = [], set()
@@ -1139,47 +1215,48 @@ class LLMMatcher:
         # The order each focus listing's candidates are judged in: by how well each side's wants meet the other's
         # offer, less how much each is on the focus listing's own side, from the vectors of what the judge is sent
         # (counterpart_likeness, the likeliest first), with near-copies spread out (counterpart_order), or without
-        # vectors, those updated in the last day first, then board order. Never words. A candidate whose vectors are
-        # on their way waits for them.
-        needed = list(dict.fromkeys(x for f, left in pending for x in (f, *left)))
-        vectors, embedding = self._embed(needed, entries, keys, ids, stats, dropped)
+        # vectors, those updated in the last day first, then board order. Never words. A vector only orders, never
+        # holds a pair back: a focus listing whose own vectors are still on their way has its candidates in the order
+        # without vectors, and a candidate whose vectors are on their way is unscored (after the scored ones), until
+        # they come and a later run orders them by them. Each focus listing's own entry is embedded first, the newest
+        # first (_embed's first).
+        newest = {f: run.listings[f].updated_at or "" for f, _ in pending}
         order = {pid: i for i, pid in enumerate(run.listings)}
-        fresh = recently_updated(run.listings[x] for x in needed) if vectors is None else set()
+        first = sorted((f for f, _ in pending), key=lambda f: (_desc(newest[f]), order[f]))
+        left_of = dict(pending)
+        needed = list(dict.fromkeys([*first, *(b for f in first for b in left_of[f])]))
+        vectors, embedding = self._embed(needed, entries, keys, ids, stats, dropped, first)
+        fresh = recently_updated(run.listings[x] for x in needed)
         judged_before = {f: len(cands) for f, cands in groups}
-        ready, likeness = [], {}
+        ready, likeness, unordered = [], {}, set()
         for f, left in pending:
             judged_before[f] -= len(left)
-            if vectors is not None:
-                late = [b for b in left if f in embedding or b in embedding]
-                for b in late:
-                    source[pair_of(f, b)] = "embedding"
-                    stats["embedding"] += 1
-                left = [b for b in left if not (f in embedding or b in embedding)]
-                vf = vectors.get(f)
-                for b in left:  # no vector for either: as unlikely as the least likely scored candidate, no lower
-                    likeness[(f, b)] = counterpart_likeness(vf, vectors[b]) if vf is not None and b in vectors \
-                        else UNSCORED
+            vf = vectors.get(f) if vectors is not None else None
+            if vf is not None:
+                for b in left:  # no vector for it (yet): as unlikely as the least likely scored candidate, no lower
+                    likeness[(f, b)] = counterpart_likeness(vf, vectors[b]) if b in vectors else UNSCORED
                 left.sort(key=lambda b: (-likeness[(f, b)], order[b]))
                 left = counterpart_order(left, {b: likeness[(f, b)] for b in left}, vectors, self.max_per_request)
             else:
+                unordered.add(f)
                 left.sort(key=lambda b: (b not in fresh, order[b]))
             if left:
                 ready.append((f, left))
 
         # The run's cap, spent on the likeliest pairs first across every focus listing: round after round, the focus
         # listings whose next candidate (in counterpart_order) is the likeliest (by its counterpart_likeness, not the
-        # variety order's own score; without vectors, the fewest pairs
-        # judged so far, then the newest) each take up to `share` of their next-best candidates, until the cap is
-        # reached, so every focus listing gets its top few before any gets more. The rest wait for a later run.
-        newest = {f: run.listings[f].updated_at or "" for f, _ in ready}
+        # variety order's own score; a focus listing without its own vectors, before those with them, by the order
+        # without vectors: the fewest pairs judged so far, then the newest) each take up to `share` of their next-best
+        # candidates, until the cap is reached, so every focus listing gets its top few before any gets more. The rest
+        # wait for a later run (on the cap, or, where a vector is still on its way, on it: "embedding").
         share = min(self.max_per_request, max(MIN_SHARE, self.max_pairs_per_run // max(1, len(ready))))
         taken, budget = {f: 0 for f, _ in ready}, self.max_pairs_per_run
 
         def turn(item):
             f, left = item
-            if vectors is not None:
-                return (-likeness[(f, left[taken[f]])], order[f])
-            return (judged_before[f] + taken[f], _desc(newest[f]), order[f])
+            if f not in unordered:
+                return (1, -likeness[(f, left[taken[f]])], "", order[f])
+            return (0, judged_before[f] + taken[f], _desc(newest[f]), order[f])
         while budget > 0:
             round_ = sorted((item for item in ready if taken[item[0]] < len(item[1])), key=turn)
             if not round_:
@@ -1196,8 +1273,12 @@ class LLMMatcher:
             if mine:
                 chosen[f] = [mine[i:i + self.max_per_request] for i in range(0, len(mine), self.max_per_request)]
             for b in left[taken[f]:]:
-                source[pair_of(f, b)] = "cap"
-                stats["over_cap"] += 1
+                if f in embedding or b in embedding:  # ordered without a vector still on its way: not yet the likeliest
+                    source[pair_of(f, b)] = "embedding"
+                    stats["embedding"] += 1
+                else:
+                    source[pair_of(f, b)] = "cap"
+                    stats["over_cap"] += 1
 
         # Each focus listing is asked about alone once per version of it, before its pairs' verdicts count: those with
         # pairs chosen this run now, the others when they have some.
@@ -1212,7 +1293,7 @@ class LLMMatcher:
             if self._asked.get(x) == keys[x]:
                 alone[x] = "asked"
                 continue
-            got = self._send(x, [], entries, ids, stats, dropped)
+            got = self._send(x, [], entries, ids, stats, dropped, first=True)
             if got is _WAITING:
                 alone[x] = "waiting"
             elif got is None:
@@ -1229,6 +1310,8 @@ class LLMMatcher:
             """Why a pair of x can't be sent yet: its own question alone is on its way or failed, else None."""
             return alone.get(x) if alone.get(x) in ("waiting", "failed") else None
 
+        sent_now = {}  # listing id -> its (id, entry), for each listing this run matches held by a pair request
+        # answered or on its way (one that failed or was refused leaves them new, so its retry still goes first)
         for f, parts in chosen.items():
             if self._hunting.get(f) == keys[f]:
                 for part in parts:  # it seems to hunt one particular person: its pairs go, so they aren't asked about
@@ -1246,7 +1329,10 @@ class LLMMatcher:
                 part = [b for b in part if b not in held]
                 if not part:
                     continue
-                got = self._send(f, part, entries, ids, stats, dropped)
+                matched = [x for x in (f, *part) if x in run.lists]
+                got = self._send(f, part, entries, ids, stats, dropped, first=any(is_new(x) for x in matched))
+                if got is not None:  # answered or on its way: a failed or refused request leaves them new
+                    sent_now.update((x, keys[x]) for x in matched)
                 if got is _WAITING:
                     for b in part:
                         source[pair_of(f, b)] = "waiting"
@@ -1293,6 +1379,7 @@ class LLMMatcher:
                 hunting.add(pid)
             else:
                 del self._hunting[pid]
+        (self._pairs_sent if self._publish else self._staged["pairs_sent"]).update(sent_now)
         return verdicts, source, hunting
 
     def sent_requests(self) -> list:

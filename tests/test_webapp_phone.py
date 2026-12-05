@@ -198,9 +198,9 @@ class SettingsOnTheWebApp(_World, _Page, unittest.TestCase):
 
     def test_the_question_promises_close_matches_only_one_way(self):
         view = self.view(intros=[], followups=[{"question_id": "broaden",
-                                               "question_text": "No matches yet. Want to include close matches?"}])
+                                               "question_text": "Want to include close matches?"}])
         out = self.run_page(f'env.click("row-{self.lid}"); await env.advance(50); out.html = env.app();', view)
-        self.assertIn("No matches yet. Want to include close matches?", out["html"])
+        self.assertIn("Want to include close matches?", out["html"])
         self.assertIn("It's one-way: they aren't told about you.", out["html"])
         self.assertNotIn("short question", out["html"])
 

@@ -498,7 +498,7 @@ FOLLOWUP_MENU: dict[str, str] = {
     "age_range": "What age range are you open to?",
     # The one question that needs no opt-in, because it is the opt-in: asked once, to a listing with
     # close matches off and no match yet. A yes turns on close matches and follow-up questions.
-    "broaden": "No matches yet. Want to include close matches?",
+    "broaden": "Want to include close matches?",  # (no "No matches yet": a live listing reads "Still matching")
     # {phrase} is filled in by the Warden, never the Matchmaker: the shown headline of a listing
     # whose person opted in to close matches ("selling 100 cardboard boxes"), or "looking for"
     # plus its shown phrase if it has no headline. It never says who.

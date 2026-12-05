@@ -304,12 +304,14 @@ const shownIntros = l => hide().includes("close_matches") ? l.intros.filter(i =>
 const pendingOf = l => statusOf(l) === "paused" ? 0 : shownIntros(l).filter(i => i.status === "pending").length;
 const questionsOf = l => (l.followups || []).filter(q => q.question_id !== "broaden");
 const needsYou = l => pendingOf(l) + questionsOf(l).length > 0;
+// A live listing with no match: fixed words, whatever the board holds (a paused one keeps "No matches yet").
+const STILL_MATCHING = "Still matching";
 const statusText = l => ({ live: "Matching", paused: "Paused", draft: "Draft" })[statusOf(l)];
 const statusBadge = l => statusOf(l) === "live" ? badge("accent", "Matching") : badge("", statusText(l));
 function summary(l) {
   if (statusOf(l) === "draft") return "Not matching yet";
   const n = shownIntros(l).filter(i => i.status !== "closed").length, w = pendingOf(l);
-  if (!n) return "No matches yet";
+  if (!n) return statusOf(l) === "live" ? STILL_MATCHING : "No matches yet";
   return `${n} match${n === 1 ? "" : "es"}${w ? `, ${w} waiting on you` : ""}`;
 }
 function lastAt(l) {
@@ -627,7 +629,8 @@ function introCard(l, i, ctx) {
 }
 function broadenHtml(l) {
   const q = (l.followups || []).find(x => x.question_id === "broaden");
-  if (!q) return `<p class="body-s secondary" style="margin:0">No matches yet.</p>`;
+  if (!q) return statusOf(l) === "live" ? `<p class="body-s secondary" style="margin:0">${STILL_MATCHING}.</p>`
+    : `<p class="body-s secondary" style="margin:0">No matches yet.</p>`;
   return `<div class="broaden"><p class="body-s" style="margin:0">${esc(q.question_text)}</p>
     <p class="caption secondary" style="margin: var(--space-1) 0 var(--space-3)">People who are almost what you asked for. It's one-way: they aren't told about you.</p>
     <div class="row"><button class="btn sm secondary" data-primary id="br-yes-${esc(l.id)}" data-act="answer" data-lid="${esc(l.id)}" data-q="broaden" data-yes="1">Yes, include them</button><button class="btn secondary sm" id="br-no-${esc(l.id)}" data-act="answer" data-lid="${esc(l.id)}" data-q="broaden" data-yes="0">No thanks</button></div></div>`;

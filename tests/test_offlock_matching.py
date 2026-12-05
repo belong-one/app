@@ -409,12 +409,15 @@ class HeldRequests(unittest.TestCase):
             t, out = in_thread(beat, s)
             self.assertTrue(gate.entered.wait(10))
             with s.lock:
-                staged = [r for _, r in s._embedder._staged]  # (the first run asks for vectors first)
+                staged = [r for _, r, _ in s._embedder._staged]  # (the first run asks for vectors first)
                 self.assertTrue(staged)
                 self.assertEqual(embedder.calls, [])  # nothing has gone
                 self.assertFalse(any(r in s.matcher.embed_payloads for r in staged))  # nor is in the record yet
                 refused = s._embedder.refused
-                resubmit(s, a, la, "Odile", "a chess partner", hidden=("city",))  # true of no request now
+                # True of no request now: both listings, since their entries read the same and the focus listing's own
+                # entry goes in a request of its own (hybrid._embed), so a staged request may stand for either.
+                resubmit(s, a, la, "Odile", "a chess partner", hidden=("city",))
+                resubmit(s, b, lb, "Bea", "a chess partner", hidden=("city",))
             gate.go.set()
             t.join(20)
         self.assertNotIn("error", out)
@@ -471,7 +474,7 @@ class HeldRequests(unittest.TestCase):
                 t, out = in_thread(beat, s)
                 self.assertTrue(gate.entered.wait(10))
                 with s.lock:
-                    staged = [key for key, _ in s._judge._staged]
+                    staged = [key for key, *_ in s._judge._staged]
                     refused = s._judge.refused
                     if staged:
                         resubmit(s, a, la, "Odile", "a chess partner", text=other)  # true of none of them now

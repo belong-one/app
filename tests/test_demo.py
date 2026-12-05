@@ -490,7 +490,7 @@ class Notifications(unittest.TestCase):
         lid = lonely(s)
         s.run_matchmaker()
         q = s.phone_state("A")["listings"][0]["followups"]
-        self.assertEqual([x["question_text"] for x in q], ["No matches yet. Want to include close matches?"])
+        self.assertEqual([x["question_text"] for x in q], ["Want to include close matches?"])
         s.answer_followup("A", "broaden", {"yes": True}, lid)
         # A yes turns on the app's one switch: close matches and questions together.
         self.assertEqual(s.phone_state("A")["listings"][0]["prefs"], {"notify_close": True, "notify_questions": True, "verified_only": False})

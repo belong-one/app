@@ -672,6 +672,9 @@ class _Listing:
         self.chat = []
         self.agent_conversation = []  # the agent's own history for this listing
         self.agent_busy = False
+        # Save changes pressed with changes their agent is bringing in line: the listing goes to the Warden's entry check
+        # once that turn ends (DemoSession.save_profile, _finish_save), so their one save carries its update too.
+        self.save_after = False
         # While busy: where the running turn began in agent_conversation, or None before it took anything in (_relist).
         self.agent_turn_start = None
         self.draft = None
@@ -4561,47 +4564,98 @@ class DemoSession:
                 c["edited"] = edited[c["key"]]
         return changes
 
-    def _tell_agent(self, slot: str, st: _Slot, mine: _Listing, changes: list) -> None:
+    def _tell_agent(self, slot: str, st: _Slot, mine: _Listing, changes: list, save_after: bool = False) -> None:
         """The person's agent told, once, of what they changed on their profile themselves (keep_change, save_profile),
-        so the parts that still say the old thing can be brought in line; without a model agent, the phone offers it."""
+        so the parts that still say the old thing can be brought in line; without a model agent, the phone offers it.
+        With save_after (save_profile), the listing goes to the Warden's entry check once that turn ends (_finish_save)."""
         mine.offers = self._live_offers(mine)
-        if self.llm is None or self._paused(st):  # no model agent, or theirs is paused for today: the phone offers it
-            if agent.replaced_words(changes):  # offered on top of what's offered already (_offers)
-                mine.offers = self._offers(mine, changes, mine.offers)
+        if not self._brings_in_line(st, mine, changes):
+            if self.llm is None or self._paused(st):  # no model agent, or theirs is paused for today: the phone offers it
+                if agent.replaced_words(changes):  # offered on top of what's offered already (_offers)
+                    mine.offers = self._offers(mine, changes, mine.offers)
             return
-        if not agent.depends(mine.draft, changes):
-            return  # nothing else says what they replaced: nothing for their agent to bring in line
         mine.chat.append({"from": "change", "text": agent.change_line(changes)})
-        mine.agent_busy, mine.agent_turn_start = True, None
+        mine.agent_busy, mine.agent_turn_start, mine.save_after = True, None, save_after
         self._spawn(lambda: self._consistency_turn(slot, mine.id, changes))
+
+    def _brings_in_line(self, st: _Slot, mine: _Listing, changes: list) -> bool:
+        """Whether their model agent has a turn to bring other parts in line with what they changed: there is one, it
+        isn't paused for today, and another part still says what they replaced (agent.depends)."""
+        return self.llm is not None and not self._paused(st) and agent.depends(mine.draft, changes)
 
     def save_profile(self, slot: str, listing_id, body: dict):
         """Save changes, or Start matching, with every change the person made on the listing's profile since they last
         saved (held on their phone, any number, in any parts, until they press it: TRUST.md #34), in one save. Their
         shown or hidden choices are made first, as set_visibility makes them (a sensitive detail shown only with their
         confirmation), then the rest is kept as keep_change keeps a change (_keep: save_draft's every check, made on the
-        draft as it now is when their phone's copy is older); a save that fails changes nothing, their shown or hidden
-        choices included. Then the listing as the draft now has it goes to the Warden's entry check, as Start matching
-        and Save changes send it (submit), and only then is their agent told, once, of everything they changed
-        (_tell_agent: a model agent's one turn to bring the other parts in line, whose update waits on the draft for
-        their next save, or the phone's offers). Refused while their agent is replying, as submit is."""
+        draft as it now is when their phone's copy is older). A change of the kind of match isn't one of them: it is
+        kept on its own first (keep_change), so the person sees what the new kind asks for before saving.
+
+        When their model agent has other parts to bring in line (_brings_in_line), it is told, once, of everything they
+        changed, and the listing goes to the Warden's entry check as soon as its turn ends, with its update (held to
+        agent.keep_edit, as every such update) or, if it couldn't, as they left it (_finish_save): one save, answered
+        "updating". Otherwise the listing goes to the Warden now (submit, as Start matching and Save changes send it),
+        and once it's accepted the phone offers the same words in the other parts (_tell_agent; taking one puts it live
+        too, answer_offers). A save that fails, the Warden's refusal included ("refused", its problems on the listing),
+        changes nothing, their shown or hidden choices included, and nobody is told. Refused while their agent is
+        replying, as submit is."""
         st = self._signed_up(slot)
         mine = st.listing(listing_id)
         if mine.agent_busy:
             raise DemoError("Your agent is still replying. Save your changes once it has.")
         body = body if isinstance(body, dict) else {}
+        draft = body.get("draft") if isinstance(body.get("draft"), dict) else {}
+        if self._kind_changed(mine, draft):
+            raise DemoError("Check what the new kind of match asks for, then save.")
         kept = copy.deepcopy((mine.draft, mine.choices, mine.provisional))
+
+        def undo():
+            mine.draft, mine.choices, mine.provisional = copy.deepcopy(kept)
         try:
             if isinstance(body.get("visibility"), dict) and body["visibility"]:
                 self.set_visibility(slot, mine.id, body["visibility"], body.get("confirmed"))
-            changes = self._keep(slot, mine, body.get("draft") if isinstance(body.get("draft"), dict) else {})
+            changes = self._keep(slot, mine, draft)
         except DemoError:
-            mine.draft, mine.choices, mine.provisional = kept
+            undo()
             raise
+        if self._brings_in_line(st, mine, changes):
+            self._tell_agent(slot, st, mine, changes, save_after=True)
+            return "updating"
         try:
-            return self.submit(slot, self._listing_body(mine.draft), mine.id)
-        finally:
-            self._tell_agent(slot, st, mine, changes)
+            result = self.submit(slot, self._listing_body(mine.draft), mine.id)
+        except DemoError:
+            undo()
+            raise
+        if result != "unchanged" and not (mine.entry or {}).get("accepted"):
+            undo()  # the Warden refused it: their changes stay on their phone, its problems on the listing
+            return "refused"
+        self._tell_agent(slot, st, mine, changes)
+        return result
+
+    @staticmethod
+    def _kind_changed(mine: _Listing, draft: dict) -> bool:
+        """Whether a save from the phone changes the kind of match: its kind differs from the copy it was made from
+        (draft["base"]), or with none, from the draft's."""
+        def kind_of(d):
+            rows = d.get("fields") if isinstance(d, dict) and isinstance(d.get("fields"), list) else []
+            return next((f.get("value") for f in rows if isinstance(f, dict) and f.get("key") == "kind"), None)
+        said = kind_of(draft)
+        if said in (None, ""):
+            return False
+        base = draft.get("base")
+        was = kind_of(base) if isinstance(base, dict) else kind_of(mine.draft) or (mine.draft or {}).get("kind")
+        return was is not None and said != was
+
+    def _finish_save(self, slot: str, mine: _Listing) -> None:
+        """The save the person pressed while their agent brought their profile in line (save_profile): once its turn
+        ends, the listing as the draft now has it goes to the Warden's entry check (submit). Under the session lock."""
+        if not mine.save_after:
+            return
+        mine.save_after = False
+        try:
+            self.submit(slot, self._listing_body(mine.draft), mine.id)
+        except DemoError as e:
+            mine.entry = {"accepted": False, "problems": [str(e)]}
 
     @staticmethod
     def _listing_body(draft: dict) -> dict:
@@ -4678,6 +4732,7 @@ class DemoSession:
             if llm is None or self._paused(st):  # became unavailable meanwhile, or paused for today
                 mine.agent_busy = False
                 mine.offers = self._offers(mine, changes, self._live_offers(mine))
+                self._finish_save(slot, mine)
                 return
             name, band, conversation = st.name, st.person.age_band, mine.agent_conversation
             saved = copy.deepcopy(mine.draft)
@@ -4710,6 +4765,7 @@ class DemoSession:
             if reply is None:
                 mine.offers = self._offers(mine, changes, self._live_offers(mine))
                 self._charge(st, meter.tokens, mine.chat)
+                self._finish_save(slot, mine)
                 return
             latest = [d for d in [*(draft or {}).get("earlier", []), draft] if d and not d.get("separate")][-1:]
             updated, now = False, mine.draft
@@ -4743,6 +4799,7 @@ class DemoSession:
                         else next((n for n in (EDIT_UNSAVED_NOTE, SINGLED_OUT_NOTE) if reply.endswith(n)), agent.NOTHING_ELSE))
                 conversation[start:] = [{"role": "user", "content": edit_note(changes)}, {"role": "assistant", "content": kept}]
             self._charge(st, meter.tokens, mine.chat)  # after its reply: a notice follows it
+            self._finish_save(slot, mine)  # a save pressed with this change goes now, with its update
 
     def _offers(self, mine: _Listing, changes: list, offered=()) -> list:
         """What the phone offers after a kept change without a model agent (agent.offers), only where taking it would
@@ -4795,11 +4852,14 @@ class DemoSession:
         return [o for o in mine.offers if agent.part_value(mine.draft, o["key"]) is not None
                 and agent.part_value(mine.draft, o["key"]) == o["before"]]
 
-    def answer_offers(self, slot: str, listing_id, keys) -> None:
+    def answer_offers(self, slot: str, listing_id, keys, tapped: bool = False) -> None:
         """The person's answer to what their phone offered to change too (keep_change): the parts they chose (keys)
         take the offered wording, checked as Save draft checks it (if that fails, nothing changes), and the others stay
-        offered; an empty answer lets them all go. Only their draft changes (nothing reaches anyone else, the
-        presenter's log or the Warden), and taking an offer isn't another change to offer more for."""
+        offered; an empty answer lets them all go. Taking an offer isn't another change to offer more for. Only their
+        draft changes (nothing reaches anyone else, the presenter's log or the Warden), except after a save, for their
+        own tap on their phone (tapped): when the listing is live with nothing else unsaved (the offers came with their
+        save, save_profile), what they take goes to the Warden's entry check and live with it, as Save changes sends it
+        (submit), so that save needs no other. Their connected AI's answer stays on the draft."""
         st = self._signed_up(slot)
         mine = st.listing(listing_id)
         if mine.agent_busy:
@@ -4819,9 +4879,12 @@ class DemoSession:
                                        {f["key"]: f for f in mine.draft.get("fields", [])})
         if problems:
             raise DemoError("; ".join(problems))
+        saved = tapped and mine.id in self.board and not self._unsaved(mine)
         mine.draft = draft
         mine.provisional -= {o["key"] for o in chosen}
         mine.offers = [o for o in live if o not in chosen]
+        if saved:
+            self.submit(slot, self._listing_body(mine.draft), mine.id)
 
     def skip_questions(self, slot: str, listing_id) -> None:
         """The person's own tap past what their agent still asks first (schema.ASK_FIRST): its questions come off their
@@ -8682,6 +8745,8 @@ class DemoSession:
                 # Their own dating draft, as matching reads it: who and what ages it looks for.
                 "wants": agent.dating_wants(mine.draft),
                 "agent_busy": mine.agent_busy, "entry": mine.entry,
+                # Save changes pressed while their agent brings the profile in line: it goes live once that ends.
+                "saving": bool(mine.save_after),
                 "intros": intros, "hidden_keys": hidden_keys, "prefs": mine.prefs,
                 # Holders only (SPEC §5): the number of the one of their own badges it requires, or None, and whether
                 # they no longer hold it (then it matches no one). Outside "prefs", which are switches.

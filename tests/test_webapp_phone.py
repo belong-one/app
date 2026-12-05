@@ -381,6 +381,54 @@ class KeptChangesOnTheWebApp(_World, _Page, unittest.TestCase):
         self.assertNotIn(f'id="save-{self.lid}"', out["after"])
         self.assertNotIn(f'id="discard-{self.lid}"', out["after"])
 
+    def test_discard_changes_leaves_the_keyboard_on_the_profile(self):
+        out = self.edits(f"""{self.edit(self.lid, "city", "Oslo")}
+  env.el("discard-{self.lid}").focus(); env.click("discard-{self.lid}"); await env.advance(50);
+  out.focus = env.ctx.document.activeElement.id;""")
+        self.assertEqual(out["focus"], f"w-{self.lid}-city")
+
+    def test_a_change_made_back_while_the_save_is_on_its_way_stays_held(self):
+        """The person changes a part back while their save is on its way: it is compared with what the save will leave,
+        so it stays held and Save changes stays, never lost to the save that lands after it."""
+        saved = self.view()
+        for f in self.mine(saved)["draft"]["fields"]:
+            if f["key"] == "city":
+                f["value"] = "Oslo"
+        out = self.edits(f"""{self.edit(self.lid, "city", "Oslo")}
+  env.click("save-{self.lid}"); await env.advance(50);
+  {self.edit(self.lid, "city", "Bergen")}
+  await env.advance(1000); out.save = btn("save-{self.lid}"); out.html = env.app();""",
+                         answer=f'(what === "save_profile" ? {{ delay: 500, body: {{ phone: {json.dumps(saved)}, version: "v2" }} }} : {{}})')
+        self.assertEqual([u for u, _ in out["posts"]], ["/me/do/save_profile"])
+        self.assertIsNotNone(out["save"])  # Bergen, held, to save
+        self.assertIn(">Bergen<", out["html"])
+
+    def test_a_hide_goes_onto_the_draft_at_once_and_a_show_waits_for_save(self):
+        """A detail hidden on the profile goes onto the draft the moment it's hidden (anything else that reads or makes
+        live the draft has it hidden); a detail shown waits for Save, and Discard changes lets it go unsent."""
+        out = self.edits(f"""env.click("w-{self.lid}-city"); await env.advance(10); env.click("vis-hidden"); env.click("edit-done"); await env.advance(50);
+  out.first = env.calls.filter(c => c.method === "POST" && !/app_opened/.test(c.url)).map(c => [c.url, c.body]);""")
+        self.assertEqual([u for u, _ in out["first"]], ["/me/do/visibility"])
+        self.assertEqual(out["first"][0][1]["visibility"], {"city": HIDDEN})
+        hidden = self.view()
+        for f in self.mine(hidden)["draft"]["fields"]:
+            if f["key"] == "city":
+                f["visibility"] = HIDDEN
+        out = self.edits(f"""env.click("fact-{self.lid}-city"); await env.advance(10); env.click("vis-shown"); env.click("edit-done"); await env.advance(50);
+  out.held = btn("discard-{self.lid}");
+  env.click("discard-{self.lid}"); await env.advance(50);""", view=hidden)
+        self.assertEqual(out["posts"], [])
+        self.assertIsNotNone(out["held"])
+
+    def test_while_the_agent_brings_the_profile_in_line_the_save_says_it_is_saving(self):
+        saving = self.view(agent_busy=True, saving=True, unsaved=True)
+        out = self.edits(f"""{self.edit(self.lid, "city", "Oslo")}
+  env.onAct = () => ({{ body: {{ phone: {json.dumps(saving)}, version: "v2" }} }});
+  env.click("save-{self.lid}"); await env.advance(50); out.save = btn("save-{self.lid}"); out.html = env.app();""")
+        self.assertIn('role="status">Saving your changes<', out["html"])
+        self.assertIn("disabled", out["save"])
+        self.assertNotIn(f'id="discard-{self.lid}"', out["html"])
+
     def test_while_the_agent_works_a_change_is_held_on_its_draft_and_saves_once_it_is_done(self):
         busy = self.view(agent_busy=True)
         done = self.view(agent_busy=False)
@@ -459,7 +507,9 @@ class KeptChangesOnTheWebApp(_World, _Page, unittest.TestCase):
   tap('[data-act="offers"][data-keys="seeking"]'); await env.advance(10);
   tap('[data-act="offers"][data-keys="*"]'); await env.advance(10);
   tap('[data-act="offers"][data-keys=""]'); await env.advance(10);
-  out.sent = env.calls.filter(c => c.url === "/me/do/offers").map(c => c.body.keys);""", self.view(offers=offers))
+  out.sent = env.calls.filter(c => c.url === "/me/do/offers").map(c => c.body.keys);
+  out.live = env.calls.filter(c => c.url === "/me/do/offers").map(c => c.body.live);""", self.view(offers=offers))
+        self.assertEqual(out["live"], [True, True, True])  # their own taps (after a save, what they take goes live)
         self.assertIn("Change these too?", out["band"])
         self.assertIn("a sculling partner", out["band"])
         self.assertIn("Change all", out["band"])
@@ -587,8 +637,9 @@ class MainAgentOnTheWebApp(_World, _Page, unittest.TestCase):
 
 class ShownOrHiddenOnTheWebApp(_World, _Page, unittest.TestCase):
     """test_understood's pushVisibility rules on app.js (TRUST.md #34): a shown or hidden choice is made on the editor's
-    Done and held with the profile's other changes; it goes to Belong with Save, with a sensitive detail's confirmation,
-    or on its own first, before anything the person then says to their agent."""
+    Done; a hide goes onto the draft at once (and before anything the person then says to their agent, if it hadn't
+    yet), a show is held with the profile's other changes and goes to Belong with Save, with a sensitive detail's
+    confirmation."""
 
     def test_a_shown_or_hidden_choice_goes_before_a_message(self):
         out = self.run_page(f"""
@@ -638,7 +689,9 @@ class KindChangeOnTheWebApp(_World, _Page, unittest.TestCase):
   env.el("edit-input").value = "other"; env.change("edit-input", false); await env.advance(10);
   env.click("edit-done"); await env.advance(50); env.click("save-{self.lid}"); await env.advance(50);
   out.posts = env.calls.filter(c => c.method === "POST" && !/app_opened/.test(c.url)).map(c => [c.url, c.body]);""", view)
-        self.assertEqual([u for u, _ in out["posts"]], ["/me/do/save_profile"])
+        # A change of kind is kept on its own, at once, so the new kind's details are on screen before Save (which
+        # then sends the listing as Belong has it).
+        self.assertEqual([u for u, _ in out["posts"]], ["/me/do/save_draft", "/me/do/submit"])
         sent = {f["key"]: f for f in out["posts"][0][1]["draft"]["fields"]}
         self.assertEqual(sent["kind"]["value"], "other")
         open_detail = sent["me:free time"]

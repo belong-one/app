@@ -137,7 +137,7 @@ class TheProfileOnTheWebApp(_Page, unittest.TestCase):
     def test_a_change_is_held_with_its_shown_or_hidden_and_saves_on_the_newer_copy(self):
         """A change made on the profile is held with its shown or hidden, drawn on the newest copy Belong sends, and
         Save sends both together on that copy: a shown the person (or another window) has since changed can't come
-        back with it (TRUST.md #34)."""
+        back with it (TRUST.md #34). A hide goes onto the draft the moment it's made, too."""
         view = copy.deepcopy(self.ada)
         newer = copy.deepcopy(view)
         for f in self.mine(newer)["draft"]["fields"]:
@@ -152,8 +152,11 @@ class TheProfileOnTheWebApp(_Page, unittest.TestCase):
   env.view = () => ({{ phone: {json.dumps(newer)}, version: "v2" }}); env.fire("focus"); await env.advance(6000);
   env.click("save-{self.lid}"); await env.advance(50);
   out.sent = env.calls.filter(c => ["/me/do/visibility", "/me/do/save_draft", "/me/do/save_profile", "/me/do/submit"].includes(c.url)).map(c => [c.url, c.body]);""", view)
-        self.assertEqual([u for u, _ in out["sent"]], ["/me/do/save_profile"])
-        body = out["sent"][0][1]
+        # The hide goes onto the draft at once (nothing else that reads it ever has it shown); the value waits for Save,
+        # which carries the hide again.
+        self.assertEqual([u for u, _ in out["sent"]], ["/me/do/visibility", "/me/do/save_profile"])
+        self.assertEqual((out["sent"][0][1]["visibility"], out["sent"][0][1]["confirmed"]), ({"city": HIDDEN}, []))
+        body = out["sent"][1][1]
         self.assertEqual((body["visibility"], body["confirmed"]), ({"city": HIDDEN}, []))
         saved = {f["key"]: f for f in body["draft"]["fields"]}
         self.assertEqual((saved["city"]["value"], saved["city"]["visibility"]), ("Oslo", HIDDEN))

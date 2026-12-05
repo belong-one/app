@@ -1282,8 +1282,8 @@ class SaveDraft(unittest.TestCase):
 
     def test_the_phone_has_save_draft_until_the_listing_is_live(self):
         """The web app keeps its changes on the draft with Save changes / Start matching (save_profile), Belong's phone
-        action Save draft stays, and shown or hidden held on the profile goes first: in the one save, before the rest
-        of it, and before a message to the agent (TRUST.md #34)."""
+        action Save draft stays, and shown or hidden goes first: in the one save, before the rest of it, and a hide not
+        on the draft yet before a message to the agent (TRUST.md #34)."""
         import inspect
         from belong import server
         page = (server.WEB / "app.js").read_text()
@@ -1294,7 +1294,7 @@ class SaveDraft(unittest.TestCase):
         src = inspect.getsource(DemoSession.save_profile)
         self.assertLess(src.index("self.set_visibility("), src.index("self._keep("))
         send = page[page.index("async function sendConcierge"):]
-        self.assertLess(send.index("await sendHeldChoices()"), send.index('act("main_message"'))
+        self.assertLess(send.index("await sendHides()"), send.index('act("main_message"'))
 
 
 class Scripted:

@@ -1001,8 +1001,9 @@ class WithoutAModelAgent(_Session, unittest.TestCase):
 class SavedOnce(_Session, unittest.TestCase):
     """Changes made on a listing's profile are held on the phone until Save changes (or Start matching), which sends
     them all in one save (DemoSession.save_profile, TRUST.md #34): shown or hidden first, then one keep_change-style
-    save with every check, then the listing to the Warden's entry check, and only then the person's agent told once of
-    all of them, or the phone's offers. A save that fails changes nothing."""
+    save with every check; the person's agent told once of all of them and the listing to the Warden's entry check as
+    soon as it has brought the other parts in line, or without one, the listing to the Warden and then the phone's
+    offers, which go live as they are taken. A save that fails changes nothing."""
 
     BOTH = json.loads(json.dumps(SOFA).replace("green", "blue").replace("Utrecht", "Delft").replace('"three"', '"two"'))
     CHANGES = {"me:colour": ["blue"], "city": "Delft", "me:seats": ["two"]}
@@ -1023,7 +1024,8 @@ class SavedOnce(_Session, unittest.TestCase):
         client = ScriptedClient(reply(tool(call)), reply(text("The headline and description say blue too.")))
         s, mine = self.session(SOFA, llm=ClaudeAgent(client=client))
         receipts = len(s.warden.receipts)
-        s.save_profile("A", mine.id, self.body(mine, self.CHANGES, visibility={"me:seats": HIDDEN}))
+        self.assertEqual(s.save_profile("A", mine.id, self.body(mine, self.CHANGES, visibility={"me:seats": HIDDEN})),
+                         "updating")
         self.assertTrue(mine.entry["accepted"])
         self.assertGreater(len(s.warden.receipts), receipts)  # the Warden's entry check
         live = {f.key: (f.value, f.visibility) for f in s.board.listing(mine.id).fields}
@@ -1035,10 +1037,25 @@ class SavedOnce(_Session, unittest.TestCase):
         self.assertIn('colour (about me) from "green" to "blue"', turns[0])
         self.assertIn('"Utrecht" to "Delft"', turns[0])
         self.assertEqual(sum(1 for m in mine.chat if m["from"] == "change"), 1)
-        # Its update came after the save: on the draft, for their next save, never live on its own.
+        # Its update goes live in the same save: the listing never says the old colour and city beside the new ones,
+        # and nothing is left to save again.
         self.assertEqual(values(mine.draft)["intent_text"], "Selling my blue velvet sofa in Delft.")
-        self.assertEqual(s.board.listing(mine.id).intent_text, "Selling my green velvet sofa in Utrecht.")
-        self.assertTrue(s.phone_state("A")["listings"][0]["unsaved"])
+        self.assertEqual(s.board.listing(mine.id).intent_text, "Selling my blue velvet sofa in Delft.")
+        state = s.phone_state("A")["listings"][0]
+        self.assertFalse(state["unsaved"])
+        self.assertFalse(state["saving"])
+
+    def test_if_their_agent_cant_bring_it_in_line_the_save_still_goes_live(self):
+        s, mine = self.session(SOFA, llm=ClaudeAgent(client=SavesThenFails()))
+        s.save_profile("A", mine.id, self.body(mine, self.CHANGES))
+        self.assertTrue(mine.entry["accepted"])
+        live = {f.key: f.value for f in s.board.listing(mine.id).fields}
+        self.assertEqual((live["me:colour"], live["city"]), (("blue",), "Delft"))
+        self.assertFalse(mine.agent_busy)
+        self.assertEqual(set(self.offers(s)), {"headline", "intent_text"})  # the phone offers the rest instead
+
+    def offers(self, s):
+        return {o["key"]: o["after"] for o in s.phone_state("A")["listings"][0]["offers"]}
 
     def test_the_same_changes_one_at_a_time_tell_the_agent_each_time(self):
         """With the rule taken out (each change kept on its own, as the phone used to send them), the agent is told
@@ -1051,6 +1068,7 @@ class SavedOnce(_Session, unittest.TestCase):
         self.assertEqual(len(self.edit_turns(client)), 2)
 
     def test_without_a_model_agent_the_phone_offers_it_after_the_save(self):
+        from belong import server
         s, mine = self.session(SOFA)
         s.save_profile("A", mine.id, self.body(mine, self.CHANGES))
         self.assertTrue(mine.entry["accepted"])
@@ -1058,6 +1076,52 @@ class SavedOnce(_Session, unittest.TestCase):
                          {"headline": "Selling a blue velvet sofa", "intent_text": "Selling my blue velvet sofa in Delft."})
         live = {f.key: f.value for f in s.board.listing(mine.id).fields}
         self.assertEqual((live["me:colour"], live["me:seats"]), (("blue",), ("two",)))
+        # An offer taken after the save goes live with it, by their own tap: no second save.
+        server.ACTIONS["offers"](s, {"slot": "A", "listing_id": mine.id, "keys": ["intent_text"], "live": True})
+        self.assertEqual(s.board.listing(mine.id).intent_text, "Selling my blue velvet sofa in Delft.")
+        self.assertFalse(s.phone_state("A")["listings"][0]["unsaved"])
+
+    def test_an_offer_their_connected_ai_takes_stays_on_the_draft(self):
+        from belong import server
+        s, mine = self.session(SOFA)
+        s.save_profile("A", mine.id, self.body(mine, self.CHANGES))
+        server.ACTIONS["offers"](s, {"slot": "A", "listing_id": mine.id, "keys": ["intent_text"]})  # as connected.py sends it
+        self.assertEqual(values(mine.draft)["intent_text"], "Selling my blue velvet sofa in Delft.")
+        self.assertEqual(s.board.listing(mine.id).intent_text, "Selling my green velvet sofa in Utrecht.")
+
+    def test_an_offer_taken_on_a_listing_with_other_unsaved_changes_stays_on_the_draft(self):
+        s, mine = self.session(SOFA)
+        s.save_profile("A", mine.id, self.body(mine, self.CHANGES))
+        s.keep_change("A", kept(mine.draft, {"me:seats": ["four"]}))  # not saved
+        s.answer_offers("A", mine.id, ["intent_text"], tapped=True)
+        self.assertEqual(values(mine.draft)["intent_text"], "Selling my blue velvet sofa in Delft.")
+        self.assertEqual(s.board.listing(mine.id).intent_text, "Selling my green velvet sofa in Utrecht.")
+
+    def test_a_save_the_warden_refuses_changes_nothing_and_tells_nobody(self):
+        s, mine = self.session(SOFA)
+        s.save_profile("A", mine.id, self.body(mine, {}))  # live as it is
+        draft, choices = copy.deepcopy(mine.draft), copy.deepcopy(mine.choices)
+        chat = len(mine.chat)
+        refuse = lambda *a, **k: type("R", (), {"accepted": False, "problems": ["Not today."]})()
+        with mock.patch.object(s.warden, "admit", refuse):
+            result = s.save_profile("A", mine.id, self.body(mine, self.CHANGES, visibility={"me:seats": HIDDEN}))
+        self.assertEqual(result, "refused")
+        self.assertEqual(mine.entry, {"accepted": False, "problems": ["Not today."]})
+        self.assertEqual((mine.draft, mine.choices), (draft, choices))
+        self.assertEqual(mine.offers, [])
+        self.assertEqual(len(mine.chat), chat)
+        self.assertEqual({f.key: f.value for f in s.board.listing(mine.id).fields}["me:colour"], ("green",))
+
+    def test_a_change_of_kind_is_kept_on_its_own_first(self):
+        """A kind of match brings its own details; the person sees them before saving, so a save never changes it."""
+        s, mine = self.session(SOFA)
+        with self.assertRaises(DemoError):
+            s.save_profile("A", mine.id, self.body(mine, {"kind": "dating"}))
+        self.assertEqual(mine.draft.get("kind"), "other")
+        self.assertNotIn(mine.id, s.board)
+        s.keep_change("A", kept(mine.draft, {"kind": "dating"}))  # kept on the draft for them to see
+        self.assertEqual(mine.draft.get("kind"), "dating")
+        self.assertNotIn(mine.id, s.board)
 
     def test_a_save_that_fails_changes_nothing_shown_or_hidden_included(self):
         s, mine = self.session(SOFA)

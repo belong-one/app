@@ -501,6 +501,7 @@ function afterChange() {
   if (before !== undefined && ui.lastAgentLines > before) pingConcierge();
   checkDrafting();
   forgetHandledNotes();
+  keepKinds();   // a change of kind that waited for their agent
   render();
 }
 
@@ -769,8 +770,8 @@ function listingProfileHtml(l, top) {
   const hiddenRow = f => e && e.key === f.key ? editorFor(f)
     : `<div class="body-s hidden-row">${esc(f.label)}: <button class="fact${on(f.key)}" id="fact-${esc(l.id)}-${esc(f.key)}" data-act="edit" data-lid="${esc(l.id)}" data-key="${esc(f.key)}" aria-label="Change ${esc(low(f.label))}: ${esc(shownText(f.key, f.value))}">${esc(shownText(f.key, f.value))}</button></div>`;
   const entry = l.entry;
-  const draft = statusOf(l) === "draft", saving = isInflight("submit", l.id);
-  const ready = canSave(c, l), busy = l.agent_busy || pending > 0, edited = hasEdits(l);
+  const draft = statusOf(l) === "draft", saving = isInflight("submit", l.id) || !!l.saving;
+  const ready = canSave(c, l) && !heldKind(l), busy = l.agent_busy || pending > 0, edited = hasEdits(l);
   const discard = edited && !saving ? `<button class="btn ghost sm" id="discard-${esc(l.id)}" data-act="discard-edits" data-lid="${esc(l.id)}">Discard changes</button>` : "";
   const savingLine = text => `<span class="caption text-ai grow" role="status">${text}</span>`;
   return `<div class="profile-top${fade}">${top || ""}
@@ -2069,9 +2070,9 @@ async function sendConcierge() {
   const ctx = cContext(), before = ((P && P.main_chat) || []).length;
   ui.drafts.main = ""; ui.filledPrompt = null; ui.cSending = { text, mine: mineInConcierge(), count: mineInConcierge }; ui.focusNext = "comp-main"; ui.toBottom = true; render();
   const mine = epoch;
-  // Shown or hidden choices held on a profile go first, so the agent never works from a part shown that they hid; if
-  // one doesn't go, the message isn't sent and comes back in the box.
-  if (!await sendHeldChoices()) {
+  // A detail hidden on a profile and not on the draft yet goes first, so the agent never works from a part shown that
+  // they hid; if one doesn't go, the message isn't sent and comes back in the box.
+  if (!await sendHides()) {
     if (mine !== epoch) return;
     ui.cSending = null; ui.drafts.main = joinTyped(text, ui.drafts.main); render(); return;
   }
@@ -2131,12 +2132,47 @@ function cancelEdit() {
 // sheet closed, the editor done) since they last saved it, any number of parts, held on this page for this visit (a
 // reload or leaving the page asks first: beforeunload) and drawn at once as edited: everything that reads the draft
 // (canSave, the checklist, the agent's questions, the words and facts) reads it as edited (applyEdits). Save changes, or
-// Start matching for a draft, sends them all in one save (save_profile: one Warden-checked update, then the agent told
-// once); Discard changes lets them go. Shown or hidden choices held go first before a message to the agent
-// (sendHeldChoices), so it never works from a part shown that they hid.
+// Start matching for a draft, sends them all in one save (save_profile: one Warden-checked update that carries their
+// agent's bringing the other parts in line); Discard changes lets them go. Two never wait: a detail they hide goes onto
+// the draft at once (sendHides, and again before each message to the agent), so nothing else that reads or makes live
+// the draft has it shown; and a change of the kind of match is kept on its own (keepKinds), so the new kind's details are
+// on screen before they save. A shown choice waits for Save with the rest.
 const serverDrafts = new WeakMap();   // each listing's draft as Belong last sent it
 const savedDraft = l => serverDrafts.has(l) ? serverDrafts.get(l) : l.draft;
 const hasEdits = l => !!(l && savedDraft(l) && Object.keys(ui.edits[l.id] || {}).length);
+const heldKind = l => !!(l && ui.edits[l.id] && ui.edits[l.id].kind && ui.edits[l.id].kind.value !== undefined);
+// Changes on their way to Belong, per listing: until they're answered, a part is compared with what it will say once they
+// land (landed), so a part changed back meanwhile is held, never taken for no change.
+const flying = {};
+const hidSince = {};   // listings with a detail hidden onto the draft since they last saved
+function landed(l, key) {
+  const f = Object.assign({}, ((savedDraft(l) || {}).fields || []).find(x => x.key === key) || {});
+  for (const sent of flying[l.id] || []) {
+    const c = sent[key]; if (!c) continue;
+    if (c.value !== undefined) { f.value = c.value; f.enabled = true; }
+    if (c.vis) f.visibility = c.vis;
+  }
+  return f;
+}
+// A held change that says what Belong has, or will have once what's on its way lands, holds nothing.
+function prune(lid) {
+  const l = L(lid), ed = ui.edits[lid]; if (!l || !ed) return;
+  for (const [k, c] of Object.entries(ed)) {
+    const b = landed(l, k), r = Object.assign({}, c);
+    if (r.value !== undefined && b.enabled && JSON.stringify(r.value) === JSON.stringify(b.value)) delete r.value;
+    if (r.vis && r.vis === b.visibility) { delete r.vis; delete r.confirmed; }
+    if (!Object.keys(r).length) delete ed[k]; else if (Object.keys(r).length !== Object.keys(c).length) ed[k] = r;
+  }
+}
+async function flown(lid, sent, send) {
+  (flying[lid] = flying[lid] || []).push(sent);
+  try { return await send(); }
+  finally {
+    flying[lid] = (flying[lid] || []).filter(s => s !== sent);
+    if (!flying[lid].length) delete flying[lid];
+    prune(lid); applyEdits(); render();
+  }
+}
 function applyEdits() {
   if (!P) return;
   for (const id of Object.keys(ui.edits)) if (!L(id) || !Object.keys(ui.edits[id]).length) delete ui.edits[id];
@@ -2149,13 +2185,14 @@ function applyEdits() {
       const f = d.fields.find(x => x.key === k); if (!f) continue;
       if (c.value !== undefined) { f.value = clone(c.value); f.enabled = true; }
       if (c.vis) { f.visibility = c.vis; if (c.confirmed) f.confirmed = true; }
+      if (k === "kind" && c.value !== undefined) d.kind = c.value;   // (canSave reads it, until Belong rebuilds the draft)
     }
     l.draft = d;
   }
 }
 // A change the person makes on a listing's profile: held on this page on that listing's draft only (never their main
 // profile) until they save. Shown or hidden is asked about here, as on the phone: showing a sensitive detail needs their
-// confirmation. A part changed back to what Belong has holds nothing.
+// confirmation. A part changed back to what Belong has (or will have, once what's on its way lands) holds nothing.
 async function doneEdit() {
   const e = ui.editing; if (!e) return;
   if (e.lid === "me") return doneInfoEdit(e);
@@ -2169,7 +2206,7 @@ async function doneEdit() {
   const valChanged = hasValue(value) && JSON.stringify(value) !== JSON.stringify(f.value);
   ui.editing = null;
   if (valChanged || visChanged) {
-    const base = ((savedDraft(l) || {}).fields || []).find(x => x.key === f.key) || {};
+    const base = landed(l, f.key);
     const ed = ui.edits[l.id] = ui.edits[l.id] || {}, c = Object.assign({}, ed[f.key]);
     if (valChanged) { if (JSON.stringify(value) === JSON.stringify(base.value) && base.enabled) delete c.value; else c.value = value; }
     if (visChanged) { if (vis === base.visibility) { delete c.vis; delete c.confirmed; } else { c.vis = vis; c.confirmed = vis === "shown" && !!f.sensitive; } }
@@ -2178,25 +2215,59 @@ async function doneEdit() {
   }
   ui.focusNext = `w-${l.id}-${f.key}`; render();
   if (!$(ui.focusNext)) { const b = $(`fact-${l.id}-${f.key}`); if (b && b.focus) b.focus(); }
+  if (visChanged && vis === "hidden") sendHides(l.id);
+  if (valChanged && f.key === "kind") keepKinds();
 }
 function discardEdits(lid) {
+  const first = Object.keys(ui.edits[lid] || {})[0];
   delete ui.edits[lid]; applyEdits();
-  toast("Your changes were discarded."); render();
+  // (a detail hidden meanwhile is on the draft already, and stays hidden)
+  toast(hidSince[lid] ? "Your changes were discarded. What you hid stays hidden." : "Your changes were discarded.");
+  // The button goes with the changes: the keyboard stays where they were, on the first part they had changed.
+  render();
+  const to = (first && ($(`w-${lid}-${first}`) || $(`fact-${lid}-${first}`))) || $("h-profile") || $("h-phone");
+  if (to && to.focus) to.focus();
 }
-// The shown or hidden choices held on any profile, sent before a message to the agent (TRUST.md #34): onto the drafts
-// only (nothing goes live until Save), so the agent works from what they chose. False if one didn't go.
-async function sendHeldChoices() {
-  for (const lid of Object.keys(ui.edits)) {
-    const ed = ui.edits[lid], sent = Object.entries(ed).filter(([, c]) => c.vis);
-    if (!sent.length) continue;
-    const visibility = {}, confirmed = [];
-    for (const [k, c] of sent) { visibility[k] = c.vis; if (c.confirmed) confirmed.push(k); }
-    if (!await act("visibility", { listing_id: lid, visibility, confirmed })) return false;
-    const now2 = ui.edits[lid] || {};
-    for (const [k, c] of sent) if (now2[k] === c) { const r = Object.assign({}, c); delete r.vis; delete r.confirmed; if (Object.keys(r).length) now2[k] = r; else delete now2[k]; }
-    applyEdits();
+// The hidden choices held on a profile (one listing's, or all), sent onto the draft (set_visibility: nothing goes live
+// until Save), one send at a time; false if one didn't go. A hide stays held until Belong's copy says it, so the save
+// carries it too.
+let hideChain = Promise.resolve(true), hiding = 0;
+const hidesSent = new WeakSet();   // held hides Belong has taken (sent once; they come off once its copy says them)
+function sendHides(only) {
+  hiding++;
+  const run = hideChain.then(() => sendHidesNow(only)).finally(() => { hiding--; });
+  hideChain = run.catch(() => false);
+  return run;
+}
+async function sendHidesNow(only) {
+  for (const lid of only ? [only] : Object.keys(ui.edits)) {
+    const sent = Object.entries(ui.edits[lid] || {}).filter(([, c]) => c.vis === "hidden" && !hidesSent.has(c));
+    if (!sent.length || !L(lid)) continue;
+    const visibility = Object.fromEntries(sent.map(([k]) => [k, "hidden"]));
+    const going = Object.fromEntries(sent.map(([k]) => [k, { vis: "hidden" }]));
+    if (!await flown(lid, going, () => act("visibility", { listing_id: lid, visibility, confirmed: [] }))) return false;
+    hidSince[lid] = true;   // (each comes off the held changes once Belong's copy says it: prune)
+    for (const [, c] of sent) hidesSent.add(c);
   }
   return true;
+}
+// A change of the kind of match, kept on the draft on its own (save_draft, as a change was kept before Save): Belong
+// rebuilds the draft with the new kind's details, which the person then sees and fills in before they save. One at a
+// time, once their agent has finished; if Belong refuses it, it comes off (the reason is shown) rather than trying again.
+let keepingKind = false;
+async function keepKinds() {
+  if (keepingKind || pending) return;
+  const l = listings().find(x => heldKind(x) && !x.agent_busy); if (!l) return;
+  const c = ui.edits[l.id].kind, d = clone(savedDraft(l)), f = (d.fields || []).find(x => x.key === "kind");
+  const drop = () => { const ed = ui.edits[l.id]; if (ed && ed.kind === c) { delete ed.kind; applyEdits(); } };
+  if (!f) { drop(); render(); return; }
+  f.value = c.value; f.enabled = true;
+  keepingKind = true;
+  let ok = false;
+  try { ok = await flown(l.id, { kind: { value: c.value } }, () => act("save_draft", { listing_id: l.id, draft: draftBody(d) }, { turn: true })); }
+  finally { keepingKind = false; }
+  drop(); render();
+  if (ok) keepKinds();   // (another listing's, if one waits)
 }
 async function doneInfoEdit(e) {
   const i = e.info, values = String(e.value).split(",").map(s => s.trim()).filter(Boolean);
@@ -2207,27 +2278,34 @@ async function doneInfoEdit(e) {
   if (vis !== i.visibility) await act("info_visibility", { key: i.key, visibility: vis });
 }
 // Start matching, or Save changes: with changes held on the profile, all of them in one save (save_profile: kept on the
-// draft, the listing as it then is to the Warden's entry check, then the agent told once); without, the listing as
-// it is (submit). Held changes come off once Belong has them; one made while the save was on its way stays held.
+// draft, and the listing as it then is to the Warden's entry check, once their agent has brought the other parts in line
+// when it has some: "updating", the profile says it's saving until then); without, the listing as it is (submit). A
+// hide on its way lands first. Held changes come off once Belong has them; one made while the save was on its way
+// stays held, and so do all of them if the Warden refuses the save ("refused": nothing changed).
 async function submitListing(lid) {
+  if (!L(lid) || heldKind(L(lid))) return;
+  if (hiding) await hideChain;
   const l = L(lid); if (!l || !l.draft) return;
   const d = l.draft, wasListed = l.listed;
   let out;
   if (hasEdits(l)) {
     const sent = Object.assign({}, ui.edits[lid]), visibility = {}, confirmed = [];
     for (const [k, c] of Object.entries(sent)) if (c.vis) { visibility[k] = c.vis; if (c.confirmed) confirmed.push(k); }
-    out = await act("save_profile", { listing_id: lid, draft: { ...draftBody(d), base: draftBody(savedDraft(l)) }, visibility, confirmed });
-    if (out) {
+    const body = { listing_id: lid, draft: { ...draftBody(d), base: draftBody(savedDraft(l)) }, visibility, confirmed };
+    out = await flown(lid, sent, () => act("save_profile", body));
+    if (out && !out.held && out.result !== "refused") {
       const now2 = ui.edits[lid] || {};
       for (const [k, c] of Object.entries(sent)) if (now2[k] === c) delete now2[k];
+      delete hidSince[lid];
       applyEdits(); render();
     }
   } else {
     const listing = { intent_text: d.intent_text, exactness: d.exactness,
       fields: d.fields.filter(f => f.enabled && hasValue(f.value)).map(f => ({ key: f.key, value: f.value, visibility: f.visibility, confirmed: !!f.confirmed, ...definition(f) })) };
     out = await act("submit", { listing_id: lid, listing });
+    if (out && !out.held) delete hidSince[lid];
   }
-  if (out) {
+  if (out && out.result !== "updating") {
     const now2 = L(lid);
     if (now2 && now2.entry && !now2.entry.accepted) { toast((now2.entry.problems || []).join(" ") || "That change wasn't accepted."); return; }
     if (now2 && now2.listed && !(out && out.result === "unchanged")) toast(wasListed ? "Your changes are live." : "Your listing is live.");
@@ -2377,7 +2455,7 @@ const ACTS = {
   "submit": el => submitListing(el.dataset.lid),
   "discard-edits": el => discardEdits(el.dataset.lid),
   "offers": el => { const l = L(el.dataset.lid); if (!l) return; const k = el.dataset.keys;
-    act("offers", { listing_id: l.id, keys: k === "*" ? (l.offers || []).map(o => o.key) : k ? [k] : [] }); },
+    act("offers", { listing_id: l.id, keys: k === "*" ? (l.offers || []).map(o => o.key) : k ? [k] : [], live: true }); },
   "skip-questions": el => act("skip_questions", { listing_id: el.dataset.lid }),
   "confirm-shown": el => act("confirm_shown", { listing_id: el.dataset.lid, key: el.dataset.key, yes: el.dataset.yes === "1" }),
   "send": el => el.dataset.id === "main" ? sendConcierge() : sendThread(el.dataset.id),

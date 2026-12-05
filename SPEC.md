@@ -397,15 +397,19 @@ TRUST.md #131) and does exactly what a person's own phone can, for their own acc
   theirs.
 - **Changes on a listing's profile are held until Save** (TRUST.md #34). A detail's sheet closed or the editor done
   holds the change on the page (`ui.edits`, any number, in any parts) and draws the profile as edited at once
-  (`applyEdits`: `canSave`, the checklist and the agent's questions read the draft as edited). Save changes, or Start
-  matching for a draft, is on as soon as something is held (subject only to `canSave`) and sends everything in one
-  `save_profile`: shown or hidden first (`set_visibility`), the rest kept as `keep_change` keeps a change (`_keep`,
-  every Save draft check, on the draft as it now is), the listing to the Warden's entry check (`submit`), then the
-  agent told once (`_tell_agent`: its one turn to bring the other parts in line, whose update waits on the draft for the
-  next save, or the phone's "Change these too?" offers). A save that fails changes nothing. A quiet ghost "Discard
-  changes" lets them go; held shown or hidden choices go on their own before a message to the agent
-  (`sendHeldChoices`); held changes live on that page only, so leaving or reloading with some asks first
-  (`beforeunload`).
+  (`applyEdits`: `canSave`, the checklist and the agent's questions read the draft as edited). Two don't wait: a hide
+  goes onto the draft at once (`sendHides`, and again before a message to the agent), and a change of the kind of match
+  is kept on its own (`keepKinds`, through `save_draft`) so the new kind's details are on screen before Save;
+  `save_profile` refuses a kind change. Save changes, or Start matching for a draft, is on as soon as something is held
+  (subject only to `canSave`) and sends everything in one `save_profile`: shown or hidden first (`set_visibility`), the
+  rest kept as `keep_change` keeps a change (`_keep`, every Save draft check, on the draft as it now is). If the model
+  agent has other parts to bring in line (`_brings_in_line`), it is told once and the listing goes to the Warden's entry
+  check when its turn ends (`_finish_save`: answered "updating", the phone shows "Saving your changes" from `saving`);
+  otherwise it goes now (`submit`) and then the phone's "Change these too?" offers, which go live as they are tapped while
+  nothing else is unsaved (`answer_offers`; a connected AI's answer stays on the draft). A save that fails, or that the Warden refuses at once ("refused"), changes
+  nothing and tells nobody. A change made while a save is on its way is compared with what it will leave (`landed`). A
+  quiet ghost "Discard changes" lets held changes go (focus stays on the profile); held changes live on that page only,
+  so leaving or reloading with some asks first (`beforeunload`).
 - **The tour** runs in the browser on fixed sample data (`belong/web/tour/tour.json`) and fixed narration
   (`belong/web/tour/voice/*.mp3`), saves and sends nothing, and leaves for the person's own empty dashboard.
 

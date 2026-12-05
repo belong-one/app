@@ -280,7 +280,7 @@ EXIT_CHECKS = ("proposal_mutual", "proposal_known_people", "proposal_current", "
                "fields_shown", "reason_refs_only_reason_fields", "no_hidden_values",
                "reissue_reduced", "followup_menu", "details_in_use",
                "demand", "suggestion", "opportunity_mutual", "opportunity_pair", "opportunity_entry",
-               "opportunity_open", "opportunity_hidden_unused", "verified_only_met", "verified_badge",
+               "opportunity_open", "opportunity_hidden_unused", "verified_only_met", "verified_badge", "same_kind",
                "close_match_answered", "holders_only_met", "held_changed", "answer_checked")
 
 
@@ -1463,6 +1463,24 @@ def held_settled(person, token: str, cutoff: str) -> bool:
     held = getattr(person, "held", ())
     return isinstance(held, tuple) and any(isinstance(e, tuple) and len(e) == 2 and e[0] == token
                                            and isinstance(e[1], str) and e[1] <= cutoff for e in held)
+
+
+def match_kind(listing: Listing):
+    """The kind of match a listing is for, as the Warden reads it from what it shows alone (its own copy of how matching
+    reads a kind, never looser): the shown kind if it is one of MATCH_KINDS, else "other" when it shows both phrases
+    (what it looks for and what it is), else None (it pairs with no one). A hidden kind is never read."""
+    shown = listing.shown()
+    kind = shown.get("kind")
+    if isinstance(kind, str) and kind in MATCH_KINDS:
+        return kind
+    return "other" if shown.get("seeking") is not None and shown.get("offering") is not None else None
+
+
+def same_kind(a: Listing, b: Listing) -> bool:
+    """Two listings for the same kind of match (match_kind), each read from what it shows: a fixed rule at every exit
+    that pairs two people, so a Matchmaker that claims both intents met never pairs a date with a tennis partner."""
+    kind = match_kind(a)
+    return kind is not None and kind == match_kind(b)
 
 
 def could_meet(x: Listing, y: Listing) -> bool:
@@ -4312,6 +4330,9 @@ class Warden:
         a, b = board.listing(a_id), board.listing(b_id)
         if not self._receipt("listings_active", a.active and b.active, subject):
             return None  # a paused listing gets no new introductions
+        # The same kind of match, from what both show (never the Matchmaker's word that both intents are met).
+        if not self._receipt("same_kind", same_kind(a, b), subject):
+            return None
         # Verified people only, both ways, from the board's own record of each person (never the Matchmaker's word).
         a_person, b_person = board.person(a_id), board.person(b_id)
         if not self._receipt("verified_only_met", verified_only_met(a, a_person, b, b_person), subject):
@@ -4814,6 +4835,8 @@ class Warden:
             return None
         other = board.listing(other_id)
         if not self._receipt("listings_active", other.active and candidate.active, subject):
+            return None
+        if not self._receipt("same_kind", same_kind(candidate, other), subject):
             return None
         # Verified people only, both ways: a listing for verified people only is never a card for anyone else, and the
         # listing the person would make keeps its own choice too.

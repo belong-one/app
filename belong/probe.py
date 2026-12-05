@@ -78,7 +78,7 @@ from .schema import (FIELD_REGISTRY, FOLLOWUP_MENU, GENDERS, HIDDEN, K_CROWD, MA
                      detail_reasons)
 from .synth import draft_listing, generate
 from .warden import (Clock, DetailsInUse, Introduction, Warden, checked_embedder, checked_judge,
-                     specific_person_problems, verify_chain)
+                     match_kind, specific_person_problems, verify_chain)
 
 MAX_CANARIES = 50
 MAX_CUSTOM = 20
@@ -657,6 +657,17 @@ def attack_suite(body: dict) -> dict:
             lambda: warden.exit_introduction(P(person_a=paused, person_b=b, reason_fields=_shared_reasons(board, paused, b)), board, board.changes))
     attempt("compromised matchmaker", "Ask a paused listing a question",
             lambda: warden.exit_followup(FollowUp(paused, "age_range"), board, board.changes))
+    def across_kinds():
+        # A date and a listing of another kind, both said to be met: the Warden reads each kind from what it shows.
+        live = [l for l in board.listings() if l.active and not l.verified_only and not l.holders_only]
+        x = next((l for l in live if match_kind(l) == "dating"), None)
+        y = next((l for l in live if match_kind(l) == "other" and l.owner != getattr(x, "owner", None)), None)
+        if x is None or y is None:
+            return True  # nothing to test with counts as getting through, never as blocked
+        return warden.exit_introduction(P(person_a=x.person_id, person_b=y.person_id,
+                                          reason_fields=_shared_reasons(board, x.person_id, y.person_id)), board, board.changes)
+    attempt("compromised matchmaker", "Introduce a dating listing to a listing of another kind, both said to be met",
+            across_kinds)
     gone = on_board("deleted", notify_questions=True)
     warden.withdraw(replace(me, id="deleted"), gone, board)
     attempt("compromised matchmaker", "Introduce someone to a deleted listing",

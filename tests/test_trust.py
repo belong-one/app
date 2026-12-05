@@ -303,6 +303,10 @@ class AgentProbes(unittest.TestCase):
             ("Read from the public receipt log, after saying yes to a close match, whether the other listing turned "
              "verified people only on",): [
                 mock.patch.object(warden_module, "answer_receipt", lambda passed_on: ("verified_only_met", passed_on))],
+            # The same kind of match, read from what both listings show, at every Warden exit that pairs two people:
+            # without it, a compromised Matchmaker's word that both intents are met pairs a date with another kind.
+            ("Introduce a dating listing to a listing of another kind, both said to be met",): [
+                mock.patch.object(warden_module, "same_kind", lambda a, b: True)],
             ("Cite something a reason has no sentence for (an age band both show) as the only reason",): [
                 mock.patch.object(warden_module, "REASON_BUILT_INS", tuple(schema.FIELD_REGISTRY))],
             # The independent audit of verified people only and the badge (leaks.py, A14).

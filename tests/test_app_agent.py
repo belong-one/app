@@ -14,7 +14,7 @@ from belong import probe
 from belong.agent_llm import AgentUnavailable
 from belong.agent_openai import OpenAIAgent
 from belong.demo import DemoSession
-from belong.matching.matcher import OfflineMatcher
+from belong.matching.hybrid import LLMMatcher
 from belong.schema import HIDDEN, SHOWN
 from tests.test_agent_llm import ScriptedPost, oa_text
 
@@ -61,7 +61,7 @@ class TheirOwnAgent(unittest.TestCase):
         with mock.patch.dict(os.environ, {"OPENAI_API_KEY": "sk-test-not-a-key", "BELONG_AGENT": "claude"}):
             s = DemoSession(people=0, real=True, verify=False)
             self.assertIsInstance(s.llm, OpenAIAgent)
-            self.assertIsInstance(s.matcher, OfflineMatcher)
+            self.assertIsInstance(s.matcher, LLMMatcher)
         with mock.patch.dict(os.environ, {"BELONG_AGENT": "openai"}):
             os.environ.pop("OPENAI_API_KEY", None)
             self.assertIsNone(DemoSession(people=0, real=True, verify=False).llm)
@@ -83,7 +83,7 @@ class TheirOwnAgent(unittest.TestCase):
             self.assertIn("Bea", blob)  # what they are shown does (the match waiting on them)
             self.assertEqual(s._leak_report()["checked"]["agent_requests"] >= 3, True)
             self.assertEqual([f for f in s._leak_report()["findings"] if f["audit"] == "A27"], [])
-            self.assertIsInstance(s.matcher, OfflineMatcher)
+            self.assertIsInstance(s.matcher, LLMMatcher)
         finally:
             s.store.close()
 

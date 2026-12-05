@@ -33,7 +33,7 @@ ADDRESS = "odile@post.example"
 
 
 def session(channel=False) -> DemoSession:
-    s = DemoSession(seed=7, agent=None, people=60, matchmaker="rules", verify=True, channel=channel)
+    s = DemoSession(seed=7, agent=None, people=60, verify=True, channel=channel)
     s.run_inline = True
     return s
 
@@ -56,9 +56,9 @@ class TheSwitch(unittest.TestCase):
     def test_a_session_defaults_to_off(self):
         with mock.patch.dict(os.environ):
             os.environ.pop("BELONG_CHANNEL", None)
-            self.assertFalse(DemoSession(seed=7, agent=None, people=30, matchmaker="rules").channel_on)
+            self.assertFalse(DemoSession(seed=7, agent=None, people=30).channel_on)
         with mock.patch.dict(os.environ, {"BELONG_CHANNEL": "on"}):
-            self.assertTrue(DemoSession(seed=7, agent=None, people=30, matchmaker="rules").channel_on)
+            self.assertTrue(DemoSession(seed=7, agent=None, people=30).channel_on)
             # Never for real accounts, whatever the switch says.
             self.assertFalse(DemoSession(people=0, agent=None, real=True).channel_on)
 

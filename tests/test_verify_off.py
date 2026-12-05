@@ -48,7 +48,7 @@ def session(verify=False, store=False, people=60) -> DemoSession:
     if store:
         kw = {"store": AccountStore(":memory:"), "account_key": secrets.token_bytes(32)}
         _STORES.append(kw["store"])
-    s = DemoSession(seed=7, agent=None, people=people, matchmaker="rules", verify=verify,
+    s = DemoSession(seed=7, agent=None, people=people, verify=verify,
                     wall=Clock("2026-11-18T09:00:00"), **kw)
     s.run_inline = True
     s.plan_numbers["pow_bits"] = 8
@@ -99,14 +99,14 @@ class TheSwitch(unittest.TestCase):
     def test_a_session_and_the_website_default_to_off(self):
         with mock.patch.dict(os.environ):
             os.environ.pop("BELONG_VERIFY", None)
-            s = DemoSession(seed=7, agent=None, people=30, matchmaker="rules")
+            s = DemoSession(seed=7, agent=None, people=30)
             self.assertFalse(s.verify_on)
             self.assertEqual(s.sign_up_doors, ("proof_of_work",))
             with tempfile.TemporaryDirectory() as out:
                 build(Path(out))
                 signin = (Path(out) / "signin.html").read_text()
         self.assertNotIn('id="up-number"', signin)
-        self.assertTrue(DemoSession(seed=7, agent=None, people=30, matchmaker="rules", verify=True).verify_on)
+        self.assertTrue(DemoSession(seed=7, agent=None, people=30, verify=True).verify_on)
 
     def test_markers(self):
         text = "a<!--#verify-->B<!--#/verify--><!--#noverify-->C<!--#/noverify-->d /*#verify*/E/*#/verify*/f"

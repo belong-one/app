@@ -52,6 +52,13 @@ pages. Each is a default only, overridable without code:
                                             the judge too unless OPENAI_MATCHMAKER_MODEL is set
   OPENAI_CHAT_MODEL                         the persona's model
   OPENAI_MATCHMAKER_MODEL                   pins every judge request (pairs and one-listing checks) to one model
+
+Embeddings (embed): EMBEDDING_MODEL, text-embedding-3-small, overridable with OPENAI_EMBEDDING_MODEL. The Matchmaker
+AI's embedder (matchmaker_openai.OpenAIEmbedder) turns the same redacted entries the judge is sent into vectors, and
+those vectors only order which candidates the judge reads first: the judge decides every pair. So ranking quality, not
+judgment, is what it needs: the small model is about a sixth of the large one's price, gives 1536 numbers per text,
+reads many languages, and one listing is about 300 tokens, so a whole 5,000-listing board costs cents, and each listing
+is sent again only when it changes. It is no chat model, so it has no tier, effort or step up (no Route).
 """
 from __future__ import annotations
 
@@ -63,6 +70,15 @@ LUNA, TERRA = "luna", "terra"
 TIER_MODELS = {LUNA: "gpt-6-luna", TERRA: "gpt-6.1-terra"}
 TIER_ENV = {LUNA: "OPENAI_LUNA_MODEL", TERRA: "OPENAI_TERRA_MODEL"}
 EFFORTS = ("none", "low", "medium", "high", "xhigh", "max")
+
+EMBEDDING_MODEL = "text-embedding-3-small"
+EMBEDDING_ENV = "OPENAI_EMBEDDING_MODEL"
+# Numbers per vector asked of a model that can shorten its vectors (the text-embedding-3 family): a full batch of
+# vectors at full length is bigger than the client reads back (matchmaker_openai.MAX_RESPONSE_BYTES), and ordering
+# candidates needs no more.
+EMBEDDING_DIMENSIONS = 512
+EMBEDDING_WHY = ("orders which candidates the judge reads first, never decides; cheap, multilingual, sent again only "
+                 "when a listing changes")
 
 TOOL_ERRORS_TO_ESCALATE = 2  # tool rounds in a row whose calls were refused before a tool use steps up
 LONG_TURN_CHARS = 1200  # a listing turn whose message is longer than this starts on the step-up model
@@ -172,6 +188,17 @@ def effort(model: str, wanted: str):
     return None
 
 
+def embedding_dimensions(model: str):
+    """The vector length to ask this embeddings model for, or None (it can't be asked: its own length)."""
+    return EMBEDDING_DIMENSIONS if str(model or "").startswith("text-embedding-3") else None
+
+
+def embedding_model(env=None) -> str:
+    """The embedder's model: OPENAI_EMBEDDING_MODEL, else EMBEDDING_MODEL."""
+    env = os.environ if env is None else env
+    return (env.get(EMBEDDING_ENV) or "").strip() or EMBEDDING_MODEL
+
+
 def table(env=None) -> list:
     """The routing table as it stands with these settings, for the presenter and the docs: one row per use."""
     rows = []
@@ -180,4 +207,7 @@ def table(env=None) -> list:
         rows.append({"use": use, "tier": route.tier if not pinned(use, env) else "pinned", "model": model,
                      "effort": effort(model, route.effort), "escalates_to": escalation_for(use, env),
                      "why": route.why})
+    pin = (((os.environ if env is None else env).get(EMBEDDING_ENV)) or "").strip()
+    rows.append({"use": "embed", "tier": "pinned" if pin else "embedding", "model": embedding_model(env),
+                 "effort": None, "escalates_to": None, "why": EMBEDDING_WHY})
     return rows

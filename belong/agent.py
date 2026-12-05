@@ -11,7 +11,7 @@ from functools import lru_cache
 
 from .schema import (AGE_BAND_BOUNDS, AGE_BANDS, AGE_MAX, AGE_MIN, ANY, FIELD_REGISTRY, FORMATS, NEED_OFFERING,
                      NEED_PLACE, NEED_SEEKING, NEED_WHO_TO_MEET,
-                     FREE_TEXT_MAX, GENDERS, HIDDEN, MATCH_KINDS, MAX_VALUES, SENSITIVE_FIELD, SENSITIVE_WORDS, SHOWN,
+                     FREE_TEXT_MAX, GENDERS, HIDDEN, MATCH_KINDS, SENSITIVE_FIELD, SENSITIVE_WORDS, SHOWN,
                      LIST_UNSPACED_SCRIPTS, STRICT_EXACTNESS, TRAVEL, WITHIN, Field, Listing, age_span, canonical, detail_key,
                      display_form, genders_text, is_detail_key, mentions_sensitive, only_said, plain_place, said,
                      says_nothing, split_key)
@@ -826,7 +826,7 @@ def listed_details(text: str, words=None, kind=None) -> list:
     for (about, name, how, steps), values in found.items():
         if how == "steps" and len(values) != 1:
             continue  # two steps said: not sure which
-        rows.append(detail_row(about, name, how, steps, values[:MAX_VALUES[about]]))
+        rows.append(detail_row(about, name, how, steps, values))
     return rows
 
 
@@ -1007,7 +1007,7 @@ def _kept_from(old: dict, v: dict, kind, same: bool, here=(None, None)) -> dict:
     A different request: only what's about the person and isn't sensitive (never the old request's own details),
     as carry_over keeps for a model agent. Where they are is one place: once the message says they are somewhere
     else (here: where_they_are, a city or a country), none of the earlier place comes over (its city, country or
-    neighborhood). Nothing that kind can't have (carries, and a format only where it has one: has_format), as
+    neighborhood). Nothing that kind can't have (carries: a format only where it has one, has_format), as
     fill_gaps keeps it."""
     rows = {f["key"]: f for f in old.get("fields", []) or [] if isinstance(f, dict) and isinstance(f.get("key"), str)
             and f["key"] in FIELD_REGISTRY and f.get("enabled", True) and f.get("value") not in (None, "", [])}
@@ -1016,8 +1016,7 @@ def _kept_from(old: dict, v: dict, kind, same: bool, here=(None, None)) -> dict:
     phrased = same and bool(_seeking_of(old))
     out = {}
     for key, f in rows.items():
-        if key in ("kind", "first_name", "age_band") or not carries(kind, key) \
-                or (key == "format" and not has_format(kind)):
+        if key in ("kind", "first_name", "age_band") or not carries(kind, key):
             continue
         if moved and key in ("city", "country", "neighborhood"):
             continue
@@ -1030,8 +1029,8 @@ def _kept_from(old: dict, v: dict, kind, same: bool, here=(None, None)) -> dict:
 
 
 def _with_earlier(rows: list, old: dict, same: bool) -> None:
-    """An open detail the message adds values to keeps those it had, before the ones it says (the oldest left out
-    past the most it may have), and its shown or hidden, where both mean the same (the same compare and steps); a step
+    """An open detail the message adds values to keeps every one it had, before the ones it says (no limit on
+    how many), and its shown or hidden, where both mean the same (the same compare and steps); a step
     on a scale is one place, so the new one replaces it. On a different request, only one about the person."""
     before = {f.get("key"): f for f in old.get("fields", []) or []
               if isinstance(f, dict) and is_detail_key(f.get("key")) and f.get("enabled", True)
@@ -1043,7 +1042,7 @@ def _with_earlier(rows: list, old: dict, same: bool) -> None:
             continue
         said_now = {canonical(x) for x in row["value"]}
         values = [str(x) for x in f["value"] if canonical(str(x)) not in said_now] + list(row["value"])
-        row["value"] = values[-MAX_VALUES[row["about"]]:]
+        row["value"] = values
         if f.get("visibility") == HIDDEN and row["about"] == "me":
             row["visibility"] = HIDDEN  # as they chose it (only one about them can be hidden)
 
@@ -1737,8 +1736,8 @@ def country_follows_city(draft, choices=None) -> bool:
 
 def fill_gaps(draft: dict, facts: dict, visibilities=None) -> list:
     """Put built-in facts into empty fields of a draft (never overwriting anything set). Returns the
-    keys filled. Fields the draft doesn't have yet are added, except a format on a kind that has
-    none (has_format): a dating listing isn't made online only by "online works for me". The kind
+    keys filled. Fields the draft doesn't have yet are added, never a format on a kind that has
+    none (carries, has_format): a dating listing isn't made online only by "online works for me". The kind
     of match is the agent's to record, never carried over, and a detail only dating has (carries) never
     goes on another kind. Open details are never filled in: an agent writes them in full each time. A built-in
     the draft's agent cleared on purpose (CLEARED) stays empty.
@@ -1753,8 +1752,6 @@ def fill_gaps(draft: dict, facts: dict, visibilities=None) -> list:
         if spec is None or spec.sensitive or key == "kind" or not carries(draft.get("kind"), key) or key in cleared:
             continue
         f = by_key.get(key)
-        if f is None and key == "format" and not has_format(draft.get("kind")):
-            continue
         if f is None:
             f = {"key": key, "label": LABELS[key], "value": None, "visibility": spec.default, "sensitive": False,
                  "multi": spec.multi, "enabled": True, "locked": False, "options": options.get(key, [])}
@@ -1943,7 +1940,11 @@ def carries(kind, key) -> bool:
     agent's save, details carried over, the instant draft, a save from the phone). Most details mean the same
     on any listing, so an agent sets them wherever they apply, and every open detail goes on either kind (the
     Warden keeps intimacy to dating, schema.detail_problems). Who someone would like to meet and their ages are
-    only for dating; their own gender and intimacy preferences only for dating too, once the kind is known."""
+    only for dating; their own gender and intimacy preferences only for dating too, once the kind is known. A format
+    only where the kind has one (has_format): dating is always in person, so a dating listing never carries or shows a
+    format that matching would not read (narrow.meeting_modes), and the Warden refuses one."""
+    if key == "format":
+        return has_format(kind)
     if key in DATING_ONLY:
         return kind == "dating"
     if key in ("gender", "kinks"):
@@ -2850,8 +2851,9 @@ def _exact(exactness) -> bool:
 def ground_exactness(exactness, rows, words: set, their_words=None, before=None, before_exactness=None,
                      answers=None) -> tuple:
     """At exactness STRICT_EXACTNESS or more a listing fails everyone who doesn't show something to meet each of its
-    wishes, "ideally" ones too (matcher.details_ok; a wish about the request itself spares only someone open on it,
-    schema.open_on), so there every wish shuts people out as a must does. So such an
+    wishes, "ideally" ones too (the Matchmaker AI's instructions, and matcher.details_hard on a step scale; a wish about
+    the request itself spares only someone open on it, schema.open_on), so there every wish shuts people out as a must
+    does. So such an
     exactness stays only when every wish on the listing stays a must by the three rules of ground_wishes, each read as
     one (the draft it replaces too, when that was as exact: its wishes were musts then); otherwise it is lowered to
     UNSTRICT, where an "ideally" wish shuts nobody out for not showing the detail. It is never raised, and nothing else

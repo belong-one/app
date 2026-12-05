@@ -38,7 +38,7 @@ PAUSED_FREE = plans.NOTICE[("free", "paused")]
 
 
 def session(llm=None, people=40) -> DemoSession:
-    s = DemoSession(seed=7, agent=llm, people=people, matchmaker="rules", wall=Clock("2026-10-12T09:00:00"))
+    s = DemoSession(seed=7, agent=llm, people=people, wall=Clock("2026-10-12T09:00:00"))
     s.run_inline = True
     return s
 
@@ -353,7 +353,8 @@ class AdminNumbers(unittest.TestCase):
         by_text(s, "B", name="Odile")
         s.subscribe("A")
         state = s.admin_state()
-        self.assertEqual(set(state), {"numbers", "ranges", "counts"})
+        self.assertEqual(set(state), {"numbers", "ranges", "counts", "matchmaker"})
+        self.assertEqual(state["matchmaker"], "Matchmaker AI: a stand-in judge (no model)")  # fixed words, no data
         c = state["counts"]
         self.assertEqual(set(c), {"accounts", "by_door", "by_plan", "verified", "not_verified"})
         self.assertEqual(c["accounts"], len(s.personas) + 2)

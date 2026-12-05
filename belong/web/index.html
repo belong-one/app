@@ -148,6 +148,7 @@ const accountCell = p => `${!verifyShown() ? "" : p.verified ? '<span class="pil
 let RUN = null;
 function render(d) {
   RUN = d;
+  if (d.meta.matchmaker === "off") { $("meta").textContent = "No Matchmaker AI is set up, so this run matched nobody."; return; }
   const m = d.metrics, lr = d.leak_report, canTake = sameAsDemo(d);
   $("meta").textContent = `${d.meta.n} synthetic people · seed ${d.meta.seed} · ${d.meta.matcher} · k = ${d.meta.k_crowd} · approach limit ${d.meta.approach_limit}/day`;
   const people = Object.fromEntries(d.people.map(p => [p.id, p]));

@@ -1278,21 +1278,32 @@ const SCREENS = {
       <div class="stack${viewOf(p).compact ? " compact" : ""}">${shown.map(l => listingCard(slot, p, l)).join("")}</div>${first ? "" : opps}`;
   },
 
-  // Your info: what your listings say about you, gathered in one place, and your chat with your agent about it. Only
-  // this phone ever shows it. Hidden items sit in the red band, with the fixed hidden look.
+  // Your info: what you tell your agent about yourself, with what your listings' chats heard suggested to add, and
+  // your chat with your agent about it. Only this phone ever shows it. Hidden items sit in the red band, with the fixed hidden look.
   info(slot, p, L) {
     const items = p.info || [], shownItems = items.filter(i => i.visibility !== "hidden"), hiddenItems = items.filter(i => i.visibility === "hidden");
     // Each item a row to tap, as highlighted text on a listing is: it opens a sheet to edit, hide or remove it.
     const row = i => `<button class="info-row" data-key="${esc(i.key)}" data-vis="${i.visibility}" onclick="openInfoEdit('${slot}',this.dataset.key,this.dataset.vis)">
         <span class="grow"><span class="label tertiary">${esc(i.label)}</span><span>${esc(i.values.join(", "))}</span></span><span class="opp-chev info-chev" aria-hidden="true"></span></button>`;
+    // What a listing's agent heard them say about themselves: suggested, never in Your info until they add it (one tap)
+    // or let it go. A hidden one in the red band's look. Never coral: Add is secondary, Dismiss ghost.
+    const sug = p.info_suggested || [];
+    const sugRow = (x, n) => `<div class="info-row"><span class="grow"><span class="label tertiary">${esc(x.label)}</span><span>${esc(x.value)}</span></span>
+        <button class="btn secondary sm" data-key="${esc(x.key)}" data-value="${esc(x.value)}" onclick="infoSuggest('${slot}',this.dataset,true)" aria-label="Add ${esc(x.value)} to your info">Add</button><button class="btn ghost sm" data-key="${esc(x.key)}" data-value="${esc(x.value)}" onclick="infoSuggest('${slot}',this.dataset,false)" aria-label="Dismiss ${esc(x.value)}">Dismiss</button></div>`;
+    const sugShown = sug.map((x, n) => x.visibility === "hidden" ? "" : sugRow(x, n)).join("");
+    const sugHidden = sug.map((x, n) => x.visibility === "hidden" ? sugRow(x, n) : "").join("");
+    const suggestions = (sugShown ? `<div class="card md" style="margin-top: var(--space-3)"><p class="label secondary" style="margin:0 0 var(--space-2)">Suggested from your listings</p>${sugShown}</div>` : "")
+      + (sugHidden ? `<div class="hidden-band info-hidden"><div class="row"><span class="label grow">Suggested from your listings</span>${badge("ai", "Hidden")}</div>
+          <div style="margin-top: var(--space-2)">${sugHidden}</div><div class="hidden-note" style="margin-top: var(--space-2)">Not used until you add it, never shown</div></div>` : "");
     // The page in a pane, and the agent's chat as a listing has it: the same sheet, minimized to its latest message.
     return `<div class="profile-pane info-pane"><h2 class="heading-s page-title">Your info</h2>
-      <p class="body-s secondary" style="margin-top:0">Gathered from your listings and what you tell your agent. Only you can see it. Opportunities are found from what you show here.</p>
+      <p class="body-s secondary" style="margin-top:0">What you tell your agent about yourself. Only you can see it. Opportunities are found from what you show here.</p>
       ${p.age_band || p.gender ? `<div class="card md" style="margin-bottom: var(--space-3)">
           ${p.age_band ? `<div class="profile-line"><span class="label tertiary">Age</span><span class="body-s">${esc(String(p.age_band).replace("-", "–"))}</span></div>` : ""}
           ${p.gender ? `<div class="profile-line"><span class="label tertiary">Gender</span><span class="body-s">${esc(genderLabel(p.gender))}${p.gender_stated ? ` <span class="caption tertiary">stated</span>` : ""}</span></div>` : ""}
           <p class="caption tertiary" style="margin: var(--space-2) 0 0">${!verifyOn(p) ? "From your account" : p.id_verified ? (p.staff_verified ? "Checked by Belong staff" : "From your ID check") : "As you gave them when you signed up"}, so your agent never asks. They can't be changed here.</p></div>` : ""}
-      ${shownItems.length ? `<div class="card md">${shownItems.map(row).join("")}</div>` : !items.length ? `<div class="card md"><p class="body-s tertiary" style="margin:0">Nothing yet. It fills in as you write your listings, or tell your agent below.</p></div>` : ""}
+      ${shownItems.length ? `<div class="card md">${shownItems.map(row).join("")}</div>` : !items.length ? `<div class="card md"><p class="body-s tertiary" style="margin:0">Nothing yet. Tell your agent about yourself below.</p></div>` : ""}
+      ${suggestions}
       ${p.scope && p.scope.words ? `<div class="card md" style="margin-top: var(--space-3)"><button class="info-row" onclick="openView('${slot}','agent')">
           <span class="grow"><span class="label tertiary">Opportunities</span><span>${esc(p.scope.words)}</span></span><span class="opp-chev info-chev" aria-hidden="true"></span></button>
           <p class="caption tertiary" style="margin: var(--space-2) 0 0">Which opportunities you get. Tell your agent to change it.</p></div>` : ""}
@@ -1934,6 +1945,11 @@ async function infoDelete(slot) {
   if (await api("info_remove", { slot, key: e.key, visibility: e.from || e.vis })) { local[slot].infoEdit = null; renderPhone(slot); }
 }
 async function infoVis(slot, key, visibility) { await api("info_visibility", { slot, key, visibility }); renderPhone(slot); }
+// Picks the suggestion by the key and value drawn on its row, never by its place in a list that may have changed since.
+async function infoSuggest(slot, d, add) {
+  const x = (S.phones[slot].info_suggested || []).find(y => y.key === d.key && y.value === d.value);
+  if (x) { await api(add ? "info_accept" : "info_dismiss", { slot, key: x.key, value: x.value }); renderPhone(slot); }
+}
 async function infoRemove(slot, key, visibility) { await api("info_remove", { slot, key, visibility }); renderPhone(slot); }
 async function answerAsk(slot, yes) { await api("opportunity_ask", { slot, yes }); renderPhone(slot); }
 async function sendMain(slot) {
@@ -2225,8 +2241,8 @@ function profileCard(slot, p, l, c, top = "") {
         <div class="row" style="margin-top: var(--space-4)">
           ${!d ? "" : c.editing ? `<button class="btn secondary sm" onclick="toggleEdit('${slot}')">Done editing</button>`
             : !l.listed ? `<button class="btn secondary sm" ${l.agent_busy || c.sending ? "disabled" : ""} onclick="saveDraft('${slot}')">Save draft</button>` : ""}
-          <span class="grow"></span>
-          ${d ? `<button class="btn sm" ${ready && !l.agent_busy && !c.sending ? "" : "disabled"} onclick="submit('${slot}')">${l.listed ? "Save changes" : "Start matching"}</button>` : ""}</div>
+          ${c.submitting ? `<span class="caption text-ai grow" role="status">${l.listed ? "Saving your changes" : "Starting matching"}</span>` : `<span class="grow"></span>`}
+          ${d && (!l.listed || c.submitting || unsavedHere(slot)) ? `<button class="btn sm" ${c.submitting ? `aria-busy="true" ` : ""}${ready && !l.agent_busy && !c.sending && !c.submitting ? "" : "disabled"} onclick="submit('${slot}')">${l.listed ? "Save changes" : "Start matching"}</button>` : ""}</div>
       </div>` : ""}`;
 }
 
@@ -2850,18 +2866,30 @@ async function send(slot) {
 }
 // An open detail as its agent wrote it (the server keeps its own copy of this, and the phone only changes values).
 const definition = f => detailParts(f.key) ? { about: f.about, name: f.name, compare: f.compare, steps: f.steps, required: f.required } : {};
+// A live listing has something to save: changes on its draft that aren't live yet (the server's unsaved), or ones made
+// on this phone's own copy, in the editor or not yet sent.
+function unsavedHere(slot) {
+  const l = curListing(slot), c = cur(slot);
+  return !!(l && (l.unsaved || c.editing || (c.draft && c.draftFrom !== null && JSON.stringify(c.draft) !== c.draftFrom)));
+}
 async function submit(slot) {
   const c = cur(slot), listing_id = curId(slot), d = c.draft;
+  if (c.submitting) return;  // one save at a time: more taps while it's on its way send nothing
   if (!d) { toast("There's nothing to save yet. Tell your agent what you're looking for."); return; }
   const listing = withBase(c, { intent_text: d.intent_text, exactness: d.exactness,
     fields: d.fields.filter(f => f.enabled && hasValue(f.value)).map(f => ({ key: f.key, value: f.value, visibility: f.visibility, confirmed: !!f.confirmed, ...definition(f) })) });
-  // Start matching and Save changes both save, go live and take you back to your listings.
-  if (await api("submit", { slot, listing_id, listing }) && curListing(slot).listed) {
+  // Start matching and Save changes both save, go live and take you back to your listings. Until Belong answers, the
+  // button is busy and the phone says what it's doing.
+  c.submitting = true; renderPhone(slot);
+  let sent;
+  try { sent = await api("submit", { slot, listing_id, listing }); }
+  finally { c.submitting = false; renderPhone(slot); }
+  if (sent && curListing(slot).listed) {
     const entry = curListing(slot).entry;
     if (entry && !entry.accepted) { toast((entry.problems || []).join(" ") || "That change wasn't accepted."); return; }
     Object.assign(c, { editing: false, open: true, chatMin: false });
     go(slot, "belong");
-    toast("Your listing is live.");
+    if (!(lastReply && lastReply.result === "unchanged")) toast("Your listing is live.");
   }
 }
 // Save draft keeps your own changes on the listing without starting matching, for you and your agent to
@@ -3118,18 +3146,18 @@ async function handBack(slot) {
   if (await api("hand_back", { slot })) { toast("Handed back: they answer for themselves again."); render([slot]); }
 }
 // What the Matchmaker AI did, for the presenter only (the phones never see it): how its last run decided the pairs the
-// rules allow, requests still out, and the tokens it has used.
+// structured bounds allow, how many wait, requests still out, and the tokens it has used.
 function aiLine(m) {
   if (!m || !m.ai) return "";
   const d = m.decided || {}, n = k => d[k] || 0, u = m.usage || {};
-  const rules = n("cap") + n("failed") + n("unanswered");  // (a request the Warden stopped is decided by the rules too)
-  let line = ` Last run: the Matchmaker AI judged ${n("judge") + n("kept")} pairs the rules allow (${n("kept")} from earlier answers)`;
+  const later = n("cap") + n("failed") + n("unanswered") + n("embedding");  // (a request the Warden stopped waits too)
+  let line = ` Last run: the Matchmaker AI judged ${n("judge") + n("kept")} pairs the structured bounds allow (${n("kept")} from earlier answers)`;
   if (n("waiting")) line += `, ${n("waiting")} waiting for its answer`;
-  if (rules) line += `, ${rules} decided by the rules instead (over the run's cap, or no answer)`;
+  if (later) line += `, ${later} waiting for a later run (over the run's cap, or no answer yet)`;
   line += ".";
   if (m.refused) line += ` ${m.refused} request${m.refused === 1 ? "" : "s"} stopped by the Warden's check before ${m.refused === 1 ? "it" : "they"} went.`;
   if (m.usage) line += ` Requests: ${u.answered || 0} answered, ${u.failed || 0} failed. Tokens: ${(u.prompt_tokens || 0).toLocaleString()} in, ${(u.completion_tokens || 0).toLocaleString()} out.`;
-  if (m.resting) line += ` Resting after a failure (${esc(m.last_error || "no answer")}): the rules decide meanwhile.`;
+  if (m.resting) line += ` Resting after a failure (${esc(m.last_error || "no answer")}): its pairs wait meanwhile.`;
   return line;
 }
 function renderRoom() {
@@ -3139,7 +3167,7 @@ function renderRoom() {
   $("room").innerHTML = `
     <p class="eyebrow">Presenter view</p>
     <h2 class="display-s" style="margin-top: var(--space-2)">Behind the scenes</h2>
-    <p class="sub"><b>${esc(r.agent_status)}</b> on each phone. <b>${esc(r.matchmaker_status || "Matchmaker: rules")}</b>. Single-phone views: <a href="/demo?phone=A" target="_blank">A</a>, <a href="/demo?phone=B" target="_blank">B</a>. <!--#channel-->The message channel: <a href="/demo/channel" target="_blank">the inboxes</a>. <!--#/channel-->Plans and limits: <a href="/demo/admin" target="_blank">the admin panel</a>. Issuing badges: <a href="/demo/badges" target="_blank">the badge dashboard</a>.${r.demo_badge ? ` Demo badge: type <b>${esc(r.demo_badge.code)}</b> under Badges in a phone's menu to hold ${esc(r.demo_badge.name)} (No. ${esc(r.demo_badge.number)}); most of its holders are simulated people. An accepted badge counts from the next batch, within 15 minutes, or at once with Run the badge batch.` : ""}${taken.length ? ` Synthetic people taken over from the <a href="/demo/inspector">inspector</a>: ${taken.join(", ")}.` : ""}<br>
+    <p class="sub"><b>${esc(r.agent_status)}</b> on each phone. <b>${esc(r.matchmaker_status || "Matching is off: no Matchmaker AI")}</b>. Single-phone views: <a href="/demo?phone=A" target="_blank">A</a>, <a href="/demo?phone=B" target="_blank">B</a>. <!--#channel-->The message channel: <a href="/demo/channel" target="_blank">the inboxes</a>. <!--#/channel-->Plans and limits: <a href="/demo/admin" target="_blank">the admin panel</a>. Issuing badges: <a href="/demo/badges" target="_blank">the badge dashboard</a>.${r.demo_badge ? ` Demo badge: type <b>${esc(r.demo_badge.code)}</b> under Badges in a phone's menu to hold ${esc(r.demo_badge.name)} (No. ${esc(r.demo_badge.number)}); most of its holders are simulated people. An accepted badge counts from the next batch, within 15 minutes, or at once with Run the badge batch.` : ""}${taken.length ? ` Synthetic people taken over from the <a href="/demo/inspector">inspector</a>: ${taken.join(", ")}.` : ""}<br>
       What private matching reads and what Belong sends out. Matching internals like these are shown here only because the data is synthetic; no one using Belong would see them.</p>
     <div class="controls">
       <select class="select" id="scenario" aria-label="Scenario" onchange="scenario=this.value; resetLocal(false); render(['A','B'])">${Object.entries(SCENARIOS).map(([k, s]) => `<option value="${k}" ${k === scenario ? "selected" : ""}>${esc(s.label)}</option>`).join("")}</select>
@@ -3151,7 +3179,7 @@ function renderRoom() {
     <p class="caption secondary" style="margin: var(--space-2) 0 0">The Matchmaker runs on its own while this page is open: whenever something changes, and once a minute${r.matchmaker_last_run ? ` (last run at ${esc(r.matchmaker_last_run.slice(11, 16))} demo time)` : ""}. The log shows only runs that send something or are held back.${aiLine(r.matchmaker)}</p>
     <div class="audit">${lr.ok ? badge("success", "Passing") : badge("error", "Failed")}<div>
       <p class="heading-s">${lr.ok ? "Leak audit: no hidden detail has been shown" : `Leak audit failed: ${lr.findings.length} finding${lr.findings.length > 1 ? "s" : ""}`}</p>
-      <p class="caption secondary" style="margin:0">${r.listings} listings on the Marketboard. Audited ${lr.checked.views} introduction views, ${lr.checked.followups} questions, ${lr.checked.receipts} receipts and ${lr.checked.received} views handed to people${lr.checked.judge_requests !== undefined ? `, and ${lr.checked.judge_requests} request${lr.checked.judge_requests === 1 ? "" : "s"} sent to the Matchmaker AI` : ""}. ${blocked} attempt${blocked === 1 ? "" : "s"} blocked. k = ${r.k}.</p></div></div>
+      <p class="caption secondary" style="margin:0">${lr.checked ? `${r.listings} listings on the Marketboard. Audited ${lr.checked.views} introduction views, ${lr.checked.followups} questions, ${lr.checked.receipts} receipts and ${lr.checked.received} views handed to people${lr.checked.judge_requests !== undefined ? `, and ${lr.checked.judge_requests} request${lr.checked.judge_requests === 1 ? "" : "s"} sent to the Matchmaker AI` : ""}. ` : ""}${blocked} attempt${blocked === 1 ? "" : "s"} blocked. k = ${r.k}.</p></div></div>
     ${r.inside.length ? `<div class="inside-grid">${r.inside.map(insideCard).join("")}</div>` : ""}
     ${listCard(r.details_in_use)}
     <p class="eyebrow">Data log</p>
@@ -3163,8 +3191,8 @@ function insideCard(l) {
     <p class="intent">${esc(l.intent_text)}</p>
     ${accountRow(l.account)}
     ${l.fields.map(f => `<div class="frow"><span class="k">${esc(f.label)}</span>
-      <span>${f.visibility === "hidden" ? `<span class="hidden-well">${esc(f.value)}</span> ${badge("ai", "Hidden")}
-        <span class="crowd ${f.usable ? "usable" : "rare"}">${f.crowd} ${f.crowd === 1 ? "person has" : "people have"} it: ${f.usable ? "can raise a score" : `too rare, ignored (needs ${S.room.k} others besides the two matched)`}</span>` : esc(f.value)}</span></div>`).join("")}</div>`;
+      <span>${f.visibility === "hidden" ? `<span class="hidden-well">${esc(f.value)}</span> ${badge("ai", "Hidden")}${f.crowd === undefined ? "" : `
+        <span class="crowd ${f.usable ? "usable" : "rare"}">${f.crowd} ${f.crowd === 1 ? "person has" : "people have"} it: ${f.usable ? "can raise a score" : `too rare, ignored (needs ${S.room.k} others besides the two matched)`}</span>`}` : esc(f.value)}</span></div>`).join("")}</div>`;
 }
 // Their account as matching reads it, for the presenter alone (never on a phone): verified or not, the way in it came
 // through (simulated doors), their plan, and whether this listing matches verified people only.

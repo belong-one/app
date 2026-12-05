@@ -141,6 +141,30 @@ class Drafting(unittest.TestCase):
             self.assertIsNone(draft, expected)
             self.assertTrue(any(expected in p for p in problems), (expected, problems))
 
+    def test_every_value_the_agent_saves_is_kept_with_no_limit(self):
+        """No limit on how many values a detail, or what they said about themselves, holds (the owner's choice,
+        2026-12-04): the draft keeps every one, and a bad one among them is still refused by its own rule."""
+        many = ["origami", "beekeeping", "fencing", "calligraphy", "rowing", "chess", "baking", "sailing"]
+        draft, problems, _ = build_draft({**CLIMBER, "details": [det("interests", *many),
+                                                                det("interests", *many, about="them", required=False)],
+                                          "about_me": many}, "Yuki", "25-29")
+        self.assertEqual(problems, [])
+        by = {f["key"]: f["value"] for f in draft["fields"]}
+        self.assertEqual((by["me:interests"], by["them:interests"]), (many, many))
+        self.assertEqual(list(draft["about_me"]), many)
+        draft, problems, _ = build_draft({**CLIMBER, "details": [det("interests", *many, "jane@example.com")]},
+                                         "Yuki", "25-29")
+        self.assertIsNone(draft)
+        self.assertTrue(any("contact details" in p for p in problems), problems)
+
+    def test_every_topic_is_kept_on_a_listing_that_isnt_dating(self):
+        """No count cut on topics either: a listing that isn't dating keeps every topic the agent saves."""
+        topics = ["origami", "beekeeping", "fencing", "calligraphy", "rowing", "chess", "baking", "sailing"]
+        draft, problems, _ = build_draft({**CLIMBER, "fields": CLIMBER["fields"] + [
+            {"key": "topics", "values": topics, "visibility": SHOWN}]}, "Yuki", "25-29")
+        self.assertEqual(problems, [])
+        self.assertEqual(next(f["value"] for f in draft["fields"] if f["key"] == "topics"), topics)
+
     def test_open_details_must_pass_the_wardens_own_rule(self):
         """build_draft checks the details with schema.detail_problems, the rule the Warden checks at entry,
         so the agent can fix them before the person ever sees a draft the Warden would refuse."""
@@ -418,7 +442,8 @@ class Drafting(unittest.TestCase):
         from belong.agent_llm import SYSTEM_PROMPT
         self.assertIn("travel", SYSTEM_PROMPT)
         self.assertIn("- travel (default shown): Same city, Up to 30 km, Up to 100 km", SYSTEM_PROMPT)
-        self.assertIn("- format (default shown): In person, Online, In person or online", SYSTEM_PROMPT)
+        self.assertIn('- format (default shown, only for listings of kind "other"): In person, Online, In person or online',
+                      SYSTEM_PROMPT)
 
     def test_dating_needs_who_they_want_to_meet(self):
         args = {"kind": "dating", "exactness": 0.6, "intent_text": "Looking for a relationship in Lisbon, aged 30 to 39.",
@@ -826,8 +851,8 @@ class InstantProfile(unittest.TestCase):
             self.assertEqual("gender" in keys, kind != "other", kind)  # dating's, or kept until the kind is known
             self.assertEqual("wants_gender" in keys, kind == "dating", kind)
             self.assertNotIn("me:level", keys)  # an open detail is never filled in
-        draft = {"kind": "dating", "fields": [{"key": "format", "value": None}]}  # one the agent set is still filled
-        self.assertEqual(fill_gaps(draft, {"format": "Online"}), ["format"])
+        draft = {"kind": "dating", "fields": [{"key": "format", "value": None}]}  # not even a row already there
+        self.assertEqual(fill_gaps(draft, {"format": "Online"}), [])
 
     def test_a_format_noted_early_doesnt_stick_to_a_kind_without_one(self):
         """"Online works for me" before the kind is known is noted, but a dating draft doesn't take it (the
@@ -1040,6 +1065,47 @@ class NeverOneParticularPerson(unittest.TestCase):
         _, draft = OpenAIAgent(api_key="test", post=post).respond([], "climbing on Mount Kenya", "Yuki", "25-29")
         self.assertEqual(draft["intent_text"], reworded["intent_text"])
 
+    def test_the_floor_quotes_every_pair_at_once(self):
+        """Every pair the floor finds in one text is quoted in one refusal, so one rewording fixes them all, for the
+        model and for the person on their phone."""
+        from belong.agent_llm import description_save_problems
+        text = "Rides up Harbor Ridge and out to Cedar Point, starting at Pine Square."
+        [said] = description_save_problems(text, place_fields=[("city", "Lisbon", SHOWN)])
+        self.assertIn("('Harbor Ridge', 'Cedar Point', 'Pine Square')", said)
+        self.assertIn("write every one of them another way in this one save", said)
+        [told] = description_save_problems(text, place_fields=[("city", "Lisbon", SHOWN)], for_person=True)
+        self.assertIn("“Harbor Ridge”, “Cedar Point”, “Pine Square”", told)
+        [one] = description_save_problems("Rides up Harbor Ridge on weekends.", place_fields=[("city", "Lisbon", SHOWN)])
+        self.assertIn("('Harbor Ridge'): two capitalized words in a row in the middle of a sentence. Words", one)
+
+    def test_the_listings_own_place_unlocks_under_the_city_lists_name_only(self):
+        """The city and country a listing shows unlock the world city list's own name for that place too (the city
+        read in its shown country), so a description may write the city in full while the city field holds another
+        form of it. Never a hidden city or a city read in a hidden country, never another name the list carries for
+        it, and never any other place in the list: a name can be a place too."""
+        from belong.agent_llm import description_save_problems
+        from belong.warden import specific_person_problems
+        from belong.schema import Field
+        f = lambda k, v, vis=SHOWN: Field(k, v, vis, False)
+        text = "Looking for a pottery partner around Ho Chi Minh City on weekends."
+        self.assertEqual(specific_person_problems(text, [f("city", "Saigon"), f("country", "Vietnam")]), [])
+        self.assertEqual(description_save_problems(text, place_fields=[("city", "Saigon", SHOWN),
+                                                                       ("country", "VN", SHOWN)]), [])
+        self.assertEqual(specific_person_problems("Kite surfing trips along the South Africa coast.",
+                                                  [f("country", "ZA")]), [])
+        for fields in ([f("city", "Saigon")], [f("city", "Saigon"), f("country", "Vietnam", HIDDEN)],
+                       [f("city", "Saigon", HIDDEN), f("country", "Vietnam")], [f("country", "Vietnam")]):
+            self.assertTrue(specific_person_problems(text, fields), fields)
+        # A name that is also a city in the list stays a name unless it is the listing's own place, as before.
+        sought = "Hoping to meet Benito Juarez again."
+        for fields in ([f("city", "Lisbon"), f("country", "Portugal")],
+                       [f("city", "Juarez", HIDDEN), f("country", "Argentina")],
+                       [f("city", "Rio"), f("country", "Brazil")]):
+            self.assertTrue(specific_person_problems(sought, fields), fields)
+        # Another name the list carries for the listing's own city is not its name in the list: it unlocks nothing.
+        self.assertTrue(specific_person_problems("Hoping to meet Benito Xwares again.",
+                                                 [f("city", "Benito Juárez"), f("country", "Argentina")]))
+
     def test_the_identifiers_rule_is_in_the_instructions_and_says_how_to_fix_it(self):
         """Both providers' instructions state the identifiers rule; a save it refuses tells the model how to fix it (or
         to set singles_out), and the model's next save, with a clue left out, is checked again by the same rule."""
@@ -1098,7 +1164,102 @@ class NeverOneParticularPerson(unittest.TestCase):
         self.assertEqual(build_draft(no_city, "Yuki", "25-29", None, listed)[1], [])
         headline = {**CLIMBER, "fields": CLIMBER["fields"] + [
             {"key": "headline", "values": ["Looking for a Gibson Les Paul teacher"], "visibility": SHOWN}]}
-        self.assertTrue(any("('Gibson Les')" in p for p in build_draft(headline, "Yuki", "25-29")[1]))
+        # Every pair in the text is quoted at once.
+        self.assertTrue(any("('Gibson Les', 'Les Paul')" in p for p in build_draft(headline, "Yuki", "25-29")[1]))
+
+
+UKULELE = {
+    "kind": "other", "exactness": 0.6,
+    "intent_text": "Looking for a ukulele teacher near Juniper Flats, Saturday mornings.",
+    "fields": [
+        {"key": "city", "values": ["Lisbon"], "visibility": SHOWN},
+        {"key": "country", "values": ["Portugal"], "visibility": SHOWN},
+        {"key": "neighborhood", "values": ["Juniper Flats"], "visibility": HIDDEN},
+        {"key": "seeking", "values": ["a ukulele teacher"], "visibility": SHOWN},
+        {"key": "offering", "values": ["a ukulele student"], "visibility": SHOWN},
+        {"key": "headline", "values": ["Learning the ukulele"], "visibility": SHOWN},
+    ],
+    "details": [],
+}
+UKULELE_FIXED = {**UKULELE, "intent_text": "Looking for a ukulele teacher in Lisbon, Saturday mornings."}
+
+
+class ASmallerPlaceIsNotAName(unittest.TestCase):
+    """A smaller place the person names (a district, a park) written as two capitalized words is still refused by the
+    full-name floor in the description and the listing's other own words: nothing hidden ever unlocks it. The agent is
+    told the place belongs only in the hidden neighborhood detail, and a turn whose every save was refused says what
+    stopped it instead of asking the person to say it all another way. Places here are made up."""
+
+    def test_the_floor_still_refuses_and_names_the_hidden_neighborhood(self):
+        draft, problems, _ = build_draft(UKULELE, "Ines", "30-34")
+        self.assertIsNone(draft)
+        said = next(p for p in problems if "('Juniper Flats')" in p)
+        self.assertIn("'Juniper Flats' is the neighborhood this listing keeps hidden", said)
+        self.assertIn("keep it only in the hidden neighborhood detail", said)
+        draft, problems, _ = build_draft(UKULELE_FIXED, "Ines", "30-34")
+        self.assertEqual(problems, [])
+
+    def test_without_a_neighborhood_the_agent_is_still_told_where_a_smaller_place_goes(self):
+        args = {**UKULELE, "fields": [f for f in UKULELE["fields"] if f["key"] != "neighborhood"]}
+        _, problems, _ = build_draft(args, "Ines", "30-34")
+        said = next(p for p in problems if "('Juniper Flats')" in p)
+        self.assertIn("keep it only in the hidden neighborhood detail", said)
+        self.assertNotIn("is the neighborhood this listing keeps hidden", said)
+
+    def test_a_hidden_value_never_unlocks_a_name(self):
+        """Control: a full name saved as the hidden neighborhood is still refused in the description, shown or sent."""
+        for where in ("intent_text", "headline"):
+            args = copy.deepcopy(UKULELE)
+            args["fields"][2]["values"] = ["Tomasz Okafor"]
+            if where == "intent_text":
+                args["intent_text"] = "Looking for Tomasz Okafor to teach me the ukulele."
+            else:
+                args["intent_text"] = UKULELE_FIXED["intent_text"]
+                args["fields"][5]["values"] = ["Learning with Tomasz Okafor"]
+            draft, problems, _ = build_draft(args, "Ines", "30-34")
+            self.assertIsNone(draft, where)
+            self.assertTrue(any("('Tomasz Okafor')" in p for p in problems), problems)
+
+    def test_the_prompt_puts_a_smaller_place_only_in_the_hidden_neighborhood(self):
+        from belong import agent_llm
+        prompt = " ".join(agent_llm.SYSTEM_PROMPT.split())
+        self.assertIn("A smaller place where they are or want to meet (a district, a park, a landmark) goes only in "
+                      "the hidden neighborhood detail, never in the description, headline, phrases or topics", prompt)
+
+    def test_a_turn_refused_every_time_says_what_stopped_it_and_keeps_their_words(self):
+        from belong.agent_llm import MAX_TOOL_ROUNDS, NOT_SAVED_NAME, UNSAVED_NOTE
+        from belong.agent_openai import OpenAIAgent
+        expected = NOT_SAVED_NAME.format(pairs="Juniper Flats")
+        client = ScriptedClient(*[reply(tool(UKULELE, f"t{i}")) for i in range(MAX_TOOL_ROUNDS)])
+        history = []
+        message, draft = ClaudeAgent(client=client).respond(history, "ukulele lessons near Juniper Flats", "Ines",
+                                                            "30-34")
+        self.assertIsNone(draft)
+        self.assertEqual(message, expected)
+        self.assertNotIn(UNSAVED_NOTE, message)
+        self.assertEqual(history[0]["content"], "ukulele lessons near Juniper Flats")  # their words stay
+        post = ScriptedPost(*[oa_tool(UKULELE, f"c{i}") for i in range(MAX_TOOL_ROUNDS)])
+        message, draft = OpenAIAgent(api_key="test", post=post).respond([], "ukulele near Juniper Flats", "Ines",
+                                                                       "30-34")
+        self.assertIsNone(draft)
+        self.assertEqual(message, expected)
+
+    def test_another_refusal_and_a_quiet_turn_are_unchanged(self):
+        from belong.agent_llm import NOTHING_SAID, quiet_reply, refused_pairs
+        self.assertEqual(quiet_reply(None, problems=["kind must be one of its choices"]), NOTHING_SAID)
+        self.assertEqual(quiet_reply(None), NOTHING_SAID)
+        from belong.agent_llm import description_save_problems
+        problems = description_save_problems("Walks past Elm Court to Birch Gate.", place_fields=[("city", "Lisbon",
+                                                                                                    SHOWN)])
+        self.assertEqual(refused_pairs(problems), ["Elm Court", "Birch Gate"])
+
+    def test_a_refused_save_then_the_place_moved_to_the_neighborhood_saves(self):
+        client = ScriptedClient(reply(tool(UKULELE, "t1")), reply(tool(UKULELE_FIXED, "t2")),
+                                reply(text("Saved: Juniper Flats stays hidden as your neighborhood.")))
+        message, draft = ClaudeAgent(client=client).respond([], "ukulele lessons near Juniper Flats", "Ines", "30-34")
+        self.assertEqual(draft["intent_text"], UKULELE_FIXED["intent_text"])
+        self.assertIn("is the neighborhood this listing keeps hidden",
+                      client.requests[1]["messages"][-1]["content"][0]["content"])
 
 
 class WhatThePhoneShows(unittest.TestCase):

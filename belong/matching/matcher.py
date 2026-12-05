@@ -1,303 +1,61 @@
-"""Matchmaker agent (SPEC §3, §5, §6, §8.3).
+"""The structured bounds of matching (SPEC §3, §5, §6, §8.3). OPEN SOURCE.
 
-Open source, and still treated as hostile: it needs no trust, because it can only hand
-the Warden the objects defined in contract.py, and the Warden re-checks every one.
+Open source, and still treated as hostile: it needs no trust, because it can only hand the Warden the objects defined in
+contract.py, and the Warden re-checks every one.
 
-Pluggable: anything with `match(board) -> MatchResult` is a Matchmaker.
-  - OfflineMatcher: rules + TF-IDF, no API key, no network (this file).
-  - LLMMatcher (hybrid.py): the same rules narrow and keep everything hard and exact, and an injected judge
-    (a model, outside this package) judges the fuzzy part of each pair that passes them. It reuses the steps
-    below (read, decide, finish), so a pair the judge doesn't answer is decided exactly as here.
+Matching is the Matchmaker AI's (hybrid.LLMMatcher, the only Matcher): whether what one listing looks for is what the
+other offers, what its topics, open details and description mean, a match or only a close one, and how well two
+listings fit are its verdicts, made on shown content only. This file holds only what is structured and never about
+meaning, so no pair is ever proposed or refused here by words:
 
-How OfflineMatcher decides, in order:
-  1. Read what each listing asks for (understood, intent.read_listing): what the person's agent
-     recorded on it comes first (the shown kind of match, dating or other, and for dating the
-     shown genders and ages wanted), and the description and shown headline only for what that
-     doesn't say (words are read only to tell dating from the rest). A listing that shows its
-     "looking for" / "you are" phrases and no kind is "other". Missing pieces become fixed-menu
-     follow-up questions; until answered, something not said is not a strict preference (no age
-     range: one age band either side of your own).
-  2. Narrow (narrow.py), top down: how they meet first (online only if both allow it, then
-     place doesn't matter), then where (in person: cities within both people's travel
-     distance), then what (dating with dating, anything else by a shared word in what one looks
-     for and the other is; for the hybrid, with a judge to read meaning, every phrase listing in
-     reach, those sharing a word first). Each listing gets a shortlist.
-  3. Both must be looking: keep a pair only if A's intent is met by B *and* B's by A,
-     judged from shown fields only: dating by its own rules, anything else by its phrases, and
-     always every wish A shows (its "them" and "both" details) met by B's own shown detail of
-     the same name (details_ok). There is no list of activities, roles, synonyms, details or values
-     here: a phrase's last word is its main noun by one rule in every domain, a word too common on
-     the board says nothing (common_words), and each detail brings its own name, values and scale,
-     written by the person's agent. What two different words mean is the judge's (hybrid.py).
-     And verified people only (Listing.verified_only, SPEC §5), a fixed hard rule both ways: a listing that asks for it
-     is paired only with listings whose person's account passed the ID check (board.person: plain Person data), so no
-     pair it rules out is decided, judged, asked about or proposed (verified_ok, read once per run). Holders only
-     (Listing.holders_only) the same way: a listing that asks for a badge meets only people who hold it, while its own
-     person does (held_ok, on opaque tokens, never a badge's name or number).
-  4. Never the only reason: the pair needs at least one reason shown by both (where they can
-     meet, the open details they have in common as schema.detail_reasons works them out, their
-     phrases), and a shown-only score above the threshold.
-  5. Hidden fields may only raise the score, and only values that at least k other people share.
-  6. Pick the best pairs, at most `max_per_person` each, fairly: a little lower for a listing
-     that already had introductions in the last day, a little higher for one updated in the
-     last day. Ranking only: no pair skips a check above (TRUST.md #32).
+  1. What a listing is for (understood): its shown kind of match, and for dating the shown genders and ages it wants
+     (no age range shown: one age band either side of its own, intent.default_age_range). A listing that shows its
+     "looking for" and "you are" phrases and no kind is "other"; one that shows neither and no kind isn't matched until
+     its agent records what it is for. Its description is never read here: the Matchmaker AI reads it.
+  2. Narrowing (narrow.py): how they meet (in person, online), where (travel distance), and the same kind of match.
+     Every listing passing them is a candidate; which ones the Matchmaker AI reads first is ordered by embeddings of
+     the same entries it is sent (hybrid.py), never by words here.
+  3. The hard bounds of a pair (hard_met): the same kind; for dating, the other's shown gender and age band in what is
+     wanted (_dating_met); and a wish on a step scale (details_hard) only where both sides use the identical declared
+     scale and the person marked it required or their listing strict. Never one person's two listings, verified people
+     only (verified_ok) and holders only (held_ok), both ways.
+  4. Never the only reason: a proposal needs a reason both people show (reason_fields: where they can meet, the open
+     details schema.detail_reasons gives, their phrases); the Matchmaker AI's verdict, made on shown content alone, is
+     what makes the pair.
+  5. Hidden fields may only raise the score, and only values that at least k other people share (hidden_overlap).
+  6. Pick the best pairs, at most `max_per_person` each, fairly: a little lower for a listing that already had
+     introductions in the last day, a little higher for one updated in the last day. Ranking only: no pair skips a
+     check above (TRUST.md #32).
 """
 from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field, replace
 
-from ..schema import (AGE_BANDS, FOLLOWUP_MENU, FREE_TEXT_MAX, HIDDEN, K_CROWD, STRICT_EXACTNESS, Listing, canonical,
-                      comparable, detail_reasons, open_on, satisfies, says_nothing, split_key, unnamed_detail)
+from ..schema import (AGE_BANDS, FOLLOWUP_MENU, FREE_TEXT_MAX, GENDERS, HIDDEN, K_CROWD, MATCH_KINDS, STRICT_EXACTNESS,
+                      Listing, age_bands_for, age_span, canonical, comparable, detail_reasons, open_on, satisfies,
+                      says_nothing, split_key, unnamed_detail)
 from .contract import FollowUp, MatchResult, Matcher, Proposal  # noqa: F401 (re-exported)
-from .intent import GENDERS, ParsedIntent, default_age_range, parse_intent, read_listing  # noqa: F401
+from .intent import ParsedIntent, default_age_range
 from .marketboard import Marketboard
-from .narrow import ONLINE, ShownView, how_they_meet, shortlists, within_reach
-from .text import cosine, letter_words
-
-_PHRASE_STOP = {"a", "an", "the", "my", "our", "your", "for", "to", "of", "and", "or", "in", "on", "with",
-                "who", "someone", "somebody", "person", "people", "some", "new", "join", "find", "looking",
-                "can", "could", "also", "that", "which", "will", "would", "me", "us", "them", "is", "are", "be",
-                "help"}
-
+from .narrow import ShownView, how_they_meet, shortlists, within_reach
 
 # A close match is judged as if its person had cast a wide net.
 CLOSE_EXACTNESS = 0.2
-
-
-def phrase_tokens(text: str) -> list:
-    """Content words of a short phrase, in any script (text.letter_words: compared the way every value
-    is, so "Café" and "cafe" agree, and a phrase in Japanese or Cyrillic has words too), crudely
-    normalized on Latin words so 'painter', 'painters' and 'paint' agree, as do 'planner' and 'plan'.
-    No word stands in for another: two words for one thing are the judge's to read (hybrid.py)."""
-    found = _TOKENS.get(text)
-    if found is None:  # the same few phrases come up for every pair they're in
-        if len(_TOKENS) > 50_000:
-            _TOKENS.clear()
-        found = _TOKENS[text] = tuple(_phrase_tokens(text))
-    return list(found)
-
-
-_TOKENS: dict = {}  # phrase -> its tokens
-
-
-def _phrase_tokens(text: str) -> list:
-    out = []
-    for w in letter_words(text):
-        if w in _PHRASE_STOP or len(w) < 2:
-            continue
-        if w.isascii():  # English endings, on Latin words only
-            for suffix in ("ists", "ist", "ers", "er", "ing", "s"):
-                if len(w) > len(suffix) + 2 and w.endswith(suffix):
-                    w = w[: -len(suffix)]
-                    break
-            if len(w) > 3 and w[-1] == w[-2]:
-                w = w[:-1]  # plann -> plan, beginn -> begin
-        out.append(w)
-    return out
-
-
-_ALTERNATIVE = re.compile(r"\s+or\s+|\s*;\s*", re.I)
-
-
-def alternatives(text: str) -> list:
-    """Split "a pottery teacher or a weaving partner" into the options the person is open to, each as
-    a token list. One rule, whatever the words: a one-word option borrows the main noun (_head) of the
-    last option ("a pottery or weaving teacher" -> [pottery, teacher], [weaving, teacher]), and an option
-    that is only that main noun borrows what the others are about ("a pottery teacher or partner" ->
-    the second is [pottery, partner])."""
-    found = _OPTIONS.get(text)
-    if found is None:
-        if len(_OPTIONS) > 50_000:
-            _OPTIONS.clear()
-        found = _OPTIONS[text] = tuple(map(tuple, _alternatives(text)))
-    return [list(option) for option in found]
-
-
-_OPTIONS: dict = {}  # phrase -> its options
-
-
-def _alternatives(text: str) -> list:
-    parts = [list(dict.fromkeys(phrase_tokens(p))) for p in _ALTERNATIVE.split(text or "")]
-    parts = [p for p in parts if p]
-    if len(parts) < 2 or all(len(p) == 1 for p in parts):
-        return parts
-    role = _head(parts[-1])
-    out = []
-    for i, p in enumerate(parts):
-        if len(p) == 1 and p[0] == role:
-            p = [t for q in parts[:i] + parts[i + 1:] for t in q if t != _head(q)] + p
-        elif len(p) == 1:
-            p = p + [role]  # "a pottery" (or weaving teacher) -> "a pottery teacher"
-        out.append(list(dict.fromkeys(p)))
-    return out
-
-
-def _head(tokens) -> str:
-    """The main noun of an option: its last word ("teacher" in "a pottery teacher", "band" in "a brass
-    band", "keeper" in "a wicket keeper"), by one rule in every domain. It says what the person is (the
-    role); the rest of the option says what it is about."""
-    return tokens[-1]
-
-
-def _about(option, head: str) -> set:
-    """What an option is about besides its head: its other words. Two options with the same head are
-    compared on these."""
-    return set(option) - {head}
-
-
-def _lacks(option: list, own_offer) -> set:
-    """What an option asks for that the person isn't themselves: its words that aren't in their own
-    "you are" phrase. "a second violinist" from someone who is "a first violinist" lacks "second"; "a
-    kayaking partner" from a kayaking partner lacks nothing."""
-    return set(option) - set(phrase_tokens(str(own_offer or "")))
-
-
-def phrase_satisfies(wanted: str, offered: str, exactness: float, also_have=(), own_offer=None) -> bool:
-    """Does `offered` give what `wanted` asks for? True if any option the person is open to
-    is met by any option the other person is (see alternatives). With `own_offer` (the
-    person's own "you are"), the option must also be one whose words they lack (_lacks) are
-    all in what the other person is: two people who are the same thing and both look for its
-    counterpart are never each other's answer."""
-    theirs = set(phrase_tokens(str(offered or "")))
-    for w in alternatives(wanted):
-        if own_offer is not None and not _lacks(w, own_offer) <= theirs:
-            continue
-        if any(_satisfies(w, h, exactness, also_have) for h in alternatives(offered)):
-            return True
-    return False
-
-
-def _satisfies(want: list, have_list: list, exactness: float, also_have=()) -> bool:
-    """One option against one option. The main noun, its head (_head: 'painter' in 'a portrait painter',
-    'partner' in 'a kayaking partner'), must be the same word, and then what the option is about is the
-    rest (_about): more than half of those words must be in the other's phrase. A wide net asks for at
-    least half of them, in that phrase or in what the other shows about themselves, and still for at least
-    half of all the option's words in the phrase. At the default exactness and above, two options that each
-    have a word the other lacks never meet, whatever they share: only the same option, or one that narrows
-    the other, meets. So a head in common alone never meets an option that says what it is about, and at
-    the default exactness neither does one or more describing words in common when another differs ("a
-    winter birding partner" and "a winter stargazing partner"). An option that is only its head is compared
-    on the head. Two different words for one role ("a mentor", "a guide") never meet here, in any domain:
-    whether they mean the same is the judge's to read (hybrid.py), never a list of words."""
-    if not want or not have_list:
-        return False
-    head, offered_head = _head(want), _head(have_list)
-    if head != offered_head:
-        return False
-    # What the other person shows about themselves (their shown "me" details, about()) counts too.
-    have = set(have_list) | {t for text in also_have for t in phrase_tokens(text)}
-    phrase = set(have_list)
-    share = sum(1 for w in want if w in phrase) / len(want)
-    about_it = _about(want, head)
-    if exactness < 0.5:
-        # A wide net: at least half of all its words in their phrase, as ever, and at least half of
-        # what it is about in their phrase or in what they show about themselves.
-        if share < 0.5:
-            return False
-        return not about_it or len(about_it & have) / len(about_it) >= 0.5
-    if about_it:
-        # Each saying something the other doesn't is two different things: only the same option, or one
-        # that narrows the other, meets.
-        if about_it - phrase and phrase - {head} - set(want):
-            return False
-        return len(about_it & phrase) / len(about_it) > 0.5
-    return share > 0.5
-
-
-def common_words(views) -> frozenset:
-    """Words too common on the board to say what two listings share: a word in the phrases or topics of at
-    least COMMON_SHARE of the listings that show phrases, and of at least COMMON_FLOOR of them ("sports",
-    "lessons", "help", in whatever language the board uses). Read from the board itself, by one rule, never
-    from a list of words."""
-    seen, count = {}, 0
-    for v in views:
-        if not has_phrases(v):
-            continue
-        count += 1
-        words = set(phrase_tokens(str(v.get("seeking")))) | set(phrase_tokens(str(v.get("offering")))) | _topic_words(
-            v.get("topics"))
-        for w in words:
-            seen[w] = seen.get(w, 0) + 1
-    floor = max(COMMON_FLOOR, COMMON_SHARE * count)
-    return frozenset(w for w, n in seen.items() if n >= floor)
-
-
-COMMON_SHARE, COMMON_FLOOR = 0.1, 20  # (common_words)
-
-
-def _related(a: str, b: str, common=frozenset()) -> bool:
-    """The same word or stem: "repair" / "repairman", "snow" / "snowboard"; never a word too common on the
-    board to say anything (common_words)."""
-    if a in common or b in common:
-        return False
-    short, long_ = sorted((a, b), key=len)
-    return a == b or (len(a) >= 5 and len(b) >= 5 and a[:5] == b[:5]) or (len(short) >= 4 and long_.startswith(short))
-
-
-def _topic_words(topics) -> set:
-    return {t for topic in (topics or ()) for t in phrase_tokens(str(topic))}
-
-
-def nearly(wanted, offered, wanted_topics=(), offered_topics=(), own_offer=None, common=frozenset()) -> bool:
-    """Is `offered` nearly what `wanted` asks for? The two must share what they are about: a word or stem in
-    their phrases (never the wanted option's main noun alone, _head), or one of the broader topics each
-    person's agent wrote for the listing (someone wanting a watercolor teacher and someone teaching oil
-    painting might both list "painting"). With `own_offer` (the wanting person's own "you are"), roles must
-    line up, by one rule: an offered option whose main noun is the wanting person's own and not the one they
-    look for is the same thing they are, never nearly what they want (someone coaching who looks for someone
-    to coach is never nearly met by another coach); and every word they lack (_lacks: what they look for and
-    aren't) besides its main noun, which is what may differ in a near match, must be the same word or stem as
-    something the other person is or lists, as for an exact match: someone looking for "a second violinist"
-    who is "a first violinist" is never nearly met by another first violinist. `common`: words too common on
-    the board to count (common_words). There is no built-in list of activities, roles or synonyms; shown
-    fields only."""
-    if not wanted or not offered:
-        return False
-    tw, th = _topic_words(wanted_topics), _topic_words(offered_topics)
-    own_heads = {_head(o) for o in alternatives(str(own_offer or ""))}
-    for w in alternatives(wanted):
-        hw = _head(w)
-        about_w = _about(w, hw) | tw
-        lacks = set() if own_offer is None else _lacks(w, own_offer) - common - {hw}
-        for h in alternatives(offered):
-            hh = _head(h)
-            if hh != hw and hh in own_heads:
-                continue  # the same thing they are themselves
-            theirs = set(h) | th
-            if not all(any(a == b or _related(a, b, common) for b in theirs) for a in lacks):
-                continue
-            if any(_related(a, b, common) for a in about_w for b in theirs - {hw}):
-                return True
-    return False
-
-
-def looking_for(view) -> bool:
-    """Does this listing's headline, as its agent wrote it, say it is looking for something ("Looking for...",
-    "Need...")? Read from how the headline opens (a stance, in whatever subject), never from what it is about."""
-    headline = str(view.get("headline") or "").lower()
-    return headline.startswith(("looking for", "need", "searching for", "seeking", "wanting", "hoping"))
+# A wide net (exactness under 0.5) also accepts a step next to the ones it asked for, on the identical scale
+# (schema.satisfies widens only there).
+WIDE_NET_STEPS = 1
 
 
 def asks_first(views: dict, a: str, b: str) -> list:
     """Who of two listings is asked an "also offer" question first, by fixed rules whatever they are about: the one
-    whose headline says it is looking for something (looking_for), then the one that asked more exactly, then the
-    first in board order (a < b). No list of roles or subjects decides it."""
-    return sorted((a, b), key=lambda pid: (not looking_for(views[pid]), -views[pid].exactness, pid))
-
-
-def phrase_overlap(wanted: str, offered: str) -> float:
-    """Best share of wanted words found in the offered phrase, over the options (0..1)."""
-    best = 0.0
-    for want in alternatives(wanted):
-        for have in alternatives(offered):
-            best = max(best, sum(1 for w in want if w in set(have)) / len(want))
-    return best
+    that asked more exactly, then the first in board order (a < b). Nothing about what either says decides it."""
+    return sorted((a, b), key=lambda pid: (-views[pid].exactness, pid))
 
 
 def about(view) -> list:
-    """What someone shows about themselves beyond their phrases: the values of their shown "me" and
-    "both" details (never a wish about the other person, and "any" is no value of its own)."""
+    """What someone shows about themselves beyond their phrases: the values of their shown "me" and "both" details
+    (never a wish about the other person, and "any" is no value of its own)."""
     return list(view.own_values())
 
 
@@ -305,116 +63,23 @@ def has_phrases(view) -> bool:
     return view.get("seeking") is not None and view.get("offering") is not None
 
 
-def _index_keys(tokens) -> set:
-    """Narrowing's keys for some words: each word's first four letters (a shorter word whole). Two
-    words that are the same, or the same stem by _related (one starts with the other, or both
-    share their first five letters), always share a key."""
-    return {t[:4] for t in tokens}
-
-
-def index_words(view) -> tuple:
-    """What narrowing indexes a listing under (narrow.shortlists, step 3), read with the same
-    tokenization the decisions below use, so any two listings that intent_met or nearly() could
-    accept share at least one key:
-      want: the words of each option in what it's looking for ("seeking"), and its topics;
-      have: the words of what it is ("offering"), its topics, and what it shows about itself (about():
-            the values of its shown "me" and "both" details).
-    Two listings meet when one's want shares a key with the other's have.
-
-    Why that is enough: phrase_satisfies needs the same head on both sides and, unless the option is only
-    its head, a word the option is about (_about) in the offered phrase or, for a wide net, in what they show
-    about themselves; an option that is only its head needs that head in the offered phrase; nearly() needs
-    a word or stem in common between what one option is about (and its topics) and the other's phrase (and
-    its topics), or the offered head to be a word or stem of what the wanted option is about. So an option's
-    head is left out of `want` unless the option is only its head: a head in common alone never meets an
-    option that says what it is about. Open details' wishes (details_ok) and what an option lacks (_lacks)
-    are an AND on top of these, so they only ever remove pairs: every pair a decision accepts still shares a
-    key."""
-    topics = view.get("topics")
-    key = (view.get("seeking"), view.get("offering"), topics if isinstance(topics, (str, tuple)) else None,
-           tuple(map(str, about(view))))
-    out = _INDEX_WORDS.get(key)
-    if out is None:  # many listings share their wording, and the board is read again every run
-        if len(_INDEX_WORDS) > 50_000:
-            _INDEX_WORDS.clear()
-        out = _INDEX_WORDS[key] = _index_words(view)
-    return out
-
-
-_INDEX_WORDS: dict = {}  # shown wording -> index_words(), so each wording is read once
-
-
-def _index_words(view) -> tuple:
-    want = set(_topic_words(view.get("topics")))
-    for option in alternatives(str(view.get("seeking") or "")):
-        want.update(_about(option, _head(option)) or option)
-    have = set(phrase_tokens(str(view.get("offering") or ""))) | _topic_words(view.get("topics"))
-    have |= {t for text in about(view) for t in phrase_tokens(str(text))}
-    return _index_keys(want), _index_keys(have)
-
-
-def effective_kind(parsed: ParsedIntent, view: ShownView) -> ParsedIntent:
-    """A listing that shows its "looking for" and "you are" phrases is open-ended ("other") unless it
-    shows the kind "dating", whatever its description's words suggest: the phrases say what it is for."""
-    if not has_phrases(view) or parsed.kind == "other" or view.get("kind") == "dating":
-        return parsed
-    return read_listing(view.intent_text, lambda k: "other" if k == "kind" else view.get(k))
-
-
 def understood(view: ShownView) -> ParsedIntent:
-    """What a listing asks for, as every decision and narrowing reads it: the shown kind, and for
-    dating the shown wants_gender / wants_age, first; its description only for what they don't say
-    (intent.read_listing). Shown fields only."""
-    return effective_kind(read_listing(view.intent_text, view.get), view)
-
-
-# A wide net (exactness under 0.5) also accepts a step next to the ones it asked for, on the identical
-# scale (schema.satisfies widens only there).
-WIDE_NET_STEPS = 1
-
-
-def details_ok(av: ShownView, bv: ShownView) -> bool:
-    """Are A's shown wishes met by B? For each of A's shown "them" and "both" details, B's own shown
-    detail of that name ("me" or "both"). A wish that says nothing (schema.says_nothing: "any", or every
-    step of its scale) is always met, so it never asks B to show that detail. A wish about the request
-    itself ("both") that B is open on is met, strict or not, required or not (schema.open_on): B states
-    no value of that name (unstated is any), unless B shows a detail of its own ("me" or "both") whose
-    name A's listing doesn't use (schema.unnamed_detail: it may be this one under another name), or B's
-    own value is "any". A time or the like said only in B's description isn't read by the rules (the
-    Matchmaker AI's judge reads descriptions). Otherwise
-    one B doesn't show, or that can't be read against the wish (another way of comparing, a step not on
-    the wish's scale, or for a strict A an own "any" on a wish about them, which says nothing:
-    schema.comparable), meets it only if A said "ideally" (not required) and isn't strict: a required
-    wish never meets a detail it can't compare, so a detail named or scaled differently costs a match
-    but never makes a wrong one. Otherwise B's value must satisfy the wish (schema.satisfies): a shared
-    value, an own "any" (A not strict), or one of the wished steps, or for a wide net a step next to one
-    on the identical scale. Shown fields only."""
-    strict = av.exactness >= STRICT_EXACTNESS
-    unnamed = None
-    for want in av.wishes():
-        if says_nothing(want):
-            continue
-        theirs = bv.own(want.name)
-        if want.about == "both":
-            if unnamed is None:
-                unnamed = unnamed_detail(av.fields, bv.fields)
-            if open_on(want, theirs, unnamed):
-                continue
-        if theirs is None or not comparable(want, theirs, strict):
-            if want.required or strict:
-                return False
-            continue
-        if not satisfies(want, theirs, WIDE_NET_STEPS if av.exactness < 0.5 else 0):
-            return False
-    return True
-
-
-def phrases_ok(av: ShownView, bv: ShownView) -> bool:
-    """Is what A is looking for what B is? Both show their phrases, and B's "you are" meets A's
-    "looking for" (phrase_satisfies, with what B shows about themselves, and with A's own "you
-    are" so that what A looks for and isn't must be what B is)."""
-    return has_phrases(av) and has_phrases(bv) and phrase_satisfies(
-        av.get("seeking"), bv.get("offering"), av.exactness, about(bv), own_offer=av.get("offering"))
+    """What a listing is for, as matching reads it, from its shown structured fields alone: the shown "kind" if it is
+    one of MATCH_KINDS, else "other" when it shows both phrases, else None (not matched until its agent records it);
+    for dating the shown "wants_gender" (none shown: nobody is wanted yet) and "wants_age" (none: the default range,
+    asked about). Never its description or headline's words."""
+    kind = view.get("kind")
+    if kind not in MATCH_KINDS:
+        kind = "other" if has_phrases(view) else None
+    if kind != "dating":
+        return ParsedIntent(kind)
+    genders = view.get("wants_gender")
+    if isinstance(genders, str):
+        genders = (genders,)
+    seeking = tuple(sorted(set(genders))) if isinstance(genders, (tuple, list)) and genders \
+        and set(genders) <= set(GENDERS) else ()
+    span = age_span(view.get("wants_age"))
+    return ParsedIntent("dating", seeking=seeking, age_range=age_bands_for(*span) if span else None)
 
 
 def _dating_met(ap: ParsedIntent, av: ShownView, bv: ShownView) -> bool:
@@ -432,14 +97,41 @@ def _dating_met(ap: ParsedIntent, av: ShownView, bv: ShownView) -> bool:
     return lo - slack <= AGE_BANDS.index(band) <= hi + slack
 
 
-def intent_met(ap: ParsedIntent, av: ShownView, bp: ParsedIntent, bv: ShownView) -> bool:
-    """Is A's intent met by B? The same kind of match; for dating its own rules, for anything else
-    A's phrases (phrases_ok); and always every wish A shows (details_ok). Reads shown fields only
-    (ShownView)."""
+def details_hard(av: ShownView, bv: ShownView) -> bool:
+    """The only part of A's shown wishes code decides: a wish on a step scale (compare "steps") that A marked required,
+    or that a strict listing holds, where B shows its own detail of that name on the identical declared scale
+    (schema.comparable). B's step must be one A wished for (schema.satisfies; a wide net one step either side). A wish
+    that says nothing, and one about the request itself ("both") that B is open on (schema.open_on), is always met.
+    Every other wish (one on values, one only "ideally" wished, one B has no detail on the same scale for) is about
+    meaning and is the Matchmaker AI's to read. Shown fields only."""
+    strict = av.exactness >= STRICT_EXACTNESS
+    unnamed = None
+    for want in av.wishes():
+        if want.compare != "steps" or says_nothing(want) or not (want.required or strict):
+            continue
+        theirs = bv.own(want.name)
+        if want.about == "both":
+            if unnamed is None:
+                unnamed = unnamed_detail(av.fields, bv.fields)
+            if open_on(want, theirs, unnamed):
+                continue
+        if theirs is None or theirs.compare != "steps" or not comparable(want, theirs, strict) \
+                or [canonical(s) for s in theirs.steps] != [canonical(s) for s in want.steps]:
+            continue  # not one declared scale: the Matchmaker AI's to read
+        if not satisfies(want, theirs, WIDE_NET_STEPS if av.exactness < 0.5 else 0):
+            return False
+    return True
+
+
+def hard_met(ap: ParsedIntent, av: ShownView, bp: ParsedIntent, bv: ShownView) -> bool:
+    """A's structured bounds on B: the same kind of match, for dating B's shown gender and age band in what A wants
+    (_dating_met), and A's step-scale wishes as details_hard reads them. Whether B gives what A wants is the
+    Matchmaker AI's verdict."""
     if ap.kind is None or ap.kind != bp.kind:
         return False
-    met = _dating_met(ap, av, bv) if ap.kind == "dating" else phrases_ok(av, bv)
-    return met and details_ok(av, bv)
+    if ap.kind == "dating" and not _dating_met(ap, av, bv):
+        return False
+    return details_hard(av, bv)
 
 
 def detail_refs(av: ShownView, bv: ShownView) -> tuple:
@@ -465,10 +157,6 @@ def reason_fields(kind: str, av: ShownView, bv: ShownView, online: bool = False,
         if av.get("headline") is not None and bv.get("headline") is not None:
             keys.append("headline")  # the reason says who they are in their own words
     return tuple(keys)
-
-
-def shown_threshold(ex_a: float, ex_b: float) -> float:
-    return 0.05 + 0.15 * max(ex_a, ex_b)
 
 
 # Fair ranking (step 6). Small next to the differences between good and poor matches, so they only
@@ -517,10 +205,6 @@ def recently_updated(listings) -> set:
     return {pid for pid, t in times.items() if t is not None and newest - t < 24 * 60}
 
 
-# The shown score's term for open details in common: full at DETAILS_FULL of them.
-DETAILS_WEIGHT, DETAILS_FULL = 0.5, 2
-
-
 def _after_yes(listing: Listing, other: ShownView) -> ShownView:
     """How a listing would read after its person says yes to "Would that work for you?" about the
     other listing: what the other looks for joins what it offers, and what the other is joins what it
@@ -539,18 +223,16 @@ def _after_yes(listing: Listing, other: ShownView) -> ShownView:
 
 @dataclass
 class Reading:
-    """One run's reading of the board (OfflineMatcher.read): the active listings, their shown views and what each
-    asks for, the age-range questions, each focus listing's shortlist, the pairs to decide (sorted, a < b, never one
-    person's two listings) and the crowd counts. Internal to matching."""
+    """One run's reading of the board (Bounds.read): the active listings, their shown views and what each is for, the
+    age-range questions, each focus listing's candidates, the pairs (sorted, a < b, never one person's two listings)
+    and the crowd counts. Internal to matching."""
     listings: dict
     views: dict
     parsed: dict
     followups: list
     lists: dict
-    index: object
     pairs: list
     crowd: object
-    common: frozenset = frozenset()  # words too common on the board to say what two listings share (common_words)
     # Listing id -> whether its person's account passed the ID check (Person.verified), for verified_ok.
     verified: dict = field(default_factory=dict)
     # Listing id -> the tokens of the badges its person holds now (Person.held), for held_ok.
@@ -577,32 +259,17 @@ def verified_ok(listings: dict, verified: dict, a: str, b: str) -> bool:
     return all(not listings[x].verified_only or verified.get(y) is True for x, y in ((a, b), (b, a)))
 
 
-class OfflineMatcher:
-    def __init__(self, k_crowd: int = K_CROWD, max_per_person: int = 3, shortlist_size: int = 40,
-                 hidden_bonus: float = 0.04, hidden_cap: float = 0.12, word_index: bool = True):
+class Bounds:
+    """The structured part of a run that the Matchmaker AI's hybrid (hybrid.LLMMatcher) builds on: reading the board
+    (read), the crowd-gated hidden bonus (hidden_part), the "also offer" gates (_offers) and picking (finish). It has no
+    match(): nothing here can propose a pair without the Matchmaker AI's verdict."""
+
+    def __init__(self, k_crowd: int = K_CROWD, max_per_person: int = 3, hidden_bonus: float = 0.04,
+                 hidden_cap: float = 0.12):
         self.k_crowd = k_crowd
         self.max_per_person = max_per_person
-        self.shortlist_size = shortlist_size
         self.hidden_bonus = hidden_bonus
         self.hidden_cap = hidden_cap
-        # Narrow phrase listings by the words they share (step 3). False: one catch-all group, as
-        # before the index, kept so the two can be compared (tools/compare_narrowing.py).
-        self.word_index = word_index
-
-    # -- scoring ---------------------------------------------------------------
-
-    def shown_score(self, index, av: ShownView, bv: ShownView, refs=None) -> float:
-        """How well two listings fit, from shown fields only: how alike they read, how many open
-        details they have in common (detail_refs, capped so piling on details can't raise rank), and
-        for phrase listings how much of what each wants the other's phrase covers."""
-        text = cosine(index.embed(av.intent_text), index.embed(bv.intent_text))
-        refs = detail_refs(av, bv) if refs is None else refs
-        score = 0.5 * text + DETAILS_WEIGHT * min(len(refs), DETAILS_FULL) / DETAILS_FULL
-        if has_phrases(av) and has_phrases(bv):
-            # How much of what each wants the other's "you are" phrase covers (shown fields).
-            score += 0.25 * (phrase_overlap(av.get("seeking"), bv.get("offering")) +
-                             phrase_overlap(bv.get("seeking"), av.get("offering"))) / 2
-        return score
 
     def hidden_overlap(self, a: Listing, b: Listing, crowd) -> tuple:
         """Keys both listings have, hidden on at least one, where they share a value (compared
@@ -619,38 +286,12 @@ class OfflineMatcher:
                 used.append(fa.key)
         return tuple(sorted(used))
 
-    # -- main ------------------------------------------------------------------
-
-    def match(self, board: Marketboard, focus=None, load=None) -> MatchResult:
-        """focus: only find matches and questions for these listings (against everyone), e.g. the
-        demo's two phones, instead of for every listing on the board.
-        load: {listing id: introductions it got in the last 24 hours}, for fair ranking (step 6).
-        It only changes the order of pairs that already qualify. In a focused run, the focus
-        listings' own load is left out.
-
-        In three steps that the hybrid Matchmaker (hybrid.LLMMatcher) shares: read the board (read), decide
-        each shortlisted pair (decide), then pick and ask (finish)."""
-        run = self.read(board, focus)
-        candidates, also_offer = [], {}
-        for a, b in run.pairs:
-            proposal, offers = self.decide(run, a, b)
-            if proposal is not None:
-                candidates.append(proposal)
-            for pid, fu in offers:
-                also_offer.setdefault(pid, fu)  # one per person, the first pair's
-        return self.finish(board, run, candidates, also_offer, focus, load)
-
-    def read(self, board: Marketboard, focus=None, widen: bool = False) -> "Reading":
-        """Steps 1 and 2: what each active listing asks for, read from shown fields, its shortlist, and the pairs
-        to decide (never two listings of one person), with the age-range questions to ask.
-
-        widen: every phrase listing in reach is a candidate, not only those sharing a word (narrow.shortlists),
-        those sharing a word ranked first: the hybrid Matchmaker reads with it, so whether the judge ever sees a
-        pair never depends on two agents having picked words with a stem in common."""
+    def read(self, board: Marketboard, focus=None) -> "Reading":
+        """What each active listing is for, read from its shown structured fields, its candidates (every listing of
+        the same kind it could meet: narrow.shortlists), and the pairs (never two listings of one person, verified
+        people only and holders only both ways), with the age-range questions to ask."""
         listings = {l.person_id: l for l in board.listings() if l.active}  # paused listings aren't matched
         views = {pid: ShownView(l) for pid, l in listings.items()}
-        # What each listing asks for: its shown kind and wants first, then its description and shown
-        # headline (never a hidden field). Narrowing groups by this same kind.
         parsed = {pid: understood(views[pid]) for pid in listings}
 
         followups = []
@@ -662,94 +303,38 @@ class OfflineMatcher:
             if p.kind == "dating" and p.age_range is None:
                 followups.append(FollowUp(pid, "age_range"))  # to narrow the default (one band either side)
 
-        lists, index = shortlists(parsed, views, self.shortlist_size, focus,
-                                  words=index_words if self.word_index else None, widen=widen)
-        # A person's own listings are never paired with each other, and a listing for verified people only is paired
-        # only with verified people (verified_ok, both ways).
+        lists = shortlists(parsed, views, focus)
         verified = {pid: board.person(pid).verified is True for pid in listings}
-        # Holders only, both ways (held_ok): each listing's person's badge tokens, plain data from the board.
         holds = {pid: board.person(pid).held_tokens() for pid in listings}
         pairs = {tuple(sorted((a, b))) for a, cands in lists.items() for b in cands
                  if listings[a].owner != listings[b].owner and verified_ok(listings, verified, a, b)
                  and held_ok(listings, holds, a, b)}
-        return Reading(listings, views, parsed, followups, lists, index, sorted(pairs), board.value_counts(),
-                       common_words(views.values()), verified, holds)
-
-    def decide(self, run: "Reading", a: str, b: str) -> tuple:
-        """Steps 3 to 5 for one shortlisted pair (a < b): (its Proposal or None, the "also offer" questions it
-        suggests, as (listing id, FollowUp) in the order they are offered)."""
-        listings, views, parsed = run.listings, run.views, run.parsed
-        av, bv = views[a], views[b]
-        a_met = intent_met(parsed[a], av, parsed[b], bv)
-        b_met = intent_met(parsed[b], bv, parsed[a], av)
-        close = ""
-        if not (a_met and b_met):
-            # A close match: one side fully meets the other's intent, and the other is only
-            # nearly met (it would be met with a wide net, which may also look one step either
-            # side of a wished step). Only for someone who opted in. Either way every wish both
-            # people show still holds: a required one is never ignored.
-            for near, far in ((a, b), (b, a)):
-                far_met = b_met if far == b else a_met
-                if not (far_met and listings[near].notify_close):
-                    continue
-                wide = ShownView(replace(listings[near], exactness=CLOSE_EXACTNESS))
-                nv, fv = views[near], views[far]
-                if intent_met(parsed[near], wide, parsed[far], fv) or (
-                        # a related activity: if the other person takes questions, asking
-                        # them (below) is better, since a yes makes a match that fits both
-                        not listings[far].notify_questions
-                        and nearly(nv.get("seeking"), fv.get("offering"), nv.get("topics"), fv.get("topics"),
-                                   nv.get("offering"), run.common)
-                        and details_ok(wide, fv)):
-                    close = near
-            if not close:
-                return None, self._offers(run, a, b)  # both must be looking
-        # Narrowing pairs only listings of the same kind of match, so either one's kind will do.
-        refs = detail_refs(av, bv)
-        reasons = reason_fields(parsed[a].kind, av, bv, how_they_meet(parsed[a], av, parsed[b], bv) == ONLINE, refs)
-        if not reasons:
-            return None, []  # never the only reason: needs a shown reason
-        s = self.shown_score(run.index, av, bv, refs)
-        threshold = shown_threshold(CLOSE_EXACTNESS if close == a else av.exactness,
-                                    CLOSE_EXACTNESS if close == b else bv.exactness)
-        if s < threshold:
-            return None, []  # never the only reason: shown fields must justify it
-        used, bonus = self.hidden_part(run, a, b)
-        return Proposal(a, b, a_met, b_met, round(s + bonus, 4), round(s, 4), round(threshold, 4), reasons, used,
-                        close), []
+        return Reading(listings, views, parsed, followups, lists, sorted(pairs), board.value_counts(), verified, holds)
 
     def hidden_part(self, run: "Reading", a: str, b: str) -> tuple:
-        """Step 5: the hidden fields that raise a pair's score (hidden_overlap, crowd-gated) and the bonus they give."""
+        """The hidden fields that raise a pair's score (hidden_overlap, crowd-gated) and the bonus they give."""
         used = self.hidden_overlap(run.listings[a], run.listings[b], run.crowd)
         return used, min(self.hidden_cap, self.hidden_bonus * len(used))
 
-    def _offers(self, run: "Reading", a: str, b: str, near=None) -> list:
-        """Nearly: what one offers is close to what the other wants. One person is asked at a time ("Someone is
+    def _offers(self, run: "Reading", a: str, b: str, near) -> list:
+        """The "also offer" questions for a pair the Matchmaker AI read: `near`, the listings whose wants it says the
+        other only nearly gives ("close"), in the order to ask them. One person is asked at a time ("Someone is
         offering oil painting lessons. Would that work for you?"); the other only if they say no. A yes makes the
-        match. `near`: the listings whose wants are nearly met, as a judge read them (hybrid.py), in the order to ask
-        them; without it, the rules' own reading (nearly()) and asks_first's fixed order."""
+        match. Each question needs the asked person's opt-in to questions and the other's to close matches (their
+        headline is quoted, never who they are), both to show their phrases (the question quotes one), a way to
+        meet, and a yes that would make a match both ways: a yes adds what the other looks for to what the asked
+        person offers and what the other offers to what they look for (_after_yes), so what is left is that the
+        structured bounds hold both ways after it (a wish either of them shows must already hold)."""
         listings, views, parsed = run.listings, run.views, run.parsed
+        if not near:
+            return []
         av_, bv_ = views[a], views[b]
         la, lb = listings[a], listings[b]
-        # Cheap checks first: someone must be open to a question about the other.
         possible = (la.notify_questions and lb.notify_close) or (lb.notify_questions and la.notify_close)
         if not (possible and has_phrases(av_) and has_phrases(bv_) and how_they_meet(parsed[a], av_, parsed[b], bv_)):
             return []
-        if near is None:
-            near = [pid for pid in asks_first(views, a, b) if nearly(
-                views[pid].get("seeking"), views[b if pid == a else a].get("offering"), views[pid].get("topics"),
-                views[b if pid == a else a].get("topics"), views[pid].get("offering"), run.common)]
-            if near:  # either one may be asked, as ever, the fixed order deciding who first
-                near = asks_first(views, a, b)
-        if not near:
-            return []
-        order = list(near)
-        # Each question needs the asked person's opt-in to questions and the other's to
-        # close matches (their headline is quoted, never who they are), and is asked only
-        # if a yes would make a match both ways: a yes only widens the asked person's
-        # phrases, so a wish either of them shows must already hold.
         other_of = {a: b, b: a}
-        allowed = [p for p in order if listings[p].notify_questions
+        allowed = [p for p in near if listings[p].notify_questions
                    and listings[other_of[p]].notify_close
                    and self._yes_would_match(p, other_of[p], listings, views, parsed)]
         if not allowed:
@@ -762,11 +347,12 @@ class OfflineMatcher:
         return offers
 
     def finish(self, board: Marketboard, run: "Reading", candidates: list, also_offer: dict, focus=None,
-               load=None) -> MatchResult:
+               load=None, matched=()) -> MatchResult:
         """Step 6 and the questions: the best pairs among the candidates (every one already passed every check
-        above), and the questions to ask (age range, "also offer", and "include close matches?")."""
+        above, with the Matchmaker AI's verdict), and the questions to ask (age range, "also offer", and "include close matches?").
+        matched: listings that already have a match from an earlier run (introduced, so no longer a candidate)."""
         listings, followups = run.listings, list(run.followups)
-        has_match = {pid for p in candidates for pid in (p.person_a, p.person_b)}
+        has_match = {pid for p in candidates for pid in (p.person_a, p.person_b)} | set(matched)
         for pid, fu in sorted(also_offer.items()):
             if pid not in has_match and fu.about not in has_match:
                 followups.append(fu)
@@ -813,8 +399,8 @@ class OfflineMatcher:
 
     @staticmethod
     def _yes_would_match(asked: str, other: str, listings: dict, views: dict, parsed: dict) -> bool:
-        """Would a yes from `asked` to "Would that work for you?" about `other` make a match both ways?"""
+        """Would the structured bounds hold both ways after a yes from `asked` to "Would that work for you?" about
+        `other`?"""
         after = _after_yes(listings[asked], views[other])
-        return (intent_met(parsed[asked], after, parsed[other], views[other])
-                and intent_met(parsed[other], views[other], parsed[asked], after))
-
+        return (hard_met(parsed[asked], after, parsed[other], views[other])
+                and hard_met(parsed[other], views[other], parsed[asked], after))

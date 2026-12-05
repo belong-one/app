@@ -5,7 +5,8 @@ from __future__ import annotations
 import json
 import unittest
 
-from tests.helpers import gender_on, gender_of
+from tests.helpers import nearly_for
+from tests.helpers import both_close_judge, stub_judge, gender_on, gender_of
 
 from belong.demo import DemoError, DemoSession
 from belong.schema import HIDDEN, SHOWN
@@ -351,44 +352,43 @@ def box_people(s: DemoSession):
 
 
 class OnePersonAtATime(unittest.TestCase):
-    """Whoever is looking for something is asked first; the other only if they say no."""
+    """One person is asked at a time, by fixed rules whatever they say (who asked more exactly, then board order); the
+    other only if they say no. Both are nearly what the other wants here (the stand-in judge says so both ways)."""
 
     def questions(self, s, slot):
         return [q["question_text"] for q in s.phone_state(slot)["listings"][0]["followups"]]
 
-    def test_the_seeker_is_asked_first_and_a_yes_makes_the_match(self):
-        s = DemoSession(seed=7, agent=None)
-        seller, seeker = box_people(s)
+    def session(self):
+        s = DemoSession(seed=7, agent=None, matchmaker=both_close_judge)
+        return (s, *box_people(s))
+
+    def test_one_is_asked_first_and_a_yes_makes_the_match(self):
+        s, seller, seeker = self.session()
         s.run_matchmaker()
-        self.assertEqual(self.questions(s, "B"), ["Someone is selling 100 cardboard boxes. Would that work for you?"])
-        self.assertEqual(self.questions(s, "A"), [])  # the seller isn't asked yet
-        s.answer_followup("B", "also_offer", {"yes": True}, seeker)
+        self.assertEqual(self.questions(s, "A"), ["Someone is looking for free cardboard boxes. Would that work for you?"])
+        self.assertEqual(self.questions(s, "B"), [])  # the seeker isn't asked yet
+        s.answer_followup("A", "also_offer", {"yes": True}, seller)
         s.run_matchmaker()
-        self.assertTrue(s.phone_state("A")["listings"][0]["intros"])
-        self.assertEqual(self.questions(s, "A"), [])
+        self.assertTrue(s.phone_state("B")["listings"][0]["intros"])
+        self.assertEqual(self.questions(s, "B"), [])
 
     def test_saying_yes_takes_on_their_price(self):
-        s = DemoSession(seed=7, agent=None)
-        seller, seeker = box_people(s)
-        s.run_matchmaker()
-        s.answer_followup("B", "also_offer", {"yes": False}, seeker)  # the seeker won't pay
+        s, seller, seeker = self.session()
         s.run_matchmaker()
         s.answer_followup("A", "also_offer", {"yes": True}, seller)    # the seller will give them away
         self.assertEqual(s.board.listing(seller).get("pay").value, "Free")
         self.assertIn("Free", s.slots["A"].listing(seller).chat[-1]["text"])
         s.run_matchmaker()
-        # The seeker's earlier question quoted the seller's old listing ($1 each); the audit checks it
-        # against the version live when it was asked, so it still passes.
         self.assertTrue(s.room_state()["leak_report"]["ok"], s.room_state()["leak_report"]["findings"])
 
     def test_a_no_passes_the_question_to_the_other_person_and_it_isnt_asked_again(self):
-        s = DemoSession(seed=7, agent=None)
-        seller, seeker = box_people(s)
+        s, seller, seeker = self.session()
         s.run_matchmaker()
-        s.answer_followup("B", "also_offer", {"yes": False}, seeker)
+        s.answer_followup("A", "also_offer", {"yes": False}, seller)
         s.run_matchmaker()
-        self.assertEqual(self.questions(s, "A"), ["Someone is looking for free cardboard boxes. Would that work for you?"])
-        self.assertEqual(self.questions(s, "B"), [])  # not asked again
+        self.assertEqual(self.questions(s, "B"), ["Someone is selling 100 cardboard boxes. Would that work for you?"])
+        self.assertEqual(self.questions(s, "A"), [])  # not asked again
+        self.assertTrue(s.room_state()["leak_report"]["ok"], s.room_state()["leak_report"]["findings"])
 
 
 class RewordAfterYes(unittest.TestCase):
@@ -397,7 +397,7 @@ class RewordAfterYes(unittest.TestCase):
 
     def test_the_new_wording_is_what_the_match_sees(self):
         from belong.agent_llm import build_draft
-        s = DemoSession(seed=7, agent=None)
+        s = DemoSession(seed=7, agent=None, matchmaker=both_close_judge)
         s.run_inline = True
         seller, seeker = box_people(s)
 
@@ -416,8 +416,6 @@ class RewordAfterYes(unittest.TestCase):
 
         s.llm = Agent()
         s.run_matchmaker()
-        s.answer_followup("B", "also_offer", {"yes": False}, seeker)
-        s.run_matchmaker()
         s.answer_followup("A", "also_offer", {"yes": True}, seller)
         live = s.board.listing(seller)
         self.assertEqual(live.get("headline").value, "Giving away 300 cardboard boxes")
@@ -430,7 +428,7 @@ class RewordAfterYes(unittest.TestCase):
 
 class Notifications(unittest.TestCase):
     def test_the_repairman_is_asked_and_saying_yes_makes_a_match(self):
-        s = DemoSession(seed=7, agent=None)
+        s = DemoSession(seed=7, agent=None, matchmaker=nearly_for("a repair customer"))
         a, b = repair_people(s)
         s.run_matchmaker()
         q = s.phone_state("B")["listings"][0]["followups"]
@@ -438,6 +436,7 @@ class Notifications(unittest.TestCase):
                          ["Someone is looking for an air conditioner repair technician. Would that work for you?"])
         self.assertNotIn("Mia", json.dumps(s.phone_state("B")))
         s.answer_followup("B", "also_offer", {"yes": True}, b)
+        s._judge.judge = stub_judge  # the judge reads the widened listing afresh
         s.run_matchmaker()
         self.assertTrue(s.phone_state("A")["listings"][0]["intros"])
         self.assertTrue(s.room_state()["leak_report"]["ok"])
@@ -829,7 +828,8 @@ class MatchmakerRunsOnItsOwn(unittest.TestCase):
     def test_a_question_answered_on_its_card_isnt_counted_again(self):
         """The repairman is asked something while alone and answers on the card (no chat line); a question
         that comes later is told as one question, not one plus the one already answered."""
-        s = DemoSession(seed=7, agent=None)
+        s = DemoSession(seed=7, agent=None, matchmaker=nearly_for("a repair customer"))
+        s.run_inline = True
 
         def person(slot, name, age, prefs, intent, fields):
             s.verify(slot, name, born(age), gender_of(name))
@@ -994,6 +994,30 @@ class SaveDraft(unittest.TestCase):
             self.assertEqual(json.dumps(s.slots["A"].draft), before, value)
         s.save_draft("A", self.phone_copy(me_free_time=["late evenings"]))  # an ordinary value still saves
         self.assertEqual(self.values()["me:free time"], ["late evenings"])
+
+    def test_every_value_the_phone_sends_is_kept_and_goes_live_with_no_limit(self):
+        """No limit on how many values a detail holds (the owner's choice, 2026-12-04): every value the phone sends is
+        kept on the draft (never cut at any count), goes live with Start matching, and is on the person's own phone."""
+        s = self.s
+        days = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+        times = [f"{d} {part}" for part in ("mornings", "evenings", "nights") for d in days]  # 21 values
+        s.save_draft("A", self.phone_copy(me_free_time=times))
+        self.assertEqual(self.values()["me:free time"], times)
+        s.submit("A", fill(s.slots["A"].draft))
+        self.assertTrue(s.slots["A"].listing().entry["accepted"], s.slots["A"].listing().entry)
+        live = s.board.listing(s.slots["A"].listing().id)
+        self.assertEqual(list(next(f for f in live.fields if f.key == "me:free time").value), times)
+        mine = s.phone_state("A")["listings"][0]
+        self.assertEqual(next(f for f in mine["draft"]["fields"] if f["key"] == "me:free time")["value"], times)
+
+    def test_every_value_of_a_multi_valued_built_in_the_phone_sends_is_kept(self):
+        """The same for the built-ins that hold several values (topics, and on dating what gender they want and the
+        hidden intimacy detail): Save draft keeps every value the phone sends, never the first so many."""
+        s = self.s
+        self.assertIn("topics", self.values())
+        topics = [f"subject {chr(97 + i)}{chr(97 + j)}" for i in range(5) for j in range(5)]  # 25 values
+        s.save_draft("A", self.phone_copy(topics=topics))
+        self.assertEqual(self.values()["topics"], topics)
 
     def test_a_list_that_changed_since_never_stops_a_value_change(self):
         """One name, one meaning is the agents' rule for what they write. The shared list can change after the
@@ -2344,3 +2368,87 @@ class OneEntryNeverKeepsThePageDown(unittest.TestCase):
                                                         "cards": [{"kind": "no-such-kind", "id": None}]}]
         self.assertIsNone(self.s.warden.exit_app_view(view, self.slot, self.s.account_of.get(self.slot),
                                                       self.s.account_of.get))
+
+
+class RepeatedSaves(unittest.TestCase):
+    """Start matching or Save changes tapped again and again (a slow answer, an impatient person, any client): a save of
+    exactly what is live (warden.unchanged) is no update. It isn't counted against the day's limit, doesn't touch the
+    board, and adds at most one line to the chat; real changes are still limited as before."""
+
+    def setUp(self):
+        self.s = DemoSession(seed=7, agent=None)
+        climbers(self.s)
+        self.mine = self.s.slots["A"].listing()
+        self.body = fill(self.mine.draft)
+
+    def _agent_lines(self):
+        return [m["text"] for m in self.mine.chat if m.get("from") == "agent"]
+
+    def test_repeated_identical_saves_make_one_update_and_one_message(self):
+        s, lid = self.s, self.mine.id
+        live, changes, receipts = s.board.listing(lid), s.board.changes, len(s.warden.receipts)
+        lines = self._agent_lines()
+        for _ in range(8):
+            self.assertEqual(s.submit("A", self.body), "unchanged")
+        self.assertEqual(s.board.listing(lid), live)  # same version, same time: nothing went in
+        self.assertEqual(s.board.changes, changes)  # matching isn't restarted
+        self.assertEqual(len(s.warden.receipts), receipts)  # nothing sent to the Warden, nothing receipted
+        self.assertEqual(self._agent_lines(), lines)  # straight after "Your listing is live": nothing more said
+        self.assertTrue(self.mine.entry["accepted"])
+        self.assertFalse(s.phone_state("A")["listings"][0]["unsaved"])
+
+    def test_after_other_news_an_unchanged_save_says_so_once(self):
+        s = self.s
+        self.mine.chat.append({"from": "agent", "text": "Something else happened."})
+        for _ in range(4):
+            s.submit("A", self.body)
+        self.assertEqual(self._agent_lines().count("Nothing changed, so your listing stays as it was."), 1)
+
+    def test_unchanged_saves_never_use_up_the_day_but_real_ones_still_stop(self):
+        s, lid = self.s, self.mine.id
+        for _ in range(20):
+            s.submit("A", self.body)  # far past the day's limit: none of them counted
+        accepted = 0
+        for i in range(10):
+            body = {**self.body, "exactness": round(0.2 + 0.05 * i, 2)}  # a real change each time, however small
+            s.submit("A", body)
+            if not self.mine.entry["accepted"]:
+                self.assertIn("too many listing updates today", self.mine.entry["problems"])
+                break
+            accepted += 1
+            s.submit("A", body)  # the same again: free, never another update
+        # The first entry counted as one; the rest of the day's allowance went to real changes only.
+        self.assertEqual(accepted, s.warden.updates_per_day - 1)
+        self.assertEqual(s.board.listing(lid).exactness, round(0.2 + 0.05 * (accepted - 1), 2))
+
+
+class YourInfoSuggestsWhatAListingChatHeard(_Page, unittest.TestCase):
+    """demo.html, run with node on a real phone state: what a listing's agent heard the person say about themselves is
+    suggested on Your info, never among its items, with Add (secondary) and Dismiss (ghost), never coral; a hidden one in
+    the red band's look. The phone's own view only (TRUST.md #46). Stub agent, no network."""
+
+    def test_a_suggestion_shows_with_add_and_dismiss_and_a_hidden_one_in_the_band(self):
+        from tests.test_main_profile import WhatAListingChatHeard
+        s = DemoSession(seed=7, agent=None, people=30)
+        s.run_inline = True
+        s.verify("A", "Aino", born(36), "woman")
+        s.llm, _ = WhatAListingChatHeard.saving([["repairs clocks"]], [["sings in a choir"]])
+        s.agent_message("A", "Someone to share a workshop with", s.new_listing("A"))
+        state = json.loads(json.dumps({"phones": {"A": s.phone_state("A")}}))
+        self.assertEqual(state["phones"]["A"]["info"], [])
+        out = self.run_page(f"""S = {json.dumps(state)}; openView("A", "info");
+console.log(JSON.stringify({{ html: phone("A") }}));""")
+        html = out["html"]
+        self.assertIn("Suggested from your listings", html)
+        shown, band, hidden = html.index("repairs clocks"), html.index('class="hidden-band info-hidden"'), html.index("sings in a choir")
+        self.assertLess(shown, band)
+        self.assertLess(band, hidden)
+        self.assertEqual(html.count('onclick="infoSuggest(\'A\',this.dataset,true)"'), 2)
+        self.assertEqual(html.count('onclick="infoSuggest(\'A\',this.dataset,false)"'), 2)
+        self.assertEqual(html.count('class="btn secondary sm" data-key='), 2)
+        self.assertEqual(html.count('class="btn ghost sm" data-key='), 2)
+        # A pending hidden suggestion feeds nothing yet: its band says so, never "Used for matching".
+        note = html[band:html.index("never shown", band) + len("never shown")]
+        self.assertTrue(note.endswith("Not used until you add it, never shown"), note)
+        self.assertNotIn("Used for matching", note)
+        self.assertNotIn("btn primary", html)

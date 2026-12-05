@@ -5,6 +5,7 @@ a signed-in account (a real session's phone_state through Warden.exit_app_view).
 No network: node and the stand-in only."""
 from __future__ import annotations
 
+import copy
 import json
 import os
 import re
@@ -174,6 +175,25 @@ class TheDashboard(_Page, unittest.TestCase):
             self.assertIn(said, out["h"], said)
         self.assertNotIn("Thinking of a pottery class", out["h"])
 
+    def test_a_listing_with_no_profile_yet_gets_no_card_or_link_until_it_has_one(self):
+        # The owner's choice: a reply naming a listing whose profile isn't made yet (has_profile false) shows no card
+        # and no "Open ..." link; once the profile is there, the same reply opens it.
+        view = json.loads(json.dumps(self.ada))
+        l = view["listings"][0]
+        l.update(listed=False, has_profile=False)
+        title = l["title"]
+        view["main_chat"].append({"from": "agent", "text": "Saved as a draft. Where are you?", "listings": [l["id"]]})
+        view["chat_seq"]["main"].append(max(view["chat_seq"]["main"] or [0]) + 1)
+        out = self.run_page(f"""
+  const A = env.ctx.window.BelongApp; A.ui.mode = "chat"; A.render(); await env.advance(50);
+  const pane = () => {{ const el = env.ctx.document.querySelector(".chat-pane") || env.ctx.document.body; return el.innerHTML; }};
+  out.before = pane();
+  const v = JSON.parse(JSON.stringify(A.view)); v.listings[0].has_profile = true; A.setView(v); await env.advance(50);
+  out.after = pane();""", view)
+        opener = "Open " + title[0].lower() + title[1:]
+        self.assertNotIn(opener, out["before"])
+        self.assertIn(opener, out["after"])
+
     def test_the_rail_one_coral_button_and_the_hidden_band(self):
         out = self.run_page("""out.html = env.app();""", self.ada)
         html = out["html"]
@@ -315,6 +335,65 @@ class TheDashboard(_Page, unittest.TestCase):
         self.assertEqual([b["context"] for b in out["sent"]], [self.lids["Ada"], "me", "new"])
         self.assertEqual([b["text"] for b in out["sent"]], ["Make it weekday mornings", "I speak two languages",
                                                           "Someone to swap books with"])
+
+    def test_the_profile_suggests_what_a_listing_chat_heard_with_add_and_dismiss(self):
+        """What a listing's agent heard them say about themselves is suggested on their own profile, not among its
+        facts (TRUST.md #46): Add (secondary) and Dismiss (ghost), never coral; a hidden one in the hidden band's look.
+        Each tap sends that suggestion's own key and value."""
+        view = copy.deepcopy(self.ada)
+        lid = self.lids["Ada"]
+        view["info_suggested"] = [
+            {"key": "me:skills and interests", "label": "Skills and interests", "value": "repairs clocks",
+             "visibility": SHOWN, "listing": lid},
+            {"key": "me:skills and interests", "label": "Skills and interests", "value": "sings in a choir",
+             "visibility": HIDDEN, "listing": lid}]
+        out = self.run_page("""env.click("user-chip"); await env.advance(10); env.click("mi-profile"); await env.advance(10);
+  const h = env.app(); out.html = h; out.facts = h.indexOf('<div class="facts">');
+  out.shown = h.indexOf("repairs clocks"); out.band = h.indexOf('class="hidden-band suggested"'); out.hidden = h.indexOf("sings in a choir");
+  env.click("sug-add-0"); await env.advance(10); env.click("sug-no-1"); await env.advance(10);
+  out.sent = env.calls.filter(c => c.url === "/me/do/info_accept" || c.url === "/me/do/info_dismiss").map(c => [c.url, c.body]);""", view)
+        html = out["html"]
+        self.assertIn("Suggested for your profile", html)
+        self.assertGreater(out["shown"], out["facts"])
+        self.assertGreater(out["hidden"], out["band"])  # the hidden one in the hidden band's look
+        self.assertGreater(out["band"], out["shown"])
+        self.assertLessEqual(len(PRIMARY.findall(html)), 1, PRIMARY.findall(html))
+        self.assertNotIn("Add", PRIMARY.findall(html))
+        self.assertIn('class="btn secondary sm" id="sug-add-0"', html)
+        self.assertIn('class="btn ghost sm" id="sug-no-1"', html)
+        # A pending hidden suggestion feeds nothing yet: its band says so, never "Used for matching".
+        note = html[out["band"]:html.index("never shown", out["band"]) + len("never shown")]
+        self.assertTrue(note.endswith("Not used until you add it, never shown"), note)
+        self.assertNotIn("Used for matching", note)
+        self.assertEqual([(u, b["key"], b["value"]) for u, b in out["sent"]],
+                         [("/me/do/info_accept", "me:skills and interests", "repairs clocks"),
+                          ("/me/do/info_dismiss", "me:skills and interests", "sings in a choir")])
+
+    def test_save_changes_is_busy_until_belong_answers_and_more_taps_send_nothing(self):
+        # A slow answer: from the first tap the button is disabled and busy, the page says what it's doing in the
+        # agent's color (announced), and tapping again sends nothing; once Belong answers, the button is back.
+        lid = self.lids["Ada"]
+        view = copy.deepcopy(self.ada)
+        mine = next(l for l in view["listings"] if l["id"] == lid)
+        mine["unsaved"] = True
+        out = self.run_page(f"""
+  env.onAct = () => ({{ delay: 4000 }});
+  env.click("row-{lid}"); await env.advance(50);
+  const btn = () => {{ const h = env.app(), i = h.indexOf('id="save-{lid}"'); return i < 0 ? "" : h.slice(h.lastIndexOf("<button", i), h.indexOf(">", i) + 1); }};
+  out.idle = btn();
+  env.click("save-{lid}"); await env.advance(10);
+  out.busy = btn(); out.during = env.app();
+  for (let i = 0; i < 5; i++) {{ env.click("save-{lid}"); await env.advance(200); }}
+  out.sent = env.calls.filter(c => c.url === "/me/do/submit").length;
+  await env.advance(5000);
+  out.done = btn(); out.after = env.app();""", view)
+        self.assertNotIn("disabled", out["idle"])
+        self.assertIn("disabled", out["busy"])
+        self.assertIn('aria-busy="true"', out["busy"])
+        self.assertIn('role="status">Saving your changes<', out["during"])
+        self.assertEqual(out["sent"], 1)
+        self.assertNotIn("aria-busy", out["done"])
+        self.assertNotIn("Saving your changes", out["after"])
 
     def test_a_new_listing_joins_the_column_only_with_its_profile_after_the_hold(self):
         s = probe._real_world(12)
@@ -835,6 +914,79 @@ class TheChat(_Page, unittest.TestCase):
             view["main_chat"].append({"from": "agent", "text": text, "cards": cards})
             view["chat_seq"]["main"].append(max(view["chat_seq"]["main"] + [0]) + 10 ** 9)
         return view
+
+    def connected_view(self):
+        """Ada's view once she and Bea both said yes and Bea wrote, with a reply showing that match (its chat inline)."""
+        s, slots, canary, lids = world()
+        try:
+            a, b = slots["Ada"], slots["Bea"]
+            iid = s.slots[a].listing(lids["Ada"]).intro_ids[0]
+            s.decide(a, iid, True)
+            s.decide(b, iid, True)
+            s.send_message(b, iid, "Hello from the harbor")
+            view = app_view(s, a)
+        finally:
+            s.store.close()
+        view["main_chat"].append({"from": "agent", "text": "Here's your chat with Bea.", "cards": [{"kind": "match", "id": iid}]})
+        view["chat_seq"]["main"].append(max(view["chat_seq"]["main"] + [0]) + 10 ** 9)
+        return view, iid, canary
+
+    def test_the_chat_in_a_match_card_pops_out_into_a_window_of_its_own(self):
+        """The inline chat's header has a ghost icon button that opens that chat in a window sized for a chat, at the
+        same-origin /chat/<id>, from the click alone (nothing sent to Belong); with the popup blocked, its link opens
+        the chat as links do."""
+        view, iid, _ = self.connected_view()
+        out = self.run_page(f"""const opened = []; let give = {{ focus() {{}} }};
+  env.ctx.window.open = (url, name, features) => {{ opened.push([url, name, features]); return give; }};
+  const b = env.el("cpop-{iid}");
+  out.html = b ? b.outerHTML : null; out.inThread = !!(b && b.closest("[data-chat-thread]"));
+  const before = env.calls.length;
+  out.followed = b.click(); await env.advance(10);
+  out.sent = env.calls.slice(before).map(c => c.method + " " + c.url);
+  give = null; out.blockedFollowed = env.el("cpop-{iid}").click(); await env.advance(10);
+  out.opened = opened;""", view)
+        html = out["html"]
+        self.assertIsNotNone(html)
+        self.assertTrue(out["inThread"])
+        self.assertIn('aria-label="Open chat in a new window"', html)
+        self.assertIn('title="Open chat in a new window"', html)
+        self.assertIn(f'href="/chat/{iid}"', html)
+        self.assertIn('class="icon-sq chat-pop"', html)  # a quiet icon button, never a coral one
+        self.assertNotIn("btn", html)
+        self.assertEqual(out["opened"][0][0], f"/chat/{iid}")
+        self.assertIn("popup", out["opened"][0][2])
+        self.assertFalse(out["followed"])  # opened as a window, so the link itself isn't followed too
+        self.assertEqual(out["sent"], [])  # the click sends nothing to Belong
+        self.assertEqual(len(out["opened"]), 2)
+        self.assertTrue(out["blockedFollowed"])  # blocked: the plain link opens it
+
+    def test_the_chat_window_shows_only_that_chat_live_and_sends_from_there(self):
+        view, iid, canary = self.connected_view()
+        out = self.run_page(f"""out.html = env.app(); out.title = env.ctx.document.title;
+  out.opened = env.calls.filter(c => c.url === "/me/do/app_opened").length;
+  env.type("comp-{iid}", "See you at the pier"); env.click("send-{iid}"); await env.advance(10);
+  out.sent = env.calls.filter(c => c.url === "/me/do/message").map(c => c.body);
+  {{ const v = JSON.parse(JSON.stringify(env.view())); for (const l of v.phone.listings) for (const i of l.intros) if (i.intro_id === "{iid}") i.thread.push({{ mine: false, text: "Great, at noon", at: "2026-12-05T12:00:00+00:00", reactions: [] }});
+    v.version = "v2"; env.view = () => v; }}
+  const polls = env.calls.filter(c => c.url.startsWith("/me/phone")).length;
+  await env.advance(6000);
+  out.polled = env.calls.filter(c => c.url.startsWith("/me/phone")).length > polls;
+  out.later = env.app();""", view, pathname=f"/chat/{iid}")
+        html = out["html"]
+        self.assertIn("Hello from the harbor", html)
+        self.assertIn('class="pop-chat"', html)
+        self.assertNotIn("Here's your chat with Bea.", html)  # nothing of the main chat
+        self.assertNotIn('id="comp-main"', html)
+        self.assertNotIn("cpop-", html)  # no pop-out inside the window itself
+        self.assertNotIn(canary["Bea"], html)
+        self.assertEqual(out["title"], "Bea on Belong")
+        self.assertEqual(out["opened"], 0)
+        self.assertEqual(out["sent"], [{"intro_id": iid, "text": "See you at the pier"}])
+        self.assertTrue(out["polled"])
+        self.assertIn("Great, at noon", out["later"])
+        gone = self.run_page("out.html = env.app();", view, pathname="/chat/i9999")
+        self.assertIn("This chat isn't available.", gone["html"])
+        self.assertNotIn("Hello from the harbor", gone["html"])
 
     def test_a_reply_with_a_profile_card_draws_the_profile_once_under_the_latest_reply(self):
         view = self.with_reply(("Here's your profile.", [{"kind": "profile", "id": None}]),
@@ -1592,10 +1744,26 @@ class TheSidePanel(_Page, unittest.TestCase):
   out.a = look(); out.newRef = out.a.refs.find(r => r[1] === "Open receipts");
   env.el("comp-main").focus(); env.ctx.window.BelongApp.setView(JSON.parse(JSON.stringify(v))); await env.advance(10);
   out.b = look();""", view)
-        self.assertEqual(out["a"]["side"], ["profile"])  # what they work on stays open
-        self.assertEqual(out["a"]["focus"], out["inside"])  # and keeps focus
-        self.assertTrue(out["newRef"] and not out["newRef"][2])  # the newer reply waits behind its control
-        self.assertEqual((out["b"]["side"], out["b"]["focus"]), (["receipts"], "comp-main"))  # and opens once they leave
+        # The owner's choice: a newer reply with one thing to open opens it at once, even with focus on something in
+        # the panel; only typing or changing something there holds it (the next test).
+        self.assertEqual(out["a"]["side"], ["receipts"])
+        self.assertTrue(out["newRef"] and out["newRef"][2])
+        self.assertEqual(out["b"]["side"], ["receipts"])
+
+    def test_a_newer_single_reply_waits_while_they_are_changing_something_in_the_panel(self):
+        view = self.with_reply(("Here's your profile.", [{"kind": "profile", "id": None}]))
+        view["info"] = [{"key": "city", "label": "City", "values": ["Bergen"], "visibility": "shown", "sensitive": False}]
+        out = self.run_page(f"""{self.WHERE}
+  env.click(look().refs.find(r => r[1] === "Open profile")[0]); await env.advance(10);
+  const A = env.ctx.window.BelongApp; A.ui.editing = {{ lid: "me", key: "city" }};
+  const v = JSON.parse(JSON.stringify(env.view().phone)); v.main_chat.push({{ from: "agent", text: "Here are your receipts.", cards: [{{ kind: "receipts", id: null }}] }});
+  v.chat_seq.main.push(Math.max(...v.chat_seq.main) + 1); A.setView(v); await env.advance(10);
+  out.a = look(); out.newRef = out.a.refs.find(r => r[1] === "Open receipts");
+  A.ui.editing = null; env.el("comp-main").focus(); A.setView(JSON.parse(JSON.stringify(v))); await env.advance(10);
+  out.b = look();""", view)
+        self.assertEqual(out["a"]["side"], ["profile"])  # what they're changing stays open
+        self.assertTrue(out["newRef"] and not out["newRef"][2])  # the newer reply waits behind its button
+        self.assertEqual(out["b"]["side"], ["receipts"])  # and opens once they're done
         for k in ("a", "b"):
             self.assertTrue(out[k]["once"] and out[k]["ids"])
 
@@ -1668,7 +1836,7 @@ class TheChatStyles(_Page, unittest.TestCase):
     three, kept in this browser alone and never sent; cards draw once in each, inline and in the panel beside the chat."""
     WIDTH = 1440
     with_reply = TheChat.with_reply
-    STYLES = ["mono", "hybrid", "messenger"]
+    STYLES = ["hybrid", "mono", "messenger"]
 
     @classmethod
     def setUpClass(cls):
@@ -1688,15 +1856,15 @@ class TheChatStyles(_Page, unittest.TestCase):
   const root = () => { const r = D.querySelector(".chat-app"); return r ? r.className : null; };
   const kept = () => { try { return env.storage.getItem("belong.chatStyle"); } catch (e) { return "throws"; } };"""
 
-    def test_the_picker_is_a_radio_group_of_three_with_mono_the_default(self):
+    def test_the_picker_is_a_radio_group_of_three_with_hybrid_the_default(self):
         out = self.run_page(f"""{self.LOOK} out.pick = pick(); out.root = root(); out.kept = kept();""", self.ada)
         p = out["pick"]
         self.assertEqual(p["label"], "Chat style")
         self.assertEqual(p["keys"], self.STYLES)
-        self.assertEqual(p["names"], ["Mono", "Hybrid", "Messenger"])
-        self.assertEqual((p["checked"], p["tabbable"]), (["mono"], ["mono"]))
+        self.assertEqual(p["names"], ["Hybrid", "Mono", "Messenger"])
+        self.assertEqual((p["checked"], p["tabbable"]), (["hybrid"], ["hybrid"]))
         self.assertTrue(p["inRail"])
-        self.assertIn("cs-mono", out["root"].split())
+        self.assertIn("cs-hybrid", out["root"].split())
         self.assertIsNone(out["kept"])  # nothing stored until they choose
         css = (WEB / "app.css").read_text(encoding="utf-8")
         self.assertIn(".rail-cs-wrap:hover .cs-pop, .rail-cs-wrap.open .cs-pop { display: block; }", css)  # opens on hover
@@ -1708,11 +1876,11 @@ class TheChatStyles(_Page, unittest.TestCase):
   const b = env.el("cs-btn"); out.btn = [b.getAttribute("aria-label"), b.getAttribute("aria-haspopup"), b.getAttribute("aria-expanded")];
   env.click("cs-btn"); await env.advance(10);
   out.open = [env.el("cs-btn").getAttribute("aria-expanded"), !!D.querySelector(".rail-cs-wrap.open"), D.activeElement && D.activeElement.id];
-  env.key("cs-mono", "Escape"); await env.advance(10);
+  env.key("cs-hybrid", "Escape"); await env.advance(10);
   out.closed = [env.el("cs-btn").getAttribute("aria-expanded"), D.activeElement && D.activeElement.id];""", self.ada)
         self.assertTrue(out["order"])
         self.assertEqual(out["btn"], ["Chat style", "true", "false"])
-        self.assertEqual(out["open"], ["true", True, "cs-mono"])  # focus goes to the chosen tile
+        self.assertEqual(out["open"], ["true", True, "cs-hybrid"])  # focus goes to the chosen tile
         self.assertEqual(out["closed"], ["false", "cs-btn"])
 
     def test_the_tiles_stay_open_after_a_choice_and_close_on_a_click_outside_or_the_button(self):
@@ -1731,28 +1899,28 @@ class TheChatStyles(_Page, unittest.TestCase):
 
     def test_clicks_and_arrows_change_the_look_and_keep_it_and_send_nothing(self):
         out = self.run_page(f"""{self.LOOK} const before = env.writes().length;
-  env.click("cs-hybrid"); await env.advance(10); out.a = {{ root: root(), pick: pick(), kept: kept(), focus: D.activeElement && D.activeElement.id,
+  env.click("cs-mono"); await env.advance(10); out.a = {{ root: root(), pick: pick(), kept: kept(), focus: D.activeElement && D.activeElement.id,
     page: env.ctx.document.documentElement.dataset.theme }};
-  env.key("cs-hybrid", "ArrowDown"); await env.advance(10); out.b = {{ root: root(), kept: kept(), focus: D.activeElement && D.activeElement.id }};
+  env.key("cs-mono", "ArrowDown"); await env.advance(10); out.b = {{ root: root(), kept: kept(), focus: D.activeElement && D.activeElement.id }};
   env.key("cs-messenger", "ArrowRight"); await env.advance(10); out.fwd = {{ root: root(), kept: kept(), focus: D.activeElement && D.activeElement.id }};
-  env.key("cs-mono", "ArrowUp"); await env.advance(10);
+  env.key("cs-hybrid", "ArrowUp"); await env.advance(10);
   out.c = {{ root: root(), kept: kept(), pick: pick() }};
   out.writes = env.writes().slice(before).filter(c => c.method !== "GET").map(c => c.url);""", self.ada)
-        self.assertIn("cs-hybrid", out["a"]["root"].split())
-        self.assertEqual(out["a"]["pick"]["checked"], ["hybrid"])
-        self.assertEqual(out["a"]["kept"], "hybrid")
-        self.assertEqual(out["a"]["focus"], "cs-hybrid")
+        self.assertIn("cs-mono", out["a"]["root"].split())
+        self.assertEqual(out["a"]["pick"]["checked"], ["mono"])
+        self.assertEqual(out["a"]["kept"], "mono")
+        self.assertEqual(out["a"]["focus"], "cs-mono")
         self.assertEqual(out["a"]["page"], "light")  # the page stays light
         self.assertEqual((out["b"]["kept"], out["b"]["focus"]), ("messenger", "cs-messenger"))
         self.assertIn("cs-messenger", out["b"]["root"].split())
-        self.assertEqual((out["fwd"]["kept"], out["fwd"]["focus"]), ("mono", "cs-mono"))  # wrapping round forward
-        self.assertIn("cs-mono", out["fwd"]["root"].split())
+        self.assertEqual((out["fwd"]["kept"], out["fwd"]["focus"]), ("hybrid", "cs-hybrid"))  # wrapping round forward
+        self.assertIn("cs-hybrid", out["fwd"]["root"].split())
         self.assertEqual(out["c"]["kept"], "messenger")  # and back
         self.assertEqual((out["c"]["pick"]["checked"], out["c"]["pick"]["tabbable"]), (["messenger"], ["messenger"]))
         self.assertEqual(out["writes"], [])  # nothing sent to Belong
 
-    def test_a_stored_look_is_used_and_an_unknown_one_reads_as_mono(self):
-        for stored, want in (("hybrid", "hybrid"), ("dark", "mono"), ("window", "mono"), ("neon", "mono"), ("", "mono")):
+    def test_a_stored_look_is_used_and_an_unknown_one_reads_as_hybrid(self):
+        for stored, want in (("mono", "mono"), ("dark", "hybrid"), ("window", "hybrid"), ("neon", "hybrid"), ("", "hybrid")):
             with self.subTest(stored=stored):
                 out = self.run_page(f"""{self.LOOK} out.root = root(); out.pick = pick();""", self.ada,
                                     extra=f'env.storage.setItem("belong.chatStyle", {json.dumps(stored)});')
@@ -1762,7 +1930,7 @@ class TheChatStyles(_Page, unittest.TestCase):
     def test_storage_that_throws_still_draws_and_still_changes(self):
         out = self.run_page(f"""{self.LOOK} out.a = root(); env.click("cs-messenger"); await env.advance(10); out.b = root(); out.pick = pick();""",
                             self.ada, storage="throws")
-        self.assertIn("cs-mono", out["a"].split())
+        self.assertIn("cs-hybrid", out["a"].split())
         self.assertIn("cs-messenger", out["b"].split())
         self.assertEqual(out["pick"]["checked"], ["messenger"])
 
@@ -1840,7 +2008,7 @@ class TheSuggestions(_Page, unittest.TestCase):
         # cover (new matches and editing their listings, when the one listing has its own), none cut.
         self.assertTrue(self.ada["listings"][0]["own_title"])  # the server says its title is its own
         for listed, ids in ((None, ["pr-new", "pr-show-profile", "pr-profile", "pr-settings", "pr-badge-new", "pr-receipts"]),
-                            (True, [f"pr-l-{lid}-matches", "pr-new", "pr-questions", "pr-listings", "pr-pause-listing", "pr-remove-listing", "pr-all-matches", "pr-close-matches", "pr-show-profile", "pr-profile", "pr-settings", "pr-badge-new", "pr-receipts"]),
+                            (True, ["pr-new", "pr-matches", "pr-questions", "pr-listings", "pr-edit-listings", "pr-pause-listing", "pr-remove-listing", "pr-all-matches", "pr-close-matches", "pr-show-profile", "pr-profile", "pr-settings", "pr-badge-new", "pr-receipts"]),
                             (False, [f"pr-l-{lid}-start", "pr-new", "pr-listings", "pr-remove-listing", "pr-all-matches", "pr-show-profile", "pr-profile", "pr-settings", "pr-badge-new", "pr-receipts"])):
             with self.subTest(listed=listed):
                 out = self.run_page(f"""{self.LOOK} out.a = look();
@@ -1886,11 +2054,12 @@ class TheSuggestions(_Page, unittest.TestCase):
         # The open listing first, then the rest in order (at most two listings; one with no title of its own, none with a
         # letter or digit, or too long a title left out, never cut), then shown info by label (at most two; never
         # sensitive, never hidden), then every fixed one (none cut; here no listing covers them all).
-        self.assertEqual(out["ids"][:10], ["pr-l-a2-resume", "pr-l-a1-matches", "pr-i-me-home_town", "pr-i-me-favourite_tea",
-                                           "pr-new", "pr-matches", "pr-questions", "pr-listings", "pr-edit-listings", "pr-pause-listing"])
+        self.assertEqual(out["ids"][:9], ["pr-l-a2-resume", "pr-i-me-home_town", "pr-i-me-favourite_tea",
+                                          "pr-new", "pr-matches", "pr-questions", "pr-listings", "pr-edit-listings", "pr-pause-listing"])
         self.assertEqual(out["ids"][-5:], ["pr-show-profile", "pr-profile", "pr-settings", "pr-badge-new", "pr-receipts"])
-        self.assertEqual(out["words"][:4], ["Resume pottery wheel time", "Any new matches for kayak trips?",
-                                            "Update home town on my profile", "Update favourite tea on my profile"])
+        self.assertEqual(out["words"][:4], ["Resume pottery wheel time", "Update home town on my profile",
+                                            "Update favourite tea on my profile", "Make a new listing"])
+        self.assertNotIn("Any new matches for", out["html"])  # one fixed "Any new matches?", never one per listing
         self.assertEqual(len(set(out["ids"])), len(out["ids"]))
         self.assertFalse([i for i in out["ids"] if i.startswith(("pr-l-a3", "pr-l-a4", "pr-l-a6"))])
         for word in ("QZXCANARY", "Quaker", "eligion", "night shift", "Ghent", "Oolong", "board game", "long drive", "third thing",
@@ -1900,12 +2069,13 @@ class TheSuggestions(_Page, unittest.TestCase):
         out = self.run_page(self.PILLS, self.mine([("d1", "Choir practice", "draft")]))
         self.assertEqual(out["ids"][0], "pr-l-d1-start")
         self.assertEqual(out["words"][0], "Start matching for choir practice")
-        # A title that starts with an initialism keeps its capitals; one live listing with its own matches pill takes
-        # the place of the fixed "Any new matches?" and "Edit my listings".
+        # A title that starts with an initialism keeps its capitals; a live listing has no matches pill of its own
+        # (the owner's choice): the fixed "Any new matches?" stands for all of them.
+        out = self.run_page(self.PILLS, self.mine([("u1", "DIY bike repair", "paused")]))
+        self.assertEqual(out["words"][0], "Resume DIY bike repair")
         out = self.run_page(self.PILLS, self.mine([("u1", "DIY bike repair", "live")]))
-        self.assertEqual(out["words"][0], "Any new matches for DIY bike repair?")
-        self.assertNotIn("pr-matches", out["ids"])
-        self.assertNotIn("pr-edit-listings", out["ids"])
+        self.assertIn("pr-matches", out["ids"])
+        self.assertNotIn("pr-l-u1-matches", out["ids"])
         self.assertIn("pr-receipts", out["ids"])
         # Nothing of theirs to name: only the fixed ones.
         out = self.run_page(self.PILLS, self.mine([("a4", None, "live")], info[1:3]))
@@ -1914,14 +2084,14 @@ class TheSuggestions(_Page, unittest.TestCase):
     def test_a_title_is_text_and_a_click_sends_it_as_typed(self):
         title = '<b>Bold</b> "q" & \'a\''
         out = self.run_page(self.PILLS + """
-  env.click("pr-l-x-y-matches"); await env.advance(50);
+  env.click("pr-l-x-y-resume"); await env.advance(50);
   out.bold = !!env.ctx.document.querySelector("#chat-prompts b");
   out.msgs = env.calls.filter(c => c.url === "/me/do/main_message").map(c => c.body.text);""",
-                            self.mine([("x.y", title, "live")]))
-        self.assertEqual(out["ids"][0], "pr-l-x-y-matches")
-        self.assertEqual(out["words"][0], f"Any new matches for {title}?")
+                            self.mine([("x.y", title, "paused")]))
+        self.assertEqual(out["ids"][0], "pr-l-x-y-resume")
+        self.assertEqual(out["words"][0], f"Resume {title}")
         self.assertFalse(out["bold"])  # drawn as text
-        self.assertEqual(out["msgs"], [f"Any new matches for {title}?"])
+        self.assertEqual(out["msgs"], [f"Resume {title}"])
 
     def test_while_a_reply_is_coming_a_suggestion_waits_in_the_box(self):
         # Nothing is sent over a reply still being written: the suggestion waits in the box, as if typed.
@@ -2063,6 +2233,20 @@ class TheNotifications(_Page, unittest.TestCase):
         css = (WEB / "app.css").read_text(encoding="utf-8")
         self.assertNotIn("accent-default", css[css.index(".chat-aside {"):css.index(".chat-app .ref-btn {")])  # never coral
 
+    def test_a_chat_read_but_not_answered_stays_until_answered(self):
+        # The owner's choice: reading a chat doesn't take its notification away while the last word is theirs; it says
+        # they're waiting for a reply, and goes once the person answers.
+        theirs = [{"mine": False, "text": "QZXSECRET are you free Sunday?", "at": "2026-11-28T10:00:00+00:00"}]
+        out = self.run_page(f"""{self.LOOK}
+  const A = env.ctx.window.BelongApp; A.ui.seen["i0"] = 1; A.render(); await env.advance(20); out.a = look();
+  await setView(v => {{ v.listings[0].intros[0].thread.push({{ mine: true, text: "Yes", at: "2026-11-28T10:05:00+00:00" }}); }});
+  out.b = look();""", self.view([("Bea", "connected", theirs)]))
+        self.assertEqual(out["a"]["notes"], ["nt-c-i0"])
+        self.assertEqual(out["a"]["words"], ["Bea is waiting for your reply"])
+        self.assertEqual(out["a"]["dots"], 1)
+        self.assertNotIn("QZXSECRET", out["a"]["html"])  # never what a chat holds
+        self.assertIsNone(out["b"]["notes"])  # answered: gone
+
     def test_mark_all_read_hides_them_until_something_new_comes(self):
         """Mark all read, at the top right of the list (the owner's choice): every row shown goes, nothing is sent, and
         the area goes with them; a row comes back only once what it counts changes (another message). Kept on this
@@ -2118,8 +2302,9 @@ class TheNotifications(_Page, unittest.TestCase):
         self.assertEqual(a["words"], [f"You have new matches on {title[0].upper() + title[1:]}"])  # never a number of them
         self.assertNotIn("QZXNAME", a["html"])
         self.assertNotIn(want, a["prompts"])  # its words once, as a notification
-        self.assertIsNone(out["b"]["notes"])  # answered: gone, and the suggestion back
-        self.assertIn(want, out["b"]["prompts"])
+        self.assertIsNone(out["b"]["notes"])  # answered: gone, and the one fixed suggestion stays
+        self.assertIn("Any new matches?", out["b"]["prompts"])
+        self.assertNotIn(want, out["b"]["prompts"])
 
     def test_a_question_says_what_waits_and_a_click_sends_the_question_ask(self):
         lid, title = self.ada["listings"][0]["id"], self.ada["listings"][0]["title"]

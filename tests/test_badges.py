@@ -19,9 +19,8 @@ from belong.badges import BadgeBook, BadgeError, badge_text_problems, floor_coun
 from belong.demo import DemoError, DemoSession
 from belong.leaks import leak_report
 from belong.matching.contract import FollowUp, Proposal
-from belong.matching.hybrid import LLMMatcher
 from belong.matching.marketboard import Marketboard
-from belong.matching.matcher import OfflineMatcher
+from tests.helpers import ai_matcher
 from belong.schema import K_CROWD, SHOWN, Listing
 from belong.warden import Clock, Warden, _Watched, could_pair, held_crowd, only_turns_off
 from belong import server
@@ -292,7 +291,7 @@ class Store(unittest.TestCase):
 class Matching(unittest.TestCase):
     def test_holders_only_meets_only_holders_both_ways(self):
         w, board = world()
-        for matcher in (OfflineMatcher(), LLMMatcher(judge=None)):
+        for matcher in (ai_matcher(), ai_matcher(embedder=None)):
             got = pairs(matcher.match(board, focus={"a", "b", "c"}))
             self.assertIn(frozenset(("a", "b")), got)
             self.assertNotIn(frozenset(("a", "c")), got)  # c holds no badge
@@ -307,7 +306,7 @@ class Matching(unittest.TestCase):
     def test_an_ex_holders_listing_matches_no_one(self):
         w, board = world()
         w.held_changed([holder("a")], board)  # a no longer holds T: their listing still asks for it
-        self.assertNotIn(frozenset(("a", "b")), pairs(OfflineMatcher().match(board, focus={"a"})))
+        self.assertNotIn(frozenset(("a", "b")), pairs(ai_matcher().match(board, focus={"a"})))
         self.assertIsNone(w.exit_introduction(P("a", "b"), board))
 
     def test_holders_only_waits_for_a_crowd_that_could_meet(self):
@@ -508,7 +507,7 @@ class Audit(unittest.TestCase):
         self.assertIn("A15", {f["audit"] for f in got["findings"]})
 
     def test_the_audit_compares_the_board_with_the_store(self):
-        s = DemoSession(seed=3, agent=None, people=30, matchmaker="rules")
+        s = DemoSession(seed=3, agent=None, people=30)
         s.run_inline = True
         s.verify("A", "Ana", born(30), "woman")
         Phones.listed(None, s, "A", "Ana")
@@ -528,7 +527,7 @@ class Audit(unittest.TestCase):
 
 class Phones(unittest.TestCase):
     def session(self, store=None, key=None):
-        s = DemoSession(seed=3, agent=None, people=30, matchmaker="rules", store=store, account_key=key)
+        s = DemoSession(seed=3, agent=None, people=30, store=store, account_key=key)
         s.run_inline = True
         return s
 
@@ -852,7 +851,7 @@ class PhoneOwn(unittest.TestCase):
     state (TRUST.md #88, #95)."""
 
     def session(self):
-        s = DemoSession(seed=3, agent=None, people=30, matchmaker="rules")
+        s = DemoSession(seed=3, agent=None, people=30)
         s.run_inline = True
         s.verify("A", "Ana", born(30), "woman")
         return s
@@ -1057,7 +1056,7 @@ class Seeded(unittest.TestCase):
     held by simulated people as Person.held only, its code on the presenter's panel alone, revocable."""
 
     def test_simulated_holders_and_the_presenters_code(self):
-        s = DemoSession(seed=3, agent=None, people=200, matchmaker="rules")
+        s = DemoSession(seed=3, agent=None, people=200)
         s.run_inline = True
         holders = [p for p in s.personas.values() if p.person.held and s.board.has_person(p.person.id)]
         self.assertTrue(10 <= len(holders) <= 50, len(holders))

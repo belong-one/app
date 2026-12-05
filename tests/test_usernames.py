@@ -31,7 +31,7 @@ def canary() -> str:
 
 def kept_session(**kw):
     store = AccountStore(":memory:")
-    s = DemoSession(seed=7, agent=None, people=30, matchmaker="rules", store=store,
+    s = DemoSession(seed=7, agent=None, people=30, store=store,
                     account_key=secrets.token_bytes(32), **kw)
     s.run_inline = True
     return s
@@ -273,7 +273,7 @@ class Session(unittest.TestCase):
                              if isinstance(v, (str, dict, list))))
 
     def test_store_less_sessions_keep_none(self):
-        s = DemoSession(seed=7, agent=None, people=30, matchmaker="rules")
+        s = DemoSession(seed=7, agent=None, people=30)
         s.verify("A", "Ines", born(30), "woman", username="nowhere_kept_1")
         self.assertNotIn("nowhere_kept_1", json.dumps(s.state(), default=str))
         with self.assertRaises(DemoError):  # checked even so

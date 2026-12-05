@@ -256,6 +256,11 @@ const ui = {
   mode: "chat",
 };
 const chatFirst = () => ui.mode === "chat" && !tourOn;
+// /chat/<id>: one chat of the person's own in a window of its own (the match card's pop-out button). The server serves
+// it only signed in and only for a connection of that account's own (server.chat_window); this page shows just that chat
+// from the same view as the main page (GET /me/phone), live, with its own Send.
+const POP = (((typeof location === "object" && location && location.pathname) || "").match(/^\/chat\/([A-Za-z0-9_-]{1,64})$/) || [])[1] || null;
+const popUrl = id => "/chat/" + encodeURIComponent(id);
 // Cards open beside the chat (the owner's choice) on the chat's own screen when the window has room; inline otherwise.
 const sideOn = () => chatFirst() && !ui.page && isDesk() && isWide();
 let pending = 0;       // this page's own requests on their way
@@ -335,6 +340,8 @@ const mineInConcierge = () => conciergeLog().filter(m => m.from === "me").length
 const stillSending = p => !!p && p.mine === p.count();
 const unread = i => { const t = threadOf(i), seen = ui.seen[i.intro_id]; return seen === undefined ? true : t.length > seen && !t[t.length - 1].mine; };
 const foundDot = i => unread(i) && (threadOf(i).length === 0 ? ui.seen[i.intro_id] === undefined : !threadOf(i)[threadOf(i).length - 1].mine);
+// Read but not answered: the last message in the chat is theirs.
+const awaitingReply = i => { const t = threadOf(i); return t.length > 0 && !t[t.length - 1].mine; };
 const markSeen = i => { if (i) ui.seen[i.intro_id] = threadOf(i).length; };
 // Found's order, as a messaging app's: the most recent first, by each chat's latest message; a match nobody has written
 // in yet is the newest of all (it just happened), so it stays on top while its first messages are written. Unread chats
@@ -546,7 +553,7 @@ function sendAvatar() {
 // The chat's looks (the owner's choice), the first the default: each a class on the chat's root (app.css), plus the
 // shared part it takes (cs-lined: a transcript with a prompt or label before each line). The viewer's own convenience,
 // kept in this browser alone (never sent anywhere); what isn't one of these reads as the first.
-const CHAT_STYLES = [["mono", "Mono", "cs-lined"], ["hybrid", "Hybrid", "cs-lined"], ["messenger", "Messenger", ""]];
+const CHAT_STYLES = [["hybrid", "Hybrid", "cs-lined"], ["mono", "Mono", "cs-lined"], ["messenger", "Messenger", ""]];
 const CHAT_STYLE_KEY = "belong.chatStyle";
 const chatStyleOf = k => CHAT_STYLES.some(([a]) => a === k) ? k : CHAT_STYLES[0][0];
 let chatStyle = chatStyleOf(store.get(CHAT_STYLE_KEY));
@@ -719,7 +726,8 @@ function listingProfileHtml(l, top) {
     : `<div class="body-s hidden-row">${esc(f.label)}: <button class="fact${on(f.key)}" id="fact-${esc(l.id)}-${esc(f.key)}" data-act="edit" data-lid="${esc(l.id)}" data-key="${esc(f.key)}" aria-label="Change ${esc(low(f.label))}: ${esc(shownText(f.key, f.value))}">${esc(shownText(f.key, f.value))}</button></div>`;
   const entry = l.entry;
   const ready = canSave(c, l), busy = l.agent_busy || pending > 0;
-  const draft = statusOf(l) === "draft";
+  const draft = statusOf(l) === "draft", saving = isInflight("submit", l.id);
+  const savingLine = text => `<span class="caption text-ai grow" role="status">${text}</span>`;
   return `<div class="profile-top${fade}">${top || ""}
       ${entry && !entry.accepted ? `<div class="notice body-s" style="background: var(--accent-error-muted); padding: var(--space-3); border-radius: var(--radius-md)">${(entry.problems || []).map(esc).join("<br>")}</div>` : ""}
       <div class="hello">${helloHtml()}${something && sentences.length ? `<p class="in-words">${sentences.map(sentence).join(" ")}</p>` : ""}${wordEdit}</div>
@@ -730,9 +738,12 @@ function listingProfileHtml(l, top) {
         <div class="hidden-note" style="margin-top: var(--space-2)">Used for matching, never shown</div></div>` : ""}
     ${draft ? `<div class="profile-details"><div class="progress-row"><span class="caption secondary">${done === total ? "Ready to start matching" : `${done} of ${total} complete`}</span>
         <div class="progress" role="progressbar" aria-label="Profile complete" aria-valuemin="0" aria-valuemax="${total}" aria-valuenow="${done}"><span style="width:${total ? Math.round(100 * done / total) : 0}%"></span></div></div>
-      <div class="row" style="margin-top: var(--space-4)"><span class="grow"></span><button class="btn secondary sm" data-primary id="start-${esc(l.id)}" data-act="submit" data-lid="${esc(l.id)}" ${ready && !busy ? "" : "disabled"}>Start matching</button></div></div>`
-      : l.unsaved ? `<div class="profile-details"><div class="row"><span class="caption secondary grow">Matching sees your changes once you save them.</span><button class="btn secondary sm" data-primary id="save-${esc(l.id)}" data-act="submit" data-lid="${esc(l.id)}" ${ready && !busy ? "" : "disabled"}>Save changes</button></div></div>` : ""}`;
+      <div class="row" style="margin-top: var(--space-4)">${saving ? savingLine("Starting matching") : `<span class="grow"></span>`}<button class="btn secondary sm" data-primary id="start-${esc(l.id)}" data-act="submit" data-lid="${esc(l.id)}" ${saving ? `aria-busy="true" ` : ""}${ready && !busy && !saving ? "" : "disabled"}>Start matching</button></div></div>`
+      : l.unsaved || saving ? `<div class="profile-details"><div class="row">${saving ? savingLine("Saving your changes") : `<span class="caption secondary grow">Matching sees your changes once you save them.</span>`}<button class="btn secondary sm" data-primary id="save-${esc(l.id)}" data-act="submit" data-lid="${esc(l.id)}" ${saving ? `aria-busy="true" ` : ""}${ready && !busy && !saving ? "" : "disabled"}>Save changes</button></div></div>` : ""}`;
 }
+// The suggestion a row's button was drawn for, by its key and value (never its place in the list).
+function sugOf(el) { return ((P && P.info_suggested) || []).find(y => y.key === el.dataset.key && y.value === el.dataset.value); }
+
 // The person's main profile (Your info): what's true about them everywhere; each new listing starts from it.
 function mainProfileHtml() {
   const items = (P && P.info) || [];
@@ -757,6 +768,17 @@ function mainProfileHtml() {
   const birthday = born ? `<div class="body-s hidden-row">Birthday: <span class="fact">${esc(new Date(born[0], born[1] - 1, born[2]).toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" }))}</span></div>`
     : addBirthday ? `<div class="fact-row"><label class="label tertiary" for="me-birthday">Birthday</label><span class="row"><input class="input" id="me-birthday" type="date" autocomplete="bday" value="${esc(ui.birthday || "")}" data-on-input="birthday" data-on-change="birthday"><button class="btn secondary sm" id="me-birthday-save" data-act="save-birthday">Save</button></span></div>` : "";
   const facts = shown.filter(i => i !== city || isEd(i));
+  // What a listing's chat heard them say about themselves: suggested, never in their profile until they add it (one
+  // tap) or let it go. A hidden one sits in the hidden band's look. Never coral: Add is secondary, Dismiss ghost.
+  const suggested = (P && P.info_suggested) || [];
+  const from = x => { const l = ((P && P.listings) || []).find(y => y.id === x.listing); return l && l.title ? `From ${l.title}` : "From a listing's chat"; };
+  const sugRow = (x, n) => `<div class="fact-row suggest-row"><span class="grow"><span class="label tertiary">${esc(x.label)}</span> <span class="body-s">${esc(x.value)}</span><br><span class="caption tertiary">${esc(from(x))}</span></span>
+      <span class="row"><button class="btn secondary sm" id="sug-add-${n}" data-act="info-accept" data-key="${esc(x.key)}" data-value="${esc(x.value)}" aria-label="Add ${esc(x.value)} to your profile">Add</button><button class="btn ghost sm" id="sug-no-${n}" data-act="info-dismiss" data-key="${esc(x.key)}" data-value="${esc(x.value)}" aria-label="Dismiss ${esc(x.value)}">Dismiss</button></span></div>`;
+  const sugShown = suggested.map((x, n) => x.visibility === "hidden" ? "" : sugRow(x, n)).join("");
+  const sugHidden = suggested.map((x, n) => x.visibility === "hidden" ? sugRow(x, n) : "").join("");
+  const suggestions = (sugShown ? `<div class="profile-details suggested"><p class="label secondary" style="margin:0 0 var(--space-2)">Suggested for your profile</p>${sugShown}</div>` : "")
+    + (sugHidden ? `<div class="hidden-band suggested"><div class="row"><span class="label grow">Suggested for your profile</span>${badge("ai", "Hidden")}</div>${sugHidden}
+      <div class="hidden-note" style="margin-top: var(--space-2)">Not used until you add it, never shown</div></div>` : "");
   // Their public badges they hold, drawn as badges; hovering or focusing one says what it means (one line Belong's AI
   // wrote once for the badge, the same for everyone, through the Warden's check) and how it was verified, in Belong's
   // fixed words (badges.proven_line). Never its severity, which is Belong's own.
@@ -770,6 +792,7 @@ function mainProfileHtml() {
   return `<div class="profile-top"><div class="hello">${helloHtml(true)}${badgeRows}${sentence}${city && isEd(city) ? editorFor(city) : ""}</div></div>
     <div class="profile-details"><div class="facts">${age}${gender}${facts.filter(i => i !== city).map(row).join("")}</div>
       ${!items.length ? `<p class="body-s secondary" style="margin:0">Tell your agent about yourself: where you live, what you do, the languages you speak.</p>` : ""}</div>
+    ${suggestions}
     ${hidden.length || birthday ? `<div class="hidden-band"><div class="row"><span class="label grow">Other people never see this</span>${badge("ai", "Hidden")}</div>
       ${birthday}${hidden.map(i => isEd(i) ? editorFor(i) : `<div class="body-s hidden-row">${esc(i.label)}: <button class="fact" id="fact-me-${esc(id(i))}" data-act="edit-info" data-id="${esc(id(i))}" aria-label="Change ${esc(low(i.label))}: ${esc(val(i.values))}">${esc(val(i.values))}</button></div>`).join("")}
       <div class="hidden-note" style="margin-top: var(--space-2)">Used for matching, never shown</div></div>` : ""}`;
@@ -850,6 +873,11 @@ const refButton = (g, on, panel) => `<button class="ref-btn${on ? " on" : ""}" i
 // one it falls back to changes nothing. While they work in the panel (focus there, or an editor open) a newer one waits
 // behind its line's control and opens once they have left the panel.
 let sideNow = { group: null, atEnd: [] }, sideShown = null;
+function typingInSide() {
+  if (ui.editing) return true;
+  const ae = document.activeElement, side = $("chat-side");
+  return !!(ae && side && side.contains && side.contains(ae) && (ae.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName)));
+}
 function inSide() {
   if (ui.editing) return true;
   const ae = document.activeElement, side = $("chat-side");
@@ -858,8 +886,11 @@ function inSide() {
 function sideFor(groups, atEnd) {
   const S = ui.side, latest = groups.length ? groups[groups.length - 1].key : null;
   const newer = !!latest && !S.known[latest];
+  // A reply with one thing to open opens it at once, over what they're looking at (the owner's choice), unless they're
+  // typing or changing something in the panel (typingInSide): that waits, as any newer reply does while they work there.
+  const single = newer && groups[groups.length - 1].labels.length === 1;
   for (const g of groups) S.known[g.key] = true;
-  if (newer && sideShown && !S.closed && inSide()) { S.pick = S.pick || sideShown; S.held = true; }
+  if (newer && sideShown && !S.closed && (single ? typingInSide() : inSide())) { S.pick = S.pick || sideShown; S.held = true; }
   else if (newer) { S.pick = null; S.closed = false; S.from = null; S.held = false; }
   else if (S.held && !inSide()) { S.pick = null; S.from = null; S.held = false; }
   const byKey = k => groups.find(g => g.key === k) || null;
@@ -919,8 +950,7 @@ function personalPrompts() {
   const mine = [];
   for (const l of order) {
     const t = low(titleOf(l)), key = "l-" + idPart(l.id), st = statusOf(l);
-    if (st === "live") {
-      mine.push([key + "-matches", `Any new matches for ${t}?`]);
+    if (st === "live") {  // new matches: the one fixed "Any new matches?" (the owner's choice), not one per listing
       if (questionsOf(l).length) mine.push([key + "-questions", `Any new questions for ${t}?`]);
     } else if (st === "paused") mine.push([key + "-resume", `Resume ${t}`]);
     else if (canSave({ draft: l.draft }, l)) mine.push([key + "-start", `Start matching for ${t}`]);
@@ -984,12 +1014,14 @@ function notifications() {
       : ["questions", q === 1 ? "You have a question from Belong" : "You have questions from Belong", "Any new questions?", q]);
   }
   const found = foundAll(), first = i => { const n = i.view && i.view.fields && i.view.fields.first_name; return typeof n === "string" ? n.trim() : ""; };
-  for (const i of found.filter(foundDot).sort(foundOrder)) {
+  // A chat stays here while the last word is theirs (the owner's choice): unread, or read and not yet answered.
+  for (const i of found.filter(i => foundDot(i) || awaitingReply(i)).sort(foundOrder)) {
     const n = first(i), one = nameable(n) && found.filter(o => first(o).toLowerCase() === n.toLowerCase()).length === 1;
     // How many of theirs came since the person last read it (the dot's own rule): a new connection has none yet.
     const t = threadOf(i), from = ui.seen[i.intro_id] === undefined ? 0 : ui.seen[i.intro_id];
     const k = t.slice(from).filter(m => !m.mine).length;
     const shown = !t.length ? (one ? `You're connected with ${n}` : "You have a new connection")
+      : !foundDot(i) ? (one ? `${n} is waiting for your reply` : "A chat is waiting for your reply")
       : `You have ${k > 1 ? "new messages" : "a new message"}${one ? ` from ${n}` : ""}`;
     out.push(one ? ["c-" + idPart(i.intro_id), shown, `Open my chat with ${n}`, t.length] : ["connections", shown, "Show my connections", t.length]);
   }
@@ -1074,7 +1106,8 @@ function conciergeBubbles() {
   const cardAt = {}, aboutAt = {}, asked = askedIn(log);
   if (chatFirst()) log.forEach((m, n) => {
     const named = [...(m.from === "agent" && Array.isArray(m.listings) ? m.listings : []), ...refsOf(m).filter(c => c.kind === "listing").map(c => c.id)];
-    for (const id of named) if (L(id)) cardAt[id] = n;
+    // A listing whose profile isn't made yet (hasProfile) gets no card and no link until it is (the owner's choice).
+    for (const id of named) if (L(id) && hasProfile(L(id))) cardAt[id] = n;
     for (const id of [m.lid, m.led]) if (id && L(id) && hasProfile(L(id))) aboutAt[id] = n;
   });
   for (const id of Object.keys(aboutAt)) if (!(id in cardAt)) cardAt[id] = aboutAt[id];
@@ -1170,14 +1203,23 @@ function messageRows(i) {
 }
 // A connection's chat inside its card in the main chat: the same messages, reactions and composer as Found's.
 function chatThreadHtml(i) {
-  return `<div class="thread chat-thread" data-chat-thread="${esc(i.intro_id)}"><div class="thread-pane" role="log" aria-live="polite" aria-label="Chat with ${esc(nameOf(i))}" data-scroll="clog-${esc(i.intro_id)}" data-log>
+  // Its header's pop-out button opens this chat in a window of its own (pop-chat); the link itself is the way when a
+  // popup is blocked.
+  const pop = `<a class="icon-sq chat-pop" id="cpop-${esc(i.intro_id)}" href="${esc(popUrl(i.intro_id))}" target="_blank" data-act="pop-chat" data-id="${esc(i.intro_id)}" aria-label="Open chat in a new window" title="Open chat in a new window">${NEW_TAB}</a>`;
+  return `<div class="thread chat-thread" data-chat-thread="${esc(i.intro_id)}"><div class="chat-thread-head"><span class="caption secondary">Chat with ${esc(nameOf(i))}</span>${pop}</div><div class="thread-pane" role="log" aria-live="polite" aria-label="Chat with ${esc(nameOf(i))}" data-scroll="clog-${esc(i.intro_id)}" data-log>
       <p class="caption tertiary thread-note">You both said yes. Only the two of you can see this conversation.</p>${messageRows(i)}</div>${composerHtml(i.intro_id, "Message " + nameOf(i))}</div>`;
 }
 function threadHtml(i, where) {
   const back = where === "phone" ? `<button class="btn ghost sm back" id="back-btn" aria-label="Back" data-act="phone-back"><span class="back-chev" aria-hidden="true"></span></button>` : "";
-  const head = where === "phone" ? `<div class="thread-head">${back}${avatar(nameOf(i))}<div class="grow"><span class="heading-s">${esc(nameOf(i))}</span><span class="caption secondary">for ${esc(low(titleOf(i.listing)))}</span></div></div>` : "";
+  const head = where === "phone" || where === "pop" ? `<div class="thread-head">${back}${avatar(nameOf(i))}<div class="grow"><span class="heading-s">${esc(nameOf(i))}</span><span class="caption secondary">for ${esc(low(titleOf(i.listing)))}</span></div></div>` : "";
   return `<div class="thread${where === "desk" ? " in-group-thread" : ""}">${head}<div class="thread-pane" role="log" aria-live="polite" aria-label="Chat with ${esc(nameOf(i))}" data-scroll="log-${esc(i.intro_id)}" data-log>
       <p class="caption tertiary thread-note">You both said yes. Only the two of you can see this conversation.</p>${messageRows(i)}</div>${composerHtml(i.intro_id, "Message " + nameOf(i))}</div>`;
+}
+// The chat's own window (/chat/<id>): that one chat and nothing else of the page.
+function popHtml() {
+  const i = F(POP);
+  document.title = i ? `${nameOf(i)} on Belong` : "Belong";
+  return `<main class="pop-chat">${i ? threadHtml(i, "pop") : `<p class="empty-line">This chat isn't available.</p>`}</main>`;
 }
 function personHtml(i) {
   if (!i) return `<p class="empty-line">No one selected</p>`;
@@ -1804,7 +1846,8 @@ function render() {
   if (conciergeVisible()) ui.cSeen = agentLines();
   if (isDesk() && ui.nav === "found" && !ui.page) markSeen(ui.thread && F(ui.thread));
   if (!isDesk() && ui.phone.screen === "chat") markSeen(F(ui.phone.chat));
-  app.innerHTML = chatFirst() ? chatHtml() : isDesk() ? deskHtml() : phoneHtml();
+  if (POP) markSeen(F(POP));
+  app.innerHTML = POP ? popHtml() : chatFirst() ? chatHtml() : isDesk() ? deskHtml() : phoneHtml();
   // A chat on screen in its card in the main chat is read, as one open on Found is.
   if (chatFirst() && app.querySelectorAll) app.querySelectorAll("[data-chat-thread]").forEach(el => markSeen(F(el.dataset.chatThread)));
   applyWidths();
@@ -1828,6 +1871,7 @@ function render() {
   }
   ui.caretEnd = false;
   applyPrimary();
+  markInflight();
   if (window.BelongTour && window.BelongTour.afterRender) window.BelongTour.afterRender();
 }
 const logObserver = typeof ResizeObserver === "function" ? new ResizeObserver(entries => entries.forEach(e => { const el = e.target; if (el.dataset.atBottom === "1") el.scrollTop = el.scrollHeight; })) : null;
@@ -2043,10 +2087,11 @@ async function submitListing(lid) {
   const d = l.draft, wasListed = l.listed;
   const listing = { intent_text: d.intent_text, exactness: d.exactness,
     fields: d.fields.filter(f => f.enabled && hasValue(f.value)).map(f => ({ key: f.key, value: f.value, visibility: f.visibility, confirmed: !!f.confirmed, ...definition(f) })) };
-  if (await act("submit", { listing_id: lid, listing })) {
+  const out = await act("submit", { listing_id: lid, listing });
+  if (out) {
     const now2 = L(lid);
     if (now2 && now2.entry && !now2.entry.accepted) { toast((now2.entry.problems || []).join(" ") || "That change wasn't accepted."); return; }
-    if (now2 && now2.listed) toast(wasListed ? "Your changes are live." : "Your listing is live.");
+    if (now2 && now2.listed && !(out && out.result === "unchanged")) toast(wasListed ? "Your changes are live." : "Your listing is live.");
   }
 }
 function toggleTheme() {
@@ -2165,6 +2210,11 @@ const ACTS = {
   "answer-ages": el => { const k = `${el.dataset.lid}-${el.dataset.q}`, lo = $("fu-min-" + k), hi = $("fu-max-" + k);
     act("answer", { listing_id: el.dataset.lid, question_id: el.dataset.q, answer: { min: +(lo && lo.value), max: +(hi && hi.value) } }); },
   // From the chat, a chat with a match opens on the dashboard's Found (the chat has no threads of its own yet).
+  // A window sized for a chat, from the click itself; if a blocker stops it, the link opens the chat as links do.
+  "pop-chat": (el, e) => {
+    const w = window.open ? window.open(popUrl(el.dataset.id), "belong-chat-" + el.dataset.id, "popup,width=440,height=680") : null;
+    if (w) { if (e && e.preventDefault) e.preventDefault(); try { w.focus(); } catch (err) { /* fine unfocused */ } }
+  },
   "open-chat": el => { const id = el.dataset.id; if (!F(id)) return; if (chatFirst()) goMode("dashboard"); openChat(id); },
   "open-concierge": () => openConcierge(),
   "edit": el => startEdit(el.dataset.lid, el.dataset.key),
@@ -2224,6 +2274,9 @@ const ACTS = {
       toast(made && made.listed && shownIntros(made).some(i => i.status === "waiting" || i.status === "connected")
         ? "Match sent with your yes. You're connected if they say yes too." : "Listing made from your info.");
     } },
+  // A suggestion's buttons carry its key and value, never its place in a list that may have changed since.
+  "info-accept": el => { const x = sugOf(el); if (x) act("info_accept", { key: x.key, value: x.value }); },
+  "info-dismiss": el => { const x = sugOf(el); if (x) act("info_dismiss", { key: x.key, value: x.value }); },
   "opp-dismiss": el => { delete ui.oppPicks[el.dataset.id]; act("dismiss_opportunity", { id: el.dataset.id }); },
   "suggest-dismiss": () => act("dismiss_suggestion", {}),
   "phone-go": el => phoneGo({ screen: el.dataset.screen, lid: el.dataset.lid }),
@@ -2328,6 +2381,24 @@ const DOWNS = {
   },
 };
 const within = el => !!(el && el.closest && el.closest("#app, #toast"));
+// A tap that sends something to Belong (an action that starts a request, act) leaves its button disabled and busy until
+// Belong answers, through every redraw meanwhile: more taps on it send nothing. Keyed by what the button does and to
+// what, so the same button drawn again is still the busy one.
+const inflight = new Set();
+const actKey = el => ["act", "lid", "id", "key", "n"].map(k => el.dataset[k] || "").join("|");
+const isInflight = (name, lid) => [...inflight].some(k => k.startsWith(`${name}|${lid || ""}|`));
+function markInflight() {
+  if (!inflight.size || !document.querySelectorAll) return;
+  document.querySelectorAll("[data-act]").forEach(el => { if (inflight.has(actKey(el))) { el.setAttribute("disabled", ""); el.setAttribute("aria-busy", "true"); } });
+}
+function runAct(el, e) {
+  const k = actKey(el);
+  if (inflight.has(k)) return;
+  const before = pending, out = ACTS[el.dataset.act](el, e);
+  if (pending <= before || !out || typeof out.then !== "function") return;
+  inflight.add(k); render();
+  out.then(() => {}, () => {}).then(() => { inflight.delete(k); render(); });
+}
 document.addEventListener("click", e => {
   lastInput = now();
   const t = e.target, el = t && t.closest ? t.closest("[data-act]") : null;
@@ -2336,7 +2407,7 @@ document.addEventListener("click", e => {
   if (ui.menu && !(t.closest && t.closest(".menu, .menu-btn, .rail-me, .user-chip"))) { ui.menu = false; again = true; }
   if (ui.csOpen && !(t.closest && t.closest(".rail-cs-wrap"))) { ui.csOpen = false; again = true; }
   if (ui.gear && !(t.closest && t.closest(".gear-pop, .gear"))) { ui.gear = false; ui.gearConfirm = false; again = true; }
-  if (el && within(el) && ACTS[el.dataset.act]) { ACTS[el.dataset.act](el, e); return; }
+  if (el && within(el) && ACTS[el.dataset.act]) { runAct(el, e); return; }
   if (again && document.body.contains(t)) render();
 });
 document.addEventListener("mouseover", e => { if (ui.csShut && !(e.target.closest && e.target.closest(".rail-cs-wrap"))) { ui.csShut = false; const w = document.querySelector(".rail-cs-wrap.shut"); if (w) w.classList.remove("shut"); } });
@@ -2434,7 +2505,7 @@ async function startReal(opened = true, first = null) {
   if (opened) await act("app_opened", {});
   // A draft they were describing to the Concierge when the page was last open, with no profile yet: carry on with it.
   const cur = L(P && P.current);
-  if (cur && !hasProfile(cur) && (cur.chat || []).some(m => m.from === "me" || m.from === "main")) ui.drafting = { lid: cur.id };
+  if (cur && !POP && !hasProfile(cur) && (cur.chat || []).some(m => m.from === "me" || m.from === "main")) ui.drafting = { lid: cur.id };
   render(); schedule();
   realTransport.account().then(a => { account = a; render(); }).catch(() => {});
 }
@@ -2468,6 +2539,8 @@ async function mount() {
   // The tour link (/#tour) starts the tour at once, for anyone signed in; the name leaves the address so a reload
   // opens their own Belong. The tour is never offered by itself for now (the owner's choice: a new tour showing the way to the dashboard comes
   // later); Settings' Tour row and the tour link start it, on the dashboard's layout alone.
+  // The chat's own window is only that chat: no tour, and opening it isn't opening the app.
+  if (POP) { await startReal(false, data); return; }
   const linked = location.hash === "#tour";
   if (linked) history.replaceState(null, "", location.pathname + location.search);
   if (linked && window.BelongTour && isDesk()) { window.BelongTour.start(); return; }

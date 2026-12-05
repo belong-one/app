@@ -1100,6 +1100,30 @@ S = states[2]; renderPhone("A");""")
         ready = self.phone(self.ready, then='cur("A").chatMin = true; renderPhone("A");')
         self.assertNotIn("disabled", re.search(r"<button class=\"btn sm\"[^>]*onclick=\"submit\('A'\)\"", ready["after"]).group(0))
 
+    def test_start_matching_is_busy_until_belong_answers_and_more_taps_send_nothing(self):
+        """A slow answer: from the first tap the button is disabled and busy, the phone says what it's doing in the
+        agent's color (announced), and tapping again sends nothing."""
+        import re
+        out = self.phone(self.ready, then='cur("A").chatMin = true; renderPhone("A"); submit("A"); submit("A"); submit("A");')
+        self.assertEqual([c[0] for c in out["calls"]], ["/api/submit"])
+        button = re.search(r"<button class=\"btn sm\"[^>]*onclick=\"submit\('A'\)\"", out["after"]).group(0)
+        self.assertIn("disabled", button)
+        self.assertIn('aria-busy="true"', button)
+        self.assertIn('role="status">Starting matching<', out["after"])
+
+    def test_a_live_listing_offers_save_changes_only_with_something_to_save(self):
+        import re
+        live = copy.deepcopy(self.ready)
+        live["phones"]["A"]["listings"][0].update(listed=True, unsaved=False)
+        submit_button = r"onclick=\"submit\('A'\)\""
+        out = self.phone(live, then='cur("A").chatMin = true; renderPhone("A");')
+        self.assertIsNone(re.search(submit_button, out["after"]))
+        out = self.phone(live, then='cur("A").chatMin = true; cur("A").draft.intent_text = "Selling my sofa."; renderPhone("A");')
+        self.assertIn("Save changes", out["after"])
+        live["phones"]["A"]["listings"][0]["unsaved"] = True
+        out = self.phone(live, then='cur("A").chatMin = true; renderPhone("A");')
+        self.assertIn("Save changes", out["after"])
+
     def test_once_kept_the_peek_says_the_agent_is_updating_the_profile(self):
         """The server answers a kept change with the agent at work: the chat steps down to its peek, which says so (the
         phone's own words, announced), and the profile stays in front of the person, who can keep editing."""

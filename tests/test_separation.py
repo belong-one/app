@@ -1,8 +1,8 @@
 """Real accounts and the demo are apart (DemoSession(real=True), server.APP and server.SESSION, separation_problems;
-TRUST.md #127, #128): no synthetic people with real accounts, only seated accounts' listings on their board, the rules
-Matchmaker only whatever the environment says, as each person's own agent OpenAI's model (with OPENAI_API_KEY) or the
-rules and never Claude, separate stores and keys, and a token of one never
-works on the other. Sessions over stores in memory; no network."""
+TRUST.md #127, #128): no synthetic people with real accounts, only seated accounts' listings on their board, matched by
+the Matchmaker AI behind the same Warden checks as the demo, as each person's own agent OpenAI's model (with
+OPENAI_API_KEY) or the rules and never Claude, separate stores, keys and Matchmakers, and a token of one never works on
+the other. Sessions over stores in memory; stand-in judges and embedders; no network."""
 from __future__ import annotations
 
 import os
@@ -15,7 +15,6 @@ from belong.accounts import AccountStore
 from belong.agent_openai import OpenAIAgent
 from belong.demo import DemoError, DemoSession
 from belong.matching.hybrid import LLMMatcher
-from belong.matching.matcher import OfflineMatcher
 
 
 def real(**kw):
@@ -36,22 +35,60 @@ class RealSession(unittest.TestCase):
                 tool()
         s.store.close()
 
-    def test_rules_only_whatever_the_environment_says(self):
-        seen = []
-        judge = lambda request: seen.append(request) or {"pairs": [], "hunts_one_person": []}
-        with self.assertRaises(ValueError):
-            DemoSession(people=0, real=True, matchmaker=judge)
-        with self.assertRaises(ValueError):
-            DemoSession(people=0, real=True, matchmaker="ai")
-        with mock.patch.dict(os.environ, {"BELONG_MATCHMAKER": "ai", "OPENAI_API_KEY": "sk-test-not-a-key",
-                                          "BELONG_AGENT": "openai"}):
-            s = real()
-            self.assertIsInstance(s.matcher, OfflineMatcher)
-            self.assertIsNone(s._judge)
-            self.assertIsInstance(s.llm, OpenAIAgent)  # their own agent: OpenAI's model, never Claude (TRUST #132)
-            s.reset()
-            self.assertIsInstance(s.matcher, OfflineMatcher)
-            self.assertIsInstance(s.llm, OpenAIAgent)
+    def test_real_accounts_use_the_matchmaker_ai_behind_the_wardens_check(self):
+        """Real accounts are matched by the Matchmaker AI like the demo (TRUST.md #128): every request to its judge and
+        embedder passes the Warden's check first (_judge_screen, _embed_screen), carries no hidden detail, first name
+        or id, and is audited (A8, A32)."""
+        judged, embedded = [], []
+
+        def judge(request):
+            judged.append(request)
+            return probe.agreeable_judge(request)
+
+        def embedder(request):
+            embedded.append(request)
+            return probe.stand_in_embedder(request)
+        s = probe._real_world(5, judge, embedder)
+        self.assertIsInstance(s.matcher, LLMMatcher)
+        self.assertIsNotNone(s.matcher.judge)
+        screens = []
+        with mock.patch.object(s.warden, "exit_judge_request", wraps=s.warden.exit_judge_request) as jr, \
+                mock.patch.object(s.warden, "exit_embed_request", wraps=s.warden.exit_embed_request) as er:
+            with s.lock:
+                a, b = probe._real_account(s, "Odile"), probe._real_account(s, "Bea")
+                probe._real_listing(s, a, "Odile", "a chess partner")
+                probe._real_listing(s, b, "Bea", "a chess partner")
+                s.run_matchmaker()
+            screens = [jr.call_count, er.call_count]
+        self.assertEqual(len(s.intros), 1)
+        self.assertTrue(judged and embedded)
+        self.assertEqual(screens, [len(judged), len(embedded)])  # each one checked by the Warden first
+        sent = repr(judged + embedded).lower()
+        self.assertNotIn("odile", sent)
+        self.assertNotIn("bea'", sent)
+        report = s._leak_report()
+        self.assertTrue(report["ok"], report["findings"])
+        self.assertGreater(report["checked"]["judge_requests"], 0)
+        self.assertGreater(report["checked"]["embed_requests"], 0)
+        # A request the Warden refuses never reaches the judge.
+        self.assertFalse(s._judge_screen({"focus": "a", "candidates": ["b"], "listings": {}}))
+        s.store.close()
+
+    def test_without_a_matchmaker_ai_nothing_is_matched_and_staff_are_told(self):
+        s = probe._real_world(5)
+        s._matchmaker_choice = None
+        s._judge = None
+        s.matcher, s.matchmaker_status = s._make_matchmaker()
+        with s.lock:
+            a, b = probe._real_account(s, "Odile"), probe._real_account(s, "Bea")
+            probe._real_listing(s, a, "Odile", "a chess partner")
+            probe._real_listing(s, b, "Bea", "a chess partner")
+            s.run_matchmaker()
+        self.assertEqual(s.intros, {})
+        self.assertEqual(s.admin_state()["matchmaker"], "Matching is off: no Matchmaker AI")
+        s.store.close()
+
+    def test_their_own_agent_is_openais_or_the_rules_never_claude(self):
         with mock.patch.dict(os.environ, {"OPENAI_API_KEY": "sk-test-not-a-key", "BELONG_AGENT": "claude"}):
             t = real()
             self.assertIsInstance(t.llm, OpenAIAgent)  # BELONG_AGENT isn't read for real accounts
@@ -61,13 +98,6 @@ class RealSession(unittest.TestCase):
             t = real()
             self.assertIsNone(t.llm)  # no key: the rules, never Claude
             t.store.close()
-        s.matcher = LLMMatcher(judge, rules=OfflineMatcher())  # forced in by hand
-        self.assertFalse(s._judge_screen({"focus": "a", "candidates": ["b"], "listings": {}}))
-        with self.assertRaises(DemoError):
-            s._off_lock(judge)
-        self.assertEqual(seen, [])
-        self.assertEqual(s._judge_sent()[0] or [], [])
-        s.store.close()
 
     def test_two_real_accounts_match_and_a_planted_listing_meets_nobody(self):
         s = probe._real_world(3)
@@ -123,6 +153,8 @@ class TwoSessions(unittest.TestCase):
         self.assertIn("the account site and the demo share a store", server.separation_problems(shared, demo))
         app.llm = object()
         self.assertIn("real accounts have an agent other than OpenAI's", server.separation_problems(app, demo))
+        app.matcher = demo.matcher
+        self.assertIn("the account site and the demo share a Matchmaker", server.separation_problems(app, demo))
         app.store.close()
         demo.store.close()
 

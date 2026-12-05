@@ -11,7 +11,6 @@ import os
 import random
 import tempfile
 import unittest
-from types import SimpleNamespace
 from unittest import mock
 
 from belong import probe, server
@@ -197,56 +196,171 @@ class TestPeople(unittest.TestCase):
         self.assertIn("A25", [f["audit"] for f in s._leak_report()["findings"]])
 
 
+def nearly_for_test_person(request):
+    """A stand-in Matchmaker AI: the test person's own wants (a go teacher) are only nearly met ("close"); every other
+    direction is a match."""
+    ls = request["listings"]
+    say = lambda e: "close" if e.get("looking_for") == "a go teacher" else "match"  # noqa: E731
+    return {"pairs": [{"candidate": c, "focus_wants": say(ls[request["focus"]]), "candidate_wants": say(ls[c]),
+                       "fit": 0.8} for c in request["candidates"]], "hunts_one_person": []}
+
+
+nearly_for_test_person.answers_at_once = True
+
+
+class AlwaysNo(random.Random):
+    def random(self):
+        return 0.99
+
+
+class CloseMatchesForTestPeople(unittest.TestCase):
+    """Every simulated test person's listing has close matches on (the owner's choice); real accounts' stay off."""
+
+    def setUp(self):
+        self.s = probe._real_world(4, judge=nearly_for_test_person)
+
+    def tearDown(self):
+        self.s.store.close()
+
+    def close_match(self, rng):
+        s = self.s
+        tester = person(name="Noor", wants="a go teacher")
+        tester["listing"]["fields"] = [f for f in tester["listing"]["fields"] if f["key"] != "offering"] + [
+            {"key": "offering", "value": "a chess partner", "visibility": SHOWN},
+            {"key": "employer", "value": "Quillmoor Works", "visibility": "hidden"}]
+        with s.lock:
+            s.add_test_people([tester])
+            slot = probe._real_account(s, "Odile")
+            lid = probe._real_listing(s, slot, "Odile", "a chess partner")
+            s.rng = rng
+            s.run_matchmaker()
+        return slot, lid
+
+    def test_close_matches_are_on_for_test_people_only(self):
+        slot, lid = self.close_match(AlwaysYes(1))
+        self.assertTrue(self.s.board.listing("test1").notify_close)
+        self.assertFalse(self.s.board.listing("test1").notify_questions)
+        mine = self.s.board.listing(lid)
+        self.assertEqual((mine.notify_close, mine.notify_questions), (False, False))  # a real account's: still off
+        self.assertEqual(self.s.slots[slot].listings[0].prefs["notify_close"], False)
+
+    def test_a_close_match_to_a_test_person_is_answered_and_passed_on(self):
+        s = self.s
+        slot, lid = self.close_match(AlwaysYes(1))
+        self.assertEqual(len(s.intros), 1)
+        intro = next(iter(s.intros.values()))
+        self.assertEqual(intro.one_way_to, "test1")  # only the test person's wants were nearly met
+        self.assertIs(s.decisions.get((intro.intro_id, "test1")), True)  # answered by themselves, through _record
+        self.assertIn(intro.intro_id, s.close_passed)  # the Warden's check at the yes passed it on
+        phone = json.dumps(s.phone_state(slot))
+        self.assertIn(intro.intro_id, phone)  # the real person now sees it, and decides for themselves
+        self.assertNotIn("Quillmoor", phone)  # the test person's hidden detail is never shown
+        self.assertFalse(s.warden.is_connected(intro.intro_id))
+        s.decide(slot, intro.intro_id, True)
+        self.assertTrue(s.warden.is_connected(intro.intro_id))
+        report = s._leak_report()
+        self.assertTrue(report["ok"], report["findings"])
+
+    def test_a_passed_on_close_match_tells_the_real_person_and_drops_no_matches_yet(self):
+        s = self.s
+        tester = person(name="Noor", wants="a go teacher")
+        with s.lock:
+            slot = probe._real_account(s, "Odile")
+            lid = probe._real_listing(s, slot, "Odile", "a chess partner")
+            s.run_matchmaker()
+        mine = s.slots[slot].listings[0]
+        self.assertIn("broaden", [q["question_id"] for q in mine.followups])  # no match yet: asked once
+        self.assertIn("No matches yet", json.dumps(s.phone_state(slot)))
+        with s.lock:
+            s.add_test_people([tester])
+            s.rng = AlwaysYes(1)
+            s.run_matchmaker()
+        intro = next(iter(s.intros.values()))
+        self.assertEqual(intro.one_way_to, "test1")
+        self.assertIn(intro.intro_id, s.close_passed)
+        self.assertNotIn("broaden", [q["question_id"] for q in mine.followups])  # no longer true, so gone
+        self.assertIn("match", [m.get("notice") for m in mine.chat])  # told, as any match reaching them is
+        phone = json.dumps(s.phone_state(slot))
+        self.assertIn(intro.intro_id, phone)
+        self.assertNotIn("No matches yet", phone)
+
+    def test_a_test_persons_no_means_the_real_person_never_learns(self):
+        s = self.s
+        slot, lid = self.close_match(AlwaysNo(1))
+        intro = next(iter(s.intros.values()))
+        self.assertEqual(intro.one_way_to, "test1")
+        self.assertIs(s.decisions.get((intro.intro_id, "test1")), False)
+        self.assertNotIn(intro.intro_id, s.close_passed)
+        self.assertNotIn(intro.intro_id, json.dumps(s.phone_state(slot)))
+        self.assertNotIn("match", [m.get("notice") for m in s.slots[slot].listings[0].chat])  # never told
+        with self.assertRaises(Exception):
+            s.decide(slot, intro.intro_id, True)
+        report = s._leak_report()
+        self.assertTrue(report["ok"], report["findings"])
+
+
+class CandidatesOnly(unittest.TestCase):
+    """A test person's listing is never a focus listing: only a candidate for real people's listings. No pair of two
+    test people and no question about one alone goes to the Matchmaker AI (a stub judge here); a pair of a real
+    listing and a test person's is judged both ways and introduced through the Warden like any other."""
+
+    def setUp(self):
+        self.seen = []
+
+        def judge(request):
+            self.seen.append(request)
+            return probe.agreeable_judge(request)
+        self.s = probe._real_world(3, judge=judge)
+        with self.s.lock:
+            self.s.add_test_people([person(name=n) for n in ("Noor", "Ada", "Bea", "Cyd", "Dee", "Eve")])
+
+    def tearDown(self):
+        self.s.store.close()
+
+    def test_only_real_listings_are_focus_listings_and_real_to_test_pairs_are_judged_both_ways(self):
+        s = self.s
+        with s.lock:
+            slot = probe._real_account(s, "Odile")
+            real = probe._real_listing(s, slot, "Odile", "a chess partner")
+            s.run_matchmaker()
+        tests = set(s.test_people)
+        sent = s.matcher.sent_requests()
+        self.assertTrue(sent)
+        for item in sent:
+            request, labels = item["request"], item["labels"]
+            self.assertEqual(labels[request["focus"]], real)  # every request is about the real listing
+            self.assertTrue(set(labels.values()) - tests)  # never test people alone or together
+        hunts = [item for item in sent if not item["request"]["candidates"]]
+        self.assertEqual([item["labels"][item["request"]["focus"]] for item in hunts], [real])
+        self.assertEqual({p for pair in s.matcher.decisions for p in pair} - tests, {real})
+        for pair, d in s.matcher.decisions.items():
+            self.assertIn(real, pair)
+            self.assertEqual((d["how"], d["judge"][:2]), ("judge", ("match", "match")))  # both directions judged
+        self.assertEqual(len(s.matcher.decisions), len(tests))
+        self.assertTrue(s.intros)  # through the Warden's introduction check
+        self.assertTrue(all(real in (i.person_a, i.person_b) for i in s.intros.values()))
+        self.assertTrue(s._leak_report()["ok"])
+
+    def test_without_the_focus_rule_test_people_would_be_matched_with_each_other(self):
+        """The control: it is the focus handed to the run that keeps them out. Matching the whole board (no focus)
+        sends pairs of two test people and asks about each of them alone."""
+        s = self.s
+        with s.lock:
+            slot = probe._real_account(s, "Odile")
+            probe._real_listing(s, slot, "Odile", "a chess partner")
+            self.seen.clear()
+            s.matcher.match(s.board)
+        tests = set(s.test_people)
+        self.assertTrue(any(set(item["labels"].values()) <= tests for item in s.matcher.sent_requests()))
+        self.assertTrue(any(set(pair) <= tests for pair in s.matcher.decisions))
+
+    def test_with_no_real_listing_nothing_is_sent(self):
+        with self.s.lock, self.assertRaises(Exception):
+            self.s.run_matchmaker()
+        self.assertEqual(self.seen, [])
+
+
 if __name__ == "__main__":
     unittest.main()
 
 
-class LocalMatchmaker(unittest.TestCase):
-    """A local test server's real accounts matched by the Matchmaker AI (server.load_local_matchmaker,
-    DemoSession.use_ai_matchmaker_locally; TRUST.md #163): only with BELONG_LOCAL_MATCHMAKER=ai on a server on this
-    computer alone, refused otherwise, the rules without it, and the server refuses to start with it anywhere else.
-    The judge is a stub over a stub HTTP layer: no network."""
-
-    def setUp(self):
-        from belong import demo
-        from belong.matchmaker_openai import OpenAIJudge
-
-        class Stubbed(OpenAIJudge):
-            def __init__(self):
-                super().__init__(api_key="test", post=lambda *a, **k: {"pairs": []})
-
-        self.patch = mock.patch.object(demo, "OpenAIJudge", Stubbed)
-        self.patch.start()
-        self.s = probe._real_world(4)
-
-    def tearDown(self):
-        self.patch.stop()
-        self.s.store.close()
-
-    def test_on_only_on_this_computer_alone(self):
-        from belong.matching.hybrid import LLMMatcher
-        from belong.matching.matcher import OfflineMatcher
-        on = {"BELONG_LOCAL_MATCHMAKER": "ai"}
-        for host, env in (("0.0.0.0", on), ("127.0.0.1", {}), *(("127.0.0.1", {**on, k: "1"}) for k in server.HOSTED_SETTINGS)):
-            ok, said = quiet(server.load_local_matchmaker, self.s, host, env)
-            self.assertFalse(ok, (host, env))
-            self.assertIsInstance(self.s.matcher, OfflineMatcher)
-            self.assertEqual(bool(env) and "ignored" in said or not env and said == "", True, (host, env))
-        ok, said = quiet(server.load_local_matchmaker, self.s, "127.0.0.1", on)
-        self.assertTrue(ok)
-        self.assertIsInstance(self.s.matcher, LLMMatcher)
-        self.assertIn("Matchmaker AI", said)
-        with self.s.lock:
-            self.s.reset()
-        self.assertIsInstance(self.s.matcher, LLMMatcher)  # kept through a reset
-        clear = {k: "" for k in server.HOSTED_SETTINGS}
-        demo = SimpleNamespace(store=None, real=False)
-        with mock.patch.object(server, "_bound_host", "127.0.0.1"), mock.patch.dict(os.environ, clear):
-            self.assertFalse([p for p in server.separation_problems(self.s, demo) if "rules" in p or "judge" in p])
-        with mock.patch.object(server, "_bound_host", "0.0.0.0"):
-            self.assertTrue([p for p in server.separation_problems(self.s, demo) if "rules" in p])
-
-    def test_the_demo_has_no_local_switch(self):
-        demo = DemoSession(people=0, agent=None)
-        with self.assertRaises(Exception):
-            demo.use_ai_matchmaker_locally()

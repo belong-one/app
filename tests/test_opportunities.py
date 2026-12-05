@@ -145,17 +145,18 @@ class AboutMe(unittest.TestCase):
 class WhatTheRequestShares(unittest.TestCase):
     def test_a_shared_detail_their_info_says_is_carried_and_one_it_doesnt_is_asked(self):
         """A listing whose request both people share something ("both", e.g. its subject): the would-be listing shares
-        it when the person's info says that value in their own words, and otherwise their agent asks for it first."""
+        it when the person's info shows that very value, and otherwise their agent asks for it first (never a guess from
+        words in common)."""
         other = Listing(person_id="o1", intent_text="Looking for a harp tutor.", exactness=0.5, owner_id="o1",
                         updated_at="2026-10-01T00:00:00Z", fields=(
             Field("city", "Oslo", SHOWN, False), Field("country", "Norway", SHOWN, False),
             Field("seeking", "a harp tutor", SHOWN, False), Field("offering", "a harp student", SHOWN, False),
             Field("both:subject", ("harp",), SHOWN, False, "same", (), True)))
-        plays = [{"key": "me:about me", "label": "About me", "values": ["plays harp"], "sensitive": False, "vis": {}}]
+        plays = [{"key": "me:about me", "label": "About me", "values": ["Harp"], "sensitive": False, "vis": {}}]
         cand, _ = your_info.candidate(other, plays, "me1", "Ines", "30-34", "c1", "2026-10-20T09:00:00Z")
         self.assertEqual([list(f.strings()) for f in cand.fields if f.key == "both:subject"], [["harp"]])
         self.assertEqual(your_info.missing_wishes(other, plays), [])
-        cooks = [{"key": "me:about me", "label": "About me", "values": ["cooks"], "sensitive": False, "vis": {}}]
+        cooks = [{"key": "me:about me", "label": "About me", "values": ["plays harp"], "sensitive": False, "vis": {}}]
         self.assertEqual([f.key for f in your_info.missing_wishes(other, cooks)], ["both:subject"])
 
 
@@ -168,7 +169,7 @@ class TheListingAgentStartsFromIt(unittest.TestCase):
         s = session()
         tell(s)
         st = s.slots["A"]
-        s._absorb_info(st)
+        s.phone_state("A")  # a view of their phone gathers nothing into their info
         said = profile_so_far({"your_info": your_info.info_so_far(st.info)})
         self.assertIn("bookbinding", said)
         self.assertIn("Start from it", said)
@@ -184,7 +185,7 @@ class TheInfoChatTakesThingsOut(unittest.TestCase):
         s = session()
         tell(s)
         st = s.slots["A"]
-        s._absorb_info(st)
+        s.phone_state("A")  # a view of their phone gathers nothing into their info
         s.llm = InfoAgent([{"name": "craft", "values": ["marbling"], "hidden": False}])
         s.info_message("A", "I also do marbling.")
         self.assertEqual(sorted(your_info.find(st.info, "me:craft")["values"]), ["bookbinding", "marbling"])
@@ -197,7 +198,7 @@ class TheInfoChatTakesThingsOut(unittest.TestCase):
         s.llm = InfoAgent([], words="Gone.", remove=[{"name": "craft", "value": ""}])
         s.info_message("A", "remove craft altogether")
         self.assertIsNone(your_info.find(st.info, "me:craft"))
-        s._absorb_info(st)
+        s.phone_state("A")  # a view of their phone gathers nothing into their info
         self.assertIsNone(your_info.find(st.info, "me:craft"))  # not gathered back
 
 
@@ -208,12 +209,12 @@ class EditingAnItem(unittest.TestCase):
         s = session()
         tell(s)
         st = s.slots["A"]
-        s._absorb_info(st)
+        s.phone_state("A")  # a view of their phone gathers nothing into their info
         s.edit_info("A", "me:craft", SHOWN, ["letterpress", "marbling"])
         self.assertEqual(sorted(your_info.find(st.info, "me:craft")["values"]), ["letterpress", "marbling"])
         with self.assertRaises(DemoError):
             s.edit_info("A", "me:craft", SHOWN, ["call me on 0612345678"])
-        s._absorb_info(st)
+        s.phone_state("A")  # a view of their phone gathers nothing into their info
         self.assertNotIn("bookbinding", your_info.find(st.info, "me:craft")["values"])
         s.edit_info("A", "me:craft", SHOWN, [])
         self.assertIsNone(your_info.find(st.info, "me:craft"))
@@ -510,7 +511,8 @@ class Limits(unittest.TestCase):
         with mock.patch.object(your_info, "has_live_listing", lambda board, person_id: True):
             s.slots["A"].opportunities = (None, [])
             self.assertEqual(s.phone_state("A")["opportunities"], [])
-        self.assertIn(("opportunity_own_listing", "fail"), [(r.check, r.result) for r in s.warden.receipts])
+        refused = {(r.check, r.result) for r in s.warden.receipts}
+        self.assertTrue({("opportunity_own_listing", "fail"), ("judge_draft", "fail")} & refused)
         lid = live(s)
         self.assertEqual(len(s.phone_state("A")["opportunities"]), OPPORTUNITIES_MAX)
         s.set_active("A", lid, False)  # paused: none again
@@ -647,11 +649,16 @@ class TheAuditOfWouldBeListings(unittest.TestCase):
 class TheSimulation(unittest.TestCase):
     def test_belong_run_audits_real_suggestions_and_opportunity_cards(self):
         from belong.sim import belong_tab
-        tab = belong_tab()
+        from tests.helpers import stub_judge
+        tab = belong_tab(judge=stub_judge)
         self.assertGreater(tab["suggestions"], 0)
         self.assertGreater(tab["opportunities"], 0)
         self.assertTrue(tab["leak_report"]["ok"], tab["leak_report"]["findings"][:5])
         self.assertEqual(tab["leak_report"]["checked"]["opportunities"], tab["opportunities"])
+        # Every request sent to the Matchmaker AI is audited, none let go before the audit reads it (A8; R7 runs).
+        self.assertEqual(tab["judge_dropped"], 0)
+        self.assertGreater(tab["judge_requests"], 0)
+        self.assertEqual(tab["leak_report"]["checked"]["judge_requests"], tab["judge_requests"])
         # And the main agent's questions before opportunities are on (A11, TRUST.md #52).
         self.assertGreater(tab["asks"], 0)
         self.assertEqual(tab["leak_report"]["checked"]["asks"], tab["asks"])

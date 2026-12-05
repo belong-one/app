@@ -1,23 +1,24 @@
-"""The matching order (SPEC §5, §8.2): how two people can meet first, then where (travel distance),
-then what (a word index), with the old rules unchanged after that, and fair ranking at the end."""
+"""The matching order (SPEC §5, §8.2): how two people can meet first, then where (travel distance), then the
+same kind of match, every pair after that the Matchmaker AI's (here the suite's stand-in judge), and fair ranking at
+the end."""
 from __future__ import annotations
 
 import unittest
 from dataclasses import replace
 from unittest import mock
 
-from belong.evaluate import can_meet, compare_narrowing
+from belong.evaluate import can_meet
 from belong.leaks import leak_report
 from belong.matching.contract import Proposal
 from belong.matching.marketboard import Marketboard
-from belong.matching.matcher import (OfflineMatcher, ShownView, _minutes, index_words, parse_intent,
-                                     recently_updated, understood)
+from belong.matching.intent import parse_intent
+from belong.matching.matcher import ShownView, _minutes, recently_updated, understood
 from belong.matching.narrow import meeting_modes, shortlists, within_reach
 from belong.places import km_between, placed
 from belong.schema import HIDDEN, meeting_format, travel_choice
 from belong.synth import draft_listing, generate
 from belong.warden import reason_text
-from tests.helpers import detail, fld, listing, person, warden
+from tests.helpers import ai_matcher, detail, fld, listing, person, warden
 
 SAME_NAME = "Cite two cities with the same name in different countries to make them sound close"
 HIDDEN_COUNTRY = "Word where two people are from a country one of them hides"
@@ -56,7 +57,7 @@ def roommate(pid, city, travel=None, country="Japan"):
 
 
 def pairs(board, **kw):
-    return {frozenset((p.person_a, p.person_b)) for p in OfflineMatcher(**kw).match(board).proposals}
+    return {frozenset((p.person_a, p.person_b)) for p in ai_matcher(**kw).match(board).proposals}
 
 
 class HowTheyMeet(unittest.TestCase):
@@ -65,7 +66,7 @@ class HowTheyMeet(unittest.TestCase):
     def test_meeting_online_skips_place(self):
         w, board = board_of(web("lena", "designer", "London", "United Kingdom", "Online"),
                             web("kenji", "client", "Tokyo", "Japan", "In person or online"))
-        props = OfflineMatcher().match(board).proposals
+        props = ai_matcher().match(board).proposals
         self.assertEqual({frozenset((p.person_a, p.person_b)) for p in props}, {frozenset(("lena", "kenji"))})
         self.assertIn("format", props[0].reason_fields)  # they aren't near each other: how they meet is the reason
         intro = w.exit_introduction(props[0], board)
@@ -77,7 +78,7 @@ class HowTheyMeet(unittest.TestCase):
             _, board = board_of(web("lena", "designer", "Tokyo", "Japan", fmts[0]),
                                 web("kenji", "client", "Tokyo", "Japan", fmts[1]))
             self.assertEqual(pairs(board), set(), fmts)
-            result = OfflineMatcher().match(board)
+            result = ai_matcher().match(board)
             self.assertFalse([f for f in result.followups if f.question_id == "also_offer"], fmts)
 
     def test_both_in_person_in_the_same_city_meet(self):
@@ -98,9 +99,7 @@ class HowTheyMeet(unittest.TestCase):
             self.assertEqual(meeting_format(value), "In person", value)
         self.assertEqual(meeting_format("not in person"), "Online")
         self.assertEqual(meeting_format("not only online"), "In person or online")
-        # With no format shown, a description that says "not online" means in person too.
-        self.assertFalse(parse_intent("Need a web designer, no remote work.").remote_ok)
-        self.assertTrue(parse_intent("Need a web designer, remote is fine.").remote_ok)
+        # With no format shown: in person, whatever the description says.
         not_online = web("kenji", "client", "Tokyo", "Japan", None, intent="Need a web designer in Tokyo, not online.")
         self.assertEqual(pairs(board_of(web("lena", "designer", "London", "United Kingdom", "Online"), not_online)[1]),
                          set())
@@ -115,11 +114,11 @@ class HowTheyMeet(unittest.TestCase):
             self.assertIn("listing_schema", result.failed_checks)
             self.assertTrue(any("'format' must be one of" in p for p in result.problems), result.problems)
 
-    def test_without_a_format_the_description_decides(self):
+    def test_without_a_format_it_meets_in_person_whatever_the_description_says(self):
         online_text = web("kenji", "client", "Tokyo", "Japan", None, intent="Need a web designer, online is fine.")
         in_person_text = web("kenji", "client", "Tokyo", "Japan", None, intent="Need a web designer in Tokyo.")
         self.assertEqual(pairs(board_of(web("lena", "designer", "London", "United Kingdom", "Online"), online_text)[1]),
-                         {frozenset(("lena", "kenji"))})
+                         set())
         self.assertEqual(pairs(board_of(web("lena", "designer", "London", "United Kingdom", "Online"),
                                         in_person_text)[1]), set())
 
@@ -198,7 +197,7 @@ class TravelDistance(unittest.TestCase):
         _, board = board_of(us("cam", "Cambridge"), uk("lon", "London"), us("bos", "Boston"), uk("camuk", "Cambridge"))
         views = {l.person_id: ShownView(l) for l in board.listings()}
         parsed = {pid: understood(v) for pid, v in views.items()}
-        lists, _ = shortlists(parsed, views, 10, focus={"cam", "camuk"}, words=index_words)
+        lists = shortlists(parsed, views, focus={"cam", "camuk"})
         self.assertEqual((set(lists["cam"]), set(lists["camuk"])), ({"bos"}, {"lon"}))
 
     def test_no_city_is_still_open_to_anywhere_in_the_country(self):
@@ -219,7 +218,7 @@ class TravelDistance(unittest.TestCase):
                             roommate("kyoto", "Kyoto", "Up to 100 km"), roommate("tokyo", "Tokyo", "Up to 100 km"))
         views = {l.person_id: ShownView(l) for l in board.listings()}
         parsed = {pid: understood(v) for pid, v in views.items()}
-        lists, _ = shortlists(parsed, views, 10, focus={"osaka"}, words=index_words)
+        lists = shortlists(parsed, views, focus={"osaka"})
         self.assertEqual(set(lists["osaka"]), {"kobe"})
 
     def test_the_warden_accepts_only_the_fixed_travel_choices(self):
@@ -319,7 +318,7 @@ class WhereInTheReason(unittest.TestCase):
         w, board = board_of(replace(roommate("pa", "Osaka", "Up to 100 km"),
                                     fields=roommate("pa", "Osaka", "Up to 100 km").fields + (fld("religion", "Buddhist", HIDDEN),)),
                             roommate("pb", "Kyoto", "Up to 100 km"))
-        props = OfflineMatcher().match(board).proposals
+        props = ai_matcher().match(board).proposals
         self.assertEqual(len(props), 1)
         self.assertIn("city", props[0].reason_fields)
         start = len(w.receipts)
@@ -333,95 +332,6 @@ class WhereInTheReason(unittest.TestCase):
                              20, 15)
         self.assertTrue(report["ok"], report["findings"])
 
-
-class WordIndex(unittest.TestCase):
-    """Step 3: phrase listings are compared only when they share a word (or its first four
-    letters), and that never loses a pair a decision could accept."""
-
-    def test_the_index_keeps_every_pair_a_decision_could_accept(self):
-        for n, seed in ((600, 7), (400, 3)):
-            r = compare_narrowing(generate(n, seed))
-            self.assertTrue(r["subset"], (n, seed))
-            self.assertEqual(r["lost"], [], (n, seed))
-            self.assertGreater(r["acceptable_pairs_kept"], 0)
-            self.assertLess(r["phrase_candidates_after"], r["phrase_candidates_before"] / 2, (n, seed))
-            self.assertEqual(r["correct_found_only_before"], 0, (n, seed))
-
-    def _shortlisted(self, a, b, words=index_words, widen=False):
-        _, board = board_of(a, b)
-        views = {l.person_id: ShownView(l) for l in board.listings()}
-        parsed = {pid: understood(v) for pid, v in views.items()}
-        lists, _ = shortlists(parsed, views, 10, words=words, widen=widen)
-        return b.person_id in lists[a.person_id] and a.person_id in lists[b.person_id]
-
-    def _phrases(self, pid, seeking, offering, topics=(), interests=(), exactness=0.5):
-        fields = [fld("city", "Tokyo"), fld("country", "Japan"), fld("seeking", seeking), fld("offering", offering)]
-        if topics:
-            fields.append(fld("topics", tuple(topics)))
-        if interests:
-            fields.append(detail("interests", tuple(interests)))
-        # The description names no kind ("partner" would read as dating), so the phrases decide.
-        return listing(pid, "Hoping to meet people in Tokyo.", fields, exactness=exactness)
-
-    def test_related_requests_still_meet(self):
-        cases = [
-            # a shared stem (nearly(): "repair" / "repairman")
-            (("an air conditioner repair technician", "an air conditioner repair customer"), ("a repair customer", "a repairman")),
-            # only the topics connect them
-            (("an ice hockey coach", "an ice hockey student", ("ice skating", "hockey")),
-             ("a figure skating student", "a figure skating coach", ("ice skating", "figure skating"))),
-            # what one shows about themselves (their interests) meets what the other looks for, with a wide net
-            (("a chess partner", "a chess partner", (), (), 0.3),
-             ("a social partner", "a social partner", (), ("chess", "languages"), 0.3)),
-            # with a wide net, a partner who shows they kayak is a kayaking partner
-            (("a kayaking partner", "a kayaking partner", (), (), 0.3),
-             ("a crossword partner", "a crossword partner", (), ("kayaking",), 0.3)),
-        ]
-        from belong.matching.matcher import nearly, phrases_ok
-        for a, b in cases:
-            la, lb = self._phrases("pa", *a), self._phrases("pb", *b)
-            va, vb = ShownView(la), ShownView(lb)
-            # The decisions would accept something here (so the pair must stay a candidate)...
-            self.assertTrue(phrases_ok(va, vb) or nearly(va.get("seeking"), vb.get("offering"), va.get("topics"),
-                                                         vb.get("topics"), va.get("offering")), (a, b))
-            # ...and narrowing keeps it.
-            self.assertTrue(self._shortlisted(la, lb), (a, b))
-
-    def test_shared_role_words_alone_are_no_reason_to_compare(self):
-        """A role word in common ("partner") never meets a request that says what it is about, so two
-        such listings needn't be compared."""
-        from belong.matching.matcher import nearly, phrases_ok
-        a = self._phrases("pa", "a kayaking partner", "a kayaking partner", exactness=0.3)
-        b = self._phrases("pb", "a crossword partner", "a crossword partner", exactness=0.3)
-        va, vb = ShownView(a), ShownView(b)
-        self.assertFalse(phrases_ok(va, vb) or phrases_ok(vb, va))
-        self.assertFalse(nearly(va.get("seeking"), vb.get("offering"), (), (), va.get("offering")))
-        self.assertFalse(self._shortlisted(a, b))
-        self.assertTrue(self._shortlisted(a, b, words=None))  # the old catch-all group compared them
-
-    def test_with_a_judge_every_phrase_listing_in_reach_is_a_candidate(self):
-        """Whether the judge ever sees a pair never depends on two agents picking words with a stem in common: with
-        widen (the hybrid Matchmaker's reading) every phrase listing in reach is a candidate, those sharing a word
-        ranked first, so the rules' own candidates are unchanged. Without it, only a shared word compares them."""
-        from belong.matching.matcher import phrase_satisfies
-        company = self._phrases("pa", "a hangout partner", "a hangout partner", exactness=0.3)
-        teacher = self._phrases("pb", "a fun student", "a fun teacher", exactness=0.3)
-        jogger = self._phrases("pc", "a jogging partner", "a jogging partner")
-        runner = self._phrases("pd", "a runner to train with", "a runner")
-        for a, b in ((company, teacher), (jogger, runner)):
-            self.assertFalse(phrase_satisfies(a.get("seeking").value, b.get("offering").value, 0.3))
-            self.assertFalse(index_words(ShownView(a))[0] & index_words(ShownView(b))[1])  # no word in common
-            self.assertFalse(self._shortlisted(a, b))
-            self.assertTrue(self._shortlisted(a, b, widen=True))
-        # Out of reach stays out of reach: widening never crosses the place rules.
-        far = replace(runner, fields=tuple(fld("city", "Sapporo") if f.key == "city" else f for f in runner.fields))
-        self.assertFalse(self._shortlisted(jogger, far, widen=True))
-
-    def test_unrelated_requests_are_not_compared(self):
-        plumber = self._phrases("pa", "a plumbing customer", "a plumber", ("plumbing", "home repair"))
-        band = self._phrases("pb", "a ska guitarist", "a ska band", ("ska music", "bands"))
-        self.assertFalse(self._shortlisted(plumber, band))
-        self.assertTrue(self._shortlisted(plumber, band, words=None))  # the old catch-all group compared them
 
 
 class FairRanking(unittest.TestCase):
@@ -439,7 +349,7 @@ class FairRanking(unittest.TestCase):
         return board_of(customer, y, z)[1]
 
     def first(self, board, **kw):
-        p = OfflineMatcher(max_per_person=1).match(board, **kw).proposals
+        p = ai_matcher(max_per_person=1).match(board, **kw).proposals
         return {p[0].person_a, p[0].person_b} - {"pc"}
 
     def test_a_busy_listing_gives_way(self):
@@ -466,7 +376,7 @@ class FairRanking(unittest.TestCase):
         w, board = warden(), Marketboard()
         for p in generate(300, 7):
             w.admit(p.person, draft_listing(p, "2026-10-12T09:00:00Z"), board)
-        everyone = OfflineMatcher(max_per_person=10_000)
+        everyone = ai_matcher(max_per_person=10_000)
         load = {l.person_id: i % 16 for i, l in enumerate(board.listings())}
         plain = everyone.match(board).proposals
         busy = everyone.match(board, load=load).proposals
@@ -478,7 +388,7 @@ class FairRanking(unittest.TestCase):
         self.assertEqual(sorted(p.close for p in close(plain)), sorted(p.close for p in close(busy)))
         for p in close(plain) + close(busy):
             self.assertIsNotNone(warden().exit_introduction(p, board), p)
-        for p in OfflineMatcher().match(board, load=load).proposals:  # and with the usual limit, every pick qualifies
+        for p in ai_matcher().match(board, load=load).proposals:  # and with the usual limit, every pick qualifies
             self.assertGreaterEqual(p.shown_score, p.shown_threshold)
             self.assertTrue(p.reason_fields)
 
@@ -497,9 +407,9 @@ class FairRanking(unittest.TestCase):
         seen = {}
         original = s.matcher.match
 
-        def spy(board, focus=None, load=None):
+        def spy(board, focus=None, load=None, **more):  # more: what else the demo passes on (known pairs)
             seen["load"] = load
-            return original(board, focus=focus, load=load)
+            return original(board, focus=focus, load=load, **more)
 
         with mock.patch.object(s.matcher, "match", spy):
             s.run_matchmaker()

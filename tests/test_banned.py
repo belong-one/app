@@ -297,7 +297,7 @@ class StaffAdditions(unittest.TestCase):
         self.assertIsNotNone(banned.add_problem("zorbatine", "t", "nope", small))
 
     def test_admin_adds_masked_receipted_and_published(self):
-        session = DemoSession(seed=7, agent=None, people=30, matchmaker="rules")
+        session = DemoSession(seed=7, agent=None, people=30)
         with tempfile.TemporaryDirectory() as d, mock.patch.object(server, "SESSION", session), \
                 mock.patch.object(server, "_admin_path", Path(d) / "admin.json"), \
                 mock.patch.object(server, "_banned_changes", []), \
@@ -333,7 +333,7 @@ class StaffAdditions(unittest.TestCase):
             server.save_admin(path, banned_extra=[])
             self.assertEqual(json.loads(path.read_text())["numbers"], {"free_tokens_per_day": 1000})
             server.save_admin(path, banned_extra=[row])
-            session = DemoSession(seed=7, agent=None, people=30, matchmaker="rules")
+            session = DemoSession(seed=7, agent=None, people=30)
             server.load_admin(session, path)
             self.assertTrue(banned.problems("Zorbatine", "first_name"))
 

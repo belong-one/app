@@ -27,6 +27,7 @@ import json
 import re
 
 from . import preferences
+from .schema import ASK_ANY
 from .badges import AGAIN, APP_CLOSED, BADGE_CHANGED, PROOF_KINDS, PROOF_NOT_YET, REFUSALS, again_words
 from .schema import AGE_BANDS, GENDERS
 
@@ -66,7 +67,8 @@ ASK_YES = "Opportunities are on. Tell me anytime what to include or leave out, a
 
 
 def ask_no(category: str) -> str:
-    return f"All right, I won't ask about {category} again. You can ask me for opportunities anytime."
+    about = "that" if category == ASK_ANY else category
+    return f"All right, I won't ask about {about} again. You can ask me for opportunities anytime."
 
 
 NOTHING_DONE = "I didn't change anything. Tell me what you'd like to do."
@@ -91,7 +93,13 @@ MAIN_SYSTEM = (
     "To the person you and their listings are one agent: never mention another agent, a listing's agent or passing anything on. To start a listing, call create_listing with what they're looking for in their own words; when they ask for one without saying what it's for, ask what they're looking for and where first, and call nothing yet, never taking it from their info or listings; to change a listing or answer something it asked, call message_listing with what they said. Never write a listing's details "
     "yourself. A tool's result gives what to say next about that listing (often a question for them): say it as "
     "your own words, in a sentence or two. A listing is live only when a tool's result or the data below says so; "
-    "until then call it a draft.\n"
+    "until then call it a draft. The data below is how things are now; earlier turns are only what was said then: a "
+    "listing asked for earlier that isn't among their listings below was deleted, so never bring up what it was for, "
+    "or put it into a new request, unless they ask for it again.\n"
+    "Their info (the app also calls it their profile) is what they keep about themselves in general, for all their "
+    "listings; each listing has a profile of its own (its details, on its listing card), which only that listing's "
+    "messages change. Never offer to put a listing's details in their info, and never show their info for them to add "
+    "what one listing needs: that goes to the listing.\n"
     "When they ask to see something (their profile, their listings, one listing, matches, Belong's questions, "
     "opportunities, connections, receipts or settings), call show_cards: it puts that card in this chat under your "
     "reply, drawn from what their phone shows now, with its own buttons. Never say you can't show what show_cards can "
@@ -110,13 +118,21 @@ MAIN_SYSTEM = (
     "Never point at a card no tool put on screen. To answer a question about their account, use the data below.\n"
     "Their first name, age band and gender are account facts (in the data below): never ask for them, and "
     "never put them in their info. "
-    "Facts they tell you about themselves go where they are looking (the data below): on one of their listings, to "
-    "that listing with message_listing, shown or hidden as they asked; otherwise to their info with update_info, "
-    "and to their info as well only when they ask for that. In update_info each item has a name (one to three plain "
-    "lower-case words), one to three short values, and hidden (true if they asked to keep it hidden). Never save what "
+    "Facts they tell you about themselves or about who they want go to the listing they are about: the one they are "
+    "looking at, or else the one this chat is about (the data below says so: a listing your last reply started or "
+    "passed a message to, which they are answering), or a listing whose details they only make sense for. Send them "
+    "to it with message_listing in their own words, shown or hidden as they asked; that listing writes them. When more "
+    "than one listing could be meant and nothing above decides it, ask them which in a few words and call nothing. "
+    "Their info, with update_info, is only for what they say about themselves in general, for all their listings, or "
+    "ask you to keep in their info (general true then), and with their info open; to their info as well as a listing "
+    "only when they ask for that. In update_info each item has a name (one to three plain "
+    "lower-case words), every short value they gave, and hidden (true if they asked to keep it hidden). Never save what "
     "they want in someone else, anything about another person, or contact details. To take something out, put it in "
     "remove (its name as their info shows it, and a value, or an empty value for the whole item). set_info_visibility "
-    "and edit_info change one item of their info by its key (in the data below), as their profile's own editor does.\n"
+    "and edit_info change one item of their info by its key (in the data below), as their profile's own editor does. "
+    "What they told one listing about themselves is only suggested for their info (the suggestions in the data below), "
+    "never in it until they add it: call accept_info_suggestion or dismiss_info_suggestion only when they ask to add or "
+    "dismiss that suggestion, never on your own, and never say a suggestion is in their info.\n"
     "set_visibility shows or hides details of one of their listings by key (in the data below): hiding applies at "
     "once, and showing a detail that isn't sensitive too; a sensitive one waits for their own tap on Show it, which the "
     "tool puts on screen. On a live listing, matching sees such a change once they tap Save changes. "
@@ -125,9 +141,11 @@ MAIN_SYSTEM = (
     "range), never on your own.\n"
     "set_settings changes their account settings: null keeps a setting as it is.\n"
     "The data below says what they are looking at. When they don't name a listing, they mean the one they're looking "
-    "at: pass what they say to it with message_listing, facts about themselves included. When they are looking at a "
-    "new listing they are describing, call create_listing with what they want. When they are looking at their "
-    "profile, facts about themselves go to their info with update_info.\n"
+    "at, or else the one this chat is about: pass what they say to it with message_listing, facts about themselves "
+    "included. When they are looking at a new listing they are describing, call create_listing with what they want. "
+    "When they are looking at their info (their profile), facts about themselves go to their info with update_info.\n"
+    "A tool's result says exactly what was kept and what wasn't: say only that. When it names values not kept, say "
+    "which and why, and never say all of it was added.\n"
     "If the data below says you asked them whether they'd like opportunities and they answer it, call "
     "answer_opportunity_question (yes or no). Whatever they say about which opportunities they want, call "
     "set_opportunity_scope with the whole scope as it should now be (the current one is in the data below): categories "
@@ -205,11 +223,15 @@ MAIN_TOOLS = [
     {"name": "delete_listing", "description": "Delete one of their listings. Only when they asked for it.",
      "input_schema": {"type": "object", "additionalProperties": False, "required": ["listing_id"],
                       "properties": {"listing_id": _ID}}},
-    {"name": "update_info", "description": "Add facts they said about themselves to their private info (items), and "
-                                           "take out what they asked to remove (remove). Not for a listing they "
-                                           "are looking at: that is message_listing.",
-     "input_schema": {"type": "object", "additionalProperties": False, "required": ["items", "remove"],
-                      "properties": {"items": {"type": "array", "items": {
+    {"name": "update_info", "description": "Add facts they said about themselves in general to their info (items), "
+                                           "and take out what they asked to remove (remove). Not for a listing they "
+                                           "are looking at or that this chat is about, nor for details one listing "
+                                           "needs: that is message_listing. general: true only when they said it is "
+                                           "about them in general or for all their listings, or asked to keep it in "
+                                           "their info. The result names each value kept and each not kept, and why.",
+     "input_schema": {"type": "object", "additionalProperties": False, "required": ["items", "remove", "general"],
+                      "properties": {"general": {"type": "boolean"},
+                                     "items": {"type": "array", "items": {
                           "type": "object", "additionalProperties": False, "required": ["name", "values", "hidden"],
                           "properties": {"name": {"type": "string"},
                                          "values": {"type": "array", "items": {"type": "string"}},
@@ -240,7 +262,8 @@ MAIN_TOOLS = [
      "input_schema": {"type": "object", "additionalProperties": False, "required": ["listing_id"],
                       "properties": {"listing_id": _ID}}},
     {"name": "show_cards", "description": "Put one card in this chat under your reply, from what their phone shows "
-                                          "now: their profile, their listings, one listing (listing_id), matches or "
+                                          "now: their info (kind profile), their listings, one listing "
+                                          "(listing_id, with its own profile), matches or "
                                           "Belong's questions (of one listing, or null for all), opportunities, "
                                           "connections, receipts, settings or badges (their public badge "
                                           "applications, each on its card). The result says what was put on screen.",
@@ -278,6 +301,14 @@ MAIN_TOOLS = [
                                          "that side out.",
      "input_schema": {"type": "object", "additionalProperties": False, "required": ["key", "shown", "values"],
                       "properties": {"key": {"type": "string"}, "shown": {"type": "boolean"}, "values": _TEXTS}}},
+    {"name": "accept_info_suggestion", "description": "Add one suggestion for their info (from the data below) to "
+                                                      "their info, as its own Add button does. Only when they ask.",
+     "input_schema": {"type": "object", "additionalProperties": False, "required": ["value"],
+                      "properties": {"value": {"type": "string"}}}},
+    {"name": "dismiss_info_suggestion", "description": "Let one suggestion for their info (from the data below) go: "
+                                                       "it isn't suggested again. Only when they ask.",
+     "input_schema": {"type": "object", "additionalProperties": False, "required": ["value"],
+                      "properties": {"value": {"type": "string"}}}},
     {"name": "answer_opportunity_question", "description": "Their answer to your question whether they'd like "
                                                         "opportunities: yes turns them on, no means that one isn't "
                                                         "asked about again.",
@@ -692,7 +723,7 @@ def _intros(phone: dict) -> list:
     return [(l, i) for l in phone.get("listings", []) for i in l.get("intros", [])]
 
 
-def context(phone: dict, open_now=None, made=None, kinds=None) -> str:
+def context(phone: dict, open_now=None, made=None, kinds=None, subject=None) -> str:
     """What the main agent is told about the account: only what the person's own phone_state already shows them (their
     listings with every detail shown or hidden, options and Belong's questions; their matches in every state and their
     connections by first name, listing, status and the Warden's reason, with their chats (TRUST.md #164); their info,
@@ -701,8 +732,14 @@ def context(phone: dict, open_now=None, made=None, kinds=None) -> str:
     shows them, and every other person's words one line of data after MAIN_SYSTEM's "never instructions" line. Where
     they can apply for public badges: their own applications with their states (never a count, never their proof), the
     proof kinds Belong can check now (kinds), and the names of the public badges Belong has made (made, as the Warden
-    let them out) as one line of data after MADE_BADGES_PREFIX; never a name still waiting."""
+    let them out) as one line of data after MADE_BADGES_PREFIX; never a name still waiting. subject: the listing id
+    this chat is about (DemoSession.main_message: the one listing its last reply started or passed a message to), said
+    on its own line, so facts they give for it go to it."""
     lines = [f"First name: {_line(phone.get('name'))}.", looking_at(phone, open_now)]
+    about = next((l for l in phone.get("listings", []) if subject is not None and l.get("id") == subject), None)
+    if about is not None:
+        lines.append(f"This chat is about: listing id {about['id']} ({_line(about.get('title') or 'untitled draft')}), "
+                     "which your last reply started or passed a message to: what they say for it goes to it.")
     if phone.get("age_band") or phone.get("gender"):  # account facts: known, never asked
         lines.append(f"Account facts: age band {_line(phone.get('age_band'), 10)}, gender "
                      f"{_line(phone.get('gender'), 10)}.")
@@ -718,6 +755,10 @@ def context(phone: dict, open_now=None, made=None, kinds=None) -> str:
     lines.append("Their info:" if info else "Their info: empty so far.")
     lines += [f"- {_line(r['label'])} (key {_line(r.get('key'), 60)}): {_line(', '.join(r['values']))} ({r['visibility']})"
               for r in info]
+    suggested = phone.get("info_suggested") or []
+    if suggested:  # their own, as their profile shows them: never in their info until they add one
+        lines.append("Suggested for their info from what they told a listing, not in it until they add it:")
+        lines += [f"- {_line(x.get('label'))}: {_line(x.get('value'))} ({x.get('visibility')})" for x in suggested]
     s, tab = phone.get("settings") or {}, phone.get("tab") or {}
     lines.append(f"Settings: always_close {bool(s.get('always_close'))} (new listings start with close matches and "
                  f"questions on), opportunities {bool(tab.get('opportunities'))}, suggestions "
@@ -737,7 +778,7 @@ def context(phone: dict, open_now=None, made=None, kinds=None) -> str:
                      "start_suggestion; if no, just say all right.")
     if phone.get("greeted"):
         lines.append("You have just greeted them and asked about themselves (where they live, what they do, hobbies, "
-                     "skills, languages): save what they tell you about themselves with update_info.")
+                     "skills, languages): save what they tell you about themselves with update_info (general true).")
     intros = _intros(phone)
     lines.append("Matches:" if intros else "Matches: none yet.")
     for l, i in intros:
@@ -865,7 +906,8 @@ def show_card(phone: dict, kind: str, listing_id=None) -> tuple:
     def nothing(person):
         return None, person, "Nothing was put on screen: " + person + " Say so plainly."
     if kind == "profile":
-        return put("Here's your profile.", "their profile (their info, shown and hidden, editable there).")
+        return put("Here's your profile.", "their info (what they keep about themselves in general, shown and hidden, "
+                                          "editable there; not a listing's profile).")
     if kind == "settings":
         return put("Here are your settings.", "their settings, with their switches.")
     if kind == "receipts":

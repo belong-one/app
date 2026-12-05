@@ -47,9 +47,7 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.11"
-      - name: 300-person simulation and leak audit
-        run: python3 -m belong run
-      - name: The same with a hostile stand-in Matchmaker AI (no network)
+      - name: 300-person simulation and leak audit with a stand-in Matchmaker AI (no network)
         run: python3 -m belong run --matcher hostile
 
   # A nightly run tests main only if it differs from what the last nightly run tested (whatever that run found: a
@@ -93,9 +91,7 @@ jobs:
         run: python3 -m pip install "${{ matrix.python == '3.11' && 'cryptography==38.0.4' || 'cryptography' }}"
       - name: All tests (they fail on any leak)
         run: python3 -m unittest -v
-      - name: 300-person simulation and leak audit
-        run: python3 -m belong run
-      - name: The same with a hostile stand-in Matchmaker AI (no network)
+      - name: 300-person simulation and leak audit with a stand-in Matchmaker AI (no network)
         run: python3 -m belong run --matcher hostile
 
   deploy:

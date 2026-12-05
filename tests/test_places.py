@@ -10,7 +10,8 @@ from unittest import mock
 from belong import agent, agent_llm, attest, places
 from belong.matching.contract import Proposal
 from belong.matching.marketboard import Marketboard
-from belong.matching.matcher import OfflineMatcher, ShownView
+from belong.matching.matcher import ShownView
+from tests.helpers import ai_matcher
 from belong.matching.narrow import within_reach
 from belong.places import canonical_place, country, distance_km, km_between, placed, resolve
 from belong.schema import HIDDEN, km_apart
@@ -36,7 +37,7 @@ def pairs(*listings):
     w, board = warden(), Marketboard()
     for l in listings:
         assert w.admit(person(l.person_id), l, board, history=True).accepted
-    return w, board, {frozenset((p.person_a, p.person_b)) for p in OfflineMatcher().match(board).proposals}
+    return w, board, {frozenset((p.person_a, p.person_b)) for p in ai_matcher().match(board).proposals}
 
 
 class Resolve(unittest.TestCase):
@@ -64,7 +65,20 @@ class Resolve(unittest.TestCase):
         anyone on its own."""
         for text in ("Saigon", "Bombay", "Wien", "Praha", "NYC", "st. gallen"):
             self.assertIsNone(resolve(text), text)
-        self.assertEqual(places.shared_by("Wien"), ["Austria"])  # the agent is asked to say which country
+        self.assertEqual(places.shared_by("Wien"), ["Austria"])
+        self.assertEqual(places.sole_country("Wien"), "Austria")  # one city: an agent's save fills it in and says so
+        self.assertEqual(places.other_name_of("Wien").name, "Vienna")  # ... and says which city it read it as
+
+    def test_another_name_several_cities_carry_fills_in_no_country(self):
+        """Another name the list carries for more than one city, even all in one country, is a district's or a common
+        word's as often as a city's: no country is filled in from it. Checked over the whole list, not examples."""
+        data = places._data()
+        for k, hits in data.names.items():
+            if hits and all(h[0] != 0 for h in hits) and not data.countries.get(k):
+                many = len({(data.places[i].name, data.places[i].code, data.places[i].lat) for _, i in hits}) > 1
+                if many:
+                    self.assertIsNone(places.sole_country(k), k)
+                    self.assertIsNone(places.other_name_of(k), k)
 
     def test_a_small_towns_other_name_never_places_anyone_at_it(self):
         """cities15000 doesn't say which other names are historic, so the list keeps only those of a big city or
@@ -259,7 +273,7 @@ class TheWardenAndMatchingUseIt(unittest.TestCase):
         def no_reading():
             raise AssertionError("matching read the world city list")
         with mock.patch.object(places, "_data", no_reading), mock.patch.object(places, "resolve", no_reading):
-            found = {frozenset((p.person_a, p.person_b)) for p in OfflineMatcher().match(board).proposals}
+            found = {frozenset((p.person_a, p.person_b)) for p in ai_matcher().match(board).proposals}
         self.assertEqual(found, {frozenset(("pa", "pb"))})
 
 
@@ -280,8 +294,11 @@ class AgentsSaveTheListsNames(unittest.TestCase):
                            {"key": "offering", "values": ["a chess partner"], "visibility": "shown"}]}
         draft, problems, notes = agent_llm.build_draft(args, "Ana", "30-34")
         by = {f["key"]: f["value"] for f in draft["fields"]}
-        self.assertEqual((by["city"], by["country"]), ("saigon", None))  # another name alone: no guess, it asks
-        self.assertTrue(any("Ask them which country" in n and "Vietnam" in n for n in notes), notes)
+        # Another name alone for one city: not ambiguous, so the country is filled in, the city read in it takes its
+        # own name (places.sole_country), and which city it was read as is said. Nobody is asked which country.
+        self.assertEqual((by["city"], by["country"]), ("Ho Chi Minh City", "Vietnam"))
+        self.assertIn(agent_llm.PLACE_READ_AS.format(country="Vietnam", city="Ho Chi Minh City", typed="saigon"), notes)
+        self.assertFalse(any("more than one" in n for n in notes), notes)
         args["fields"].append({"key": "country", "values": ["vietnam"], "visibility": "shown"})
         draft, problems, notes = agent_llm.build_draft(args, "Ana", "30-34")
         by = {f["key"]: f["value"] for f in draft["fields"]}

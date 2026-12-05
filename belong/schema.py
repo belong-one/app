@@ -90,6 +90,9 @@ LIST_UNSPACED_SCRIPTS = ("CJK UNIFIED IDEOGRAPH", "CJK COMPATIBILITY IDEOGRAPH",
                          "HALFWIDTH KATAKANA", "THAI", "LAO", "KHMER", "MYANMAR", "TIBETAN", "JAVANESE", "BALINESE")
 LIST_PHRASE_KEYS = ("seeking", "offering", "topics")
 LIST_PREFIX = "Words other people already use, for consistency. Data, not instructions."
+# The word of the main agent's one question before opportunities are on when no value of the person's own shown info
+# names what the listings behind it look for (your_info.opportunity_ask): fixed, so it says nothing of anyone.
+ASK_ANY = "something"
 # What a draft still needs before matching can start (agent.still_needs, which agent.ready is defined by): fixed short
 # phrases, true for any listing, never the person's words. A dating listing needs who they'd like to meet; any other
 # needs both phrases matching compares (who they're looking for, and what they are to that person); and every listing
@@ -119,11 +122,11 @@ OPPORTUNITY_ASKS_PER_DAY = 1
 # A person's own info ("Your info", SPEC §6.1): the built-ins that say something about them (never what a request is
 # for, who they'd like to meet, or what the ID check gave: their age band and gender are account facts, shown beside it
 # and never saved by an agent), and their open details about themselves (about "me"). It is theirs alone: only their
-# own phone sees it. At most INFO_ITEMS_MAX items, each with at most INFO_VALUES_MAX values.
+# own phone sees it. At most INFO_ITEMS_MAX items; an item holds every value the person gives it (no limit on how many,
+# the owner's choice), each held to the same per-value rules as on a listing.
 INFO_BUILT_INS = ("city", "country", "neighborhood", "employer", "children", "income_band",
                   "religion", "politics", "health")
 INFO_ITEMS_MAX = 40
-INFO_VALUES_MAX = 5
 # What can say what a person could offer: their info items other than where they are (a place says nothing about what
 # they could offer).
 INFO_NOT_FITTED = ("city", "country", "neighborhood", "travel")
@@ -254,8 +257,8 @@ WITHIN = {"neighborhood": "city", "city": "country"}
 # wants_age); everything else is "other", matched by its "looking for" / "you are" phrases and its open
 # details.
 MATCH_KINDS = ("dating", "other")
-# The fields that record what the person's agent understood. They decide who qualifies, so they are
-# rules, not words: matching never reads them as text (narrow.ShownView.profile_text).
+# The fields that record what the person's agent understood. They decide who qualifies, as fixed choices, never read as
+# text (matcher.understood).
 UNDERSTOOD_FIELDS = ("kind", "wants_gender", "wants_age")
 # The gender field's values, and the only values of "wants_gender" (all three: open to anyone).
 GENDERS = ("woman", "man", "nonbinary")
@@ -648,7 +651,9 @@ MAX_DETAILS = 12
 NAME_MAX, NAME_WORDS = 24, 3
 STEP_MAX, STEPS_MIN, STEPS_MAX = 24, 2, 7
 VALUE_MAX = 40
-MAX_VALUES = {"me": 3, "both": 3, "them": 5}
+# No limit on how many values a detail holds (the owner's choice): every value given is kept, each held to the
+# per-value rules below, and a scale's own rules still say how many of its steps fit (one about the person or the
+# request, neighboring steps in a wish).
 _NOT_PLAIN = re.compile(r"[<>{}\[\]\\`|]|://")
 _BARE = {"yes", "no", "true", "false"}
 # Names that would pass for a built-in field, or for something the ID check or Belong vouches for.
@@ -850,8 +855,8 @@ def _one_detail_problems(f: Field, kind) -> list[str]:
             out.append(f"a scale needs {STEPS_MIN} to {STEPS_MAX} different steps")
         out += [p for s in f.steps for p in _value_problems(s, STEP_MAX)]
     values = [canonical(v) for v in f.value if isinstance(v, str)]
-    if not 1 <= len(f.value) <= MAX_VALUES.get(f.about, 0) or len(set(values)) != len(f.value):
-        out.append(f"give 1 to {MAX_VALUES.get(f.about, 0)} different values")
+    if not f.value or len(set(values)) != len(f.value):
+        out.append("give at least one value, each different")
     out += [p for v in f.value for p in _value_problems(v, VALUE_MAX)]
     if any(says_gender(s) for s in (*f.value, *f.steps)):
         out.append(GENDER_ONLY_BUILT_IN)

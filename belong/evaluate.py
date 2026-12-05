@@ -6,17 +6,12 @@ exchange, a roommate...). The Matchmaker never sees it; it only sees the listing
 dating is the kind "other" with phrases and open details. A proposal is "correct" if, by the truth,
 both people's intents are met. The rules below read the truth only, never how a listing writes it, so
 a detail written wrongly (or differently, as the dialects do) shows up as a wrong or missed match.
-
-compare_narrowing() checks narrowing's word index (SPEC §8.2) against the catch-all group it
-replaced: it may only drop candidates no decision could accept.
 """
 from __future__ import annotations
 
-from dataclasses import replace
-
-from .places import km_between, placed
+from .places import km_between
 from .schema import TRAVEL
-from .synth import CITIES, COUNTRY_NAMES, Persona, Truth, draft_listing
+from .synth import CITIES, COUNTRY_NAMES, Persona, Truth
 
 
 def _sched_overlap(x, y) -> bool:
@@ -139,70 +134,4 @@ def evaluate(personas: dict, admitted: set, proposals: list, introductions: list
         "close_matches": len(close),
         "by_kind": by_kind,
         "by_dialect": by_dialect,
-    }
-
-
-def compare_narrowing(personas: list, shortlist_size: int = 40) -> dict:
-    """Narrow every listing twice with no size limit: with one catch-all group for everything
-    compared by phrase (as before the word index), and with the word index. Reports whether the
-    index only drops candidates (`subset`), and every dropped pair a decision could still accept
-    (`lost`: either listing's intent met by the other, exactly or with the wide net of a close
-    match, or nearly met as a close match or a question would take it, with every wish both show
-    still met at the close match's wide net). Each part is the Matchmaker's own function, open
-    details (matcher.details_ok) included. Then runs the Matchmaker both ways at its usual
-    shortlist size and compares the proposals with the ground truth."""
-    from .matching.marketboard import Marketboard
-    from .matching.matcher import (CLOSE_EXACTNESS, OfflineMatcher, ShownView, details_ok, has_phrases, index_words,
-                                   intent_met, nearly, understood)
-    from .matching.narrow import shortlists
-
-    board, by_id = Marketboard(), {p.person.id: p for p in personas}
-    for p in personas:
-        board.put(p.person, placed(draft_listing(p, "2026-10-12T09:00:00Z")))
-    listings = {l.person_id: l for l in board.listings()}
-    views = {pid: ShownView(l) for pid, l in listings.items()}
-    parsed = {pid: understood(views[pid]) for pid in listings}  # read exactly as the Matchmaker reads them
-    wide = {pid: ShownView(replace(l, exactness=CLOSE_EXACTNESS)) for pid, l in listings.items()}
-
-    def could_accept(a, b) -> bool:
-        pa, pb, va, vb = parsed[a], parsed[b], views[a], views[b]
-        if intent_met(pa, va, pb, vb) or intent_met(pb, vb, pa, va):
-            return True
-        if intent_met(pa, wide[a], pb, vb) or intent_met(pb, wide[b], pa, va):
-            return True
-        # A close match or a question from nearly(): the Matchmaker also needs each side's wishes met, at
-        # each person's own exactness or the close match's wider one (a superset of both).
-        return has_phrases(va) and has_phrases(vb) and details_ok(wide[a], vb) and details_ok(wide[b], va) and (
-            nearly(va.get("seeking"), vb.get("offering"), va.get("topics"), vb.get("topics"), va.get("offering"))
-            or nearly(vb.get("seeking"), va.get("offering"), vb.get("topics"), va.get("topics"), vb.get("offering")))
-
-    everyone = len(listings) + 1
-    old, _ = shortlists(parsed, views, everyone)
-    new, _ = shortlists(parsed, views, everyone, words=index_words)
-    new_sets = {a: set(c) for a, c in new.items()}
-    subset = all(new_sets[a] <= set(old[a]) for a in old)
-    lost = sorted((a, b) for a in old for b in old[a] if b not in new_sets[a] and could_accept(a, b))
-    kept = sum(1 for a in old for b in old[a] if b in new_sets[a] and could_accept(a, b))
-
-    def proposals(word_index):
-        props = OfflineMatcher(shortlist_size=shortlist_size, word_index=word_index).match(board).proposals
-        exact = {(p.person_a, p.person_b) for p in props if not p.close}
-        return exact, {pair for pair in exact if compatible(by_id[pair[0]], by_id[pair[1]])}
-
-    (old_props, old_good), (new_props, new_good) = proposals(False), proposals(True)
-    by_phrase = [a for a in old if has_phrases(views[a]) and parsed[a].kind != "dating"]
-    return {
-        "listings": len(listings),
-        "candidates_before": sum(len(c) for c in old.values()),
-        "candidates_after": sum(len(c) for c in new.values()),
-        "phrase_listings": len(by_phrase),
-        "phrase_candidates_before": sum(len(old[a]) for a in by_phrase),
-        "phrase_candidates_after": sum(len(new[a]) for a in by_phrase),
-        "subset": subset,
-        "acceptable_pairs_kept": kept,
-        "lost": lost,
-        "proposals_before": len(old_props), "correct_before": len(old_good),
-        "proposals_after": len(new_props), "correct_after": len(new_good),
-        "correct_found_only_before": len(old_good - new_good),
-        "correct_found_only_after": len(new_good - old_good),
     }

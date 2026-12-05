@@ -3,10 +3,14 @@
 Two parts, on two sessions that share no store, key, board, Matchmaker or sign-in state (TRUST.md #127, #128):
 
 The account site (app.belong.one; route_kind "product", on APP, DemoSession(real=True): real accounts only, no
-synthetic people, the rules Matchmaker, each person's own agent OpenAI's model or the rules). Open without the demo's password; each part has its own
+synthetic people, matched by the Matchmaker AI through the same Warden checks as the demo, each person's own agent
+OpenAI's model or the rules). Open without the demo's password; each part has its own
 sign-in. On the hosted server it answers on every allowed name but BELONG_DEMO_HOSTS.
   /                         the web app (belong/web/app.html, /app.js) for a signed-in account, else 303 to the
                             website's sign-in page (site_origin() + "/signin.html")
+  /chat/<id>                one of the signed-in account's own chats (a connection on its own phone) in a window of its
+                            own: the web app's page showing only that chat; signed out, 303 to the sign-in page; any
+                            other id, an unknown route's answer
   /account, /pay/return     303 to the website's account page (site/account.html), keeping only a Stripe return's ref
   /badges, /me/badges       the badge dashboard (belong/web/badges.html, /badges.js) for the signed-in account's own
                             badges, for an account that may issue (DemoSession.badge_issuer; Warden.exit_badge_counts)
@@ -232,11 +236,12 @@ _PROBE_SLOTS = threading.BoundedSemaphore(PROBE_SLOTS)
 PEOPLE = int(os.environ.get("BELONG_PEOPLE", "5000"))
 SESSION = DemoSession(people=PEOPLE, badge_reviewer="auto", proof_checker="auto")
 # Real people's accounts (the account site, OAuth and /mcp for a person's own AI, Stripe): a session of their own with no
-# synthetic people, only seated accounts' listings on its board, the rules Matchmaker only, and OpenAI's model as each
-# person's own agent when OPENAI_API_KEY is set (DemoSession(real=True); TRUST.md #127, #128, #132). Belong's proof check of
+# synthetic people, only seated accounts' listings on its board, matched by the Matchmaker AI through the same Warden
+# checks as the demo (nothing is matched without it), and OpenAI's model as each person's own agent when
+# OPENAI_API_KEY is set (DemoSession(real=True); TRUST.md #127, #128, #132). Belong's proof check of
 # badge applications is opt-in here as everywhere (BELONG_PROOF_CHECK=ai with OPENAI_API_KEY; TRUST.md #145): a key alone
 # never sends a real person's proof anywhere. It shares no store, key, board, Matchmaker or sign-in state with the demo.
-APP = DemoSession(people=0, agent="auto", matchmaker="rules", real=True, badge_reviewer="auto", proof_checker="auto")
+APP = DemoSession(people=0, agent="auto", real=True, badge_reviewer="auto", proof_checker="auto")
 
 # action -> function(session, body)
 ACTIONS = {
@@ -307,6 +312,9 @@ ACTIONS = {
     "info_visibility": lambda s, b: s.set_info_visibility(b.get("slot"), b.get("key"), b.get("visibility")),
     "info_remove": lambda s, b: s.remove_info(b.get("slot"), b.get("key"), b.get("value"), b.get("visibility")),
     "info_edit": lambda s, b: s.edit_info(b.get("slot"), b.get("key"), b.get("visibility"), b.get("values")),
+    # A suggestion for their info from what a listing's agent heard them say about themselves: add it, or let it go.
+    "info_accept": lambda s, b: s.accept_info_suggestion(b.get("slot"), b.get("key"), b.get("value")),
+    "info_dismiss": lambda s, b: s.dismiss_info_suggestion(b.get("slot"), b.get("key"), b.get("value")),
     "dismiss_suggestion": lambda s, b: s.dismiss_suggestion(b.get("slot")),
     "start_suggested": lambda s, b: s.start_suggested(b.get("slot")),
     "dismiss_opportunity": lambda s, b: s.dismiss_opportunity(b.get("slot"), b.get("id")),
@@ -349,7 +357,7 @@ UNLOCKED = {ACTIONS["agent"], ACTIONS["info_message"], ACTIONS["main_message"]}
 APP_PHONE_ACTIONS = frozenset({
     "new_listing", "open_listing", "delete_listing", "set_active", "set_prefs", "settings", "prefill", "agent",
     "save_draft", "offers", "visibility", "confirm_shown", "submit", "answer", "decide", "message", "react",
-    "tab_settings", "info_message", "info_edit", "info_visibility", "info_remove", "main_message",
+    "tab_settings", "info_message", "info_edit", "info_visibility", "info_remove", "info_accept", "info_dismiss", "main_message",
     "dismiss_suggestion", "start_suggested", "suggest_ask", "dismiss_opportunity", "app_opened", "take_opportunity", "opportunity_ask",
     "set_birthday", "set_avatar", "badge_public_leave", "badge_public_place", "badge_public_active"})
 
@@ -907,6 +915,20 @@ def product_here(host) -> bool:
 PRODUCT_PATHS = {"/", "/account", "/pay/return", "/badges", "/tour-preview"}
 
 
+def chat_window(path: str):
+    """The connection id in /chat/<id> (the web app's chat in a window of its own), or None."""
+    m = re.fullmatch(r"/chat/([A-Za-z0-9_-]{1,64})", path)
+    return m.group(1) if m else None
+
+
+def own_chat(session, slot: str, intro_id: str) -> bool:
+    """Is this a chat the account's own phone shows: a connection (both said yes) on one of its own listings, read from
+    its own phone view without effects. Lock held."""
+    view = session.phone_state(slot, effects=False)
+    return any(isinstance(i, dict) and i.get("intro_id") == intro_id and i.get("status") == "connected"
+               for l in view.get("listings") or [] for i in l.get("intros") or [])
+
+
 _TOUR_BUSY: set = set()  # accounts (or the local preview) with a tour Concierge turn running
 
 
@@ -932,6 +954,8 @@ def route_kind(path: str):
     if path in OLD_DEMO_PATHS:
         return "old"
     if path == "/talk" or path.startswith("/talk/"):  # a chat link and its window (TRUST.md #166)
+        return "product"
+    if chat_window(path):  # one of the signed-in account's own chats in a window of its own
         return "product"
     if path in PRODUCT_FILES or path in PRODUCT_PATHS or path in OAUTH_OPEN or \
             path.startswith(("/oauth/", "/auth/", "/me/", "/staff/api/")) or path == "/staff":
@@ -2178,7 +2202,8 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", ctype)
         self.send_header("Cache-Control", "no-store")
         path = self.path.split("?")[0]
-        talk = path.startswith("/talk/")  # a chat link's window and its reads (TRUST.md #166): never framed, no inline script
+        # a chat link's window and its reads (TRUST.md #166), and the web app's chat window: never framed, no inline script
+        talk = path.startswith("/talk/") or chat_window(path) is not None
         strict = path in STRICT_SCRIPT_PAGES
         for header, value in SECURITY_HEADERS.items():
             if header == "Content-Security-Policy":
@@ -2362,11 +2387,13 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._json(404, {"error": "Not one of the published files. See /api/trust/source."})
             return self._send(200, text.encode(), "text/plain; charset=utf-8")
         if what == "matchmaker":
-            # Which Matchmaker runs (the trust page says so): the rules alone, or with the Matchmaker AI (OpenAI's API
-            # or the server set). Only which model, never what it was sent or what it answered.
+            # Whether the Matchmaker AI runs (the trust page says so: without it nothing is matched), on which model and
+            # embeddings model. Only which models, never what they were sent or what they answered.
             with SESSION.lock:
                 state = SESSION.matchmaker_state()
-            return self._json(200, {"ai": state["ai"], "model": state.get("model", "") if state["ai"] else ""})
+            embed = (state.get("embedder") or {}).get("model", "") if state["ai"] else ""
+            return self._json(200, {"ai": state["ai"], "model": state.get("model", "") if state["ai"] else "",
+                                    "embeddings": embed})
         if what == "receipts":
             try:
                 start = max(0, int(q.get("from", 0)))
@@ -2548,8 +2575,9 @@ class _Handler(BaseHTTPRequestHandler):
             else:
                 with session.lock:
                     result = action(session, body)
-            with session.lock:
-                session.changes += 1  # something happened: the Matchmaker will look again
+            if not (action is ACTIONS["submit"] and result == "unchanged"):  # exactly what is live: nothing new
+                with session.lock:
+                    session.changes += 1  # something happened: the Matchmaker will look again
         except DemoError as e:
             with session.lock:
                 return self._json(400, {"error": str(e), **shape(session)})
@@ -2561,6 +2589,8 @@ class _Handler(BaseHTTPRequestHandler):
                 out["door"] = result  # the sign-up code
             if action is ACTIONS["signup_puzzle"]:
                 out["puzzle"] = result  # the sign-up's compute puzzle
+            if action is ACTIONS["submit"] and isinstance(result, str):
+                out["result"] = result  # "unchanged": a save of what is already live
             return self._json(200, out)
 
     # -- the account site (app.belong.one): every route on APP ----------------------------------------------------
@@ -2603,18 +2633,24 @@ class _Handler(BaseHTTPRequestHandler):
                 else None
             keep = f"?pay={ref}" + ("&cancel=1" if q.get("cancel") == "1" else "") if ref else ""
             return self._redirect(site_origin() + "/account.html" + keep)
-        if path in ("/", "/badges"):
+        if path in ("/", "/badges") or chat_window(path):
             with APP.lock:
                 who = self._browser(APP)
                 who.legacy_bridge()
-                signed = who.resolve("me").kind == "account"
+                found = who.resolve("me")
+                signed = found.kind == "account"
+                # The chat window only for one of this account's own chats; any other id answers as an unknown route
+                # does, so it never says whether that chat exists.
+                theirs = signed and (not chat_window(path) or own_chat(APP, found.slot, chat_window(path)))
             if not signed:
                 return self._redirect(site_origin() + "/signin.html")
+            if not theirs:
+                return self.send_error(404)
             if path == "/badges":  # the badge dashboard for this account (DemoSession.badge_issuer decides who may issue)
                 page = self._page("badges.html").replace(b'<script src="/demo/nav.js"></script>\n', b"").replace(
                     b'src="/demo/badges.js"', b'src="/badges.js"')
                 return self._send(200, page, _HTML)
-            if path == "/":  # the web app (app.html: no inline script; its data from GET /me/phone)
+            if path == "/" or chat_window(path):  # the web app (app.html: no inline script; its data from GET /me/phone)
                 return self._send(200, self._page("app.html").replace(b'href="https://belong.one/"',
                                                                       f'href="{site_origin()}/"'.encode()), _HTML)
         if path == "/auth/whoami":
@@ -3943,7 +3979,8 @@ class _Handler(BaseHTTPRequestHandler):
         return self._json(code, {"received": code == 200})
 
     def _reply(self, session: DemoSession, who: Browser, phone, name: str, result) -> None:
-        session.changes += 1  # something happened: the Matchmaker will look again
+        if not (name == "submit" and result == "unchanged"):  # a save of exactly what is live: nothing new to match
+            session.changes += 1  # something happened: the Matchmaker will look again
         session.persist_accounts()
         code, out = view(session, who, phone)
         if name == "take_over":
@@ -4201,19 +4238,6 @@ def open_accounts(session: DemoSession, environ=None, out: Path = None) -> Accou
     return store
 
 
-# The addresses a server on this computer alone listens on: the only ones the local Matchmaker AI switch works on.
-LOOPBACK_HOSTS = ("127.0.0.1", "::1", "localhost")
-# What a hosted server sets (deploy/setup.sh, deploy/belong.service), whatever address it listens on: the hosted VM
-# listens on loopback behind its proxy, so the address alone never says a server is on this computer alone.
-HOSTED_SETTINGS = ("BELONG_HOSTS", "BELONG_DB", "BELONG_REQUIRE_PASSWORD", "BELONG_PASSWORD")
-
-
-def local_only(host: str, environ=os.environ) -> bool:
-    """Whether a server is on this computer alone: it listens on loopback and none of a hosted
-    server's settings (HOSTED_SETTINGS) is set to anything."""
-    return host in LOOPBACK_HOSTS and not any((environ.get(k) or "").strip() for k in HOSTED_SETTINGS)
-
-
 # Pre-alpha testing (the owner's choice): this many simulated test people in San Francisco, every last
 # name a color ("Sam Fuchsia") so anyone can tell them apart, are added to the real accounts' session on every server,
 # the live one included, each time it starts. They are never written to the accounts' database, so they're gone on the
@@ -4253,34 +4277,14 @@ def load_test_people(app: DemoSession, host: str, environ=os.environ) -> int:
     return added
 
 
-def load_local_matchmaker(app: DemoSession, host: str, environ=os.environ) -> bool:
-    """A local test server's real accounts matched by the Matchmaker AI (TRUST.md #163): BELONG_LOCAL_MATCHMAKER=ai,
-    honored only when the server is on this computer alone (local_only), refused with a printed line otherwise. Off
-    unless set. Whether it is on."""
-    if (environ.get("BELONG_LOCAL_MATCHMAKER") or "").strip().lower() != "ai":
-        return False
-    if not local_only(host, environ):
-        print("BELONG_LOCAL_MATCHMAKER is ignored: the Matchmaker AI is for real accounts only on a server on this "
-              "computer alone.", flush=True)
-        return False
-    with app.lock:
-        status = app.use_ai_matchmaker_locally()
-    print(f"Local test server: real accounts matched by {status}", flush=True)
-    return app.local_ai
-
-
 def separation_problems(app: DemoSession = None, demo: DemoSession = None) -> list:
     """What would break the line between real accounts and the demo (TRUST.md #127, #128), in words with no data:
     serve() refuses to start with any."""
     app, demo = APP if app is None else app, SESSION if demo is None else demo
-    from .matching.matcher import OfflineMatcher
     checks = [(app.real, "the account site's session isn't one of real accounts"),
               (not app.personas, "the account site's session has synthetic people"),
-              (isinstance(app.matcher, OfflineMatcher) or (app.local_ai and local_only(_bound_host)),
-               "real accounts aren't matched by the rules alone"),
               (app.llm is None or isinstance(app.llm, OpenAIAgent), "real accounts have an agent other than OpenAI's"),
-              (app._judge is None or (app.local_ai and local_only(_bound_host)),
-               "real accounts have a Matchmaker AI's judge"),
+              (app.matcher is not demo.matcher, "the account site and the demo share a Matchmaker"),
               (app.clock is app.wall, "real accounts don't run on real time"),
               (app is not demo, "the account site and the demo are one session"),
               (app.store is None or app.store is not demo.store, "the account site and the demo share a store"),
@@ -4301,7 +4305,6 @@ def serve(port: int = 8000, host: str = "127.0.0.1") -> None:
         load_admin(APP, _admin_path)
     open_accounts(APP)
     load_test_people(APP, host)
-    load_local_matchmaker(APP, host)
     with SESSION.lock:
         SESSION.attach_store(AccountStore(":memory:"), secrets.token_bytes(32))
         SESSION.hosts = allowed_hosts
@@ -4326,8 +4329,7 @@ def serve(port: int = 8000, host: str = "127.0.0.1") -> None:
         "off (set BELONG_DEMO_HOSTS)" if _env_list("BELONG_HOSTS") else f"at {where}/demo"
     print(f"Account site at {where}   demo {demo}{lock}   (Ctrl+C to stop)", flush=True)
     print(f"Sign-in page: {site_origin()}/signin.html   Continue with Google: " + ("on" if GOOGLE else "off (no "
-          "GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET)") + "   real accounts: " + ("the Matchmaker AI (local test server), " if APP.local_ai else
-                                                  "the rules Matchmaker, ")
+          "GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET)") + "   real accounts: " + APP._matchmaker_label() + ", "
           + ("OpenAI's model agent" if isinstance(APP.llm, OpenAIAgent) else "the rule-based agent"),
           flush=True)
     if os.environ.get("BELONG_ADMIN_PASSWORD"):

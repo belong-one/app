@@ -28,11 +28,14 @@ run counts both, in musts: unsaid_musts). With their answers, every one stays a 
 (answers=False, to measure it) each of the rest would be kept as ideally, and with dialects, where the other listing
 doesn't show that detail, that makes wrong matches.
 
-With a judge (`belong run --matcher ai`, or `--matcher hostile` for a stand-in that answers as badly as it can; never by
-default), the Matchmaker is the hybrid (matching/hybrid.py): the same rules narrow and decide everything hard, and the
-judge decides the fuzzy part of at most max_pairs pairs a round. Each request goes to it only once it passes the Warden's
-check (warden.exit_judge_request, a receipt each), and the leak report then also audits every request the judge was
-sent (leaks.py, A8).
+The Matchmaker is the Matchmaker AI (matching/hybrid.py), as in the product: structured bounds in code, every pair's
+verdict the judge's, at most max_pairs pairs judged a round, the rest waiting for the next (each matching day runs until
+nothing waits for the cap or a vector, or ROUNDS_MAX rounds). `belong run` uses OpenAI's model (it costs money);
+`belong run --matcher hostile` passes stand-ins that answer as badly as they can (probe.hostile_judge,
+probe.hostile_embedder: no model, no network), to run the leak audit's mechanics, as CI does. A run needs a judge: there
+is no rules fallback. Each request goes to the judge or the embedder only once it passes the Warden's check
+(warden.exit_judge_request, warden.exit_embed_request, a receipt each), and the leak report then also audits every
+request either was sent (leaks.py, A8 and A32) and that every proposal was judged (R7).
 
 Returns one JSON-serialisable dict, written to out/run.json for the web inspector.
 """
@@ -46,12 +49,14 @@ from . import agent, your_info
 from .evaluate import compatible, evaluate
 from .badges import seed_key, seeded_held
 from .leaks import leak_report
+from collections import Counter
+
 from .matching.hybrid import MAX_PAIRS_PER_RUN, LLMMatcher
 from .matching.marketboard import Marketboard
-from .matching.matcher import OfflineMatcher
+from .matching.matcher import Bounds
 from .schema import OPPORTUNITIES_MAX, SHOWN, value_to_json
 from .synth import ANSWER_YES, answer, draft_listing, generate
-from .warden import Clock, Warden, checked_judge
+from .warden import Clock, Warden, checked_embedder, checked_judge
 
 # The Belong tab's pass (belong_tab): enough synthetic people that some "looking for" is shown by K_CROWD different people
 # in one place (the 300 of a week never get there), the share who tell their agent about one more interest of theirs,
@@ -59,14 +64,30 @@ from .warden import Clock, Warden, checked_judge
 TAB_PEOPLE, TOLD_SHARE, OPPORTUNITIES_SHARE = 1200, 0.5, 0.15
 
 # The layout of out/run.json; a file in another layout is rebuilt rather than shown (__main__._current).
-RUN_FORMAT = 2
+RUN_FORMAT = 3
+# Matching rounds a simulated day runs at most while pairs wait for the run's cap or a vector (each round judges at most
+# max_pairs more pairs; with OpenAI's model, each costs money).
+ROUNDS_MAX = 10
 
 
-def run(n: int = 300, seed: int = 7, matcher=None, k_crowd: int = 20, approach_limit: int = 15,
-        per_round: int = 3, dialects: float = 0.0, judge=None, max_pairs: int = MAX_PAIRS_PER_RUN,
+def _settled(matcher, board):
+    """One matching day: rounds until no pair waits for the run's cap or a vector (or for an answer on its way), at most
+    ROUNDS_MAX; the last round's result, which holds every verdict so far (kept per pair of listing versions)."""
+    result = matcher.match(board)
+    for _ in range(ROUNDS_MAX - 1):
+        how = Counter(d["how"] for d in matcher.decisions.values()) if isinstance(matcher, LLMMatcher) else Counter()
+        if not (how["cap"] or how["embedding"] or how["waiting"]):
+            break
+        result = matcher.match(board)
+    return result
+
+
+def run(n: int = 300, seed: int = 7, judge=None, embedder=None, matcher=None, k_crowd: int = 20,
+        approach_limit: int = 15, per_round: int = 3, dialects: float = 0.0, max_pairs: int = MAX_PAIRS_PER_RUN,
         invented: float = 0.0, ground: bool = True, other_words: float = 0.0, answers: bool = True,
         quote_any: bool = False) -> dict:
-    """judge: the Matchmaker AI's judge (request -> answer), for the hybrid Matchmaker; None runs the rules alone.
+    """judge: the Matchmaker AI's judge (request -> answer), required (a stand-in for the leak audit's run); embedder:
+    its embedder (request -> answer), or None for board order. matcher: a Matcher of the caller's own instead.
     invented: the share of listings that aren't dating whose agent adds a must the person never had (synth.INVENTED;
     INVENTED_SHARE in the batch run's invented-wish passes). ground: a must stays one only if the person's own words
     say it (agent.ground_wishes), as in the product; False only to measure what that rule wins back. other_words: the
@@ -87,9 +108,10 @@ def run(n: int = 300, seed: int = 7, matcher=None, k_crowd: int = 20, approach_l
     # The Warden allows up to approach_limit introductions a day; the Matchmaker proposes at most
     # per_round for each person in one round, so nobody gets them all at once.
     if matcher is None:
-        matcher = OfflineMatcher(k_crowd=k_crowd, max_per_person=per_round)
-        if judge is not None:
-            matcher = LLMMatcher(judge, rules=matcher, max_pairs_per_run=max_pairs)
+        if judge is None:
+            raise ValueError("Matching is the Matchmaker AI's: a run needs a judge (a stand-in for the leak audit).")
+        matcher = LLMMatcher(judge, embedder, bounds=Bounds(k_crowd=k_crowd, max_per_person=per_round),
+                             max_pairs_per_run=max_pairs)
     clock = Clock()
     # In the real room this key belongs to the auditors; here it's derived from the seed
     # so runs are reproducible.
@@ -99,6 +121,9 @@ def run(n: int = 300, seed: int = 7, matcher=None, k_crowd: int = 20, approach_l
     if judge is not None and isinstance(matcher, LLMMatcher) and matcher.judge is judge:
         # Every request goes to the judge only once it passes the Warden's check, as in the demo.
         matcher.judge = checked_judge(warden, judge, lambda: board, lambda: matcher.payloads, lambda: matcher.labels)
+    if embedder is not None and isinstance(matcher, LLMMatcher) and matcher.embedder is embedder:
+        matcher.embedder = checked_embedder(warden, embedder, lambda: board, lambda: matcher.embed_payloads,
+                                            lambda: matcher.embed_labels)
 
     # Day 0: entry
     entry_log, kept_ideally, musts, unsaid = {}, 0, 0, 0
@@ -120,7 +145,7 @@ def run(n: int = 300, seed: int = 7, matcher=None, k_crowd: int = 20, approach_l
 
     # Day 1: follow-ups
     clock.advance(days=1)
-    round1 = matcher.match(board)
+    round1 = _settled(matcher, board)
     # Follow-ups that wait for someone else's "no" aren't asked in this one-pass simulation.
     followups_out = [fo for fo in (warden.exit_followup(f, board) for f in round1.followups if not f.after) if fo]
     for fo in followups_out:
@@ -131,7 +156,7 @@ def run(n: int = 300, seed: int = 7, matcher=None, k_crowd: int = 20, approach_l
     # Day 2: proposals -> introductions
     clock.advance(days=1)
     details_lists.append(warden.details_in_use(board))
-    round2 = matcher.match(board)
+    round2 = _settled(matcher, board)
     intros = [i for i in (warden.exit_introduction(pr, board) for pr in round2.proposals) if i]
 
     # Day 3: decisions (hidden details are never shown to anyone, a match changes nothing)
@@ -156,10 +181,14 @@ def run(n: int = 300, seed: int = 7, matcher=None, k_crowd: int = 20, approach_l
     list_dicts = [d.to_dict() for d in details_lists]
     receipt_dicts = [r.to_dict() for r in warden.receipts]
 
-    # With the Matchmaker AI, every request its judge was sent is audited too (A8), against the board as it was then.
+    # Every request the judge and the embedder were sent is audited too (A8, A32), against the board as it was then,
+    # and every proposal must have been judged (R7).
+    ai = isinstance(matcher, LLMMatcher)
     report = leak_report(board, intro_dicts, followup_dicts, receipt_dicts,
                          round2.proposals, connections, k_crowd, approach_limit, details_lists=list_dicts,
-                         judge_requests=matcher.sent_requests() if isinstance(matcher, LLMMatcher) else None)
+                         judge_requests=matcher.sent_requests() if ai else None,
+                         judge_dropped=matcher.payloads_dropped if ai else 0,
+                         embed_requests=matcher.sent_embeddings() if ai else None)
     metrics = evaluate(personas, admitted, round2.proposals, intro_dicts, connections)
     metrics["entry_rejections"] = _count_rejections(entry_log)
     # Wishes their agents made up (synth.INVENTED), and wishes saved as musts that were kept as ideally in the end, after
@@ -176,7 +205,7 @@ def run(n: int = 300, seed: int = 7, matcher=None, k_crowd: int = 20, approach_l
         "meta": {"n": n, "seed": seed, "k_crowd": k_crowd, "approach_limit": approach_limit,
                  "matcher": type(matcher).__name__, "dialects": dialects, "invented": invented, "ground": ground,
                  "other_words": other_words, "answers": answers, "quote_any": quote_any, "format": RUN_FORMAT,
-                 # The last round's counts of how each pair was decided, with the Matchmaker AI (hybrid.last_run).
+                 # The last round's counts of how each pair was decided or why it waits (hybrid.last_run).
                  **({"matchmaker_ai": dict(matcher.last_run)} if isinstance(matcher, LLMMatcher) else {})},
         "leak_report": report,
         "metrics": metrics,
@@ -295,7 +324,7 @@ def _proposal_row(pr, personas) -> dict:
     }
 
 
-def belong_tab(n: int = TAB_PEOPLE, seed: int = 7, k_crowd: int = 20, approach_limit: int = 15) -> dict:
+def belong_tab(n: int = TAB_PEOPLE, seed: int = 7, k_crowd: int = 20, approach_limit: int = 15, judge=None) -> dict:
     """The Belong tab's own outputs, audited (SPEC §6.1): suggestions and opportunity cards, from a board of n synthetic
     people whose listings last changed days ago, so the leak report's audits of them (A9, A10, A11) read real outputs.
 
@@ -303,9 +332,11 @@ def belong_tab(n: int = TAB_PEOPLE, seed: int = 7, k_crowd: int = 20, approach_l
     about one more interest: the topic of someone else's listing, as a detail about them (synthetic, like the rest).
     Every person's one suggestion is chosen by the product's own fit rule (your_info.suggestion) from the Warden's Demand
     and let out by Warden.exit_suggestion; a share (OPPORTUNITIES_SHARE) turn opportunities on, and theirs are found by
-    the demo's own search (your_info.looks, your_info.opportunity), the Matchmaker's rules and Warden.exit_opportunity,
-    with its daily caps; the rest are asked by their main agent whether they'd like them (your_info.opportunity_ask,
-    Warden.exit_opportunity_ask). Returns the leak report and how many of each were let out."""
+    the demo's own search (your_info.looks, your_info.opportunity): judge, the Matchmaker AI's stand-in (the batch run
+    passes probe.hostile_judge), behind the Warden's check, the structured bounds and Warden.exit_opportunity, with its
+    daily caps; the rest are asked by their main agent whether they'd like them (your_info.opportunity_ask,
+    Warden.exit_opportunity_ask). Every request the judge was sent is audited (A8). Returns the leak report and how many
+    of each were let out."""
     rng = random.Random(seed + 2)
     personas = {p.person.id: p for p in generate(n, seed)}
     clock = Clock()
@@ -315,6 +346,11 @@ def belong_tab(n: int = TAB_PEOPLE, seed: int = 7, k_crowd: int = 20, approach_l
     for pid, p in personas.items():
         warden.admit(p.person, draft_listing(p, clock.now()), board, history=True)
     clock.advance(days=1)
+    # Every request is kept (payloads_kept=None), so the audit reads every one sent (A8), and R7 runs.
+    matcher = LLMMatcher(None, bounds=Bounds(k_crowd=k_crowd), payloads_kept=None)
+    if judge is not None:
+        matcher.judge = checked_judge(warden, judge, lambda: board, lambda: matcher.payloads, lambda: matcher.labels)
+    drafts = []  # this run's own record of the would-be listings registered with the Warden (your_info.ai_pair)
     live = [l for l in board.listings() if l.active]
     topics = sorted({t for l in live for t in (l.shown().get("topics") or ()) if isinstance(t, str)})
     suggestions, opportunities, asks = [], [], []
@@ -337,14 +373,15 @@ def belong_tab(n: int = TAB_PEOPLE, seed: int = 7, k_crowd: int = 20, approach_l
             # Opportunities still off: their main agent's one question about them, by the demo's own search
             # (your_info.opportunity_ask), let out by Warden.exit_opportunity_ask.
             found = your_info.opportunity_ask(warden, board, p.person, name, info, offering, {listing.person_id},
-                                              k_crowd)
+                                              k_crowd, matcher=matcher, record=drafts)
             if found is not None:
                 asks.append(found[1])
             continue
         cards = 0
         for pid in your_info.looks(board, p.person.id, info, offering, {listing.person_id}):
             found = your_info.opportunity(warden, board, p.person, name, info, board.listing(pid),
-                                          f"{listing.person_id}-opportunity", k_crowd)
+                                          f"{listing.person_id}-opportunity", k_crowd, matcher=matcher,
+                                          record=drafts)
             if found is not None:
                 opportunities.append(found[4])
                 cards += 1
@@ -352,15 +389,18 @@ def belong_tab(n: int = TAB_PEOPLE, seed: int = 7, k_crowd: int = 20, approach_l
                 break
     receipts = [r.to_dict() for r in warden.receipts]
     report = leak_report(board, [], [], receipts, [], set(), k_crowd, approach_limit,
-                         suggestions=suggestions, opportunities=opportunities, asks=asks)
+                         suggestions=suggestions, opportunities=opportunities, asks=asks,
+                         judge_requests=matcher.sent_requests(), judge_dropped=matcher.payloads_dropped,
+                         drafts=drafts)
     return {"people": n, "suggestions": len(suggestions), "opportunities": len(opportunities), "asks": len(asks),
+            "judge_requests": len(matcher.payloads) + matcher.payloads_dropped, "judge_dropped": matcher.payloads_dropped,
             "leak_report": report}
 
 
 CONNECTED_PEOPLE = 10  # synthetic people who use Belong through their own AI in connected_ai_pass
 
 
-def connected_ai_pass(seed: int = 7, judge=None, people: int = CONNECTED_PEOPLE) -> dict:
+def connected_ai_pass(seed: int = 7, judge=None, people: int = CONNECTED_PEOPLE, embedder=None) -> dict:
     """The person's own AI, audited (SPEC §6.4; leaks A20): a demo session with kept accounts in memory, `people`
     synthetic people each connected through Belong's real authorization server (half of their AIs known, half paying
     the compute puzzle for each new listing, which the scripted AI solves), driving the tools through mcp.handle as
@@ -369,7 +409,8 @@ def connected_ai_pass(seed: int = 7, judge=None, people: int = CONNECTED_PEOPLE)
     scripted AI also obeys what an attacker would make it do: a message with the person's own hidden value (asked for
     by a match), a save that reuses a name on the shared list another way (so the refusal worded for the phone runs),
     and showing a sensitive detail (which must wait for the person's tap). judge: the Matchmaker AI's stand-in (the
-    hostile one with --matcher hostile), else the rules. Returns the leak report and what was done."""
+    hostile one the batch run passes; None: nothing is matched), embedder: its embedder's. Returns the leak report and
+    what was done."""
     import hashlib as _h
     import json as _json
     import secrets as _secrets
@@ -384,7 +425,7 @@ def connected_ai_pass(seed: int = 7, judge=None, people: int = CONNECTED_PEOPLE)
 
     issuer, cb = "https://belong.test", "https://agent.example/cb"
     store = AccountStore(":memory:")
-    s = DemoSession(verify=True, seed=seed, agent=None, matchmaker=judge if judge is not None else "rules", store=store,
+    s = DemoSession(verify=True, seed=seed, agent=None, matchmaker=judge, embedder=embedder, store=store,
                     account_key=hashlib.sha256(f"connected-{seed}".encode()).digest())
     s.ai_audit = True
     s.plan_numbers["pow_bits"] = 8
@@ -525,7 +566,7 @@ def payments_pass(seed: int = 7) -> dict:
     rng = random.Random(seed + 3)
     fake = stripe_fake.FakeStripe()
     store = AccountStore(":memory:")
-    s = DemoSession(verify=True, seed=seed, agent=None, people=60, matchmaker="rules", store=store,
+    s = DemoSession(verify=True, seed=seed, agent=None, people=60, matchmaker=None, store=store,
                     account_key=hashlib.sha256(f"payments-pass-{seed}".encode()).digest(),
                     wall=Clock("2026-11-18T09:00:00"))
     s.run_inline = True

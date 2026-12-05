@@ -23,7 +23,7 @@ from belong.matching.contract import Proposal
 from belong.matching.hybrid import REMOVED, LLMMatcher
 from belong.matching.marketboard import Marketboard
 from belong.matchmaker_openai import OpenAIJudge
-from belong.schema import HIDDEN
+from belong.schema import HIDDEN, canonical
 from belong.warden import checked_judge
 from tests.helpers import detail, fld, listing, person, warden
 from tests.test_demo import climbers
@@ -85,7 +85,7 @@ class TheAuditOfWhatTheAIIsSent(unittest.TestCase):
         report = audit(board, matcher.sent_requests())
         self.assertTrue(report["ok"], report["findings"])
         entry = next(e for r in matcher.payloads for e in r["listings"].values() if "first telescope" in e["description"])
-        self.assertEqual(entry["description"], f"grinding my first telescope mirror in graz; i work at {REMOVED} and "
+        self.assertEqual(entry["description"], f"Grinding my first telescope mirror in Graz; I work at {REMOVED} and "
                                                f"{REMOVED} sent me.")
 
     def test_planted_leaks_are_found(self):
@@ -112,6 +112,9 @@ class TheAuditOfWhatTheAIIsSent(unittest.TestCase):
         self.assertTrue(any("isn't its owner's" in f for f in planted(
             lambda s, e: e.update(description=s["request"]["listings"][other]["description"]))))
         self.assertTrue(any("exactness" in f for f in planted(lambda s, e: e.update(exactness=0.5000001))))
+        # Each text goes as its owner wrote it: one that differs only in its capitals is not its owner's.
+        self.assertTrue(any("isn't its owner's" in f for f in planted(
+            lambda s, e: e.update(description=e["description"].lower()))))
         self.assertTrue(any("isn't on" in f or "on the board then" in f for f in planted(
             lambda s, e: s["labels"].update({label: "nobody"}))))
         self.assertTrue(any("is an id" in f for f in planted(
@@ -218,7 +221,7 @@ class TheAuditOfWhatTheAIIsSent(unittest.TestCase):
         matcher = LLMMatcher(judge=yes)
         matcher.match(board, focus={"tm1"})
         self.assertTrue(audit(board, matcher.sent_requests())["ok"])
-        self.assertNotIn("jonas", json.dumps(matcher.payloads))  # the redactor still takes it out
+        self.assertNotIn("jonas", canonical(json.dumps(matcher.payloads, ensure_ascii=False)))  # still taken out
         sent = copy.deepcopy(next(r for r in matcher.sent_requests() if r["request"]["candidates"]))
         next(iter(sent["request"]["listings"].values()))["description"] += " jonas"
         self.assertTrue(any("'jonas'" in f and "first name" in f for f in a8(audit(board, [sent]))))
@@ -250,9 +253,9 @@ class InTheDemo(unittest.TestCase):
         report = s.room_state()["leak_report"]
         self.assertFalse(report["ok"])
         self.assertIn("A8", {f["audit"] for f in report["findings"]})
-        # With the rules, nothing of it.
-        ruled = DemoSession(seed=7, agent=None, people=40)
-        self.assertNotIn("judge_requests", ruled.room_state()["leak_report"]["checked"])
+        # With no Matchmaker AI, nothing is sent.
+        off = DemoSession(seed=7, agent=None, people=40, matchmaker=None)
+        self.assertEqual(off.room_state()["leak_report"]["checked"]["judge_requests"], 0)
 
     def test_the_models_own_record_is_compared_and_a_reset_leaves_its_old_requests_out(self):
         def post(url, payload, headers, timeout):
@@ -261,7 +264,7 @@ class InTheDemo(unittest.TestCase):
         class Local(OpenAIJudge):  # a model on this machine, on a stub HTTP layer
             def __init__(self):
                 super().__init__(url="http://127.0.0.1:9/v1/chat/completions", post=post)
-        s = DemoSession(seed=7, agent=None, matchmaker="rules")
+        s = DemoSession(seed=7, agent=None)
         s.run_inline = True
         with mock.patch("belong.demo.OpenAIJudge", Local):
             s._matchmaker_choice = "ai"
@@ -293,7 +296,7 @@ class InTheDemo(unittest.TestCase):
         class Local(OpenAIJudge):  # a model on this machine, on a stub HTTP layer
             def __init__(self):
                 super().__init__(url="http://127.0.0.1:9/v1/chat/completions", post=post)
-        s = DemoSession(seed=7, agent=None, matchmaker="rules")
+        s = DemoSession(seed=7, agent=None)
         s.run_inline = True
         with mock.patch("belong.demo.OpenAIJudge", Local):
             s._matchmaker_choice = "ai"
@@ -341,6 +344,50 @@ class TheWardensCheckBeforeARequestGoes(unittest.TestCase):
         self.assertEqual(len(w.judge_passed), len(received))
         self.assertEqual(matcher.last_run.get("failed_requests", 0), 0)
 
+    def test_a_would_be_listing_goes_only_if_registered_and_never_with_anyones_hidden_text(self):
+        """An opportunity's would-be listing may stand in a request only once the session registered it with the
+        Warden (expect_draft), never because the Matchmaker kept it with the request; and no hidden text of anyone on
+        the board may be anywhere in its entry, even inside a text it shows (it has no shown text on the board)."""
+        w, board = mirror_makers()
+        received = []
+
+        def model(request):
+            received.append(json.dumps(request))
+            return yes(request)
+        matcher = LLMMatcher(judge=None)
+        matcher.judge = checked_judge(w, model, lambda: board, lambda: matcher.payloads, lambda: matcher.labels)
+        owner = board.listing("tm2").owner
+
+        def would_be(pid="tm2-opportunity", *extra, owner=owner):
+            return replace(listing(pid, "", [fld("first_name", "Jonas"), fld("country", "Austria"),
+                                             fld("city", "Graz"), fld("kind", "other"),
+                                             fld("seeking", "a mirror grinding student"), *extra]), owner_id=owner)
+        honest = would_be()
+        self.assertIsNone(matcher.ask_pair(board, honest, "tm1"))  # never registered: it doesn't go
+        self.assertEqual(received, [])
+        self.assertIn(("judge_request", "fail"), {(r.check, r.result) for r in w.receipts})
+        self.assertTrue(w.expect_draft(person(owner), honest, board))
+        self.assertIsNotNone(matcher.ask_pair(board, honest, "tm1"))  # registered: it goes
+        self.assertEqual(len(received), 1)
+        # Someone without a live listing, someone else's draft, and a draft with a board listing's id: never taken.
+        self.assertFalse(w.expect_draft(person("nobody"), would_be("x-opportunity", owner="nobody"), board))
+        self.assertFalse(w.expect_draft(person(owner), would_be("y-opportunity", owner="tm3"), board))
+        self.assertFalse(w.expect_draft(person(owner), would_be("tm3"), board))
+        # A registered draft that shows another person's hidden text: the Matchmaker takes it out, wherever it is,
+        # and the Warden refuses an entry that keeps it.
+        shows = would_be("tm2-opportunity", fld("topics", ("sternwerk optics",)))
+        self.assertTrue(w.expect_draft(person(owner), shows, board))
+        self.assertIsNotNone(matcher.ask_pair(board, shows, "tm1"))
+        self.assertNotIn("sternwerk", canonical(received[-1]))
+        request = copy.deepcopy(matcher.payloads[-1])
+        focus = request["focus"]
+        request["listings"][focus]["topics"] = ["sternwerk optics"]
+        matcher.payloads.append(request)
+        matcher.labels.append(dict(matcher.labels[-2]))
+        with self.assertRaises(Exception):
+            matcher.judge(request)
+        self.assertNotIn("sternwerk", canonical(" ".join(received)))
+
     def test_planted_leaks_never_go(self):
         w, board, matcher, _ = self.honest()
         kept = next(i for i, r in enumerate(matcher.payloads) if r["candidates"])
@@ -364,11 +411,12 @@ class TheWardensCheckBeforeARequestGoes(unittest.TestCase):
                 lambda s, e: e.update(description=s["listings"][theirs]["description"]),
                 lambda s, e: e.update(exactness=0.9),
                 lambda s, e: e.update(description=e["description"] + " and more"),  # words its listing never wrote
+                lambda s, e: e.update(description=e["description"].lower()),  # not as its listing wrote it
         ):
             self.assertFalse(planted(refused))
         self.assertFalse(w.exit_judge_request(request, None, board))  # a request the Matchmaker didn't keep
         self.assertFalse(w.exit_judge_request(request, {**labels, mine: labels[theirs]}, board))  # the wrong listing
-        self.assertEqual([r.result for r in w.receipts if r.check == "judge_request"][-11:], ["fail"] * 11)
+        self.assertEqual([r.result for r in w.receipts if r.check == "judge_request"][-12:], ["fail"] * 12)
 
     def test_it_reads_the_board_as_it_is_when_the_request_goes(self):
         """A request that was true when it was built goes only if it still is: not once a detail in it is hidden, its
@@ -474,34 +522,29 @@ def _compare_tool():
 
 
 class TheCompareTool(unittest.TestCase):
-    """tools/compare_judges.py: feedback for the rules from the Matchmaker AI. Live it costs money, so here it only ever
-    meets stub judges (and a stub HTTP layer); without --yes it sends nothing at all."""
+    """tools/compare_judges.py: the Matchmaker AI's quality against the synthetic ground truth. Live it costs money, so
+    here it only ever meets stub judges and embedders (and a stub HTTP layer); without --yes it sends nothing at all."""
 
     def setUp(self):
         self.tool = _compare_tool()
 
-    def test_disagreements_are_sorted_into_buckets_with_the_ground_truth(self):
+    def test_it_measures_verdicts_and_the_embedding_order_against_the_truth(self):
+        from tests.helpers import stub_embedder
         no = lambda request: {"pairs": [{**p, "focus_wants": "no"} for p in yes(request)["pairs"]],  # noqa: E731
                               "hunts_one_person": []}
-        said_yes = self.tool.compare(120, 3, yes, pairs=60, outside=12)
-        said_no = self.tool.compare(120, 3, no, pairs=60, outside=12)
-        self.assertEqual(said_yes["asked"]["answered"], said_yes["asked"]["shortlisted"] + said_yes["asked"]["outside"])
-        self.assertEqual(said_yes["buckets"]["rules_yes_ai_no"], [])
-        self.assertEqual(len(said_yes["buckets"]["ai_yes_outside"]), said_yes["asked"]["outside"])
-        self.assertEqual(said_no["buckets"]["ai_yes_rules_no"], [])
-        self.assertEqual(said_no["buckets"]["ai_yes_outside"], [])
-        # What the rules say yes to is the same either way; only who disagrees changes.
-        self.assertEqual(len(said_no["buckets"]["rules_yes_ai_no"]), said_yes["agree"]["both_yes"])
-        rows = said_yes["buckets"]["ai_yes_rules_no"]
-        self.assertTrue(rows)
-        self.assertTrue(all(set(r) == {"pair", "truth", "ai", "hard_rules_allow"} for r in rows))
-        self.assertIn(True, {r["hard_rules_allow"] for r in rows})
-        self.assertIn(False, {r["hard_rules_allow"] for r in rows})
+        said_yes = self.tool.measure(120, 3, yes, stub_embedder, pairs=60, k=5)
+        said_no = self.tool.measure(120, 3, no, None, pairs=60)
+        self.assertEqual(said_yes["asked"]["answered"], said_yes["asked"]["pairs"])
+        self.assertEqual(said_yes["verdicts"]["recall"], 1.0)  # yes to everything finds every compatible pair
+        self.assertEqual(said_yes["wrong"]["false_no"], [])
+        self.assertEqual(said_no["wrong"]["false_yes"], [])
+        self.assertIsNone(said_no["verdicts"]["precision"])
+        self.assertEqual(said_yes["order"]["k"], 5)
+        self.assertIsNone(said_no["order"])
         self.assertTrue(said_yes["audit"]["ok"], said_yes["audit"]["findings"])
         text = self.tool.report(said_yes)
-        for title in self.tool.TITLES.values():
-            self.assertIn(title, text)
-        self.assertIn("the ground truth says", text)
+        self.assertIn("Verdicts against the ground truth", text)
+        self.assertIn("Embedding order: recall at 5", text)
 
     def test_without_yes_nothing_is_sent(self):
         out = io.StringIO()
@@ -518,12 +561,32 @@ class TheCompareTool(unittest.TestCase):
         model = OpenAIJudge(url="http://127.0.0.1:9/v1/chat/completions", post=post)
         out = io.StringIO()
         with redirect_stdout(out):
-            code = self.tool.main(["--n", "60", "--pairs", "20", "--outside", "4", "--yes"], judge_factory=lambda: model)
+            code = self.tool.main(["--n", "60", "--pairs", "20", "--yes"], judge_factory=lambda: model)
         self.assertEqual(code, 0)
         self.assertIn(f"Tokens: {model.usage['prompt_tokens']} in", out.getvalue())
-        self.assertIn("Every request passed the leak audit (A8).", out.getvalue())
+        self.assertIn("Every request passed the leak audit (A8, A32).", out.getvalue())
         self.assertGreater(model.usage["calls"], 0)
 
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class APairAlreadyIntroduced(unittest.TestCase):
+    """A pair already introduced is never read as a pair again (TRUST.md #169): not sent to the judge, counted, decided
+    or proposed, and its listings still count as having a match."""
+
+    def test_a_known_pair_is_not_judged_counted_or_proposed(self):
+        w, board = mirror_makers()
+        first = LLMMatcher(judge=yes).match(board, focus={"tm1"})
+        pairs = {frozenset((p.person_a, p.person_b)) for p in first.proposals}
+        self.assertIn(frozenset(("tm1", "tm2")), pairs)  # the control: without it, the pair is proposed
+        asked = []
+        matcher = LLMMatcher(judge=lambda request: asked.append(request) or yes(request))
+        result = matcher.match(board, focus={"tm1"}, known={frozenset(("tm1", "tm2"))})
+        self.assertNotIn(frozenset(("tm1", "tm2")), {frozenset((p.person_a, p.person_b)) for p in result.proposals})
+        self.assertNotIn(("tm1", "tm2"), matcher.decisions)
+        self.assertEqual(matcher.last_run["pairs"], len(matcher.decisions))
+        labels = [r["labels"] for r in matcher.sent_requests() if r["request"]["candidates"]]
+        self.assertFalse(any({"tm1", "tm2"} <= set(l.values()) for l in labels))
+        self.assertFalse(any(f.question_id == "broaden" and f.person_id in ("tm1", "tm2") for f in result.followups))

@@ -381,6 +381,9 @@ details.matches > summary { cursor: pointer; font: var(--text-label); font-weigh
 .in-group-thread { flex: 1; min-height: 0; }
 .chat-thread { height: auto; margin-top: var(--space-4); border: 1px solid var(--border-subtle); border-radius: var(--radius-lg); overflow: hidden; }
 .chat-thread .thread-pane { max-height: 360px; }
+.chat-thread-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); padding: var(--space-1) var(--space-1) var(--space-1) var(--space-4); border-bottom: 1px solid var(--border-subtle); }
+.pop-chat { height: 100vh; height: 100dvh; display: flex; flex-direction: column; }
+.pop-chat .empty-line { margin: var(--space-6) var(--space-4); }
 .msg-by { display: block; margin-top: 2px; }
 .msg-row.me .msg-by { text-align: right; }
 .person-name { margin: 0; font-family: var(--font-display); font-weight: 600; font-size: 24px; line-height: 1.2; letter-spacing: var(--tracking-tight); }
@@ -392,6 +395,12 @@ details.matches > summary { cursor: pointer; font: var(--text-label); font-weigh
 .hidden-band .fact-edit { border-color: var(--border-ai); }
 .fact-edit .row { flex-wrap: wrap; }
 .hidden-row { margin-top: var(--space-1); }
+/* Suggested for their main profile (from a listing's chat): each a row with Add and Dismiss, never coral. */
+.fact-row.suggest-row { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2) 0; }
+.suggest-row .grow { min-width: 0; overflow-wrap: anywhere; }
+.suggest-row .row { flex-shrink: 0; gap: var(--space-1); }
+.main-profile .hidden-band.suggested { margin-bottom: 0; }
+.main-profile .hidden-band.suggested + .hidden-band { margin-top: var(--space-3); }
 .segmented.steps { flex-wrap: wrap; }
 
 /* Composers: one line, as tall as the person's chip row; a click opens them up. */
@@ -598,12 +607,16 @@ details.matches > summary { cursor: pointer; font: var(--text-label); font-weigh
 .chat-prompts .prompt-btn:focus-visible { outline: 2px solid var(--border-accent); outline-offset: 2px; }
 .cs-lined .chat-prompts .prompt-btn { border-style: dashed; }
 .cs-mono .chat-prompts .prompt-btn, .cs-mono .chat-prompts .label { font-family: var(--font-mono); }
-.chat-app .ref-btn { font: inherit; text-indent: 0; padding: 0; margin: 0; border: 0; background: none; color: var(--text-tertiary);
-  text-decoration: underline dotted; text-underline-offset: 3px; cursor: pointer; }
-.chat-app .ref-btn:hover { color: var(--text-secondary); }
-/* The one whose card is open in the side panel: coral, the thin accent line, until another opens or the panel closes. */
-.chat-app .ref-btn.on, .cs-messenger .chat-pane .bubble.me .ref-btn.on { color: var(--text-accent); text-decoration: underline solid var(--border-accent);
-  text-decoration-thickness: 2px; text-underline-offset: 3px; }
+/* An action in the chat is a button of its own (the owner's choice): the system's small secondary button, on its own
+   line under the words, never coral. */
+.chat-app .ref-btn { display: flex; width: fit-content; margin: var(--space-2) 0 0; text-indent: 0; cursor: pointer;
+  font: var(--text-label); font-weight: 600; padding: 6px 12px; border-radius: var(--radius-md);
+  border: 1px solid var(--border-strong); background: transparent; color: var(--text-primary); text-decoration: none;
+  transition: background var(--duration-base) var(--ease-standard), border-color var(--duration-base) var(--ease-standard); }
+.chat-app .ref-btn:hover { background: var(--surface-raised); color: var(--text-primary); }
+/* The one whose card is open in the side panel: the thin accent line round it, until another opens or the panel closes. */
+.chat-app .ref-btn.on, .cs-messenger .chat-pane .bubble.me .ref-btn.on { color: var(--text-primary); border-color: var(--border-accent);
+  box-shadow: inset 0 0 0 1px var(--border-accent); }
 .chat-app .ref-btn:focus-visible { outline: 2px solid var(--border-accent); outline-offset: 2px; border-radius: var(--radius-sm); }
 .cs-messenger .chat-pane .bubble.me .ref-btn:not(.on) { color: var(--text-secondary); }
 /* The switch of looks: the rail's chat style button, above dark mode; its tiles open in a row beside it on hover, or

@@ -28,7 +28,7 @@ def world(fee=None, store=None, key=None, clock=None):
     fake = stripe_fake.FakeStripe()
     store = store or AccountStore(":memory:")
     _STORES.append(store)
-    s = DemoSession(seed=1, agent=None, people=30, matchmaker="rules", store=store,
+    s = DemoSession(seed=1, agent=None, people=30, store=store,
                     account_key=key or secrets.token_bytes(32), wall=clock or Clock("2026-11-18T09:00:00"))
     s.run_inline = True
     if fee is not None:

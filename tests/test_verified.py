@@ -11,9 +11,9 @@ from belong import schema
 from belong.demo import DemoError
 from belong.leaks import leak_report
 from belong.matching.contract import FollowUp, Proposal
-from belong.matching.hybrid import LLMMatcher
 from belong.matching.marketboard import Marketboard
-from belong.matching.matcher import OfflineMatcher
+from tests.helpers import ai_matcher
+from tests.helpers import nearly_for
 from belong.schema import BADGE, K_CROWD, SHOWN, Field, shown_claim_problems, vouching_problems
 from belong.warden import only_turns_off
 from tests.helpers import ROOMMATE_REFS, detail, fld, listing, person, warden
@@ -53,7 +53,7 @@ def P(a, b, **kw):
 class Matching(unittest.TestCase):
     def test_a_listing_for_verified_people_only_meets_only_verified_people_both_ways(self):
         w, board = board_of(("picky", True, True), ("sure", True, False), ("stated", False, False))
-        for matcher in (OfflineMatcher(), LLMMatcher(judge=None)):
+        for matcher in (ai_matcher(), ai_matcher(embedder=None)):
             got = pairs(matcher.match(board))
             self.assertIn(frozenset(("picky", "sure")), got)
             self.assertIn(frozenset(("sure", "stated")), got)  # not verified: everyone else still meets them
@@ -62,7 +62,7 @@ class Matching(unittest.TestCase):
     def test_its_own_person_need_not_be_verified(self):
         """The choice is the listing's; it asks about the other person only."""
         w, board = board_of(("picky", False, True), ("sure", True, False), ("stated", False, False))
-        got = pairs(OfflineMatcher().match(board))
+        got = pairs(ai_matcher().match(board))
         self.assertEqual(got, {frozenset(("picky", "sure")), frozenset(("sure", "stated"))})
 
     def test_off_by_default(self):
@@ -83,7 +83,8 @@ class Matching(unittest.TestCase):
             assert w.admit(person("pc"), customer, board).accepted
             assert w.admit(person("pf", verified=verified, door=schema.ID_CHECK if verified else "sms"), fixer,
                            board).accepted
-            asked = [f for f in OfflineMatcher().match(board).followups if f.question_id == "also_offer"]
+            asked = [f for f in ai_matcher(judge=nearly_for("a repair customer")).match(board).followups
+                     if f.question_id == "also_offer"]
             self.assertEqual(bool(asked), verified, verified)
             out = w.exit_followup(FollowUp("pf", "also_offer", about="pc"), board)
             self.assertEqual(out is not None, verified, verified)

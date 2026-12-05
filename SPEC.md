@@ -176,7 +176,7 @@ model calls cost money. Free's allowance keeps everyday use free.
 ### Signing in (`belong/accounts.py`, `belong/signin.py`, `belong/google_signin.py`)
 
 **Real accounts live on the account site** (app.belong.one; TRUST.md #123 to #130), a session of their own with no
-synthetic people and the rules Matchmaker only (each person's own agent is OpenAI's model when the server has
+synthetic people, matched by the Matchmaker AI through the same Warden checks as the demo (each person's own agent is OpenAI's model when the server has
 `OPENAI_API_KEY`, else the rules: TRUST.md #132); the demo (`/demo`) keeps its own accounts in memory.
 People sign up on the website's Sign in page (belong.one/signin.html, which calls the account site's `/auth/...`
 routes from its exact origin) or on the sign-in page their own AI opens: an **email address and a password** (typed
@@ -335,6 +335,11 @@ TRUST.md #131) and does exactly what a person's own phone can, for their own acc
   `Warden.exit_app_view`, with a version (an unchanged one skips a redraw). `light=1` (a hidden tab) has no effects.
 - **Acts** through `POST /me/do/<action>`, only `server.APP_PHONE_ACTIONS`, the slot always the signed-in account's;
   the reply is the new view.
+- **A chat in its own window**: a connection's chat drawn in its card in the main chat has a pop-out icon button in its
+  header ("Open chat in a new window") that opens `/chat/<id>` in a popup sized for a chat (its plain link when a
+  popup is blocked). That route is the same page, signed in only and only for a connection on the account's own phone
+  (anything else answers as an unknown route does); it shows just that chat, from the same view, polled like the main
+  page, with its own Send (TRUST.md #134).
 - **Never down because of one entry** (TRUST.md #152): a person's main chat keeps only entries the exit check passes,
   each checked once as it is added (`warden.app_chat_entry`, `demo._MainChat`); one that fails is kept as the Warden's
   fixed line "Something here couldn't be shown." with no cards. A view Belong still refuses (500) leaves the page on its
@@ -358,8 +363,10 @@ TRUST.md #131) and does exactly what a person's own phone can, for their own acc
   AI made listings, it says once that it can look after them; an empty account is asked for its first listing
   (`app_opened`), which replaces the sign-up greeting as the chat's one opening. A connected AI is told only that
   the person also uses the Concierge (warden.AI_APP_NOTE; TRUST.md #133).
-- **The main profile** is Your info (§6.1): a new listing's profile is filled from it (the rules agent takes where they
-  are as a whole, only when the draft has no place); editing a listing changes only that listing.
+- **The main profile** is Your info (§6.1): a new listing's profile is filled from it, only with what bears on that
+  listing (the rules agent takes where they are as a whole, only when the draft has no place); editing a listing
+  changes only that listing. What a listing's chat heard them say about themselves is only suggested for Your info
+  (§6.1), never added by itself, and deleting the listing takes its suggestions with it.
 - **Each person's own agent** is OpenAI's model when the server has `OPENAI_API_KEY` (else the rules); it is sent what
   that person is shown and their own hidden details, never another person's hidden data (TRUST.md #132).
 - **The tour** runs in the browser on fixed sample data (`belong/web/tour/tour.json`) and fixed narration
@@ -422,7 +429,19 @@ listing sets both, and the account setting "always include close matches" (off u
 listings with both on; on a listing made before it, it turns both on, through the usual Warden-checked update,
 only where the Warden would let out "No matches yet. Want to include close matches?" (no match yet, once ever,
 asked only after the run's introductions); the person is told in that listing's chat. Settings never change a
-listing's choices once it has its own. A yes to that question turns on both (TRUST.md #24, #25).
+listing's choices once it has its own. A yes to that question turns on both (TRUST.md #24, #25). "No match yet" is
+known, for every kind of listing, once enough of its candidates are judged with no full match among them: at least one
+full request's worth (`MAX_PER_REQUEST`) of its pairs have the Matchmaker AI's verdicts (only pairs judged in its own requests count, so
+these are its own likeliest: likeliest first, or in board order without vectors; a verdict from another listing's
+request never counts toward it) and every pair of its still waiting waits only on the run's cap, none sent and unanswered
+or failed (`LLMMatcher._likeliest_judged`); a listing with fewer candidates is asked once all are judged. The rest are
+judged on later runs through the same cap, so a full match found later still reaches it (and takes the question
+away), and after a yes its close matches come from the same verdicts, one per run, through the same Warden checks
+(TRUST.md #167). The one exception is the clearly marked simulated test people of a session of real accounts
+(pre-alpha testing, `DemoSession.add_test_people`, ids `test<n>`, no account): their listings have close matches on, a
+close match sent to one is answered by that simulated person (`_deliver`, through `_record` and the Warden's check like
+any recipient's yes), and only that yes passes it on to the real person. Real accounts' listings are unchanged: off
+until their person turns them on (TRUST.md #24).
 
 **Verified people only** (`verified_only`) is a listing's own choice too, off until the person turns it on (never on
 by default, dating included); the account setting "always verified people only", off until they turn it on, is where
@@ -462,7 +481,7 @@ Listing                      # several per person (at most 5 live), versioned
 Field
   key: str                   # a built-in key ("first_name", "religion", …) or an open
                              #   detail's "about:name" ("me:instrument", "them:skill")
-  value: str | [str]         # an open detail's value is always a list (1-3; a wish 1-5)
+  value: str | [str]         # an open detail's value is always a list (one or more, no limit)
   visibility: "shown" | "hidden"
   sensitive: bool            # sensitive built-ins start hidden + off; open details never
   compare: "same" | "steps"  # open details only
@@ -491,15 +510,28 @@ DetailsInUse  (the shared list every personal agent sees, built by the Warden; �
 
 - account facts (stated at sign-up, or the ID check's once verified): `first_name`, `age_band`, and on a dating
   listing `gender` (filled in from the account; the person chooses only shown or hidden);
-- where and how to meet: `city`, `country` (free text), `format` (in person, online, or either),
-  `travel` (same city, up to 30 km, up to 100 km). Where a city is comes from the world city list
+- where and how to meet: `city`, `country` (free text), `format` (in person, online, or either;
+  never on a dating listing, which is always in person; a hard bound on who can be found, so a model agent saves it
+  only from what the person said about how they'd meet or what the request plainly needs, and otherwise asks; each
+  save's summary says what the chosen format shuts out, `agent_llm._format_line`, and one that can meet in person with
+  no place at all is told that only people online can be found until they say where; notes only, what a listing
+  needs to go live is unchanged), `travel` (same city, up to 30 km, up to 100 km). Where a city is comes from the world city list
   (`places.py`, reading `places.tsv`: every city of 15,000 people or more, from GeoNames, CC BY 4.0), a city
   read only in the country shown with it; a model agent's save takes the list's names for both ("lisboa",
   Portugal -> Lisbon, Portugal), and a place the list doesn't know is kept as written and has no distance, never a
   guess. A city without a country is read only by its own name and only if it can be one city (all of that name in
   one country, or the biggest ten times any elsewhere; a country's name is never another country's city): otherwise
-  no country is filled in and the agent is told to ask. A country filled in from the city is said to the agent and
-  follows the city's shown or hidden until the person chooses its own.
+  no country is filled in and the agent is told to ask. A model agent's save also fills in the country of a name that
+  stands for one city only (by its own name or another the list carries), and the city then takes its own name
+  (`places.sole_country`); for another name it says which city it read it as (`places.other_name_of`), and another
+  name several cities carry fills in nothing. A country filled in from the city is said to the agent and follows the city's shown
+  or hidden until the person chooses its own. `city` holds a city or town: a smaller place written before a city of the
+  country the save gives ("smaller place, city") leaves the city as the city (without a country the agent is told
+  the list knows a city of that name and decides, since it may be a region), a city the list can't place is said to the agent
+  so it asks which city or town it is (the smaller place goes in the hidden `neighborhood`), and for a listing that
+  meets in person the save's summary says no distance can be worked out (in person only the very same
+  city can be found) until it is placed (what the listing needs
+  to go live is unchanged).
   The app's own agent never picks a country for such a city itself (`agent_llm.own_country`): for a city name the
   list has in more than one country, a country it saves is kept only if the person gave it (their own words for the
   listing name it by a name or code the list knows, not as part of a longer name, and the list has the city there;
@@ -511,8 +543,11 @@ DetailsInUse  (the shared list every personal agent sees, built by the Warden; �
   country another front end sends is that person's claim; confirming it with them is the front end's job;
   The Warden puts the shown city's center on every listing it admits (`Listing.center`, `places.placed`), the
   plain data matching reads, so nothing in matching opens a file;
-- what the listing is for: `seeking` / `offering` ("looking for" / "you are" phrases), `headline`,
-  `topics`, `pay`;
+- what the listing is for: `seeking` / `offering` ("looking for" / "you are" phrases: `offering` is the person
+  themselves, the role they will be to whoever they meet), `headline`, `topics`, `pay`. The two phrases are the same
+  only between equals, which a model agent states on its save (`same_role`); a save with the same phrase on both
+  sides and no such statement tells the agent so every time (`agent_llm.ROLES_SAME`, a note, never a refusal), and
+  every save's summary starts with the two roles beside the headline (`agent_llm._roles_line`);
 - what the agent understood: `kind` (`dating` or `other`), and for dating who they'd like to meet
   (`wants_gender`) and those people's ages (`wants_age`); a dating listing also carries the person's own `gender`,
   from the account;
@@ -549,7 +584,10 @@ the rule-based agent's, and the phone's Save draft) runs these rules first throu
 (`agent_llm.detail_save_problems`), so none can drift from the Warden's; the rule-based agent takes
 off a detail it kept from before that the check refuses under the new description, and says so. The
 model agent's save and the phone's Save draft also run the description's own rules, the full-name floor
-included, with the same fields the Warden reads (`agent_llm.description_save_problems`, §5).
+included, with the same fields the Warden reads (`agent_llm.description_save_problems`, §5). A smaller place
+the person names goes only in the hidden `neighborhood`, which never unlocks a pair; a pair found in it is told to
+the model agent as that hidden detail, to leave out of the text, and a turn whose every save the floor refused tells the
+person which words stopped it, keeping what they wrote (`agent_llm.quiet_reply`).
 
 **One normalizer** (`schema.canonical`): every comparison, count, crowd and the shared list
 compare text ignoring case, width, accents on Latin letters, spacing and "-", "_" or "/" between
@@ -577,55 +615,30 @@ and places also drop every accent (`schema.plain_place`). Values are stored as w
   a distance needs both to show the same country, and a city with no center only meets a city of the same
   name. The Warden's "near one another" reason and an opportunity's "near *city*" use the same list and the
   same rule (`places.km_between`, within the longest travel distance).
-- **Dating, or anything else.** Dating has fixed rules of its own (the gender each wants to meet,
-  an age in the other's range). Everything else is "other": what one is looking for must be what
-  the other is, by their "looking for" / "you are" phrases. There is no list of activities, roles,
-  synonyms or social words in the rules: every phrase is read by one rule, its last word as its main
-  noun (its role) and the rest as what it is about. The same main noun alone ("partner", "teacher")
-  never meets a request that says what it is about; two different words for one role ("a mentor",
-  "a guide"), or wording that only means "any company", are never read as the same by the rules, in
-  any domain: that is meaning, left to the Matchmaker AI's judge (§8.3), which with a judge on sees
-  every phrase listing in reach, those sharing a word ranked first, so whether a pair is judged never
-  depends on two agents having picked words with a stem in common. A word on a large share of the
-  board's phrase listings (and on at least 20 of them) says nothing about what two listings share,
-  read from the board itself, never from a list. Without a judge a missed synonym costs a match,
-  never makes a wrong one. For a pair the judge read, an "also offer" question follows its verdict
-  (only a listing whose wants it says the other nearly gives is asked), through every gate the rules'
-  questions have. Also, what it is about, and what someone looks for but isn't themselves must be in what the other is (two
-  first violinists both looking for a second violinist are not each other's answer). Two phrases
-  with the same main noun are compared on what they are about besides it, in any script: the same
-  noun alone is never enough, and more than half of those words must be in common (at least half
-  for a wide net, exactness under 0.5, where what the other shows about themselves counts too); at
-  the default exactness and above, two phrases that each have a word the other lacks never meet,
-  whatever they share and wherever the role noun is (first, as in "amico di ...", or last), so only
-  the same phrase, or one that narrows the other, meets. The
-  description is never shown and never in a reason. Matching reads it to tell dating from the rest;
-  for who and what ages a dating listing wants, and how a listing meets, when its shown details
-  don't say; and as text similarity, which is part of the score and orders shortlists (TRUST §5,
-  limit 4).
-- **Wishes.** Every wish a listing shows (its `them` and `both` details) must be met by the other
-  listing's own shown detail of the same name, compared by `schema.satisfies`: a shared value, or
-  one of the wished steps (a wide net, exactness under 0.5, also accepts the step next to one, on
-  the identical scale). A wish that says nothing ("any", or every step of its scale,
-  `schema.says_nothing`) is always met and never asks for the detail. An own "any" meets a wish
-  only for a listing that isn't strict (exactness under 0.8, `schema.comparable`), and is never a
-  reason (`schema.meets`). A wish about the request itself (`both`) is met by a listing open on it
-  (`schema.open_on`), at any exactness, required or not: one that states no value of that name (what
-  someone doesn't say about the arrangement is any), unless it shows a detail of its own (`me` or
-  `both`) whose name the wishing listing doesn't use anywhere, which may be the same thing under
-  another name (`schema.unnamed_detail`; one that says "any" never counts, since under any name it holds
-  no value the wish could miss); and one whose own value is "any" (flexible on it), even for
-  a strict listing. A person's agent leaves out something about the request they're open on, rather than
-  wording that they're open, since only an unstated detail or "any" reads as open. An open detail is never a reason. Hidden details are never read, so hiding one's
-  own value is read as not stating it, and the rules don't read descriptions (the Matchmaker AI's
-  judge does), so an arrangement said only in words, never as a detail, is read as unstated.
-  A wish about them always needs their detail. Otherwise a wish the other listing can't be compared
-  on (no such detail, another way of comparing, a step not on the scale) fails a required wish, and an
-  "ideally" one only at exactness 0.8 or more. So a detail named or scaled differently by two agents
-  costs a match, never makes a wrong one while the wish is required (an arrangement said only in a
-  description being the one exception above); the shared list (§6) keeps
-  agents' names the same.
-  Matching and the Warden share these comparisons, so they can't disagree.
+- **Dating, or anything else.** Dating has fixed rules of its own (the gender each wants to meet, an age in the
+  other's range, read from the shown `wants_gender` and `wants_age`; with no range shown, one age band either side of
+  their own, asked about). Everything else is "other". **Whether what one looks for is what the other offers is the
+  Matchmaker AI's verdict** (§8.3), read from what both show (their "looking for" / "you are" phrases, topics, open
+  details, same-named ones whose values are words included) and their descriptions: code holds no rule about words,
+  no list of activities, roles, synonyms or social words, and no word decides, proposes or refuses a pair. Every
+  listing passing the structured bounds (kind of match, where and how they can meet, dating's genders and ages,
+  verified and holders only, never one person's two listings) is a candidate; the order the AI reads them in comes from
+  embeddings of the same entries it is sent, by how well each side's wants meet the other's offer. Without the Matchmaker AI nothing is matched: the pairs wait, and nobody
+  is asked "include close matches?" meanwhile (with it, a listing is asked once its likeliest are judged, §3). What a listing is for, as matching reads it, is its shown structured
+  fields alone (its kind; a listing showing both phrases and no kind is "other"; one showing neither isn't matched
+  until its agent records what it is for): matching never reads the description, which is never shown and never in
+  a reason. For a pair the AI read, an "also offer" question follows its verdict (only a listing whose wants it says
+  the other nearly gives is asked), through every gate (the opt-ins, a way to meet, the bounds holding both ways after
+  a yes).
+- **Wishes.** A wish a listing shows (its `them` and `both` details) is read by the Matchmaker AI, with one structured
+  exception code keeps: a wish on a step scale that the person marked required, or that a strict listing (exactness
+  0.8 or more) holds, where the other listing shows its own detail of that name on the identical declared scale, must
+  be met by `schema.satisfies` (one of the wished steps; a wide net, exactness under 0.5, also accepts the step next to
+  one). A wish that says nothing ("any", or every step of its scale, `schema.says_nothing`) is always met, and so is a
+  wish about the request itself (`both`) that the other listing is open on (`schema.open_on`). Every other wish (one on
+  values, one only "ideally" wished, one the other side has no detail on that scale for) is the AI's to read. Hidden
+  details are never read. The shared list (§6) keeps agents' names the same. Matching and the Warden share these
+  comparisons, so they can't disagree.
 - **A wish is required only from the person's own words.** A required wish shuts out every listing
   that doesn't show something to meet it, so an agent's guess must never do that. Whatever agent
   drafts a listing, a wish it saves as required stays required only by one of three fixed rules
@@ -788,8 +801,9 @@ and places also drop every accent (`schema.plain_place`). Values are stored as w
 
 - **Your info** is the person's main profile: what they set on it themselves or tell their agents about
   themselves (never written back from a listing: editing a listing changes only that listing; a new
-  listing's profile is filled from it, a model agent putting on each item that fits with its shown or
-  hidden choice, the rules agent taking where they are): the built-ins that
+  listing's profile is filled from it, a model agent putting on, with its shown or hidden choice, only
+  what bears on what that listing is for, saying so when it does and never mentioning an unrelated item, the
+  rules agent taking where they are): the built-ins that
   say something about them (`schema.INFO_BUILT_INS`) and their open details about themselves (`me`)
   (their age band and gender are account facts, stated at sign-up or the ID check's, shown beside it, never items),
   each value once, several values kept, each value keeping its own shown or hidden
@@ -799,6 +813,21 @@ and places also drop every accent (`schema.plain_place`). Values are stored as w
   agent reads it as it reads a request). Never a wish. They can switch items shown or hidden and remove
   them. It goes only to their own phone: never on the Marketboard, never to the Matchmaker or the
   Matchmaker AI; the presenter's panel shows a count.
+- **Suggested for Your info** (the owner's decision, 2026-12-05): what the person tells one listing's agent about
+  themselves (its `about_me`, and `about_me_hidden` for what they asked to keep hidden) is never added to Your info by
+  itself. It stays with that listing and shows on their own profile (the web app's and the phone's Your info) as a
+  suggestion, one per value, shown or hidden as the agent saved it (a hidden one in the hidden band's look, its note
+  "Not used until you add it, never shown", since a pending suggestion feeds nothing), with "Add" (secondary) and
+  "Dismiss" (ghost), each button carrying its suggestion's key and value, never coral (`your_info.pending`, `DemoSession._info_pending`, the phone's
+  `info_suggested`). Add puts it in Your info as their own, through the same path as Your info's chat
+  (`accept_info_suggestion`, `info_accept`); Dismiss means that value isn't suggested again from any listing, nor is
+  one they removed from Your info (`dismiss_info_suggestion`, `info_dismiss`). A deleted listing's suggestions go with
+  it. A listing's agent, and a connected AI's save in the listing's chat, says "I've suggested adding ... to Your info"
+  in fixed words only when its save suggested something new (never "your profile", which in a listing's chat is that
+  listing's own); the main agent is told the suggestions (its own view only) and adds or dismisses one only when asked.
+  Carry-over to a new listing, suggestions and opportunities read only Your info, never a pending suggestion; nothing
+  of one reaches anyone else, the presenter's log or the Matchmaker AI. Your info lives in memory like listings, so
+  there is nothing kept for an account across a restart.
 - **What a person could offer** is read from their info by one fixed rule (`your_info.fit`): a word
   of what someone looks for, in some form (`agent.same_word`), grammar aside, in a value of an item
   they show that isn't sensitive and isn't where or who they are. No word list.
@@ -1195,6 +1224,12 @@ name, kinds and a fixed severity; an answers request kept is always a finding; `
   their opportunity cards and receipts count), as data after its instructions. Its reply never claims what didn't happen: when a tool was refused or did less than asked, or the model
   refused, stopped after its rounds or couldn't be reached, the chat says what was and wasn't done in fixed words
   (`main_agent.reply`).
+- **Where facts go.** With nothing open, the chat is about the one listing its last reply started or passed a message
+  to (told to the model as data); what the person says about themselves or who they want then goes to that listing
+  through `message_listing` (its own agent, `build_draft`), and a save to Your info goes there too unless the agent
+  marks it general (`update_info`'s `general`: about them in general, for all their listings, or asked to keep in their
+  info). When more than one listing could be meant, the agent asks which. Each `update_info` value is kept or named as
+  not kept with the limit that left it out (`your_info.items_from_model`, `save_result`); new values merge into an item.
 - **Without a model agent** (at the start of the turn) it starts a new listing from the message and says so, except
   that a plain yes or no answers the question it is waiting on: the suggestion it asked about (that turn only), or its
   question about opportunities (that turn only, with no listing open, and only a message that is the answer and
@@ -1298,6 +1333,27 @@ name, kinds and a fixed severity; an answers request kept is always a finding; `
   read passes `Warden.exit_ai_card` (an address that names its text, the same text for everyone, nothing of the
   reader's view, no way to reach out); leaks.py audits it again (A20f). Hosts without the extension read the tools' own
   text, complete on its own.
+- **The listing's profile as a card.** `listings`, `save_listing`, `set_visibility` and `offers` link to the same one
+  card, so a host that supports the extension draws the listing's profile on its own whenever a listing is made,
+  changed or read, from that tool's own reply (`start_matching` and `pause_listing` don't: their replies hold no
+  profile). The card tells the two screens apart only by the result it is handed (a `listing` or `listings` alone is a
+  profile; `matches` or a `match` is the matches screen), else by the tool that opened it (`hostContext.toolInfo`),
+  else by that call's input, and keeps to the screen it began with. The profile is the phone's: "Hi, I'm" and the first
+  name, the age band, the shown details as first-person sentences (dating: whom they'd like to meet; else a shown
+  headline, else what they're looking for and, when it differs, what they are to that person; how they'd meet; each
+  open detail by its name and whose it is), every other shown detail as a labeled fact, hidden details only in their
+  own red band ("Other people never see this", the Hidden badge, "Used for matching, never shown"), and where it
+  stands ("Ready to start matching", "Still needed: ...", "Matching", "Paused"). Its one primary button, Start matching,
+  shows while `can_start_matching` and not live, and on the person's click first calls `listings` for that listing: if
+  what comes back differs from what is drawn (or nothing comes), it starts nothing, draws the listing as it now is
+  ("Your profile changed. Check it, then start matching.") and waits for another click; otherwise it calls
+  `start_matching` through the host (off while the calls are out) and then draws the whole profile again from `listings`; Belong refusing it shows "Matching didn't start. Ask your AI why." and the button stays; a host
+  that refuses the call gets "Start matching listing <id>." as the person's own message (`ui/message`). A profile card
+  never refreshes; with no result within 2 seconds it calls `listings` once (the listing its call named, else all).
+  Each of these replies carries a fixed `note` (`Warden.AI_PROFILE_SHOWN`, held exactly by `AI_REPLY_SHAPES`, its own
+  copy in leaks A20), and the tools' descriptions and the server's instructions say the same, so the AI says one short
+  line instead of writing the profile out as a table. The card follows the MCP Apps standard alone (`_meta.ui`,
+  `text/html;profile=mcp-app`), which ChatGPT draws too, with no Apps SDK `openai/outputTemplate` alias beside it.
 - **Matching while only an AI is connected.** Every tool call runs the demo's matching as an open page's check-in does
   (`server._match_if_due`, handed to `connected.Tools` as its `tick`, with the session's lock held).
 - **Try it.** `python3 tools/mcp_try.py` against a local server, the MCP Inspector, or `/connector`: a chat window that
@@ -1449,17 +1505,37 @@ hidden leaks, built the way the service will run.
    their musts with their values: their descriptions still say most of them, and the run counts, in
    musts, how many nothing they typed says (`sim.unsaid_musts`), which only their yes to its question
    keeps; with that yes and by values alone, to show what reading values alone would cost on those.
-2. Narrow: embeddings + hard filters → shortlist per person.
-3. Matchmaker (pluggable interface):
-   - `OfflineMatcher`: embeddings + rules, no API key.
-   - `LLMMatcher` (`matching/hybrid.py`): the hybrid. The rules narrow and decide everything hard;
-     an injected judge decides the fuzzy part (§3). The judge is a model over OpenAI's API
-     (`matchmaker_openai.py`; the demo's profiles are synthetic; `BELONG_MATCHMAKER`,
-     `belong run --matcher ai`), or a self-hosted OpenAI-compatible server by settings only.
-     It is also where a model may decline to match a listing it judges is hunting one person (§5): it
-     can only drop pairs, never add one, and can't explain itself to the person. Cost: one request per
-     focus listing, verdicts kept per pair of listing versions, at most 80 pairs a run (the rest by the
-     rules). `tools/compare_judges.py` compares it with the rules against the ground truth (live, opt-in).
+2. Narrow: the structured bounds (`matcher.Bounds`, `narrow.shortlists`): how, where and the same kind of match;
+   every listing passing them is a candidate.
+3. Matchmaker (`LLMMatcher`, `matching/hybrid.py`, the only one): code keeps the structured bounds; an injected judge
+   decides every pair (§3), and an injected embedder orders which candidates it reads first (vectors of the same
+   redacted entries and of two fixed parts of each, what it wants and what it offers, each plain text of the entry's
+   own values so listings meet by what they say, not by how their entries are built, `hybrid.embed_parts`, kept per
+   listing version; every text sent to the judge and the embedder as its writer wrote it, capitals and accents kept,
+   with what is taken out found on its canonical form; candidates in order of the mean of cos(focus wants, candidate offers) and cos(candidate wants,
+   focus offers), the whole entries' likeness only when the focus listing has neither part (a candidate without the
+   main direction's part scored by it below every candidate that has one), less half the mean of cos(focus wants,
+   candidate wants) and cos(focus offers, candidate offers) over the parts both have, `hybrid.counterpart_likeness`, so
+   a listing that gives what the focus wants comes before one merely like it, or one more seeker of the same thing;
+   one request's first places (20) then chosen from the likeliest 80 for variety, each next one by 0.8 times its
+   likeness less 0.2 times its highest whole-entry cosine with one already placed, the rest in likeness order, so
+   near-copies don't fill the first places, and none dropped (a candidate with no vector as likely as the least likely
+   scored one),
+   `hybrid.counterpart_order`; each embedding request checked by the
+   Warden, `exit_embed_request`, and audited, the texts sent included, A32). Both are models over OpenAI's API (`matchmaker_openai.py`: `OpenAIJudge`, `OpenAIEmbedder`),
+   for real accounts and the demo alike, or a self-hosted OpenAI-compatible server by settings only;
+   `belong run` uses them by default, and `belong run --matcher hostile` uses stand-ins with no network. Without a
+   judge, a failed request or the run's cap reached, pairs wait: there is no rules fallback (audit R7 holds every
+   proposal to a request the judge was sent). It is also where a model may decline to match a listing it judges is
+   hunting one person (§5): it can only drop pairs, never add one, and can't explain itself to the person. Cost: at
+   most 400 pairs a run, the likeliest by that order first across every focus listing (only real people's listings
+   are focus listings: the pre-alpha simulated test people are candidates only, handed in from outside as the run's
+   focus, so no pair of two of them and no question about one alone is ever sent; round after round,
+   the focus listings whose next candidate is likeliest each take their next few, so every one gets its top few before
+   any gets more; without vectors, those with the fewest pairs judged first, then the newest), each focus listing's
+   pairs in requests of at most 20 candidates, sent only once it has been asked about alone; verdicts kept per pair of
+   listing versions; the rest wait for the next run.
+   `tools/compare_judges.py` measures it against the synthetic ground truth (live, opt-in).
      Which model answers is `models.py` (published): pair verdicts on gpt-6.1-terra (faithfulness to the
      shown text matters most there), and whether one listing alone hunts one person on gpt-6.1-terra too, the
      stronger reasoner (gpt-6-luna only if the key lacks it; a flag stands and nothing asks to clear it, since the

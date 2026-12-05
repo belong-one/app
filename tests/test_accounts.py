@@ -29,7 +29,7 @@ def easy(**changes) -> dict:
 
 
 def session(**numbers) -> DemoSession:
-    s = DemoSession(seed=7, agent=None, people=40, matchmaker="rules")
+    s = DemoSession(seed=7, agent=None, people=40)
     s.run_inline = True
     s.plan_numbers.update(easy(**numbers))
     return s

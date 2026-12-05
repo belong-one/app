@@ -13,8 +13,10 @@ Fixed rules, no AI judgment. The Warden never decides who matches; it only check
                                  person's places      them look for), or dropped
          exit_opportunity()      Proposal + a      -> Opportunity (a real listing looking for what this person could
                                  would-be listing     offer, to them alone, if they turned opportunities on), or dropped
-         exit_judge_request()    a request to the  -> handed to the model's client, or refused (SPEC §8.3: with the
-                                 Matchmaker AI        Matchmaker AI on; checked just before it goes)
+         exit_judge_request()    a request to the  -> handed to the model's client, or refused (SPEC §8.3: checked
+                                 Matchmaker AI        just before it goes)
+         exit_embed_request()    an embedding      -> handed to the embedder's client, or refused (the same entries,
+                                 request              the same rules; checked just before it goes)
 
 Every exit that pairs two people (an introduction or close match, an "also offer" question, an opportunity card) holds
 verified people only both ways (verified_only_met: a listing that asks for it, only with someone whose account passed
@@ -27,8 +29,9 @@ and audited without revealing content.
 
 Output objects (Introduction, FollowUpOut, DetailsInUse, Demand, Suggestion, Opportunity) can only be built in
 this module: their constructors demand a private seal. Anything sent to a person or their agent is one of them. A request to the
-Matchmaker AI goes to a model, never to a person: it is the Matchmaker's own plain data, and it goes only if
-exit_judge_request passes it, against the board as it is at that moment (checked_judge, or the demo's off-lock caller).
+Matchmaker AI (or its embedder) goes to a model, never to a person: it is the Matchmaker's own plain data, and it goes
+only if exit_judge_request (exit_embed_request) passes it, against the board as it is at that moment (checked_judge and
+checked_embedder, or the demo's off-lock caller).
 """
 from __future__ import annotations
 
@@ -47,13 +50,14 @@ from .banned import problems as banned_problems
 from .clients import KNOWN_AIS
 from .matching.marketboard import Marketboard
 from .matching.contract import FollowUp, Proposal
-from .places import country as world_country, km_between, placed
-from .schema import (AGE_BANDS, AGE_BAND_BOUNDS, AVATAR_STYLES, AGE_MAX, AGE_MIN, BADGE, COMPARES, CONTACT_RULES, FIELD_REGISTRY, FOLLOWUP_MENU, FORMATS,
+from .places import country as world_country, country_name as world_country_name, km_between, placed, \
+    resolve as world_city
+from .schema import (ASK_ANY, AGE_BANDS, AGE_BAND_BOUNDS, AVATAR_STYLES, AGE_MAX, AGE_MIN, BADGE, COMPARES, CONTACT_RULES, FIELD_REGISTRY, FOLLOWUP_MENU, FORMATS,
                      FREE_TEXT_FIELDS, FREE_TEXT_MAX, GENDERS, HIDDEN, K_CROWD, LIST_CAPS, LIST_MIN_AGE_DAYS,
                      LIST_LONG_RUN, LIST_LONG_RUN_CHARS, LIST_PHRASE_KEYS, LIST_PHRASE_WORDS, LIST_TEXT_MAX,
                      LIST_UNSPACED_CHARS, LIST_UNSPACED_SCRIPTS, LIST_VALUE_WORDS, MATCH_KINDS, DEMAND_CAP,
                      MAX_LISTINGS_PER_OWNER, MAX_TRAVEL_KM, OPPORTUNITIES_PER_DAY, OPPORTUNITY_ASKS_PER_DAY, PRIVATE_FIELDS, PRIVATE_VALUE_MAX, SHOWN, STRICT_EXACTNESS,
-                     START_NEEDS, TRAVEL, DOORS, ID_CHECK, HELD_MAX, HELD_TOKEN, Field, Listing, Person, age_span, canonical, detail_key, detail_problems, detail_reasons,
+                     START_NEEDS, TRAVEL, DOORS, ID_CHECK, HELD_MAX, HELD_TOKEN, Field, Listing, Person, age_span, canonical, detail_key, display_form, detail_problems, detail_reasons,
                      field_to_json, is_detail_key, is_reason_ref, km_apart, meeting_format, meets, mentions_sensitive, SENSITIVE_FIELD_NAMES,
                      comparable, name_problems, own, plain_place, satisfies, says_nothing, shown_claim_problems, split_key,
                      text_problems)
@@ -305,8 +309,8 @@ def _parse(ts: str) -> datetime:
 # the middle of a sentence look like a person's full name, unless either is a word that is never part of a name
 # (_never_a_name). No typed list of places, languages or titles: the words it lets through come from fixed forms (the
 # pronoun I, a word in capitals, a month or a weekday from the standard library) and from the listing's own shown
-# place and the Warden's own shared list (never_names). Judging meaning (a name in lower case, a first name alone, a
-# nickname) is left to the person's own model agent, which can only refuse more (agent_llm.SYSTEM_PROMPT,
+# place (as written, and as the world city list names it) and the Warden's own shared list (never_names). Judging
+# meaning (a name in lower case, a first name alone, a nickname) is left to the person's own model agent, which can only refuse more (agent_llm.SYSTEM_PROMPT,
 # singles_out), never let through what this refuses.
 FULL_NAME = "what looks like a full name"
 _TOKEN = re.compile(r"[^\W\d_][\w'’-]*")
@@ -862,12 +866,32 @@ def never_names(fields=(), places=()) -> frozenset:
     (_never_a_name): the listing's own city and country as it shows them (the built-in fields, PLACE_KEYS, and only
     shown: never an open detail, which could carry a name to unlock it, and never a hidden value), and each place on
     the Warden's own shared list (places: its "places" entries, a city with its country, which K_CROWD different people
-    show). Each place as the tuple of its words, compared without a possessive, accents or case (_bare): it unlocks
+    show), and the world city list's own name for that shown city and country (_list_names). Each place as the tuple of its words, compared without a possessive, accents or case (_bare): it unlocks
     only where its words all stand together, in order (_in_places), never one of its words alone."""
     texts = [s for f in fields if f.key in PLACE_KEYS and f.visibility == SHOWN for s in f.strings()]
+    texts += _list_names(fields)
     texts += [e[k] for e in places if isinstance(e, dict) for k in PLACE_KEYS if isinstance(e.get(k), str)]
     return frozenset(words for text in texts for words in [tuple(_bare(t.group()) for t in _TOKEN.finditer(text))]
                      if words)
+
+
+def _list_names(fields=()) -> list:
+    """The world city list's own names for the place a listing shows (places.py, published with the Warden): the
+    list's name for its shown city read in its shown country (the place its center is read from, places.placed), and
+    the list's English name for its shown country. Only the shown city and country, both shown for the city's name,
+    and only the one name the list gives that place: never another name it carries for it, and never any other place
+    in the list, since a name can be a place too (cities named after people). So "Saigon" shown in Vietnam
+    unlocks "Ho Chi Minh City", a name the listing could show itself, and nothing a hidden or open field says."""
+    shown = {f.key: f.value for f in fields
+             if f.key in PLACE_KEYS and f.visibility == SHOWN and isinstance(f.value, str) and f.value.strip()}
+    out = []
+    if "country" in shown:
+        named = world_country_name(shown["country"])
+        out += [named] if named else []
+        if "city" in shown:
+            place = world_city(shown["city"], shown["country"])
+            out += [place.name] if place else []
+    return out
 
 
 def _bare(word: str) -> str:
@@ -1268,6 +1292,20 @@ SWITCHES = ("notify_questions", "notify_close", "active")
 NARROWING = ("verified_only",)
 
 
+def unchanged(listing: Listing, board: Marketboard, owner: str) -> bool:
+    """Is this listing its owner's live one exactly as it is on the board, in everything (description, exactness,
+    every field and its shown or hidden, confirmed sensitive details, its switches, owner) but its version and time
+    (and the city center the Warden itself puts on it)? Saving such a listing again changes nothing, so a person's
+    phone keeps the live one as it is instead of sending it to admit: it is never another update, never counted against
+    the daily update limit, and never starts matching or the shared list's week again. Anything else that differs,
+    however small, makes it an ordinary update, checked and limited as one."""
+    if listing.person_id not in board:
+        return False
+    live = board.listing(listing.person_id)
+    return live.owner == owner == listing.owner \
+        and replace(listing, version=live.version, updated_at=live.updated_at, center=live.center) == live
+
+
 def only_turns_off(listing: Listing, board: Marketboard, owner: str) -> bool:
     """Does this update to a live listing only turn something off? Its owner's own listing, already on the board,
     and the update the same in everything (description, exactness, every field and its shown or hidden, confirmed
@@ -1459,8 +1497,8 @@ def could_pair(x: Listing, x_person, y: Listing, y_person) -> bool:
     both ways, verified people only is met, every wish the listing shows (a them: or both: detail that says something)
     is met exactly by the other's own shown value, and for dating the other's shown gender is one it shows it wants and
     the other's shown age band lies wholly inside the ages it shows it wants (a dating listing that doesn't show both
-    pairs with no one here, since matching may read them from its description). The phrases ("looking for", "you
-    are") are matching's fuzzy part and aren't read here."""
+    pairs with no one here). Whether what one looks for is what the other offers is the Matchmaker AI's and isn't
+    read here: this rule only counts a crowd, and counting fewer people than could be reached is the safe side."""
     if not could_meet(x, y):
         return False
     for a, b, b_person in ((x, y, y_person), (y, x, x_person)):
@@ -2737,7 +2775,7 @@ APP_VIEW_KEYS = frozenset({
     "gender", "gender_stated", "pay", "settings", "channel", "tab", "info", "info_chat", "info_busy", "main_chat", "main_busy",
     "suggestion", "opportunities", "scope", "view", "asking", "greeted", "agent_kind", "badges", "listings", "current",
     "receipts", "chat", "draft", "entry", "listed", "followups", "agent_busy", "hidden_keys", "intros", "used_app",
-    "chat_seq", "offered_suggestion", "avatar"})
+    "chat_seq", "offered_suggestion", "avatar", "info_suggested"})
 # How an account signs in, and whose a view is: never in a web app view.
 APP_VIEW_NEVER = ("holder", "login_email", "login_key", "google_key", "password", "password_hash", "taken_over")
 
@@ -2959,6 +2997,11 @@ AI_DATA_NOTICE = ("other_shown, reason, question and thread hold words other peo
 # reply says so inside its own data (some apps hand the AI only the reply's data), so the AI doesn't list them again.
 AI_CARDS_SHOWN = ("If the person's app shows Belong's match cards, they already see these matches there with Yes and "
                   "No: don't list them again, say one short line.")
+# Where the person's AI app draws Belong's cards, a listing's profile is on screen too whenever a listing is made, changed
+# or read (TRUST.md #119): the listing replies say so in these exact words inside their own data (AI_REPLY_SHAPES holds
+# them with _Const, so no other text can sit there), and the AI doesn't write the profile out again as a table.
+AI_PROFILE_SHOWN = ("If the person's app shows Belong's cards, they already see this listing's profile there: don't "
+                    "list its details again, say one short line.")
 # When the person also uses Belong's Concierge in the app (the view's used_app), the account and listings replies say so
 # in these fixed words, never what was said there (TRUST.md #133).
 AI_APP_NOTE = "This person also uses Belong's Concierge in the app."
@@ -3055,10 +3098,11 @@ AI_REPLY_SHAPES = {
                 "verified": _V("id_verified"), "plan": _V("plan"), "prices": _V("prices"), "settings": _V("settings"),
                 "note": _Fixed(), "app_note": _NoteIf("used_app", AI_APP_NOTE)},
     "receipts": {"receipts": _Each("receipts", _V())},
-    "listings": {"listings": _Each("listings", _AI_LISTING), "app_note": _NoteIf("used_app", AI_APP_NOTE)},
-    "save_listing": {"listing": _One("listings", _AI_LISTING)},
-    "set_visibility": {"listing": _One("listings", _AI_LISTING)},
-    "offers": {"listing": _One("listings", _AI_LISTING)},
+    "listings": {"note": _Const(AI_PROFILE_SHOWN), "listings": _Each("listings", _AI_LISTING),
+                 "app_note": _NoteIf("used_app", AI_APP_NOTE)},
+    "save_listing": {"note": _Const(AI_PROFILE_SHOWN), "listing": _One("listings", _AI_LISTING)},
+    "set_visibility": {"note": _Const(AI_PROFILE_SHOWN), "listing": _One("listings", _AI_LISTING)},
+    "offers": {"note": _Const(AI_PROFILE_SHOWN), "listing": _One("listings", _AI_LISTING)},
     "set_listing_options": {"listing": _One("listings", {"listing_id": _V("id"), "options": _V("prefs")})},
     "start_matching": {"listing": _One("listings", {"listing_id": _V("id"), "live": _V("listed"),
                                                     "active": _V("active"), "entry": _V("entry")})},
@@ -3520,7 +3564,12 @@ class Warden:
         # The SHA-256 digest of every request to the Matchmaker AI this Warden let through (exit_judge_request), so an
         # audit can compare the model's own record of what went out with it, however many requests there were.
         self.judge_passed: set[bytes] = set()
+        # The same for every embedding request this Warden let through (exit_embed_request).
+        self.embed_passed: set[bytes] = set()
         self._watched = None  # (board, its change, _Watched): what no request to the Matchmaker AI may say
+        # The would-be listings the session registered before asking the Matchmaker AI about them (expect_draft), by
+        # id, newest last: the only listings off the board a request may carry. Never the Matchmaker's own record.
+        self._drafts: dict[str, list] = {}
 
     # -- receipts --------------------------------------------------------------
 
@@ -3985,9 +4034,12 @@ class Warden:
               f"at most {MAX_LISTINGS_PER_OWNER} listings per person")
         # Turning something off is never held back by the limit (consent first: an opt-in can always be withdrawn),
         # and isn't counted against it; it is checked and receipted like any update. Anything else is limited.
-        check("update_rate_limit", only_turns_off(listing, board, person.id)
-              or (recheck and only_account_facts(person, listing, board, self._accepted_for.get(listing.person_id)))
-              or self._within_update_limit(listing.person_id, person.id), "too many listing updates today")
+        # Only an accepted update is counted (_count_update, below): a refused try changes nothing, so it never uses
+        # up the day's allowance or keeps the day's window open.
+        exempt = only_turns_off(listing, board, person.id) \
+            or (recheck and only_account_facts(person, listing, board, self._accepted_for.get(listing.person_id)))
+        check("update_rate_limit", exempt or self._within_update_limit(listing.person_id, person.id),
+              "too many listing updates today")
 
         if failed:
             return EntryResult(False, failed, problems)
@@ -3996,6 +4048,8 @@ class Warden:
         # Where its shown city is, read by the Warden from the world city list (places.placed), never what the listing
         # came with: matching reads this plain data and so never opens a file.
         board.put(person, placed(listing))
+        if not exempt:
+            self._count_update(listing.person_id, person.id)
         self._kept_places[listing.person_id] = places
         self._accepted_for[listing.person_id] = person
         return EntryResult(True)
@@ -4056,22 +4110,29 @@ class Warden:
             # Intimacy preferences only on dating listings, outside dating's rules on who meets whom.
             if f.key == "kinks" and kind != "dating":
                 out.append("'kinks' is only for dating listings")
+            # Dating is always in person (narrow.meeting_modes reads no format on it), so a dating listing never shows
+            # a format matching would ignore: the same rule every draft is built by (agent.carries, has_format).
+            if f.key == "format" and kind == "dating":
+                out.append("'format' is not for dating listings: dating is always in person")
         out += detail_problems(listing.fields, kind)
         out += shown_claim_problems(listing.fields)  # "ID verified" in a shown headline or phrase
         out += kyc_problems(person, listing)
         return out
 
     def _within_update_limit(self, listing_id: str, owner: str) -> bool:
-        """Updates in the last 24 hours, per listing and per person (as many as all their listings may have)."""
-        return all([self._count_update(self._updates, listing_id, self.updates_per_day),
-                    self._count_update(self._owner_updates, owner, MAX_LISTINGS_PER_OWNER * self.updates_per_day)])
+        """Can one more update go in, within the last 24 hours, per listing and per person (as many as all their
+        listings may have)? It only reads: an update is counted once it's accepted (_count_update)."""
+        return len(self._recent(self._updates, listing_id)) < self.updates_per_day \
+            and len(self._recent(self._owner_updates, owner)) < MAX_LISTINGS_PER_OWNER * self.updates_per_day
 
-    def _count_update(self, log: dict, key: str, limit: int) -> bool:
+    def _recent(self, log: dict, key: str) -> list:
         now = _parse(self.clock.now())
-        recent = [t for t in log.get(key, []) if now - _parse(t) < timedelta(days=1)]
-        recent.append(self.clock.now())
-        log[key] = recent
-        return len(recent) <= limit
+        return [t for t in log.get(key, []) if now - _parse(t) < timedelta(days=1)]
+
+    def _count_update(self, listing_id: str, owner: str) -> None:
+        """An accepted update, counted for its listing and its person."""
+        for log, key in ((self._updates, listing_id), (self._owner_updates, owner)):
+            log[key] = self._recent(log, key) + [self.clock.now()]
 
     # -- holders only ------------------------------------------------------------
 
@@ -4535,7 +4596,7 @@ class Warden:
         ask: exactly {"category", "city", "country", "many"}; places: the person's own (city, country) pairs and words
         the values of their own shown info, both from their own info; backing: the listings it asks behind. Fixed
         rules: the shape exactly (nothing can ride along: a name, a count, an id), short plain text; the category one
-        of their own words and the place one of their own places; every listing behind it on the board and active, with
+        of their own words (or the fixed ASK_ANY, which says nothing of anyone) and the place one of their own places; every listing behind it on the board and active, with
         a card about it for this person passed by this Warden's own checks at its current version (check_opportunity,
         nothing counted); and "many" only when the day's Demand has what one of those listings shows it looks for, in
         that place (K_CROWD different people); the place one every listing behind it shows it is near (ask_near); and
@@ -4554,7 +4615,7 @@ class Warden:
             return None
         mine = {(canonical(c), canonical(k)) for c, k in places or () if isinstance(c, str) and isinstance(k, str)}
         own = {canonical(w) for w in words or () if isinstance(w, str)}
-        if not self._receipt("ask_own", canonical(ask["category"]) in own
+        if not self._receipt("ask_own", (canonical(ask["category"]) in own or ask["category"] == ASK_ANY)
                              and (canonical(ask["city"]), canonical(ask["country"])) in mine, subject):
             return None
         backing = [b for b in backing or () if isinstance(b, str)]
@@ -4584,7 +4645,7 @@ class Warden:
     def exit_opportunity(self, proposal: Proposal, candidate: Listing, person: Person, board: Marketboard):
         """EXIT (SPEC §6.1): a real listing on the board looking for what this person could offer, for them alone, or
         None. candidate: the listing they would make from their own info (never on the board); proposal: the pair of it
-        and that listing as the Matchmaker's rules decided it. The checks an introduction passes, with the candidate in
+        and that listing as the Matchmaker AI and the structured bounds made it. The checks an introduction passes, with the candidate in
         place of a listing on the board: the contract's shape; mutual, never a close match (opportunity_mutual); the
         candidate is the person's (someone with an account, verified or not) and the other listing is on the board (opportunity_pair); the candidate
         passes the entry rules a listing is held to (opportunity_entry: the schema, sensitive details hidden unless
@@ -4668,17 +4729,55 @@ class Warden:
             self._approaches.setdefault(other_id, []).append(now)
         return Opportunity(_SEAL, person.id, other_id, other.version, views[0], board.changes)
 
+    def expect_draft(self, person: Person, draft: Listing, board: Marketboard) -> bool:
+        """Before the Matchmaker AI is asked about a would-be listing (an opportunity's, your_info.ai_pair), the
+        session registers it here: the only way a listing off the board can stand in a request (exit_judge_request),
+        never the Matchmaker's own record of what it sent. Fixed rules (judge_draft): a Listing of this person (an
+        account), its id no listing or person id on the board, the person with a live listing of their own, and
+        nothing sensitive shown. Writes a receipt; True if registered. The newest DRAFTS_KEPT of each id are kept."""
+        ok = (isinstance(draft, Listing) and isinstance(person, Person) and not account_problem(person)
+              and draft.owner == person.id and draft.person_id not in board
+              and not any(draft.person_id in (l.person_id, l.owner) for l in board.listings())
+              and _has_live_listing(board, person.id)
+              and not any(f.sensitive and f.visibility == SHOWN for f in draft.fields))
+        if ok and draft in self._drafts.get(draft.person_id, ()):
+            return True  # registered already, with its receipt then (exit_judge_request checks the rest each time)
+        if not self._receipt("judge_draft", ok, {"draft_of": getattr(person, "id", "")}):
+            return False
+        kept = [d for d in self._drafts.pop(draft.person_id, []) if d != draft] + [draft]
+        self._drafts[draft.person_id] = kept[-DRAFTS_KEPT:]
+        while len(self._drafts) > DRAFT_IDS_KEPT:
+            del self._drafts[next(iter(self._drafts))]
+        return True
+
     def exit_judge_request(self, request, labels, board: Marketboard) -> bool:
         """EXIT (SPEC §8.3): one request to the Matchmaker AI, just before it is handed to the model's client, read
         against the board as it is now (judge_request_problems). labels: the Matchmaker's own record of which listing
         each label stands for (None if it kept no such request: then it doesn't go). A label that names the wrong
-        listing gains nothing: every entry must be that listing's own shown text. Writes a receipt; True if it may go,
-        and then its digest is kept (judge_passed)."""
-        problems = judge_request_problems(request, labels, board, self._watched_on(board))
+        listing gains nothing: every entry must be that listing's own shown text. A label for a listing off the board
+        must be a would-be listing the session registered (expect_draft), and its entry is held to one of them, with no
+        hidden text of anyone on the board in it at all (a draft has no listing on the board whose shown text could
+        excuse one) and its own first name, ids and hidden texts watched too. Writes a receipt; True if it may go, and
+        then its digest is kept (judge_passed)."""
+        problems = judge_request_problems(request, labels, board, self._watched_on(board), self._drafts)
         subject = {"request": request, "labels": labels}
         ok = self._receipt("judge_request", not problems, subject)
         if ok:
             self.judge_passed.add(hashlib.sha256(json.dumps(request, ensure_ascii=False, sort_keys=True).encode())
+                                  .digest())
+        return ok
+
+    def exit_embed_request(self, request, labels, board: Marketboard) -> bool:
+        """EXIT (SPEC §8.3): one request to the Matchmaker AI's embedder, just before it is handed to the embedder's
+        client, read against the board as it is now (embed_request_problems: exactly {"listings"}, and each entry under
+        the same rules as a judge request's). The embedder's client sends only these entries and fixed parts of each
+        (what it wants, what it offers: hybrid.embed_parts), and the audit checks the texts it sent against them
+        (leaks.py, A32). Writes a receipt; True if it may go, and then its digest is kept (embed_passed)."""
+        problems = embed_request_problems(request, labels, board, self._watched_on(board))
+        subject = {"request": request, "labels": labels}
+        ok = self._receipt("embed_request", not problems, subject)
+        if ok:
+            self.embed_passed.add(hashlib.sha256(json.dumps(request, ensure_ascii=False, sort_keys=True).encode())
                                   .digest())
         return ok
 
@@ -5035,11 +5134,13 @@ def _list_entry(item: tuple, form) -> dict:
 # --------------------------------------------------------------------------------------
 
 class RefusedByWarden(Exception):
-    """A request to the Matchmaker AI that failed the Warden's check: it never reaches the model (the hybrid
-    Matchmaker then decides its pairs by the rules)."""
+    """A request to the Matchmaker AI that failed the Warden's check: it never reaches the model (its pairs wait)."""
 
 
 _JUDGE_REQUEST_KEYS = {"focus", "candidates", "listings"}
+DRAFTS_KEPT = 64  # would-be listings kept per id (expect_draft)
+DRAFT_IDS_KEPT = 10_000  # ids kept; the oldest goes when there are more
+EMBED_REQUEST_MAX = 256  # entries in one embedding request at most (the Warden's own cap)
 # The built-ins a request may carry, by the names they go by there, and the field each is: only what a listing shows.
 # Where and how people meet, dating's ages and genders, and a first name are never in one.
 _JUDGE_BUILT_INS = {"headline": "headline", "looking_for": "seeking", "offering": "offering", "topics": "topics",
@@ -5111,14 +5212,18 @@ class _Watched:
     too): anyone's first name (one since changed included) and any listing or person id, anywhere; and anyone's hidden
     text (a value, an open detail's name or steps), except inside a text the listing it describes shows itself."""
 
-    def __init__(self, board: Marketboard):
+    def __init__(self, board: Marketboard, extra=()):
+        """extra: listings off the board a request carries (an opportunity's would-be listing): their ids, first names
+        and hidden texts are watched too."""
         self.ids = set()
         watched = {}  # form -> "name", "id" or "hidden" (a name or id wins: it may never stand anywhere)
-        for v in board.history():
+        for v in [*board.history(), *extra]:
             # Any listing or person id, and any badge token (Person.held, Listing.holders_only): never a word of a
             # request, however it is written.
-            tokens = [t for t in (v.holders_only, *board.person(v.person_id).held_tokens()) if isinstance(t, str) and t]
-            for i in (v.person_id, v.owner, board.person(v.person_id).id, *tokens):
+            on = v.person_id in board
+            held = board.person(v.person_id).held_tokens() if on else ()
+            tokens = [t for t in (v.holders_only, *held) if isinstance(t, str) and t]
+            for i in (v.person_id, v.owner, board.person(v.person_id).id if on else v.owner, *tokens):
                 self.ids.add(canonical(i))
                 for form in _forms_of(i):
                     watched[form] = "id"
@@ -5152,7 +5257,7 @@ class _Watched:
 
 
 def _is_cut(sent, source: str) -> bool:
-    """Is a text sent its listing's own text (canonical) with stretches taken out (each marked _CUT_MARK) and nothing
+    """Is a text sent its listing's own text as written (schema.display_form) with stretches taken out (each marked _CUT_MARK) and nothing
     added: what is left, in order, all from the source?"""
     if not isinstance(sent, str):
         return False
@@ -5179,10 +5284,11 @@ def _texts_sent(value):
     return None
 
 
-def _judge_entry_problems(entry, listing: Listing, watched: _Watched) -> list:
+def _judge_entry_problems(entry, listing: Listing, watched: _Watched, strict: bool = False) -> list:
     """Why one listing's entry in a request may not go: anything but what the listing shows now (its shown phrases,
     topics, pay and open details, each its own text with stretches taken out) and its own description; a first name
-    or id of anyone; a hidden text of anyone outside a text this listing shows itself."""
+    or id of anyone; a hidden text of anyone outside a text this listing shows itself (strict: anywhere, as for a
+    listing off the board)."""
     if not isinstance(entry, dict):
         return ["an entry isn't an entry"]
     out = [f"it carries {k!r}" for k in entry if k not in _JUDGE_ENTRY_KEYS]
@@ -5201,7 +5307,7 @@ def _judge_entry_problems(entry, listing: Listing, watched: _Watched) -> list:
             continue
         f, sent = listing.get(key), _texts_sent(entry[name])
         if f is None or f.visibility != SHOWN or sent is None or \
-                not all(any(_is_cut(t, canonical(s)) for s in f.strings()) for t in sent):
+                not all(any(_is_cut(t, display_form(s)) for s in f.strings()) for t in sent):
             out.append(f"{name} isn't what its listing shows")
         texts += sent or []
     details = entry.get("details", [])
@@ -5213,20 +5319,20 @@ def _judge_entry_problems(entry, listing: Listing, watched: _Watched) -> list:
             continue
         texts += [d["name"], *values, *steps]
         if not any(f.visibility == SHOWN and f.about and f.about == d.get("about")
-                   and _is_cut(d["name"], canonical(f.name))
+                   and _is_cut(d["name"], display_form(f.name))
                    and d.get("compare", "same") == ("steps" if f.compare == "steps" else "same")
                    and ("required" not in d or (type(d["required"]) is bool and d["required"] == bool(f.required)))
-                   and all(any(_is_cut(v, canonical(s)) for s in f.strings()) for v in values)
-                   and all(any(_is_cut(t, canonical(s)) for s in f.steps) for t in steps)
+                   and all(any(_is_cut(v, display_form(s)) for s in f.strings()) for v in values)
+                   and all(any(_is_cut(t, display_form(s)) for s in f.steps) for t in steps)
                    for f in listing.fields):
             out.append(f"detail {d['name']!r} isn't one its listing shows")
     description = entry.get("description", "")
-    if not isinstance(description, str) or not _is_cut(description, canonical(listing.intent_text)):
+    if not isinstance(description, str) or not _is_cut(description, display_form(listing.intent_text)):
         out.append("its description isn't its listing's")
     else:
         texts.append(description)
-    own_words = {form for f in listing.fields if f.visibility == SHOWN and f.key != "first_name" for t in f.texts()
-                 for form in _forms_of(t)}
+    own_words = set() if strict else {form for f in listing.fields if f.visibility == SHOWN and f.key != "first_name"
+                                      for t in f.texts() for form in _forms_of(t)}
     said = set()
     for text in texts:
         for reading in _readings_of(canonical(text)):
@@ -5243,19 +5349,46 @@ def _judge_entry_problems(entry, listing: Listing, watched: _Watched) -> list:
     return out + [f"it says {form!r}, {words[what]}" for what, form in sorted(said)]
 
 
-def judge_request_problems(request, labels, board: Marketboard, watched: _Watched = None) -> list:
+def judge_request_problems(request, labels, board: Marketboard, watched: _Watched = None,
+                           drafts: dict = None) -> list:
     """Why a request to the Matchmaker AI may not go now (empty: it may). Only the fixed shape; labels that fit
     together and are never an id; each label a listing on the board and live (not paused) now; each entry only what
     that listing shows now and its own description (_judge_entry_problems), with no first name or id of anyone and no
-    hidden text of anyone outside a text that listing shows itself."""
+    hidden text of anyone outside a text that listing shows itself. drafts: the registered would-be listings ({id:
+    [Listing]}, Warden.expect_draft), the only listings off the board a label may stand for."""
     if not isinstance(request, dict) or set(request) != _JUDGE_REQUEST_KEYS or not isinstance(labels, dict):
         return ["it isn't a request the Matchmaker kept"]
     focus, candidates, listings = request["focus"], request["candidates"], request["listings"]
     if not isinstance(listings, dict) or not isinstance(candidates, list):
         return ["it isn't a request's shape"]
     order = [focus, *candidates]
-    if not all(isinstance(x, str) for x in order) or len(set(order)) != len(order) or set(order) != set(listings) \
-            or set(labels) != set(listings) or not all(isinstance(v, str) for v in labels.values()):
+    if not all(isinstance(x, str) for x in order) or len(set(order)) != len(order) or set(order) != set(listings):
+        return ["its labels don't fit together"]
+    return _entries_problems(listings, labels, board, watched, drafts)
+
+
+def embed_request_problems(request, labels, board: Marketboard, watched: _Watched = None) -> list:
+    """Why a request to the Matchmaker AI's embedder may not go now (empty: it may): exactly {"listings": {label:
+    entry}}, 1 to EMBED_REQUEST_MAX entries, and the same rules for its labels and entries as a judge request's
+    (_entries_problems)."""
+    if not isinstance(request, dict) or set(request) != {"listings"} or not isinstance(labels, dict):
+        return ["it isn't a request the Matchmaker kept"]
+    listings = request["listings"]
+    if not isinstance(listings, dict) or not 1 <= len(listings) <= EMBED_REQUEST_MAX:
+        return ["it isn't a request's shape"]
+    return _entries_problems(listings, labels, board, watched)
+
+
+def _entries_problems(listings: dict, labels: dict, board: Marketboard, watched: _Watched = None,
+                      drafts: dict = None) -> list:
+    """The entries of a request to the Matchmaker AI or its embedder: labels that fit the Matchmaker's own record and
+    are never an id; each label a listing on the board and live (not paused) now, or a registered would-be listing off
+    the board (`drafts`: {id: [Listing]}, Warden.expect_draft) of a person with a live listing on it, whose entry must
+    be one of them with no hidden text of anyone on the board in it (strict) and none of its own first name, ids or
+    hidden texts; each entry only what that listing shows now and its own description (_judge_entry_problems)."""
+    drafts = drafts or {}
+    if not all(isinstance(x, str) for x in listings) or set(labels) != set(listings) \
+            or not all(isinstance(v, str) for v in labels.values()):
         return ["its labels don't fit together"]
     watched = watched or _Watched(board)
     out = []
@@ -5264,6 +5397,20 @@ def judge_request_problems(request, labels, board: Marketboard, watched: _Watche
             out.append(f"label {label!r} is an id")
             continue
         pid = labels[label]
+        if pid not in board and pid in drafts:
+            found = None
+            for draft in reversed(drafts[pid]):
+                if not isinstance(draft, Listing) or draft.person_id != pid or not any(
+                        l.owner == draft.owner and l.active for l in board.listings()):
+                    continue
+                problems = _judge_entry_problems(entry, draft, watched, strict=True) or \
+                    _judge_entry_problems(entry, draft, _Watched(Marketboard(), (draft,)), strict=True)
+                if not problems:
+                    found = draft
+                    break
+            if found is None:
+                out.append(f"{label} isn't a registered would-be listing of someone with a live listing, as it is")
+            continue
         if pid not in board or not board.listing(pid).active:
             out.append(f"{label} isn't a live listing now")
             continue
@@ -5293,4 +5440,16 @@ def checked_judge(warden: "Warden", judge, board, requests, labels):
             raise RefusedByWarden("refused by the Warden's check")
         return judge(request)
     checked.judge = judge
+    return checked
+
+
+def checked_embedder(warden: "Warden", embedder, board, requests, labels):
+    """The Matchmaker AI's embedder behind the Warden's check (exit_embed_request), as checked_judge: board() is the
+    board now, requests() and labels() the Matchmaker's own record of the embedding requests it kept. A request that
+    fails never reaches the embedder (RefusedByWarden)."""
+    def checked(request):
+        if not warden.exit_embed_request(request, kept_labels(request, requests(), labels()), board()):
+            raise RefusedByWarden("refused by the Warden's check")
+        return embedder(request)
+    checked.embedder = embedder
     return checked

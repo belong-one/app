@@ -112,6 +112,7 @@ function render(state) {
   $("counts").innerHTML = state.stored
     ? block("Kept accounts", state.stored) + paid + block("Simulated people", state.counts)
     : block("Accounts", state.counts);
+  $("matchmaker").textContent = state.matchmaker || "";
 }
 
 function say(text, error) {

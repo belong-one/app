@@ -22,7 +22,7 @@ from tests.helpers import born
 class Served(unittest.TestCase):
     def setUp(self):
         self.fake = stripe_fake.FakeStripe()
-        self.session = DemoSession(seed=5, agent=None, people=30, matchmaker="rules", store=AccountStore(":memory:"),
+        self.session = DemoSession(seed=5, agent=None, people=30, store=AccountStore(":memory:"),
                                    account_key=secrets.token_bytes(32), wall=Clock("2026-11-18T09:00:00"))
         self.session.run_inline = True
         self.clock = [1_800_000_000]
@@ -220,7 +220,7 @@ class Served(unittest.TestCase):
 
 class ServeWithKeys(unittest.TestCase):
     def test_the_server_refuses_a_live_key(self):
-        s = DemoSession(seed=5, agent=None, people=30, matchmaker="rules", store=AccountStore(":memory:"),
+        s = DemoSession(seed=5, agent=None, people=30, store=AccountStore(":memory:"),
                         account_key=secrets.token_bytes(32))
         for env, fake in (({"STRIPE_SECRET_KEY": "sk_live_" + "a" * 24}, stripe_fake.FakeStripe()),
                           ({"STRIPE_SECRET_KEY": stripe_fake.KEY}, stripe_fake.FakeStripe(livemode=True))):

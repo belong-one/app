@@ -17,7 +17,7 @@ import copy
 import json
 import unittest
 
-from tests.helpers import gender_of
+from tests.helpers import gender_of, both_close_judge
 from unittest import mock
 
 from belong import agent, agent_llm, server
@@ -470,7 +470,7 @@ class WithAModelAgent(unittest.TestCase):
     def test_a_yes_to_a_question_doesnt_count(self):
         """The turn that rewords a listing after a yes to "Would that work for you?" is written by the app (with the
         other listing's words), so nothing in it makes a must."""
-        s = DemoSession(seed=7, agent=None)
+        s = DemoSession(seed=7, agent=None, matchmaker=both_close_judge)
         s.run_inline = True
         seller, seeker = box_people(s)  # nobody typed anything: both listings were made on the phone
         reworded = {"kind": "other", "intent_text": "Giving away cardboard boxes in Nagoya.", "exactness": 0.6,
@@ -480,8 +480,6 @@ class WithAModelAgent(unittest.TestCase):
         client = ScriptedClient(reply(tool(reworded)), reply(text("Updated.")),
                                 reply(tool(reworded)), reply(text("Saved.")))
         s.llm = ClaudeAgent(client=client)
-        s.run_matchmaker()
-        s.answer_followup("B", "also_offer", {"yes": False}, seeker)
         s.run_matchmaker()
         s.answer_followup("A", "also_offer", {"yes": True}, seller)
         asked = client.requests[0]["messages"][-1]["content"]
@@ -1076,7 +1074,7 @@ class EndToEnd(unittest.TestCase):
                            ("headline", "Joining a band as a bass player", SHOWN)],
                    details=[det("rehearsal space", "own studio", about="them")])  # never said: made up
 
-    def pair(self, matchmaker="rules"):
+    def pair(self, matchmaker="auto"):
         client = ScriptedClient(reply(tool(self.BAND)), reply(text("Saved.")),
                                 reply(tool(self.BASSIST)), reply(text("Saved.")))
         s = DemoSession(seed=7, agent=ClaudeAgent(client=client), matchmaker=matchmaker)
@@ -1117,7 +1115,7 @@ class EndToEnd(unittest.TestCase):
         def pair():
             client = ScriptedClient(reply(tool(asked)), reply(text("Must they have their own van?")),
                                     reply(tool(yes)), reply(text("Saved.")), reply(tool(bassist)), reply(text("Saved.")))
-            s = DemoSession(seed=7, agent=ClaudeAgent(client=client), matchmaker="rules")
+            s = DemoSession(seed=7, agent=ClaudeAgent(client=client))
             s.run_inline = True
             for slot, name, age, texts in (("A", "Priya", 34, (said, "Yes, that's a must.")),
                                            ("B", "Callum", 29, (bassist["intent_text"],))):

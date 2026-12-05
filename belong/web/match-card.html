@@ -4,7 +4,7 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Belong match</title>
+<title>Belong</title>
 <style>
 /*{{tokens}}*/
 /*{{dark}}*/
@@ -25,15 +25,51 @@ body { background: transparent; background-image: none; padding: 0; }
 .state { color: var(--text-secondary); white-space: nowrap; }
 .none { margin: 0; padding: var(--space-2) 0 var(--space-3); color: var(--text-tertiary); }
 .head + .none { border-top: 1px solid var(--border-subtle); }
+/* A listing's profile, as the phone draws it: the hello, the shown details in the person's own words, the rest as
+   labeled facts, hidden details in a red band of their own (only when something is hidden), then where it stands. */
+.profile { padding: var(--space-4); overflow: hidden; }
+.hello-head { display: flex; align-items: center; gap: var(--space-3); }
+.monogram { width: 40px; height: 40px; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center;
+  border-radius: var(--radius-md); background: var(--part-bg); color: var(--text-secondary);
+  font-family: var(--font-display); font-weight: 700; font-size: 18px; }
+.hello-name { margin: 0; font-family: var(--font-display); font-weight: 600; font-size: 22px; line-height: 1.2;
+  letter-spacing: var(--tracking-tight); overflow-wrap: anywhere; }
+.age-label { text-transform: uppercase; letter-spacing: var(--tracking-wider); font-weight: 600;
+  color: var(--text-tertiary); margin-right: 6px; }
+.in-words { margin: var(--space-3) 0 0; font-family: var(--font-display); font-weight: 500; font-size: 17px;
+  line-height: 1.55; overflow-wrap: anywhere; }
+.facts { display: flex; flex-direction: column; gap: var(--space-2); margin-top: var(--space-4); }
+.fact-row { display: grid; grid-template-columns: 112px 1fr; gap: var(--space-2); align-items: baseline;
+  overflow-wrap: anywhere; }
+.hidden-band { margin: var(--space-4) calc(-1 * var(--space-4)) 0; padding: var(--space-3) var(--space-4);
+  background: linear-gradient(var(--accent-error-muted), var(--accent-error-muted)), var(--surface-card); }
+.hidden-band .row { display: flex; align-items: center; gap: var(--space-2); }
+.hidden-band .grow { flex: 1; }
+.hidden-band .item { margin: var(--space-1) 0 0; overflow-wrap: anywhere; }
+.hidden-band .hidden-note { margin-top: var(--space-2); }
+.foot { display: flex; align-items: center; gap: var(--space-3); margin-top: var(--space-4); }
+.foot .where { flex: 1; min-width: 0; color: var(--text-secondary); }
+.refused { margin: var(--space-3) 0 0; color: var(--text-error); }
 </style>
 </head>
 <body>
 <main class="matches" id="matches"></main>
 <script>
 "use strict";
-/* The match card a host that supports MCP Apps draws (TRUST.md #119). It fetches nothing and reaches no network: what it
-   shows is only the tools' own results the host hands it (matches, match, answer, match_card_refresh), written with
-   textContent. A matches result heads each of the person's live listings (named from what it shows, and whether it is
+/* The card a host that supports MCP Apps draws (TRUST.md #119). It fetches nothing and reaches no network: what it
+   shows is only the tools' own results the host hands it, written with textContent. It draws one of two of the person's
+   own phone screens, by the result it is handed: a listing's profile (listings, save_listing, set_visibility, offers)
+   or their matches (matches, match, answer, match_card_refresh).
+
+   A listing's profile is drawn as the phone draws it: "Hi, I'm" and their first name, their age band, the shown details
+   in a few first-person sentences, the other shown details as labeled facts, and hidden details only in their own red
+   band. Its one primary button, Start matching (only while the listing can start and isn't live), calls start_matching
+   through the host on the person's own click, only once Belong says the listing is still as drawn (else it draws the
+   listing as it now is and waits for another click), and draws the whole profile again after; a host that refuses to run it gets the ask as the person's own message to
+   their AI (ui/message) in fixed words and the listing's id alone. Belong refusing it shows one fixed line, never its
+   reasons, and the button stays. A profile card asks for nothing again while it is on screen.
+
+   A matches result heads each of the person's live listings (named from what it shows, and whether it is
    matching) with that listing's matches under it, one row each: first name, Verified, up to three shown details and
    the reason on one line, and a small Yes and No. Yes and No call the answer tool through the host; a host that refuses
    to run it gets the answer as the person's own message to their AI instead (ui/message), in fixed words and the
@@ -54,6 +90,18 @@ const pending = new Map();
 const cards = new Map();
 const order = [];
 const answering = new Map();  /* match id -> "yes" or "no", while its answer call is out */
+/* The profile screen: the tools whose result is a listing's profile, the input keys only their calls carry (for a host
+   that doesn't say which tool opened the card), and the listings drawn, in the result's order. */
+const PROFILE_TOOLS = ["listings", "save_listing", "set_visibility", "offers"];
+const PROFILE_INPUT = ["listing", "person_message", "visibility", "keys"];
+const START = "Start matching", START_FAILED = "Matching didn't start. Ask your AI why.",
+      START_CHANGED = "Your profile changed. Check it, then start matching.";
+const GENDER_LABELS = { woman: "Female", man: "Male", nonbinary: "Other" };
+let mode = null, toolName = null, inputArgs = {};
+const profiles = new Map();
+const profileOrder = [];
+const starting = new Map();  /* listing id -> "checking" while the card asks for the listing as it is now, "out" while
+   its start_matching call is out, "changed" when the listing differed from what was drawn, "failed" or "sent" after */
 
 function send(message) { window.parent.postMessage(message, "*"); }
 function request(method, params) {
@@ -104,6 +152,256 @@ function listingName(l) {
   return f ? f.values : "Your listing";
 }
 
+/* -- A listing's profile ---------------------------------------------------------------------------------------- */
+const andList = v => { const a = [].concat(v).map(String); return a.length > 1 ? a.slice(0, -1).join(", ") + " and " + a[a.length - 1] : a[0] || ""; };
+const orList = v => { const a = [].concat(v).map(String); return a.length > 1 ? a.slice(0, -1).join(", ") + " or " + a[a.length - 1] : a[0] || ""; };
+const hasValue = v => typeof v === "number" || (typeof v === "string" && v !== "") ||
+  (Array.isArray(v) && v.some(x => typeof x === "string" || typeof x === "number"));
+const listOf = v => [].concat(v).filter(x => typeof x === "string" || typeof x === "number").map(String);
+const ages = v => String(v).replace("-", "–");
+function valueText(key, v) {
+  if (key === "gender" || key === "wants_gender") return orList(listOf(v).map(x => GENDER_LABELS[x] || x));
+  if (key === "age_band" || key === "wants_age") return listOf(v).map(ages).join(", ");
+  return andList(listOf(v));
+}
+
+/* An open detail as the phone says it (its detailSentence): about the person "My {name} is {values}", about what both
+   share "The {name} is {a or b}", what they'd like in the other person "I'd like their {name} to be {a or b}" ("Ideally,
+   I'd" when it isn't a must). The value "any" reads "any {name}". */
+function detailSentence(f) {
+  const d = detailParts(f.key), name = d.name;
+  const values = listOf(f.values).map(v => v.toLowerCase() === "any" ? "any " + name : v);
+  const plural = /s$/.test(name) && !/(?:ss|us|is)$/.test(name);
+  if (d.about === "me") return "My " + name + (plural ? " are " : " is ") + andList(values);
+  if (d.about === "both") return "The " + name + (plural ? " are " : " is ") + orList(values);
+  return (f.required === false ? "Ideally, I'd" : "I'd") + " like their " + name + " to be " + orList(values);
+}
+
+/* The profile in the person's own words, from shown details only: a few first-person sentences (for dating, whom they'd
+   like to meet; else their headline when it's shown, or what they're looking for), how they'd meet, their open
+   details, and every other shown detail as a fact with its own label. */
+function profileWords(l, shown) {
+  const v = key => shown[key] ? valueText(key, shown[key].values) : "";
+  const place = [v("city"), v("country")].filter(Boolean).join(", ");
+  const at = place ? " in " + place : "";
+  const used = new Set(["first_name", "age_band", "city", "country", "seeking", "offering", "headline", "format",
+                        "kind", "wants_gender", "wants_age"]);
+  const said = [];
+  if (l.kind === "dating" || v("kind") === "dating") {
+    const aged = v("wants_age");
+    if (v("wants_gender") || aged || place) said.push("Interested in: " + (v("wants_gender") || "someone") +
+                                                      (aged ? ", aged " + aged : "") + at);
+  } else if (v("headline")) {
+    /* Their own words lead; a headline that ends on the shown place drops it there, so the place isn't said twice. */
+    const alts = [place, v("city"), v("country")].filter(Boolean).map(s => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
+    let h = v("headline").trim();
+    if (alts) h = h.replace(new RegExp("\\s+in\\s+(?:" + alts + ")[\\s.!]*$", "iu"), "");
+    h = h.replace(/[\s.]+$/u, "");
+    said.push(/^\p{L}{3,}ing(?=\s|$)/u.test(h) ? "I'm " + h.charAt(0).toLowerCase() + h.slice(1) : cap(h));
+    if (place) said.push("I'm based in " + place);
+  } else if (v("offering") && !v("seeking")) {
+    said.push("I'm " + v("offering") + at);
+  } else if (v("seeking")) {
+    said.push("I'm looking for " + v("seeking") + at);
+    if (v("offering") && v("offering") !== v("seeking")) said.push("To them, I'm " + v("offering"));
+  } else if (place) {
+    said.push("I'm based in " + place);
+  }
+  if (v("format")) {
+    const f = v("format");
+    said.push((f === "In person or online" ? "I'm happy to meet " : "I'd prefer to meet ") + f.charAt(0).toLowerCase() + f.slice(1));
+  }
+  const order = { me: 0, both: 1, them: 2 };
+  Object.values(shown).filter(f => detailParts(f.key))
+    .sort((a, b) => order[detailParts(a.key).about] - order[detailParts(b.key).about])
+    .forEach(f => { used.add(f.key); said.push(detailSentence(f)); });
+  const facts = [];
+  if (v("kind") && v("kind") !== "other" && v("kind") !== "dating") facts.push([shown.kind.label, cap(v("kind"))]);
+  for (const f of Object.values(shown)) {
+    if (!used.has(f.key)) facts.push([typeof f.label === "string" && f.label ? f.label : f.key, valueText(f.key, f.values)]);
+  }
+  return { sentences: said.filter(Boolean).map(s => /[.!?]$/.test(s) ? s : s + "."), facts };
+}
+
+/* Where the listing stands, in the phone's words: matching or paused once live, else ready, else what it still needs. */
+function standing(l) {
+  if (l.live) return l.active === false ? "Paused" : "Matching";
+  if (l.can_start_matching) return "Ready to start matching";
+  const needs = listOf(l.still_needed || []);
+  return needs.length ? "Still needed: " + needs.join("; ") : "";
+}
+
+function drawProfile(l, focusable) {
+  const fields = (Array.isArray(l.fields) ? l.fields : []).filter(f => f && typeof f.key === "string" && hasValue(f.values));
+  const shown = {}, hidden = [];
+  fields.forEach(f => { if (f.visibility === "shown") shown[f.key] = f; else if (f.visibility === "hidden") hidden.push(f); });
+  const block = el("section", "block profile");
+  const name = shown.first_name ? valueText("first_name", shown.first_name.values) : "";
+  block.setAttribute("aria-label", name ? "Hi, I'm " + name : "Your listing");
+  const hello = el("div", "hello-head");
+  const mono = el("span", "monogram", (name || "?").charAt(0).toUpperCase());
+  mono.setAttribute("aria-hidden", "true");
+  const who = el("div");
+  who.append(el("h2", "hello-name", name ? "Hi, I'm " + name + "." : "Your listing"));
+  if (shown.age_band) {
+    const age = el("div", "caption secondary");
+    age.append(el("span", "age-label", "Age"), el("span", null, valueText("age_band", shown.age_band.values)));
+    who.append(age);
+  }
+  hello.append(mono, who);
+  block.append(hello);
+  const { sentences, facts } = profileWords(l, shown);
+  if (sentences.length) block.append(el("p", "in-words", sentences.join(" ")));
+  if (facts.length) {
+    const list = el("div", "facts");
+    facts.forEach(([label, text]) => {
+      const row = el("div", "fact-row");
+      row.append(el("span", "label tertiary", label), el("span", "body-s", text));
+      list.append(row);
+    });
+    block.append(list);
+  }
+  if (hidden.length) {  /* the person's own hidden details, in their band alone */
+    const band = el("div", "hidden-band");
+    const top = el("div", "row");
+    top.append(el("span", "label grow", "Other people never see this"), el("span", "badge ai", "Hidden"));
+    band.append(top);
+    hidden.forEach(f => band.append(el("p", "body-s item", (typeof f.label === "string" && f.label ? f.label : f.key) +
+                                         ": " + valueText(f.key, f.values))));
+    band.append(el("div", "hidden-note", "Used for matching, never shown"));
+    block.append(band);
+  }
+  const entry = isDetail(l.entry) ? l.entry : null;
+  if (entry && entry.accepted === false) {
+    listOf(entry.problems || []).forEach(p => block.append(el("p", "caption refused", p)));
+  }
+  const state = starting.get(l.listing_id);
+  const foot = el("div", "foot");
+  const where = state === "sent" ? STATES.sent : state === "failed" ? START_FAILED :
+                state === "changed" && l.can_start_matching === true && !l.live ? START_CHANGED : standing(l);
+  foot.append(el("span", "caption where", where));
+  if (l.can_start_matching === true && !l.live && state !== "sent") {
+    const b = el("button", "btn sm", START);
+    b.type = "button";
+    if (state === "out" || state === "checking") { b.disabled = true; b.setAttribute("aria-busy", "true"); }
+    b.addEventListener("click", () => startMatching(l.listing_id));
+    focusable.set("start:" + l.listing_id, b);
+    foot.append(b);
+  }
+  if (where || foot.children.length > 1) block.append(foot);
+  return block;
+}
+
+/* What a profile card shows of a listing, to tell whether the listing has changed since it was drawn. */
+function drawnOf(l) {
+  const fields = (Array.isArray(l.fields) ? l.fields : []).map(f => isDetail(f) ? {
+    key: f.key, label: f.label, values: f.values, visibility: f.visibility, about: f.about, name: f.name } : null);
+  return JSON.stringify({ kind: l.kind, live: l.live, active: l.active, ready: l.can_start_matching,
+                          needs: l.still_needed, fields });
+}
+/* The listing as it is now, from Belong (listings, for this listing alone): the listing, REFUSED if the host won't run
+   the card's calls, or null if no listing came (slow, or Belong gave none). */
+const REFUSED = "refused";
+async function current(id) {
+  try {
+    const r = await within(request("tools/call", { name: "listings", arguments: { listing_id: id } }), ANSWER_WAIT, true);
+    if (!r || r.isError) return null;
+    const got = ((r.structuredContent || {}).listings || []).find(l => isDetail(l) && l.listing_id === id);
+    return got || null;
+  } catch (e) { return e === LATE ? null : REFUSED; }
+}
+
+/* A start_matching result: Belong took it (null, with where the listing now stands put into its profile) or refused it
+   ("failed": one fixed line, and the person can try again). */
+function settleStart(id, result) {
+  if (!result || result.isError) return "failed";
+  const got = (result.structuredContent || {}).listing;
+  const l = profiles.get(id);
+  if (l && isDetail(got) && got.listing_id === id) {
+    const next = { ...l };
+    for (const k of ["live", "active", "entry"]) if (k in got) next[k] = got[k];
+    profiles.set(id, next);
+  }
+  return null;
+}
+/* After Belong took it: the whole profile again as it now is, so the card never keeps showing an older one. */
+async function redraw(id) {
+  const now = await current(id);
+  if (isDetail(now) && profiles.has(id)) { profiles.set(id, now); render(); }
+}
+
+/* Start matching, on the person's click. The listing starts only as the card shows it: the card first asks Belong for
+   the listing as it is now, and if that differs from what is drawn (changed since, or already live, as on a card the
+   host drew again from an old result) it draws the listing as it now is and starts nothing, so the person sees it and
+   clicks again. With no answer to that ask it starts nothing either; a host that refuses the card's calls gets the
+   person's own message below. */
+async function startMatching(id) {
+  if (starting.get(id) === "out" || starting.get(id) === "checking") return;
+  const drawn = profiles.get(id);
+  starting.set(id, "checking");
+  focusAfter = "start:" + id;
+  render();
+  const now = await current(id);
+  let refused = now === REFUSED ? now : null, state = null;
+  if (!refused && (!isDetail(now) || !drawn || drawnOf(now) !== drawnOf(drawn))) {
+    if (isDetail(now)) profiles.set(id, now);
+    starting.set(id, isDetail(now) ? "changed" : "failed");
+    focusAfter = "start:" + id;
+    render();
+    return;
+  }
+  if (!refused) {
+    starting.set(id, "out");
+    const call = request("tools/call", { name: "start_matching", arguments: { listing_id: id } });
+    try {
+      state = settleStart(id, await within(call, ANSWER_WAIT, false));
+      if (!state) redraw(id);
+    } catch (e) {
+      if (e === LATE) call.then(r => { const s = settleStart(id, r); if (s) starting.set(id, s); else { starting.delete(id); redraw(id); }
+                                       render(); },
+                                () => {});  /* slow, not refused */
+      else refused = e;
+    }
+  }
+  if (refused && /^[A-Za-z0-9_-]{1,64}$/.test(id)) {
+    /* The host refused to run the card's call: the ask goes as the person's own message, for their AI to send. Fixed
+       words and Belong's id for the listing only. */
+    try {
+      await within(request("ui/message", { role: "user", content: [{ type: "text", text: "Start matching listing " + id + "." }] }),
+                   ANSWER_WAIT, true);
+      state = "sent";
+    } catch (e2) { /* nothing sent: the person can try again */ }
+  }
+  if (state) starting.set(id, state); else starting.delete(id);
+  focusAfter = "start:" + id;
+  render();
+}
+
+/* A profile result into the card: the listing (save_listing, set_visibility, offers) or listings (listings) it names,
+   in place of what was drawn. Returns whether anything changed. */
+function takeProfiles(data) {
+  const next = (isDetail(data.listing) ? [data.listing] : data.listings)
+    .filter(l => isDetail(l) && typeof l.listing_id === "string");
+  const before = JSON.stringify(profileOrder.map(id => profiles.get(id)));
+  profiles.clear();
+  profileOrder.length = 0;
+  next.forEach(l => { if (!profiles.has(l.listing_id)) profileOrder.push(l.listing_id); profiles.set(l.listing_id, l); });
+  return JSON.stringify(profileOrder.map(id => profiles.get(id))) !== before;
+}
+/* Which screen a result is: matches (matches, match, answer, a refresh) or a profile (a listing or listings alone). */
+function screenOf(data) {
+  if (Array.isArray(data.matches) || isDetail(data.match)) return "matches";
+  if (isDetail(data.listing) || Array.isArray(data.listings)) return "profile";
+  return null;
+}
+/* Whether the card is a profile card: by the result it was handed, else the tool that opened it, else that call's
+   input. */
+function forProfile() {
+  if (mode) return mode === "profile";
+  if (toolName) return PROFILE_TOOLS.includes(toolName);
+  return PROFILE_INPUT.some(k => k in inputArgs);
+}
+
 /* One row. Its Yes and No say whom they answer, and stay off while that match's answer is out. */
 function draw(m, focusable) {
   const row = el("article", "match");
@@ -151,6 +449,11 @@ function render() {
   const keep = focusAfter || focused();
   focusAfter = null;
   const focusable = new Map();
+  if (mode === "profile") {
+    place(root, profileOrder.filter(id => profiles.has(id)).map(id => drawProfile(profiles.get(id), focusable)),
+          focusable, keep);
+    return;
+  }
   const ids = order.filter(id => cards.has(id));
   const placed = new Set();
   const drawn = [];
@@ -180,6 +483,10 @@ function render() {
     block.append(el("p", "caption none", NONE));
     drawn.push(block);
   }
+  place(root, drawn, focusable, keep);
+}
+
+function place(root, drawn, focusable, keep) {
   focusable.forEach((e, key) => e.setAttribute("data-key", key));
   root.replaceChildren(...drawn);
   /* Focus stays where it was: on the same button, or on its row once the row has no buttons. */
@@ -205,6 +512,13 @@ function ours(m, fromRefresh) {
 function take(result, fromRefresh) {
   if (!result || result.isError) return false;
   const data = result.structuredContent || {};
+  const screen = screenOf(data);
+  if (screen === "profile" && mode !== "matches") {  /* a card keeps to the screen it began with */
+    mode = "profile";
+    return takeProfiles(data);
+  }
+  if (screen !== "matches" || mode === "profile") return false;
+  mode = "matches";
   const all = Array.isArray(data.matches);
   if (all && !fromRefresh) whole = true;
   let changed = false;
@@ -295,7 +609,7 @@ async function refresh() {
   later();
 }
 document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "visible" && shownAt && !stopped) refresh();
+  if (document.visibilityState === "visible" && shownAt && !stopped && !forProfile()) refresh();
   else if (timer) { clearTimeout(timer); timer = null; }
 });
 
@@ -315,8 +629,9 @@ window.addEventListener("message", event => {
     return;
   }
   if (m.method === "ui/notifications/tool-input") {
-    const args = (m.params || {}).arguments || {};
-    filter = { listing_id: word(args.listing_id), state: word(args.state) };
+    const args = (m.params || {}).arguments;
+    inputArgs = isDetail(args) ? args : {};
+    filter = { listing_id: word(inputArgs.listing_id), state: word(inputArgs.state) };
   } else if (m.method === "ui/notifications/tool-result") {
     if (!real && selfStarted) {
       /* The card's own first look stands in only until the tool's result comes: that result says what it keeps to. */
@@ -324,32 +639,56 @@ window.addEventListener("message", event => {
       listings = [];
       cards.clear();
       order.length = 0;
+      profiles.clear();
+      profileOrder.length = 0;
+      mode = null;
     }
     real = true;
     take(m.params, false);
     if (!shownAt) shownAt = Date.now();
     render();
-    later();
+    if (!forProfile()) later();  /* only matches change while the card is on screen */
   } else if (m.method === "ui/notifications/host-context-changed") {
     theme(m.params);
+    opened(m.params);
   } else if (m.method === "ui/resource-teardown") {
     stop();
     if (m.id !== undefined) send({ jsonrpc: "2.0", id: m.id, result: {} });
   }
 });
 
-/* At load the card draws itself once the host is ready: if the host hands it no result soon, it asks for the person's
-   matches and live listings itself, so it never sits as an empty frame; a host that doesn't answer that either is
-   asked again later, and the card draws nothing it doesn't know. */
-request("ui/initialize", { protocolVersion: "2026-01-26", appInfo: { name: "Belong match card", version: "1" },
+/* Which tool opened the card, as the host says (its context's toolInfo). */
+function opened(context) {
+  const tool = context && isDetail(context.toolInfo) && isDetail(context.toolInfo.tool) ? context.toolInfo.tool : null;
+  if (tool && typeof tool.name === "string") toolName = tool.name;
+}
+
+/* A profile card's own first look: the listing its call named (or all the person's listings, for a new one), once. */
+async function look() {
+  const id = word(inputArgs.listing_id);
+  try {
+    const r = await within(request("tools/call", { name: "listings", arguments: id ? { listing_id: id } : {} }),
+                           REFRESH_WAIT, true);
+    if (!real && take(r, false)) render();
+  } catch (e) { /* nothing drawn: the tool's own result may still come */ }
+}
+
+/* At load the card draws itself once the host is ready: if the host hands it no result soon, it asks for what its
+   screen shows itself (the listing's profile, or the person's matches and live listings), so it never sits as an empty
+   frame; a host that doesn't answer a matches call either is asked again later, and the card draws nothing it doesn't
+   know. */
+request("ui/initialize", { protocolVersion: "2026-01-26", appInfo: { name: "Belong", version: "1" },
                            appCapabilities: {} })
   .then(r => {
     theme(r && r.hostContext);
+    opened(r && r.hostContext);
     notify("ui/notifications/initialized", {});
     setTimeout(() => {
       if (shownAt || stopped) return;
       shownAt = Date.now();
-      whole = selfStarted = true;
+      selfStarted = true;
+      if (forProfile()) { look(); return; }
+      whole = true;
       refresh();
     }, FIRST_LOOK);
   })

@@ -395,7 +395,7 @@ class RewordAfterYes(unittest.TestCase):
                     s.llm = self.rewording_agent(s)
                 s.run_matchmaker()
                 mine = s.slots["A"].listing(seller)
-                said = len(mine.chat)
+                said, talked = len(mine.chat), len(mine.agent_conversation)
                 refused = NS(accepted=False, problems=["too many updates today"], followups=[])
                 with mock.patch.object(s.warden, "admit", return_value=refused):
                     if model:
@@ -407,6 +407,10 @@ class RewordAfterYes(unittest.TestCase):
                 self.assertNotIn("also_offer", {q for q, _ in mine.asked})
                 self.assertFalse(any("updated your listing" in m.get("text", "") for m in mine.chat[said:]))
                 self.assertFalse(mine.agent_busy)
+                if model:  # said in their chat, as the DemoError says it without a model agent, and the agent's
+                    # wording of the yes isn't kept in its conversation as though it went through
+                    self.assertTrue(any(m.get("from") == "agent" for m in mine.chat[said:]))
+                    self.assertEqual(len(mine.agent_conversation), talked)
                 self.assertNotEqual(s.board.listing(seller).get("pay") and s.board.listing(seller).get("pay").value,
                                     "Free")
 

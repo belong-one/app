@@ -642,6 +642,8 @@ class _Listing:
         self.chat = []
         self.agent_conversation = []  # the agent's own history for this listing
         self.agent_busy = False
+        # While busy: where the running turn began in agent_conversation, or None before it took anything in (_relist).
+        self.agent_turn_start = None
         self.draft = None
         # Whether the phone shows this listing's profile: from the first time it's live or its draft is ready, for
         # good (DemoSession._has_profile). Until then the phone shows only the chat with their agent.
@@ -2410,7 +2412,11 @@ class DemoSession:
         # what they said (where a must comes from), what they told it about themselves, the questions already
         # answered, and where it came from.
         again.choices = dict(mine.choices)
-        again.agent_conversation = mine.agent_conversation
+        # A copy, never the same list: a turn still running on the old listing goes on writing only to its own, and
+        # the copy stops where that turn began, so nothing half done of it comes along.
+        conversation = mine.agent_conversation
+        cut = mine.agent_turn_start if mine.agent_busy and mine.agent_turn_start is not None else len(conversation)
+        again.agent_conversation = list(conversation[:cut])
         again.said_before, again.ideally_since = list(mine.said_before), dict(mine.ideally_since)
         again.about_me, again.about_me_hidden = list(mine.about_me), list(mine.about_me_hidden)
         again.asked = set(mine.asked)
@@ -3994,7 +4000,7 @@ class DemoSession:
             entry = ({"from": "main", "text": text, "typed": typed.strip()[:2000]} if via_main
                      else {"from": "me", "text": text})
             listing.chat.append(entry)
-            listing.agent_busy = True
+            listing.agent_busy, listing.agent_turn_start = True, None
             listing.offers = []  # what the phone offered is let go: their agent builds on the draft as it stands
             generation, llm = self.generation, self.llm
             name, band, conversation = st.name, st.person.age_band, listing.agent_conversation
@@ -4017,7 +4023,7 @@ class DemoSession:
                     "answers": self._answers(listing)}
             knows = llm is not None and "said" in inspect.signature(llm.respond).parameters
             gender = self._gender_kw(llm, st)
-            start = len(conversation)
+            start = listing.agent_turn_start = len(conversation)
 
         reply = draft = None
         with usage.metering() as meter:  # what the model's calls use, for their plan's allowance
@@ -4509,7 +4515,7 @@ class DemoSession:
         if not agent.depends(mine.draft, changes):
             return  # nothing else says what they replaced: nothing for their agent to bring in line
         mine.chat.append({"from": "change", "text": agent.change_line(changes)})
-        mine.agent_busy = True
+        mine.agent_busy, mine.agent_turn_start = True, None
         self._spawn(lambda: self._consistency_turn(slot, mine.id, changes))
 
     @staticmethod
@@ -4583,6 +4589,7 @@ class DemoSession:
             chosen_before = dict(mine.choices)
             in_use = self.details_in_use()
             text, start = edit_message(changes, agent.rereads(saved, changes), agent.reviews(saved, changes)), len(conversation)
+            mine.agent_turn_start = start
             gender = self._gender_kw(llm, st)  # known, like their name and age band (agent_llm.who_line)
         reply = draft = None
         # A turn the app starts for them, on their own change: it counts on their plan's allowance like any other.
@@ -5398,7 +5405,7 @@ class DemoSession:
         if question_id == "also_offer" and self.llm is not None and not self._paused(st):
             # The wording has to match too ("Selling..." isn't right once it's free). The agent rewords it first, and
             # the whole update goes live in one step, before matching sees it, built on the listing as it is then.
-            mine.agent_busy = True
+            mine.agent_busy, mine.agent_turn_start = True, None
             self._spawn(lambda: self._reword_and_save(slot, mine.id, question))
             return
         updated = replace(listing, intent_text=text, exactness=exactness, fields=tuple(fields),
@@ -5450,7 +5457,7 @@ class DemoSession:
             in_use = self.details_in_use()
             said = self._said(mine)  # what they typed, never this turn: the app writes it
             gender = self._gender_kw(llm, st)  # known, like their name and age band (agent_llm.who_line)
-            start = len(conversation)
+            start = mine.agent_turn_start = len(conversation)
         ask = (f'Belong asked me: "{question["question_text"]}" and I said yes. Update my listing so its headline and '
                "description describe what I agreed to now. Keep everything else as it is, and keep "
                "separate_listing false.")
@@ -5488,8 +5495,10 @@ class DemoSession:
                     note += f" It now reads “{updated.get('headline').value}”."
             try:
                 self._save_answer(st, mine, updated)
-            except DemoError:
-                return  # refused: logged, the question stays on the card, and nothing changed
+            except DemoError as e:  # refused: logged, the question stays on the card, and nothing changed
+                del conversation[start:]  # the agent's wording of a yes that didn't go through is not kept as done
+                mine.chat.append({"from": "agent", "text": str(e)})  # said, as it is without a model agent
+                return
             if any(q["question_id"] == question["question_id"] for q in mine.followups):
                 self._use_question(mine, question)
             mine.chat.append({"from": "agent", "text": note})

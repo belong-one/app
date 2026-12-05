@@ -476,6 +476,29 @@ class GettingVerified(unittest.TestCase):
         self.assertEqual((mine.said_before, mine.about_me, mine.about_me_hidden), (["earlier words"], [{"k": 1}], [{"k": 2}]))
         self.assertIn(("also_offer", "x"), mine.asked)
 
+    def test_a_turn_running_on_a_relisted_listing_writes_only_to_its_own_conversation(self):
+        """The replacement gets a copy of the conversation, cut where the running turn began: the old turn's entries
+        never reach it, and what either turn appends or rolls back never touches the other's list."""
+        s = session()
+        by_text(s, "A")
+        lid = live_listing(s, "A")
+        old = s.slots["A"].listing(lid)
+        old.agent_conversation.append({"role": "user", "content": "settled"})
+        old.agent_busy, old.agent_turn_start = True, len(old.agent_conversation)  # a turn begins here
+        old.agent_conversation.append({"role": "user", "content": "half done"})
+        refuse = lambda self, person, listing, board: EntryResult(False, ["listing_schema"], ["a reason"])
+        with mock.patch.object(Warden, "recheck_account", refuse):
+            with self.assertRaises(DemoError):
+                s.get_verified("A", document="FR-9")
+        mine = s.slots["A"].listings[0]
+        self.assertNotEqual(mine.id, lid)
+        self.assertIsNot(mine.agent_conversation, old.agent_conversation)
+        self.assertEqual(mine.agent_conversation, [{"role": "user", "content": "settled"}])
+        self.assertFalse(mine.agent_busy)
+        old.agent_conversation.append({"role": "assistant", "content": "late reply"})
+        del old.agent_conversation[1:]  # the old turn's rollback
+        self.assertEqual(mine.agent_conversation, [{"role": "user", "content": "settled"}])
+
 
 class TheWardensRecheck(unittest.TestCase):
     """Warden.recheck_account: only bringing a listing in line with the ID check's facts skips the update limit."""

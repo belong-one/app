@@ -5978,7 +5978,7 @@ _A33_ANYWHERE = ("checked", "crowd", "usable", "decided", "last_run", "judgeable
 
 
 def browser_view_problems(view) -> list:
-    """A33. view: the presenter part of one browser's reply with kept accounts (server.view). [] when it carries no
+    """A33. view: one browser's view with kept accounts (DemoSession.presenter_view with its labels; no server reply carries one). [] when it carries no
     matching internals and no counts of anyone else; else what it carries."""
     if not isinstance(view, dict):
         return ["the view isn't a dict"]

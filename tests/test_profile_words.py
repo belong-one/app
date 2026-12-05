@@ -1,4 +1,4 @@
-"""The phone's profile in the person's own words (demo.html, and the web app's app.js; SPEC §4 shown and hidden fields, open details, §6): every
+"""The profile in the person's own words (the web app's app.js; SPEC §4 shown and hidden fields, open details, §6): every
 shown detail reads once, as a sentence or a labeled fact, and a hidden value never changes it (dating's who and ages
 follow what matching reads, lookingFor). Wording that depends on a side is used only when shown details say the side.
 An open detail reads as a sentence from its name and whose it is, whatever name its agent chose. Run with node."""
@@ -29,8 +29,8 @@ APP_FUNCTIONS = tuple(n for n in FUNCTIONS if n != "const KIND_WORDS") + ("const
 LEAD = {"first_name", "age_band", "city", "country", "seeking", "offering", "headline", "wants_gender", "wants_age"}
 
 
-def script(page: str = "demo.html", functions=None) -> str:
-    """The profile's functions from a page's script: the phone's (demo.html) or the web app's (app.js)."""
+def script(page: str = "app.js", functions=None) -> str:
+    """The profile's functions from a page's script: the web app's (app.js) unless another is named."""
     text = web_text(page)
     return "\n".join(js_part(n, text) for n in (functions or (APP_FUNCTIONS if page == "app.js" else FUNCTIONS)))
 
@@ -47,7 +47,7 @@ def run_node(code: str):
     return json.loads(out.stdout)
 
 
-def words_for(cases, page: str = "demo.html"):
+def words_for(cases, page: str = "app.js"):
     return run_node(script(page) + f"\nconsole.log(JSON.stringify({json.dumps(cases)}.map(([c, l]) => profileWords(c, l))));")
 
 
@@ -99,8 +99,9 @@ def draft(message, hide=()):
     return [{"draft": d}, {"wants": agent.dating_wants(d)}]
 
 
-class InYourWords(unittest.TestCase):
-    PAGE = "demo.html"  # the phone's page; InYourWordsOnTheWebApp runs every test on app.js
+class InYourWords:
+    """The rules, for a page's own profile functions (PAGE): InYourWordsOnTheWebApp runs them on app.js."""
+    PAGE = "app.js"
 
     MESSAGES = [
         "I play bass and I'm looking for a band to join in Kyoto, weekday evenings.",
@@ -312,15 +313,11 @@ console.log(JSON.stringify({json.dumps(cases)}.map(([c, l]) => [checklist(c, l)[
         from belong.demo import DemoSession
         self.assertEqual([DemoSession._ready(c["draft"]) for c, _ in cases], [False, False, True])
 
-    def test_the_kinds_are_worded_as_the_agent_names_them(self):
-        self.assertEqual(run_node(js_part("const KIND_WORDS", web_text(self.PAGE)) + "\nconsole.log(JSON.stringify(KIND_WORDS))"),
-                         agent._KIND_NAMES)
-
     def words_for(self, cases):
         return words_for(cases, self.PAGE)
 
 
-class InYourWordsOnTheWebApp(InYourWords):
+class InYourWordsOnTheWebApp(InYourWords, unittest.TestCase):
     """Every rule above, on the web app's own profile (app.js), the same functions run with node."""
     PAGE = "app.js"
 

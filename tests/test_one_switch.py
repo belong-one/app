@@ -77,13 +77,6 @@ class OneSwitch(unittest.TestCase):
         self.assertEqual((opts["notify_close"], opts["notify_questions"]), (False, False))
         self.assertEqual(a.data("settings", {"always_close": True})["settings"]["always_questions"], True)
 
-    def test_the_phone_has_one_switch_for_both(self):
-        page = (WEB / "demo.html").read_text(encoding="utf-8")
-        self.assertIn('popRow("Close matches", "People who almost fit, both ways"', page)
-        self.assertIn('popRow("Always include close matches", "New listings start with them on"', page)
-        self.assertNotIn('popRow("Questions"', page)
-        self.assertNotIn("Always allow questions", page)
-
     def test_the_web_app_has_one_switch_for_both(self):
         """The web app (app.js): the gear's one "Close matches" and Settings' one "Always include close matches", each
         sending the one choice (the gear's `close`, the setting's both flags together), never a Questions switch."""
@@ -97,15 +90,6 @@ class OneSwitch(unittest.TestCase):
 
 
 class MatchCardCopy(unittest.TestCase):
-    def test_open_chat_close_match_and_no_hint(self):
-        page = (WEB / "demo.html").read_text(encoding="utf-8")
-        card = page[page.index("function introCard("):page.index("\n}\n", page.index("function introCard("))]
-        self.assertIn(">Open chat</button>", card)
-        self.assertNotIn("Open chat in Found", page)
-        self.assertNotIn("You're only introduced if you both say yes.", card)
-        self.assertNotIn("They haven't been told about you. If you say yes, they're asked too.", card)
-        self.assertEqual(re.findall(r'text-ai"[^>]*>([^<]*)</p>', card), ["Close match"])
-
     def test_the_web_apps_card_says_close_match_and_no_hint(self):
         page = (WEB / "app.js").read_text(encoding="utf-8")
         card = page[page.index("function introCard("):page.index("\n}\n", page.index("function introCard("))]

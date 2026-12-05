@@ -1,23 +1,14 @@
-"""Taking over a synthetic person (the inspector's "Take over"): they get a phone held to the same
-rules as A and B. Their phone shows only what they may know, their listing is matched like a phone's,
-their answers come from the phone and are never simulated, and other phones still see them only
-through the Warden's introductions."""
+"""Taking over a synthetic person (DemoSession.take_over, simulation mode only; the inspector's "Take over" that once
+reached it is gone, so nothing on the server does): they get a phone held to the same rules as A and B. Their phone
+shows only what they may know, their listing is matched like a phone's, their answers come from the phone and are
+never simulated, and other phones still see them only through the Warden's introductions."""
 from __future__ import annotations
 
 import json
-import os
-import threading
 import unittest
-import urllib.error
-import urllib.request
-from http.server import ThreadingHTTPServer
-from unittest import mock
 
-from belong import server
 from belong.demo import DemoError, DemoSession
 from belong.schema import HIDDEN, SHOWN
-from belong.sim import run
-from belong.synth import generate
 from tests.helpers import fill
 from tests.helpers import born
 
@@ -48,28 +39,6 @@ def without_drafts(phone: dict) -> str:
     phone.pop("draft")
     phone["listings"] = [{k: v for k, v in l.items() if k != "draft"} for l in phone["listings"]]
     return json.dumps(phone, ensure_ascii=False)
-
-
-class BatchRunPeopleAreInTheDemo(unittest.TestCase):
-    """The inspector shows the batch run (300 people, seed 7); the live demo serves 5,000 with the same seed.
-    Synthetic people are generated one after another, so the run's people are the demo's first 300."""
-
-    def test_the_first_300_of_5000_are_the_batch_runs_people(self):
-        small, large = generate(300, 7), generate(5000, 7)
-        for a, b in zip(small, large):
-            self.assertEqual((a.person.id, a.intent_text, a.values), (b.person.id, b.intent_text, b.values))
-
-    def test_every_batch_run_person_is_in_the_demo_with_the_same_intent(self):
-        result = run(n=300, seed=7)
-        s = DemoSession(seed=7, agent=None)
-        for row in result["people"]:
-            pid = row["id"]
-            self.assertIn(pid, s.personas)
-            self.assertEqual(row["admitted"], pid in s.board, pid)
-            if pid in s.board:
-                live = s.board.listing(pid).intent_text
-                # The same words, unless the run's follow-up answer added to them (" Aged 30 to 39.").
-                self.assertTrue(row["intent_text"] == live or row["intent_text"].startswith(live + " "), pid)
 
 
 class TakeOver(unittest.TestCase):
@@ -255,56 +224,6 @@ class HandBack(unittest.TestCase):
         self.assertEqual(set(s.state()["phones"]), {"A", "B"})
 
 
-class Server(unittest.TestCase):
-    """POST /api/take_over answers with the new phone; actions accept only phones that exist."""
-
-    def setUp(self):
-        self.session = DemoSession(seed=7, agent=None)
-        self.patches = [mock.patch.object(server, "SESSION", self.session),
-                        mock.patch.dict(os.environ, {"BELONG_PASSWORD": ""})]
-        for p in self.patches:
-            p.start()
-        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), server._Handler)
-        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
-        self.base = f"http://127.0.0.1:{self.httpd.server_address[1]}"
-
-    def tearDown(self):
-        self.httpd.shutdown()
-        self.httpd.server_close()
-        for p in reversed(self.patches):
-            p.stop()
-
-    def post(self, path, body):
-        req = urllib.request.Request(self.base + path, data=json.dumps(body).encode(),
-                                     headers={"Content-Type": "application/json"})
-        try:
-            with urllib.request.urlopen(req) as r:
-                return r.status, json.loads(r.read() or b"null")
-        except urllib.error.HTTPError as e:
-            with e:
-                raw = e.read()
-                return e.code, json.loads(raw) if raw.startswith(b"{") else None
-
-    def test_take_over_answers_with_the_phone_and_only_real_phones_are_accepted(self):
-        pid = next(p for p in self.session.personas if p in self.session.board)
-        status, out = self.post("/api/take_over", {"persona_id": pid})
-        self.assertEqual((status, out["slot"]), (200, pid))
-        self.assertIn(pid, out["phones"])
-        self.assertEqual(self.post("/api/open_listing", {"slot": pid, "listing_id": pid})[0], 200)
-        for slot in ("p999999", "C", "", ["A"], {"x": 1}, "../A", "demoA"):
-            status, out = self.post("/api/open_listing", {"slot": slot, "listing_id": pid})
-            self.assertEqual(status, 400, slot)
-        status, out = self.post("/api/take_over", {"persona_id": "A"})
-        self.assertEqual(status, 400)
-        self.assertNotIn("slot", out)
-        self.assertEqual(self.post("/api/hand_back", {"slot": pid})[0], 200)
-        self.assertNotIn(pid, self.session.slots)
-
-
-if __name__ == "__main__":
-    unittest.main()
-
-
 class ReviewFixes(unittest.TestCase):
     """Problems the review found, each pinned by a test."""
 
@@ -352,3 +271,7 @@ class ReviewFixes(unittest.TestCase):
         self.s.hand_back(other)
         self.assertIn((intro_id, other), self.s.decisions)  # simulated again, so they answer
         self.assertTrue(self.s.room_state()["leak_report"]["ok"])
+
+
+if __name__ == "__main__":
+    unittest.main()

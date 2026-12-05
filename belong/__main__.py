@@ -30,9 +30,9 @@
                                                   were sent, still pass. CI's run. Writes nothing.
   The other passes (your own AI, payments, public badges) audit mechanics and leaks, not match quality, so they always
   match with the stand-ins: no cost.
-  python3 -m belong serve  [--port 8000] [--host 127.0.0.1]   run (if needed) and serve the account site and the
-                                                  demo; both are matched by the Matchmaker AI when OPENAI_API_KEY is
-                                                  set, and by nothing otherwise (demo.DemoSession)
+  python3 -m belong serve  [--port 8000] [--host 127.0.0.1]   serve the account site (real accounts, matched by the
+                                                  Matchmaker AI when OPENAI_API_KEY is set, and by nothing otherwise:
+                                                  demo.DemoSession), with the trust page and the message channel
   python3 -m belong staff  add|remove|list [username]   Belong staff (TRUST.md #126): marks the account with that
                                                   username as staff or not, in BELONG_DB with BELONG_ACCOUNT_KEY (both
                                                   must be set; it never makes a database), or lists staff usernames.
@@ -50,22 +50,11 @@ from pathlib import Path
 from .matching.hybrid import MAX_PER_REQUEST
 from .matchmaker_openai import JudgeUnavailable, OpenAIEmbedder, OpenAIJudge
 from .probe import public_badge_pass
-from .sim import RUN_FORMAT, belong_tab, connected_ai_pass, payments_pass, run
+from .sim import belong_tab, connected_ai_pass, payments_pass, run
 from .synth import DIALECT_SHARE, INVENTED_SHARE, OTHER_WORDS_SHARE
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "out" / "run.json"
-
-
-def _current(n: int) -> bool:
-    """Is there already a batch run for n people (the demo's own) in today's layout, so the inspector
-    matches the demo?"""
-    try:
-        meta = json.loads(OUT.read_text())["meta"]
-        off = meta.get("matchmaker") == "off" and bool(os.environ.get("OPENAI_API_KEY"))  # a key since: run again
-        return meta["n"] == n and meta.get("format") == RUN_FORMAT and not off
-    except (OSError, ValueError, KeyError, TypeError):
-        return False
 
 
 def _run(n: int, seed: int, **options) -> dict:
@@ -74,26 +63,11 @@ def _run(n: int, seed: int, **options) -> dict:
     return result
 
 
-def _inspector_run(n: int, seed: int) -> None:
-    """The inspector's run of the demo's people, with the Matchmaker AI when it can run (it costs money); without it a
-    run that says plainly that nothing was matched (meta "matchmaker": "off"), since there is no rules fallback."""
-    try:
-        options = {"judge": OpenAIJudge()}
-    except JudgeUnavailable:
-        _write({"meta": {"n": n, "seed": seed, "format": RUN_FORMAT, "matchmaker": "off"}})
-        return
-    try:
-        options["embedder"] = OpenAIEmbedder()
-    except JudgeUnavailable:
-        pass
-    _summary(_run(n, seed, **options))
-
-
 def _write(result: dict) -> None:
     OUT.parent.mkdir(exist_ok=True)
     tmp = OUT.with_suffix(".tmp")
     tmp.write_text(json.dumps(result, ensure_ascii=False))
-    tmp.replace(OUT)  # never a half-written file for the inspector
+    tmp.replace(OUT)  # never a half-written file
 
 
 def _summary(result: dict, dialects: dict = None, wrote: bool = True, invented=(), other=()) -> None:
@@ -215,7 +189,7 @@ def main(argv=None) -> int:
             options = {"judge": hostile_judge, "embedder": hostile_embedder,
                        "max_pairs": 10 ** 9 if args.ai_pairs is None else max(0, args.ai_pairs)}
         hostile = args.matcher == "hostile"
-        # A hostile stand-in's week isn't the inspector's: it's printed, never written.
+        # A hostile stand-in's week isn't the run's record (out/run.json): it's printed, never written.
         result = (run if hostile else _run)(n=args.n, seed=args.seed, **options)
         dialects = run(n=args.n, seed=args.seed, dialects=DIALECT_SHARE, **options)
         # The same two weeks with invented wishes, with the rule, without it, and with it while the agent that made a
@@ -293,13 +267,7 @@ def main(argv=None) -> int:
         # Hosted (deploy/belong.service, Dockerfile): never start open to everyone by mistake.
         print("BELONG_PASSWORD isn't set. Add it (e.g. to .env) before starting the hosted demo.", file=sys.stderr)
         return 2
-    from .server import PEOPLE, serve
-    if not _current(PEOPLE):
-        # The inspector shows the same people as the demo. Built in the background, so the site
-        # starts straight away; the inspector says it's being prepared until then.
-        import threading
-        OUT.unlink(missing_ok=True)
-        threading.Thread(target=lambda: _inspector_run(PEOPLE, 7), daemon=True).start()
+    from .server import serve
     serve(args.port, args.host)
     return 0
 

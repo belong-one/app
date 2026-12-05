@@ -1,51 +1,14 @@
-"""The web pages: every screen the phone page can open exists (a screen was once deleted by an
-edit and the menu silently stopped working), the inspector's "Take over" works, and every script parses."""
+"""The web pages: the trust page's attack count, every page's script parses, the message channel's page (until it moves)
+and the dark theme's tokens."""
 from __future__ import annotations
 
 import re
 import unittest
 from pathlib import Path
+
 from tests.helpers import born
 
 PAGE_DIR = Path(__file__).resolve().parent.parent / "belong" / "web"
-PAGE = (PAGE_DIR / "demo.html").read_text()
-
-
-class Screens(unittest.TestCase):
-    def test_every_screen_the_page_opens_exists(self):
-        defined = set(re.findall(r"^  (\w+)\(slot, p, L\) \{", PAGE, flags=re.M))
-        opened = set(re.findall(r"""(?:openView|menuGo)\(\s*'\$\{slot\}'\s*,\s*'(\w+)'""", PAGE))
-        opened |= set(re.findall(r"""go\(\s*'\$\{slot\}'\s*,\s*'(\w+)'""", PAGE))
-        opened |= set(re.findall(r'\[\s*"(\w+)",\s*"(?:Profile|Settings|Plan|Receipts)"\s*\]', PAGE))
-        opened |= {"verify", "signedout", "belong", "found", "thread", "profile"}
-        self.assertTrue(opened)
-        self.assertEqual(opened - defined, set(), "screens the page opens but doesn't define")
-
-
-class SaysWhatIsSimulated(unittest.TestCase):
-    """The phone's forms keep saying to use made-up addresses and numbers with kept accounts (TRUST #82), in their
-    placeholders only (the owner's choice: no notes under the fields): the sign-up form's email and phone number, and
-    Settings' email."""
-
-    def test_sign_up_and_settings_say_to_use_made_up_ones(self):
-        self.assertEqual(PAGE.count('placeholder="A made-up address, like sam@example.com"'), 2)
-        self.assertIn("A made-up number, like +44 7700 900123", PAGE)
-
-
-class TakeOverLink(unittest.TestCase):
-    """The inspector's "Take over" reaches a real action, and the phone page opens any phone the demo makes."""
-
-    def test_the_inspector_takes_over_through_an_action_the_server_has(self):
-        from belong import server
-        inspector = (PAGE_DIR / "index.html").read_text()
-        self.assertIn('fetch("/api/take_over"', inspector)
-        self.assertIn("take_over", server.ACTIONS)
-        self.assertIn('"/demo?phone=" + encodeURIComponent(d.slot)', inspector)
-
-    def test_the_phone_page_accepts_every_phone_id_the_demo_makes(self):
-        from belong.demo import SLOT_ID
-        accepted = re.search(r"const VIEW = ONLY && /(.+?)/\.test\(ONLY\)", PAGE).group(1)
-        self.assertEqual(accepted, "^" + SLOT_ID.pattern + "$")
 
 
 class TrustPage(unittest.TestCase):
@@ -76,17 +39,15 @@ class Script(unittest.TestCase):
 
 
 class ChannelPage(unittest.TestCase):
-    """The demo's inboxes for the message channel (belong/web/channel.html; SPEC §6.3): served and linked while the
-    channel is on, asks the server only for one address's own messages (A and B through their own phone), styled from
+    """The demo's inboxes for the message channel (belong/web/channel.html; SPEC §6.3): served while the channel is on, asks the server only for one address's own messages (A and B through their own phone), styled from
     the design system's tokens with one coral primary, and draws a draft message's hidden details in the fixed hidden
     look."""
 
     CHANNEL = (PAGE_DIR / "channel.html").read_text()
 
-    def test_it_is_served_and_the_presenter_links_to_it(self):
+    def test_it_is_served(self):
         from belong import server
         self.assertEqual(server.FILES["/demo/channel"][0], PAGE_DIR / "channel.html")
-        self.assertIn('<a href="/demo/channel" target="_blank">', PAGE)
         self.assertIn('<script src="/demo/nav.js"></script>', self.CHANNEL)
 
     def test_it_calls_only_what_the_server_has_and_only_for_one_address(self):
@@ -100,7 +61,7 @@ class ChannelPage(unittest.TestCase):
         self.assertEqual({"send", "sms", "signup", "puzzle"}, set(server.CHANNEL_POSTS))
         # The phone's own address and choices go through that phone's own actions, scoped to it.
         self.assertIn("call(`/api/${name}${scope()}`, body)", self.CHANNEL)
-        self.assertLessEqual({"channel_address", "channel_confirm", "channel_settings"}, set(server.ACTIONS))
+        self.assertEqual({"channel_address", "channel_confirm", "channel_settings"}, set(server.CHANNEL_PHONE_ACTIONS))
         self.assertEqual(set(re.findall(r'phoneAction\("(\w+)"', self.CHANNEL)),
                          {"channel_address", "channel_confirm", "channel_settings"})
         # Never the presenter's whole state: a phone is read with ?phone=, an inbox by its address or phone.
@@ -108,21 +69,6 @@ class ChannelPage(unittest.TestCase):
         self.assertIn("`/api/channel?phone=${encodeURIComponent(who)}`", self.CHANNEL)
         self.assertIn("`/api/channel?address=${encodeURIComponent(other)}`", self.CHANNEL)
         self.assertIn('const scope = () => who === "address" ? "" : `?phone=${encodeURIComponent(who)}`;', self.CHANNEL)
-
-    def test_the_phone_has_its_channel_address_its_code_and_its_two_choices(self):
-        """The app's own way to the message channel (SPEC §6.3), only while it is on: an address field at sign-up, and
-        in Settings the address, the code that confirms it and the two choices, each through that phone's own action."""
-        from belong import server
-        self.assertIn('id="address-${slot}" type="text"', PAGE)
-        self.assertIn("...addressOf(F), ...usernameOf(slot), ...payRef", PAGE)  # sent with the ID check
-        self.assertIn("${channelSettings(slot, p, L)}", PAGE)
-        for action in ("channel_address", "channel_confirm", "channel_settings"):
-            self.assertIn(f'api("{action}"', PAGE)
-            self.assertIn(action, server.ACTIONS)
-        for words in ("Use Belong by message too", "Message updates", "The code Belong sent you"):
-            self.assertIn(words, PAGE)
-        from belong import channel as M
-        self.assertIn("Settings in the Belong app", M.Channel._unknown.__code__.co_consts.__repr__())
 
     def test_it_is_styled_only_from_the_design_system(self):
         ds = (PAGE_DIR / "ds" / "tokens.css").read_text() + (PAGE_DIR / "ds" / "belong.css").read_text()

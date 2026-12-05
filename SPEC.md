@@ -137,7 +137,7 @@ Stripe keys, its state from Stripe's webhooks and the return check; simulated wi
 the ID check (subscribing starts it with no fee) and has a high daily cap for extreme cases only (default 2,000,000
 tokens), with the same notice. Going back to Free keeps verification.
 
-The **admin panel** (`/admin`, presenter only, behind the demo password like the inspector) changes every number in
+The **admin panel** (Belong staff's page, `/staff` on the account site, staff accounts alone) changes every number in
 `plans.NUMBERS` (the allowances, the notice point, the prices, the compute puzzle's difficulty and lifetime, the
 text-message limits) only within its fixed range, all checked or none changed; each change is a receipt in the
 hash-chained log with no content (`admin_setting`). It shows counts only: accounts by door, by plan, verified or
@@ -180,7 +180,7 @@ model calls cost money. Free's allowance keeps everyday use free.
 
 **Real accounts live on the account site** (app.belong.one; TRUST.md #123 to #130), a session of their own with no
 synthetic people, matched by the Matchmaker AI through the same Warden checks as the demo (each person's own agent is OpenAI's model when the server has
-`OPENAI_API_KEY`, else the rules: TRUST.md #132); the demo (`/demo`) keeps its own accounts in memory.
+`OPENAI_API_KEY`, else the rules: TRUST.md #132); simulation runs and tests keep theirs in memory (the two-phone demo is retired).
 People sign up on the website's Sign in page (belong.one/signin.html, which calls the account site's `/auth/...`
 routes from its exact origin) or on the sign-in page their own AI opens: an **email address and a password** (typed
 twice; the address is the account's sign-in name, never confirmed, shown only on its own account page), first name,
@@ -206,9 +206,9 @@ and c1, c2, ... for accounts made through the message channel; `__Host-` and Sec
 30 days from the last visit and at most 180 days (admin numbers `session_days`, `session_max_days`). Log out ends that
 session, "Log out of every device" all of them (and disconnects the account's AIs), and an account nobody can sign back
 into (no session, passkey, confirmed address or live connection of an AI) is deleted. Delete account removes the account, its sessions and passkeys, and withdraws every
-listing through the Warden. A phone link is never a key: every label goes through `accounts.resolve_phone`, the
-presenter's view is filtered to the browser's own accounts and take-overs (`DemoSession.presenter_view`), a take-over
-belongs to the browser that made it, and a kept account's channel inbox opens only with its session. Only Belong's own
+listing through the Warden. A phone link is never a key: the web app acts only on the signed-in account's own slot, no server reply carries a
+presenter's view (the session's own `DemoSession.presenter_view` filters one browser's view, for tests and the probe),
+and a kept account's channel inbox opens only with its session. Only Belong's own
 pages may act (host allowlist `BELONG_HOSTS`, Sec-Fetch-Site or Origin checked), and new accounts are capped an hour,
 in all (`accounts_per_hour`, `accounts_max`) and per connection. Without a store (tests) the
 demo keeps phones A and B in memory as before. TRUST.md #75 to #83.
@@ -228,7 +228,7 @@ one (five minutes, that session only), and each change is written in the main ch
 decoder in plain Python; signatures are verified with the `cryptography` package, imported only when needed, and
 without it the passkey endpoints answer 503. TRUST.md #79.
 
-**On the phone** (`belong/web/demo.html`). With kept accounts a phone's state carries `signin` (whether passkeys work
+**On the phone** (the web app, `belong/web/app.js`, and the website's account page). With kept accounts a phone's state carries `signin` (whether passkeys work
 on this server and address, and on an account's phone its own passkeys and whether it just confirmed). A browser that
 signed up stays signed in after a reload or a restart. The sign-in screen offers "Sign in with a passkey" above
 "Create your account"; Settings lists the account's passkeys (name, added, last used; rename, remove, add), "Log out
@@ -269,7 +269,7 @@ never across two, numbers only as a whole run of digits. Usernames and first nam
 badge names, descriptions and issuer names for slurs and hate numbers only. First names are checked when new or changed
 (sign-up, a rename: also plain words, no markup), and the Warden refuses a listing whose first name is new or changed
 and holds such a word; an unchanged name is never judged again, so adding a word never takes a listing off the board.
-The refusal never repeats the text. Belong staff add words from the admin panel (`/api/admin/banned`), never one that
+The refusal never repeats the text. Belong staff add words from their page (`/staff/api/banned`), never one that
 would refuse a word, a name or two adjacent words of the ordinary sample (`ordinary_words.txt`, and the full English
 word list in `tests/data/`); additions are kept with the admin numbers (`out/admin.json`), shown masked, receipted
 (`admin_banned_word`, no word), and their count and digest are published in the policy (`banned_extra`). Words people
@@ -295,8 +295,7 @@ apply at once; deleting a holder's account deletes its holdings. The board never
 opaque token per badge (`token`), and `Person.held` carries the tokens and days the person holds, put on the board only
 by the Warden in its batches (`Warden.held_changed`, one `held_changed` receipt per batch). TRUST.md #84 to #97.
 
-**The badge dashboard** (`/badges` on the account site with `GET`/`POST /me/badges`, and `/demo/badges` in the demo
-with `GET`/`POST /api/badges`; `belong/web/badges.html` and `badges.js`; `DemoSession.badge_dashboard`, `badge_issue`;
+**The badge dashboard** (`/badges` on the account site with `GET`/`POST /me/badges`; `belong/web/badges.html` and `badges.js`; `DemoSession.badge_dashboard`, `badge_issue`;
 the account page's "Issue badges" opens it): for one of the browser's own signed-in accounts, which must be Verified
 (on Monthly while the ID check is off) and reachable by a passkey, a password, Google or a confirmed channel address
 (`badge_issuer`; else it says what to do first), and which can't take off its last one while it issues a live badge
@@ -307,26 +306,26 @@ day), switch them off and on, replace their code, and remove whoever holds the b
 reply once, as a code and a link (`<origin>/#badge=CODE`). Every reply passes `Warden.exit_badge_counts` and is audited
 (A16): counts only floored from the daily snapshot, never an account.
 
-**On the phone** (`demo.html`; phone actions `badge_preview`, `badge_accept`, `badge_decline`, `badge_leave`,
-`badge_confirm`; the phone's state's `badges`): an invite link or a code typed under Badges in the menu opens the accept
+**On the account** (`/me/badge/preview`, `accept`, `decline`, `leave`, `confirm`: the actions `badge_preview`,
+`badge_accept`, `badge_decline`, `badge_leave`, `badge_confirm`; the phone's state's `badges`; the web app doesn't
+draw private badges yet, and the retired demo phone did): an invite link or a code opens the accept
 screen (the badge as `Warden.exit_badge_offer` lets it out, then the fixed disclosures); opening and declining record
 nothing. The Badges page lists the person's own badges with their state and Leave (and Keep or Leave after an issuer's
 edit), and notices of badges no longer held (kept in the badge store by the holding's keyed hash when it was deleted,
 `BadgeBook.notices_of`, so they reach someone signed out at the time). A listing's gear has "Holders only": one of the person's badges that counts
 now, or anyone (a listing's state carries `holders_only` and `holders_only_lost`). A match first issued through a
-holders-only listing carries `held` on the phone (`DemoSession._held_line`, demo.html `heldLine`): "You matched through
+holders-only listing carries `held` on the phone (`DemoSession._held_line`): "You matched through
 a holders-only listing: you both hold" the badge's number and name, from the reader's own live holding in the wording
 they agreed to, or only the first part while theirs is paused, leaving or gone; `held` is null on every other match.
 Its channel message says only "You matched through a holders-only listing." (`channel.HELD_LINE`; TRUST.md #97). A simulated person
 taken over keeps their listing's requirement, mapped back from its token. Only an account on Belong's app holds badges
-in this step. Belong revokes a whole badge from `/admin` (`/api/admin/badges`: counts, find by number, revoke
+in this step. Belong revokes a whole badge from `/staff` (`/staff/api/badges`: counts, find by number, revoke
 after a confirmation).
 
 **The demo's seeded badge** (`BadgeBook.seed_demo`, `seeded_invite`, `DemoSession._seed_badge`, `DEMO_BADGE`): one per
 database, with no issuer account, held by about one simulated person in eight (`seeded_held`: `Person.held` only, with a
 token keyed from the seed, settled 30 days before the board starts; no simulated listing asks for it, so matching is
-unchanged; `sim.run` seeds the same). Its one invite gets a new code each time the demo starts, shown on the presenter's
-panel only. Once Belong revokes it, it is never made again in that database.
+unchanged; `sim.run` seeds the same). Its one invite gets a new code each time a simulation starts, read only by tests and runs. Once Belong revokes it, it is never made again in that database.
 
 ### The web app (app.belong.one; `belong/web/app.html`, `server.py`'s `/me/phone` and `/me/do`)
 
@@ -823,7 +822,7 @@ and places also drop every accent (`schema.plain_place`). Values are stored as w
   model agent saves through a `save_info` tool, each item held to the rules a listing is; the rule-based
   agent reads it as it reads a request). Never a wish. They can switch items shown or hidden and remove
   them. It goes only to their own phone: never on the Marketboard, never to the Matchmaker or the
-  Matchmaker AI; the presenter's panel shows a count.
+  Matchmaker AI.
 - **Suggested for Your info** (the owner's decision, 2026-12-05): what the person tells one listing's agent about
   themselves (its `about_me`, and `about_me_hidden` for what they asked to keep hidden) is never added to Your info by
   itself. It stays with that listing and shows on their own profile (the web app's and the phone's Your info) as a

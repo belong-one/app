@@ -29,7 +29,6 @@ from belong.agent_openai import OpenAIAgent
 from belong.demo import DemoSession
 from belong.schema import HIDDEN, SHOWN, STRICT_EXACTNESS, Field, is_detail_key, split_key
 from tests.test_agent_llm import ScriptedClient, ScriptedPost, det, oa_text, oa_tool, reply, text, tool
-from tests.test_demo import _Node
 from tests.helpers import box_people, fill
 from tests.test_kept_changes import args, kept
 from tests.helpers import Node, born
@@ -1275,32 +1274,6 @@ class WithoutEachPart(unittest.TestCase):
             s.agent_message("A", "On the river, near Ghent.")
         self.assertFalse(rows_of(s.slots["A"].listings[1].draft)["them:boat"]["required"])
 
-
-
-class OnThePhone(_Node, unittest.TestCase):
-    """demo.html (run with node), as TRUST.md limit 28 says: a wish about the other person that the rule kept as
-    ideally reads "Ideally, I'd like..." on the person's own profile, and a match sees "(ideally)" next to it; a wish
-    about what both share reads the same either way. The page has no control that sets whether a wish must be met."""
-
-    def test_a_wish_kept_as_ideally_shows_as_ideally_about_them_and_the_same_about_both(self):
-        rows = _ideally_rows(self)
-        must_rows = [{**f, "required": True} for f in rows]
-        sentence = "console.log(JSON.stringify(%s.map(f => detailSentence(f, (k, t) => t).join(''))));"
-        names = ("const detailParts", "const andList", "const orList", "function detailSentence")
-        self.assertEqual(self.run_js(names, sentence % json.dumps(rows)),
-                         ["Ideally, I'd like their voice part to be alto", "The rehearsal night is thursday"])
-        self.assertEqual(self.run_js(names, sentence % json.dumps(must_rows)),
-                         ["I'd like their voice part to be alto", "The rehearsal night is thursday"])
-        card = {"city": "Bergen", **{f["key"]: {"values": f["value"], "compare": f["compare"], "steps": f["steps"],
-                                                "required": f["required"]} for f in rows}}
-        out = self.run_js(("const val", "const orList", "const cap", "const GENDER_LABELS", "const genderText", "const shownText", "const spanOf", "const agesText",
-                           "function wantsText", "const UNDERSTOOD", "const detailParts", "const isDetail",
-                           "const detailValues", "function matchFacts"),
-                          f"console.log(JSON.stringify(matchFacts({json.dumps(card)}, false)));")
-        self.assertEqual(out["wishes"], ["Voice part: alto (ideally)"])
-        self.assertIn("Rehearsal night: thursday", out["facts"])
-        self.assertNotIn("(ideally)", " ".join(out["facts"]))
-        self.assertNotIn("required", _setter_free_page("demo.html"))
 
 
 class OnTheWebApp(Node, unittest.TestCase):

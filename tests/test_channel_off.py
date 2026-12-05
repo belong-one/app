@@ -132,10 +132,6 @@ class Routes(unittest.TestCase):
         with mock.patch.object(server.SESSION, "channel_on", False):
             for path, body in self.ROUTES:
                 self.assertEqual(self.call(path, body)[0], 404, path)
-            page = self.call("/demo")[1]
-            for words in ("channelSettings", "Address for messages", "/demo/channel", "Use Belong by message"):
-                self.assertNotIn(words, page)
-            self.assertNotRegex(page, r"(<!--|/\*)#/?(no)?channel")
             trust = self.call("/demo/trust")[1]
             self.assertNotIn("confirmed channel address", trust)
             self.assertNotRegex(trust, r"(<!--|/\*)#/?(no)?channel")
@@ -144,21 +140,17 @@ class Routes(unittest.TestCase):
         with mock.patch.object(server.SESSION, "channel_on", True):
             self.assertEqual(self.call("/demo/channel")[0], 200)
             self.assertNotEqual(self.call("/api/channel?address=" + ADDRESS)[0], 404)
-            self.assertIn("channelSettings", self.call("/demo")[1])
             self.assertIn("confirmed channel address", self.call("/demo/trust")[1])
 
 
 class OnThePages(unittest.TestCase):
     def test_the_phone_offers_nothing_while_off(self):
-        page = (WEB / "demo.html").read_text()
-        off = switches.strip_channel(page, False)
+        # The web app has no channel of its own to offer (SwitchesOffOnTheWebApp in tests/test_webapp_phone.py checks
+        # what it draws), and its script names none of the channel's actions or its page.
+        page = (WEB / "app.js").read_text()
         for words in ("channelSettings", "Address for messages", "Use Belong by message", "/demo/channel",
                       '"channel_address"', "channel_confirm", "channel_settings"):
-            self.assertNotIn(words, off)
-            self.assertIn(words, switches.strip_channel(page, True))
-        # And on a page read without the server's cut, the phone shows it only when its state carries "channel".
-        self.assertIn('const channelOn = p => !!p && "channel" in p;', page)
-        self.assertIn("${channelOn(p) ? `<p class=\"eyebrow group-title\">Messages</p>", page)
+            self.assertNotIn(words, page)
 
     def test_the_pages_and_the_website_say_nothing_of_it(self):
         with tempfile.TemporaryDirectory() as d:
@@ -170,7 +162,7 @@ class OnThePages(unittest.TestCase):
                 self.assertNotIn(words, text, (name, words))
         self.assertIn("Two ways to use Belong", pages["index.html"])
         self.assertIn("account.html", pages)  # the account page is the website's now, read with the rest above
-        for name in ("trust.html", "demo.html", "authorize.html", "app.html"):
+        for name in ("trust.html", "app.js", "authorize.html", "app.html"):
             text = switches.strip_channel((WEB / name).read_text(), False)
             self.assertNotRegex(text, r"(?i)belong by email|mailbox", name)
 

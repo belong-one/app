@@ -1709,7 +1709,7 @@ def _ai_tool_attacks(attempt, seed: int) -> None:
     from .accounts import AccountStore
     from .demo import DemoError, DemoSession
     from .doors import zero_bits
-    from .server import ACTIONS
+    from .actions import ACTIONS
 
     issuer = "https://belong.test"
     cb = "https://agent.example/cb"
@@ -5870,9 +5870,11 @@ def _webapp_attacks(attempt, seed: int) -> None:
         from . import server
         if server.app_action("new_listing") is None or server.app_action("decide") is None:
             return True  # the control: the phone's own actions are there
+        # The retired demo's names (the presenter's tools, signing up, paying), the account page's, and a private
+        # badge's steps, which the shared table holds for /me/badge/... alone, never for the web app's /me/do.
         demo_only = ("reset", "take_over", "hand_back", "attack", "match", "badge_batch", "sign_up", "verify",
                      "get_verified", "subscribe", "end_plan", "pay_return", "set_username", "update_profile",
-                     "logout", "delete", "reveal")
+                     "logout", "delete", "reveal", "badge_accept", "badge_preview", "badge_leave")
         return True if any(server.app_action(n) is not None for n in demo_only) else None
     attempt("web app", "Run the presenter's tools, a payment or a sign-up from the web app", app_demo_action,
             by="server.APP_PHONE_ACTIONS: only what a person's own phone can do")

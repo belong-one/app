@@ -1,5 +1,5 @@
 """The web app's own listing profile and match cards (belong/web/app.js; SPEC §2 "The web app", §4 shown and hidden
-fields, open details), proving on the web app the promises tests/test_demo.py proves on the phone page (demo.html):
+fields, open details), proving on the web app the promises tests/test_demo.py once proved on the retired phone page:
 what Start matching and a change send is what the person last chose (TRUST.md #34), what they'd like in the other
 person is always shown, a match card names each open detail and keeps their wishes apart, a reissue with no reason
 shows none (TRUST.md #12), a dating listing with no one wanted isn't saved (TRUST.md #33), and a new listing gets its

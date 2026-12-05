@@ -1,7 +1,7 @@
 """The website's sign-in and account pages, run (site/signin.html and site/account.html with _account-script.html, as
 tools/build_site.py builds them, in node through tests/site_dom.js; SPEC §2 "Signing in", "Usernames"; TRUST.md #55,
-#76, #79, #80, #98, #101, #130): the promises the phone page's tests (test_signin_page, test_gender's TheSignUpForm)
-prove on the demo, proved on the pages people use. A passkey sign-in only where the server and the browser can do it,
+#76, #79, #80, #98, #101, #130): the promises the retired demo phone's tests (its sign-in page and sign-up form)
+proved there, proved on the pages people use. A passkey sign-in only where the server and the browser can do it,
 never with a hint of whose; the sign-up sends the username and the gender as given, on its one form; the account page
 lists its own passkeys, asks before removing one and confirms with a passkey first, confirms before adding a second,
 logs out without deleting, asks before logging out everywhere and before deleting, and changes the username. Every

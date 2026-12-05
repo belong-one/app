@@ -28,7 +28,7 @@ from belong.demo import ISSUER_PLAN, DemoError, DemoSession, _Slot
 from belong.leaks import leak_report
 from belong.schema import BADGE, K_CROWD, SHOWN
 from belong.warden import AI_NOTE, AI_NOTE_PLAIN, Clock
-from tests.test_tiers_on_pages import CARD, CHANNEL_PAGE, PRIMARY, OnThePhone, go_live, node, state
+from tests.test_tiers_on_pages import CARD, CHANNEL_PAGE, PRIMARY, go_live, node, state
 from tests.helpers import born
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -384,19 +384,16 @@ class AdminPanel(unittest.TestCase):
         self.assertEqual(state["counts"], {"accounts": 2, "by_door": {"proof_of_work": 0}, "by_plan": {}})
         self.assertEqual(state["payments"], {"monthly_live": 2})
         self.assertIs(state["verify"], False)
-        with mock.patch.object(server.SESSION, "verify_on", False):
-            live = server.admin_state()
+        live = server.admin_state(session(people=0))
         self.assertNotIn("verification_fee_usd", live["numbers"])
         self.assertNotIn("verified", live["counts"])
 
     def test_a_persons_card_is_sent_without_verification(self):
         card = {"username": "ines_k", "door": "Compute puzzle", "verified": True, "verified_by": "staff",
                 "facts": "Checked", "gender_facts": "Checked", "plan": "Free"}
-        with mock.patch.object(server.SESSION, "verify_on", False):
-            self.assertEqual(server.staff_card(server.SESSION, card),
-                             {"username": "ines_k", "door": "Compute puzzle", "plan": "Free"})
-        with mock.patch.object(server.SESSION, "verify_on", True):
-            self.assertEqual(server.staff_card(server.SESSION, card), card)
+        self.assertEqual(server.staff_card(session(people=0), card),
+                         {"username": "ines_k", "door": "Compute puzzle", "plan": "Free"})
+        self.assertEqual(server.staff_card(session(verify=True, people=0), card), card)
 
     def test_the_admin_page_and_script(self):
         page = (WEB / "admin.html").read_text()
@@ -427,7 +424,8 @@ class Routes(unittest.TestCase):
 
     def call(self, path, body=None):
         data = None if body is None else json.dumps(body).encode()
-        req = urllib.request.Request(self.base + path, data=data, headers={"Content-Type": "application/json"})
+        req = urllib.request.Request(self.base + path, data=data, headers={
+            "Content-Type": "application/json", "Origin": self.base, "Sec-Fetch-Site": "same-origin"})
         try:
             with urllib.request.urlopen(req) as r:
                 return r.status, r.read().decode()
@@ -436,34 +434,34 @@ class Routes(unittest.TestCase):
                 return e.code, e.read().decode()
 
     def test_routes_off_and_on(self):
-        unknown = self.call("/api/no_such_action", {"slot": "A"})[0]
-        self.assertEqual(unknown, 404)
-        off_only = [("/api/signup_puzzle", {"slot": "A"}), ("/api/channel/puzzle", {"token": "x"})]
-        on_only = [("/api/sms_start", {"slot": "A", "number": "+447700900123"}),
-                   ("/api/verify", {"slot": "A", "name": "Ines", "birthday": born(34), "gender": "woman"}),
-                   ("/api/get_verified", {"slot": "A"}), ("/api/pay_gender", {"slot": "A", "gender": "woman"}),
+        self.assertEqual(self.call("/api/no_such_action", {"slot": "A"})[0], 404)
+        off_only = [("/api/channel/puzzle", {"token": "x"}), ("/oauth/flow/puzzle", {"request": "x"})]
+        on_only = [("/auth/sms_start", {"number": "+447700900123"}),
                    ("/api/channel/sms", {"token": "x", "number": "+447700900123"}),
                    ("/oauth/flow/sms_start", {"request": "x", "number": "+447700900123"}),
                    ("/staff/api/people/verify", {"username": "x", "confirm": True}),
                    ("/staff/api/people/unverify", {"username": "x", "confirm": True})]
-        with mock.patch.object(server.SESSION, "verify_on", False), mock.patch.object(server.APP, "verify_on", False):
+        app = session(store=True, people=0)
+        with mock.patch.object(server, "APP", app), mock.patch.object(server.SESSION, "verify_on", False), \
+                mock.patch.object(app, "verify_on", False):
             for path, body in on_only:
                 self.assertEqual(self.call(path, body)[0], 404, path)
-            status, text = self.call("/api/signup_puzzle", {"slot": "A"})
-            self.assertEqual(status, 200, text)
-            self.assertRegex(json.loads(text)["puzzle"]["challenge"], r"^b1\.")
-            demo = json.loads(self.call("/api/demo")[1])
-            self.assertIs(demo["verify"], False)
             trust = self.call("/demo/trust")[1]
             for words in ("Getting verified is optional", "verified people only", "a code by text message"):
                 self.assertNotIn(words, trust)
             self.assertNotRegex(trust, r"(<!--|/\*)#/?(no)?verify")
-            self.assertNotIn("verify it by hand", self.call("/demo/admin")[1])
-        with mock.patch.object(server.SESSION, "verify_on", True), mock.patch.object(server.APP, "verify_on", True):
+            self.assertNotIn("verify it by hand", self.call("/staff")[1])  # (no such page but for staff, either way)
+        with mock.patch.object(server, "APP", app), mock.patch.object(server.SESSION, "verify_on", True), \
+                mock.patch.object(app, "verify_on", True):
             for path, body in off_only:
                 self.assertEqual(self.call(path, body)[0], 404, path)
-            self.assertNotEqual(self.call("/api/sms_start", {"slot": "A", "number": "+447700900123"})[0], 404)
+            self.assertNotEqual(self.call("/auth/sms_start", {"number": "+447700900123"})[0], 404)
             self.assertIn("Getting verified is optional", self.call("/demo/trust")[1])
+        # A phone's own ID check through Stripe (/me/plan/verify) is for an account only while they're on; signed out,
+        # nothing is said either way, and the retired demo's sign-up actions are gone whatever the switch.
+        for path in ("/api/signup_puzzle", "/api/sms_start", "/api/verify", "/api/get_verified", "/api/pay_gender",
+                     "/api/demo"):
+            self.assertEqual(self.call(path, {"slot": "A"})[0], 404, path)
 
     def test_the_ai_sign_in_page_asks_no_number(self):
         page = (WEB / "authorize.html").read_text()
@@ -474,52 +472,6 @@ class Routes(unittest.TestCase):
         self.assertIn(">Send code</button>", on)
         script = (WEB / "authorize.js").read_text()
         self.assertIn('step("puzzle")', script)
-
-
-class OnThePhoneOff(OnThePhone):
-    """The phone with the switch off: no number at sign-up (Create account solves the puzzle), no Get verified, no
-    Verified or Not verified, no verified people only."""
-
-    STUB = OnThePhone.STUB.replace("confirm: () => true,",
-                                   "confirm: () => true, crypto: require('crypto').webcrypto, TextEncoder,")
-
-    def test_sign_up_asks_no_number_and_solves_the_puzzle(self):
-        s = session()
-        st = state(s)
-        self.assertIs(st["phones"]["A"]["verify"], False)
-        answer = {**st, "puzzle": {"challenge": "b1." + "0" * 32 + ".4.20261118T091000Z." + "0" * 64, "bits": 4}}
-        out = self.phone(st, """
-local.A.signin = true; Object.assign(local.A.form, { name: "Ines", birthday: "1992-04-07", gender: "woman" }); renderPhone("A");
-var out = phone("A");
-await createAccount("A");""", answer)
-        page = out["out"]
-        self.assertNotIn('id="number-A"', page)
-        self.assertNotIn("Get verified", page)
-        self.assertNotIn("text message", page)
-        self.assertEqual(PRIMARY.findall(page), ["Create account"])
-        urls = [u for u, _ in out["calls"]]
-        self.assertEqual(urls, ["/api/signup_puzzle", "/api/sign_up"])
-        sent = out["calls"][1][1]
-        self.assertEqual((sent["door"], sent["proof"]["challenge"]), ("proof_of_work", answer["puzzle"]["challenge"]))
-        import hashlib
-        digest = hashlib.sha256(f"{sent['proof']['challenge']}:{sent['proof']['counter']}".encode()).digest()
-        self.assertGreaterEqual(doors.zero_bits(digest), 4)
-
-    def test_plan_profile_settings_gear_and_matches_show_none_of_it(self):
-        s = session()
-        intro = kayakers(s)
-        st = state(s)
-        lid = s.slots["A"].listings[0].id
-        out = self.phone(st, f"""
-var out = [];
-for (const v of ["plan", "me", "settings"]) {{ menuGo("A", v); out.push(phone("A")); }}
-go("A", "belong"); out.push(phone("A"));
-toggleGear("A", "{lid}"); out.push(phone("A"));""")
-        for page in out["out"]:
-            for words in ("Verified", "Not verified", "Get verified", "ID check", "verified people only",
-                          "Verified people only", "Verification included"):
-                self.assertNotIn(words, page)
-        self.assertIn("Noor", out["out"][3])  # the match is there, without a badge
 
 
 class OnTheChannelPage(unittest.TestCase):
@@ -566,14 +518,7 @@ class Pages(unittest.TestCase):
         self.assertNotIn("Opening an account never asks for a phone number or an identity document", on)
         self.assertNotIn("Belong never asks for a phone number or an identity document", off)  # badges take an ID photo
 
-    def test_the_inspector_and_presenter_say_nothing_of_it_while_off(self):
-        inspector = (WEB / "index.html").read_text()
-        self.assertIn("const verifyShown = () => !(DEMO && DEMO.verify === false);", inspector)
-        page = (WEB / "demo.html").read_text()
-        self.assertIn('const off = S.room && S.room.verify === false;', page)
-        self.assertIn('${off ? "" : `${a.verified ? "Verified"', page)
-        self.assertIn("verifyShown() && p.verified_only", inspector)
-        self.assertIn('!off && a.verified_only ? " · verified people only"', page)
+    def test_the_sessions_whole_view_says_nothing_of_it_while_off(self):
         s = session()
         self.assertIs(s.room_state()["verify"], False)
         kayakers(s)

@@ -117,9 +117,9 @@ class Gone(unittest.TestCase):
             self.assertFalse(hasattr(server, name), name)
         self.assertFalse((WEB / "chat.html").exists())
         self.assertNotIn("/connector", server.FILES)
-        demo = (WEB / "demo.html").read_text()
-        self.assertNotIn("/api/chat/", demo)
-        self.assertNotIn("session=chat", demo)
+        for page in sorted(WEB.glob("*.html")) + sorted(WEB.glob("*.js")):
+            self.assertNotIn("/api/chat/", page.read_text(), page.name)
+            self.assertNotIn("session=chat", page.read_text(), page.name)
 
 
 if __name__ == "__main__":

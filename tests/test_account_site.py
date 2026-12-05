@@ -320,12 +320,20 @@ class Routes(Site):
                      "/oauth/authorize", "/oauth/flow/start", "/.well-known/oauth-authorization-server",
                      server.STRIPE_WEBHOOK, "/puzzle", "/puzzle/solve", "/badges", "/me/badges"):
             self.assertEqual(server.route_kind(path), "product", path)
-        for path in ("/demo", "/demo/login", "/api/state", "/api/sign_up", "/api/admin", "/api/trust/receipts"):
+        # What is left of the demo until it moves: the trust page and the message channel (PR3, PR4).
+        for path in ("/demo/login", "/demo/trust", "/demo/channel", "/api/state", "/api/username/check",
+                     "/api/trust/receipts", "/api/probe/canary", "/api/channel", "/api/channel/send",
+                     "/api/channel_address"):
             self.assertEqual(server.route_kind(path), "demo", path)
-        for path in server.CONNECTOR_OFF | {"/nothing", "/badges/x"}:
+        # The retired demo's pages and actions, and its old page paths, are unknown: 404 like any other.
+        for path in server.CONNECTOR_OFF | {"/nothing", "/badges/x", "/demo", "/demo/welcome", "/demo/inspector",
+                                            "/demo/admin", "/demo/badges", "/demo/run.json", "/api/sign_up",
+                                            "/api/admin", "/api/badges", "/api/demo", "/api/layout", "/api/take_over",
+                                            "/api/account/logout", "/api/passkey/signin/options", "/welcome",
+                                            "/inspector", "/admin", "/login", "/run.json"}:
             self.assertIsNone(server.route_kind(path), path)
 
-    def test_the_demo_password_covers_the_demo_alone(self):
+    def test_the_demo_password_covers_the_trust_page_and_the_channel_alone(self):
         with mock.patch.dict(os.environ, {"BELONG_PASSWORD": "tide-42"}):
             b = self.page()
             self.assertEqual(b.get("/")[0], 303)  # signed out: the website's sign-in page, never the demo's login
@@ -333,23 +341,27 @@ class Routes(Site):
             self.assertEqual(self.site().get("/auth/whoami")[0], 200)
             _, status, _ = self.sign_up()
             self.assertEqual(status, 200)
-            self.assertEqual(b.get("/demo")[0], 303)
+            self.assertEqual(b.get("/demo/trust")[0], 303)
             self.assertEqual(b.get("/api/state")[0], 401)
-            self.assertEqual(b.get("/welcome")[0], 308)
+            for gone in ("/demo", "/welcome", "/demo/inspector", "/api/demo"):
+                self.assertEqual(b.get(gone)[0], 404, gone)  # retired: unknown, password or not
+            self.assertEqual(b.post("/api/sign_up", {})[0], 404)
 
-    def test_on_the_hosted_server_the_demo_answers_only_on_its_own_name(self):
+    def test_on_the_hosted_server_the_trust_page_answers_only_on_its_own_name(self):
         with mock.patch.dict(os.environ, {"BELONG_HOSTS": "app.example.test,demo.example.test"}):
             app = Browser(self.port, host="app.example.test")
-            self.assertEqual(app.get("/demo")[0], 404)
+            self.assertEqual(app.get("/demo/trust")[0], 404)
             self.assertEqual(app.get("/api/state")[0], 404)
             with mock.patch.dict(os.environ, {"BELONG_DEMO_HOSTS": "demo.example.test"}):
                 demo = Browser(self.port, host="demo.example.test")
-                self.assertEqual(demo.get("/demo")[0], 200)
-                self.assertEqual(demo.get("/")[0], 303)
-                self.assertEqual(demo.last_headers["Location"], "/demo")
+                self.assertEqual(demo.get("/demo/trust")[0], 200)
+                self.assertEqual(demo.get("/demo")[0], 404)  # the two-phone demo is gone everywhere
+                self.assertEqual(demo.get("/")[0], 303)  # its root goes to the page still served there
+                self.assertEqual(demo.last_headers["Location"], "/demo/trust")
                 self.assertEqual(demo.get("/me/state")[0], 404)  # the account site isn't on the demo's name
                 self.assertEqual(demo.post("/auth/signin", {})[0], 404)
-                self.assertEqual(app.get("/demo")[0], 404)
+                self.assertEqual(app.get("/demo/trust")[0], 404)
+                self.assertEqual(app.get("/")[0], 303)  # the product answers on its own name
 
     def test_no_product_route_touches_the_demo(self):
         class Untouchable:
@@ -568,9 +580,9 @@ class Abuse(Site):
             last = server.google_start("198.51.100.7", "dashboard")
             self.assertIsNotNone(server.google_take(last[3], last[0]))
 
-    def test_the_demo_admin_panel_never_shows_staffs_words(self):
+    def test_staffs_words_show_only_on_real_accounts_numbers(self):
         with mock.patch.object(server, "banned_rows_shown", lambda: [{"id": "x", "first": "Z", "letters": 9}]):
-            self.assertNotIn("banned_extra", server.admin_state())
+            self.assertNotIn("banned_extra", server.admin_state(DemoSession(people=0)))  # a simulation's never
             self.assertEqual(server.admin_state(self.app)["banned_extra"][0]["first"], "Z")
 
 
@@ -585,18 +597,24 @@ class LiveAudit(Site):
             server.tick_app(self.app)  # the ticker's beat runs it, off the lock (_beat)
             last = server._last_audit.get(id(self.app))
             self.assertIsNotNone(last)
+            # The beat's own two steps (_beat): _audit_begin under the lock, _audit_finish off it.
             with self.app.lock:
-                self.assertIsNone(server._audit_if_due(self.app, last["at"] + 1))  # nothing changed
+                self.assertIsNone(server._audit_begin(self.app, last["at"] + 1))  # nothing changed
                 self.app.changes += 1
-                self.assertIsNone(server._audit_if_due(self.app, last["at"] + 1))  # changed, but too soon
-                report = server._audit_if_due(self.app, last["at"] + server.AUDIT_EVERY + 1)
+                self.assertIsNone(server._audit_begin(self.app, last["at"] + 1))  # changed, but too soon
+                inputs = server._audit_begin(self.app, last["at"] + server.AUDIT_EVERY + 1)
+            self.assertIsNotNone(inputs)
+            report = server._audit_finish(self.app, inputs)
             self.assertTrue(report["ok"], report["findings"])
+            self.assertTrue(self.app.audit_lock.acquire(blocking=False))  # let go after the audit
+            self.app.audit_lock.release()
             bad = {"ok": False, "findings": [{"audit": "A23", "detail": "ada@example.org shown"}] * 2, "checked": {}}
             err = io.StringIO()
-            with mock.patch.object(self.app, "_leak_report", lambda: bad), contextlib.redirect_stderr(err), \
-                    self.app.lock:
+            with self.app.lock:
                 self.app.changes += 1
-                server._audit_if_due(self.app, last["at"] + 3 * server.AUDIT_EVERY)
+                inputs = server._audit_begin(self.app, last["at"] + 3 * server.AUDIT_EVERY)
+            with mock.patch.object(self.app, "audit_report", lambda inputs: bad), contextlib.redirect_stderr(err):
+                server._audit_finish(self.app, inputs)
             self.assertIn("A23 x2", err.getvalue())
             self.assertNotIn("ada@", err.getvalue())
 

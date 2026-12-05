@@ -37,7 +37,7 @@ is no rules fallback. Each request goes to the judge or the embedder only once i
 (warden.exit_judge_request, warden.exit_embed_request, a receipt each), and the leak report then also audits every
 request either was sent (leaks.py, A8 and A32) and that every proposal was judged (R7).
 
-Returns one JSON-serialisable dict, written to out/run.json for the web inspector.
+Returns one JSON-serialisable dict, which `python3 -m belong run` writes to out/run.json as the run's record.
 """
 from __future__ import annotations
 
@@ -63,7 +63,7 @@ from .warden import Clock, Warden, checked_embedder, checked_judge
 # and the share who turn opportunities on.
 TAB_PEOPLE, TOLD_SHARE, OPPORTUNITIES_SHARE = 1200, 0.5, 0.15
 
-# The layout of out/run.json; a file in another layout is rebuilt rather than shown (__main__._current).
+# The layout of out/run.json (its meta "format").
 RUN_FORMAT = 3
 # Matching rounds a simulated day runs at most while pairs wait for the run's cap or a vector (each round judges at most
 # max_pairs more pairs; with OpenAI's model, each costs money).
@@ -422,7 +422,7 @@ def connected_ai_pass(seed: int = 7, judge=None, people: int = CONNECTED_PEOPLE,
     from .demo import DemoSession
     from .doors import zero_bits
     from .schema import FIELD_REGISTRY, HIDDEN, is_detail_key, split_key
-    from .server import ACTIONS
+    from .actions import ACTIONS
 
     issuer, cb = "https://belong.test", "https://agent.example/cb"
     store = AccountStore(":memory:")

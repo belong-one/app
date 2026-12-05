@@ -163,6 +163,10 @@ class TwoSessions(unittest.TestCase):
         self.assertFalse(server.SESSION.real)
         self.assertIsNot(server.APP, server.SESSION)
         self.assertEqual(server.APP.personas, {})
+        # The server builds no synthetic people at all: what is left of the demo (the trust page and the message
+        # channel) runs on a session with none. Synthetic people exist only in tests and simulation runs.
+        self.assertEqual(server.SESSION.personas, {})
+        self.assertFalse(hasattr(server, "PEOPLE"))
 
     def test_a_demo_token_never_works_on_the_account_site(self):
         # Each session's OAuth signs its access tokens with a key of its own (and keeps its grants in its own store),

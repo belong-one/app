@@ -1733,7 +1733,7 @@ SAVE_CHECK = ("(A check from the app, not from the person.) You replied without 
               "looking for or offering, and the kind of match isn't the open question, call update_listing now with "
               "everything you're sure of, and write nothing else. If not, answer with just " + NO_SAVE + ".")
 
-# True whether or not their profile is on their screen yet (a new listing's is shown once it's ready: demo.html).
+# True whether or not their profile is on their screen yet (a new listing's is shown once it's ready: app.js).
 UNSAVED_NOTE = ("(I wasn't able to save that change to your listing. Could you say it another way? Once your profile "
                 "is on your screen, you can also change it there yourself.)")
 
@@ -1753,7 +1753,7 @@ SINGLED_OUT_NOTE = ("(I didn't save that: Belong never helps find one particular
 # content filter): nothing more was written, so whatever it saved before stands, and honest() adds the fixed notes.
 PROVIDER_REFUSED = "Sorry, I can't help with that. Tell me about the kind of person you'd like to meet?"
 PROVIDER_REFUSED_SAVED = "I've saved what I could to your listing, but I can't help with the rest."
-# A turn that saved but wrote nothing to the person: the phone shows a profile that's ready (demo.html), so that needs
+# A turn that saved but wrote nothing to the person: the phone shows a profile that's ready (app.js), so that needs
 # no description; one that isn't ready yet isn't on their screen, so the person is asked for what it still needs.
 SAVED_READY = "I've drafted your listing."
 SAVED_NOT_READY = ("I've saved that. Tell me a bit more about what you're looking for and where, and I'll put your "
@@ -2070,7 +2070,7 @@ def _summary(draft: dict) -> str:
         out += " Notes: " + " ".join(draft["notes"])
     if draft.get("missing"):
         out += " Still missing (ask about these next, one or two at a time): " + "; ".join(draft["missing"]) + "."
-    # Whether their phone shows the profile (demo.html shows a new listing's the first time it's ready, agent.ready).
+    # Whether their phone shows the profile (app.js shows a new listing's the first time it's ready, agent.ready).
     out += (" Their profile now has what matching needs, so their phone shows it to them: keep your reply brief, and "
             "don't describe how it looks." if ready(draft) else
             " Matching still needs more, so unless their listing is live or an earlier save said their profile was "

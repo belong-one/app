@@ -6,7 +6,7 @@ built by the Warden from what K_CROWD different people near them show they look 
 person turns them on, are real listings by other people looking for what their info says they could offer, found by the
 Matchmaker's own rules and let out only through the checks an introduction passes; taking one makes a listing of their
 own, through the entry check, and only a real introduction both say yes to connects them. And the phone's Belong tab
-(demo.html, run with node): the grey Opportunities section, the suggestion footnote, the cards and Your info."""
+(its web app twins are in tests/test_webapp_phone.py, OpportunitiesOnTheWebApp)."""
 from __future__ import annotations
 
 import json
@@ -24,7 +24,6 @@ from belong.schema import FIELD_REGISTRY, HIDDEN, K_CROWD, OPPORTUNITIES_MAX, OP
 from belong.warden import Opportunity, Suggestion
 from tests.helpers import gender_on, profile_from_listings
 from tests.test_agent_llm import ScriptedClient, reply, text
-from tests.test_demo import _Page
 from types import SimpleNamespace as NS
 from tests.helpers import born
 
@@ -98,7 +97,7 @@ def tell(s: DemoSession, slot="A") -> None:
 
 
 def start_matching(s: DemoSession, slot: str, lid: str) -> None:
-    """Start matching from the listing's draft, as the phone sends it (demo.html submit)."""
+    """Start matching from the listing's draft, as the phone sends it."""
     d = s.slots[slot].listing(lid).draft
     keep = ("about", "name", "compare", "steps", "required")
     fields = [{"key": f["key"], "value": f["value"], "visibility": f["visibility"], "confirmed": bool(f.get("confirmed")),
@@ -766,97 +765,6 @@ class TheSimulation(unittest.TestCase):
         # And the main agent's questions before opportunities are on (A11, TRUST.md #52).
         self.assertGreater(tab["asks"], 0)
         self.assertEqual(tab["leak_report"]["checked"]["asks"], tab["asks"])
-
-
-class OnThePhone(_Page, unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        s = session()
-        live(s, hidden={"employer": "Acme Bindery"})
-        tell(s)
-        cls.off = json.loads(json.dumps(s.state()))
-        s.set_tab("A", {"opportunities": True})
-        cls.on = json.loads(json.dumps(s.state()))
-
-    def page(self, state, then="var out = phone('A');"):
-        return self.run_page(f"""S = {json.dumps(state)}; go("A", "belong"); {then}
-console.log(JSON.stringify({{ out }}));""")["out"]
-
-    def test_the_belong_tab_has_no_opportunities_at_all_until_they_say_yes(self):
-        """Off (they haven't said yes to their agent's question, or in Settings), the section isn't on the Belong tab at
-        all: not its name, not a bar (the owner's choice)."""
-        html = self.page(self.off)
-        self.assertNotIn("suggest-line", html)  # no suggestions line under the listings (the owner's choice)
-        self.assertNotIn('class="opps', html)
-        self.assertNotIn(">Opportunities</h2>", html)
-        self.assertNotIn("Interested?", html)
-
-    def test_your_info_before_any_listing_and_the_section_once_on(self):
-        """Your info and its agent are there before any listing, from the profile icon in the top bar, on or off; the
-        section shows once they turn it on."""
-        s = session()
-        off = self.page(json.loads(json.dumps(s.state())))
-        self.assertIn("openView('A','info')", off[:off.index('class="screen')])
-        s.set_tab("A", {"opportunities": True})
-        on = self.page(json.loads(json.dumps(s.state())))
-        self.assertIn("Cards show once one of your listings is live", on)
-
-    def test_on_the_cards_and_a_way_to_turn_it_off(self):
-        html = self.page(self.on)
-        section = html[html.index('class="opps"'):]
-        # Each card a bar that opens when tapped, the rest inside it.
-        self.assertEqual(section.count('<details class="card sm opp-card"'), OPPORTUNITIES_MAX)
-        self.assertEqual(section.count('<summary class="row opp-bar">'), OPPORTUNITIES_MAX)
-        self.assertEqual(section.count(">Interested</button>"), OPPORTUNITIES_MAX)
-        # Says what really happens: a direct match with their yes given, connected only if the other says yes too.
-        self.assertEqual(section.count("Then they get a match with your yes already given, and you're connected only "
-                                       "if they say yes too."), sum(1 for c in self.on["phones"]["A"]["opportunities"]
-                                                                    if not c["missing"]))
-        self.assertNotIn('aria-label="Your info"', section)  # the profile icon is in the top bar, on every screen
-        self.assertIn('aria-label="Your info"', html[:html.index('class="screen')])
-        self.assertNotIn('role="switch"', section)
-        self.assertNotIn(SECRET, html)
-        # Coral is the one action color: every button in the section is secondary or ghost.
-        self.assertEqual(re.findall(r'class="btn(?! (?:secondary|ghost))[^"]*"', section), [])
-
-    def test_tapping_an_info_row_opens_its_edit_sheet(self):
-        """Each row of Your info opens a sheet, as highlighted text on a listing does: its values to edit, shown or
-        hidden, Remove and Done."""
-        html = self.page(self.on, "openView('A', 'info'); var out = phone('A');")
-        self.assertIn("openInfoEdit('A',this.dataset.key,this.dataset.vis)", html)
-        sheet = self.page(self.on, "openView('A','info'); openInfoEdit('A','me:craft','shown'); var out = infoSheet('A');")
-        self.assertIn('class="detail-sheet"', sheet)
-        self.assertIn('value="bookbinding"', sheet)
-        self.assertIn("infoSave('A')", sheet)
-        self.assertIn("infoDelete('A')", sheet)
-
-    def test_a_match_from_a_card_is_shown_in_opportunities_not_as_a_listing(self):
-        """Interested is a direct match: the listing made for it isn't among theirs to manage; the match is shown in
-        Opportunities, with whether the other person has said yes."""
-        s = session()
-        live(s)
-        tell(s)
-        s.set_tab("A", {"opportunities": True})
-        card = s.phone_state("A")["opportunities"][0]
-        lid = s.take_opportunity("A", card["id"])
-        html = self.page(json.loads(json.dumps(s.state())))
-        self.assertNotIn(f"openListing('A','{lid}')", html)  # not under Your listings
-        section = html[html.index('class="opps"'):]
-        self.assertIn("opp-sent", section)
-        self.assertTrue("Waiting for theirs" in section or "You're connected" in section or "passed" in section)
-
-    def test_your_info_shows_hidden_items_in_the_red_band(self):
-        html = self.page(self.on, "openView('A', 'info'); var out = phone('A');")
-        self.assertIn("Your info", html)
-        band = html[html.index('class="hidden-band info-hidden"'):]
-        self.assertIn("Acme Bindery", band)
-        self.assertIn("Used for matching, never shown", band)
-        # Its agent in the same chat sheet as a listing's: minimized to its latest message, opening to the chat.
-        self.assertIn('<div class="chat-sheet min">', html)
-        self.assertIn('<span class="eyebrow">Your agent</span>', html)
-        opened = self.page(self.on, "var out = infoChatHtml('A', S.phones.A, { infoChatMin: false });")
-        self.assertIn('id="info-A"', opened)
-        self.assertIn("sendInfo('A')", opened)
 
 
 if __name__ == "__main__":

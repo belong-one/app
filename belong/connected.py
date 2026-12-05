@@ -3,7 +3,7 @@
 Exactly what the person's phone can do for their own account, nothing more: their listings (drafts through
 agent_llm.build_draft, the AI acting as their agent), starting and pausing matching, their matches and answers, the
 questions Belong asks them, their connections and conversations, their settings. Every action is the phone's own entry
-of server.ACTIONS (handed in, with the slot filled from the AI's token, so a guard added there applies here too) or one
+of actions.ACTIONS (handed in, with the slot filled from the AI's token, so a guard added there applies here too) or one
 of the few DemoSession methods for what only an AI does (ai_save_listing, ai_request_shown, ai_recent_shown).
 
 Every reply is made from the phone's own view of the account the token stands for (DemoSession.phone_state(slot,
@@ -84,7 +84,7 @@ def not_ready(needs) -> str:
 
 
 def refused_entry(problems) -> str:
-    """The Warden's entry check refused the listing: its own reasons, as the phone shows them (demo.html)."""
+    """The Warden's entry check refused the listing: its own reasons, as the phone shows them (app.js)."""
     return "The Warden didn't accept this listing: " + " ".join(problems)
 PUZZLE_CREDIT_SECONDS = 10 * 60
 _WEB = Path(__file__).resolve().parent / "web"
@@ -829,7 +829,7 @@ class Tools:
 
     @staticmethod
     def _start_needs(listing: dict) -> list:
-        """What Start matching still needs, by the phone's own rule (demo.html canSave, agent.ready): a draft that
+        """What Start matching still needs, by the phone's own rule (app.js canSave, agent.ready): a draft that
         isn't ready can't start; a live listing may be saved without them, except a dating one nobody can match (no
         one it would like to meet)."""
         needs = [n for n in listing.get("needs") or [] if isinstance(n, str)]

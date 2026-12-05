@@ -10,7 +10,10 @@ from pathlib import Path
 
 from belong import connected, payments, stripe_api, stripe_fake
 from belong.leaks import stripe_kept_problems, stripe_sent_problems
-from belong.server import ACTIONS, PAY_ACTIONS
+from belong.server import ACTIONS
+
+# The steps of paying and of an ID check through Stripe (the account page's /me/plan/... alone, never an action).
+PAY_ACTIONS = {"get_verified", "subscribe", "end_plan", "pay_return", "pay_gender"}
 from tests.mcp_helpers import Client, field, listing_args, new_session
 
 ORIGIN, BACK = "http://localhost:8000", "/"

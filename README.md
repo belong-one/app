@@ -6,7 +6,7 @@ two-way match, and your hidden details can improve a match without ever being sh
 meet. It's open source, so anyone can check that.
 
 This repository is the Step 2 prototype from [SPEC.md](SPEC.md). It uses synthetic people
-(5,000 in the demo, set with `BELONG_PEOPLE`; 300 in tests and the batch run), with names from
+(300 in tests and the batch run; the server builds none: real accounts only), with names from
 their region, and plain Python.
 
 - **Anyone can join; verifying is optional.** Every account opens the same way, whichever app or AI
@@ -55,7 +55,7 @@ their region, and plain Python.
   apps later): sign up by writing to Belong (a link to sign up with a code by text message, or the ID check), talk to
   their agent, start matching by replying "start", answer a match with "yes" or "no", and message people they're
   connected with through Belong's relay address. Nothing is really sent: each address has an inbox in memory. The
-  demo's channel page, `/demo/channel` (linked from the presenter panel), shows one address's own messages at a time:
+  demo's channel page, `/demo/channel`, shows one address's own messages at a time:
   pick phone A, B or any address, write to Belong as it (with a "Sender check" of passes or forged), and answer in a
   thread. Someone registered in the app adds their address at sign-up or in Settings, and it counts once they type the
   code Belong sends to it. A forged message is ignored; TRUST.md #58 to #64 say what Belong's channel messages can and
@@ -79,7 +79,7 @@ their region, and plain Python.
   from your own AI" under "Run it online". TRUST.md #107 to #119.
 - **Connector (demo of the real flow).** Off for now: it played an AI connecting through Belong's OAuth, which now
   opens real accounts on the account site, so it is never pointed there (TRUST.md #127). Its page stays in the repository.
-- **Admin.** `/demo/admin` (linked from the presenter panel; the account site's `/staff` for real accounts) holds every number behind plans and doors
+- **Admin.** The account site's `/staff` (Belong staff's accounts alone; the demo's admin panel is retired) holds every number behind plans and doors
   (`belong/plans.py`): Free's daily token allowance for a person's agents and its 90% notice, Monthly's
   price and cap, the verification fee, the compute puzzle's difficulty and the text-message limits. Each
   change is checked against its range, applies at once and is a receipt in the log; the panel shows counts of
@@ -100,14 +100,13 @@ their region, and plain Python.
   menu), changeable once every 30 days, and usable to pick the account when signing in with a passkey. Accounts made
   before usernames are asked for one when the app opens. `belong/usernames.py`; words that aren't allowed in
   usernames, first names and badges: `belong/banned.py`. TRUST.md #98 to #102.
-- **Badges.** `/badges` is the badge dashboard: a Verified account (signed in on a phone in the same browser, with a
+- **Badges.** `/badges` is the badge dashboard: a Verified account (signed in, with a
   passkey, a password, Google or a confirmed channel address) creates private badges and makes invite links and codes for them (single
   use, a use limit or an expiry day; switch off, replace, remove whoever holds it through one). It shows each badge's
-  holder count floored, once a day, never who. On a phone, an invite link or a code typed under Badges in the menu
-  opens the accept screen; a listing's gear can then ask for that badge ("Holders only"), and a match through it
+  holder count floored, once a day, never who. An invite's code is opened and accepted through the account site's
+  `/me/badge/preview` and `/me/badge/accept` (the web app doesn't show private badges yet); a listing can then ask for that badge ("Holders only"), and a match through it
   tells both people they both hold it. Holders-only matching waits for 20 other holders, each holding for a week, who
-  could meet the listing, so the demo's seeded badge is the one to try it with. The presenter panel shows
-  the code of the demo's own badge, which about one simulated person in eight holds. TRUST.md #84 to #97.
+  could meet the listing (in simulation runs, the seeded badge that about one simulated person in eight holds). TRUST.md #84 to #97.
 - **Public badges.** Tell your agent in the chat what you want a badge for; your agent picks the badge's name and the
   proof it proposes, and applies for it for you. A badge that doesn't exist yet opens once enough different people
   asked (an admin number, 1 for now) and Belong's review (its review agent with a model, else staff in the admin panel's
@@ -118,13 +117,8 @@ their region, and plain Python.
   with `OPENAI_API_KEY`; off, nothing is granted) decides, and you hold the badge until you leave it. Belong refuses a badge for anything against the law almost
   everywhere or wrong by common sense, and, when the ID check gave your document's country, checks your application
   against it too, which can only refuse more. TRUST.md #141 to #147, #157, #158.
-- **Inspector.** `/inspector` shows the batch run (`python3 -m belong run`): every synthetic person,
-  proposal, introduction and receipt. Its people are the live demo's first 300 (same ids, same seed).
-  **Take over** on a person opens their phone in a small window, so you can answer as them in the live
-  demo: their listing is matched like a phone's, what the Warden sends them arrives there, and nothing
-  is decided for them until you **Hand back** (above their phone). The presenter panel lists who's taken over.
-  Each description is shown as it went live, as in the live demo; anything the batch run's follow-up
-  answers added ("Aged 25 to 39.") is marked **Batch-run answer**, because the live demo doesn't have it.
+- **Batch run.** `python3 -m belong run` simulates 300 synthetic people for a week and writes `out/run.json` (CI's leak
+  run; nothing serves it).
   `python3 -m belong run` then runs the same week again with a quarter of the people's agents writing
   one detail differently from most agents (another name, another scale, one left out or hidden), and
   prints both results: a detail written differently costs matches but should never make a wrong one.
@@ -283,7 +277,7 @@ Python 3.10+. Everything runs on the standard library, except the optional Claud
 personal agent in the demo.
 
 **To use a real AI agent in the demo** (otherwise each phone falls back to a simple
-rule-based agent, and the presenter panel says so): copy `.env.example` to `.env`, put your
+rule-based agent): copy `.env.example` to `.env`, put your
 OpenAI key in it (`OPENAI_API_KEY=...`), and restart `python3 -m belong serve`. `.env` is
 git-ignored. **Which OpenAI model does what** is one small table, `belong/models.py` (published, with its
 reasons): mostly gpt-6-luna (the agents' turns at reasoning effort "none", Your info, the main agent, synthetic
@@ -294,8 +288,7 @@ after two refused tool rounds in a row, or for a very long message, but only to 
 Completions (gpt-6.1-terra needs the Responses API for tools, so by default it stays on gpt-6-luna and the step up is
 logged as skipped). A model your key doesn't have falls back once to the other tier's. Settings: `OPENAI_LUNA_MODEL`,
 `OPENAI_TERRA_MODEL` (the two tiers), `OPENAI_MODEL` (pins every agent tool use to one model, and the Matchmaker AI
-unless `OPENAI_MATCHMAKER_MODEL` is set), `OPENAI_CHAT_MODEL`. The presenter panel shows the models that actually
-answered. The ids are the newest of each tier as of November 2026 (there is no gpt-6.1-luna); check them against
+unless `OPENAI_MATCHMAKER_MODEL` is set), `OPENAI_CHAT_MODEL`. The ids are the newest of each tier as of November 2026 (there is no gpt-6.1-luna); check them against
 OpenAI's model pages. To use Claude instead, `pip install -r requirements.txt`, set
 `ANTHROPIC_API_KEY`, and leave `OPENAI_API_KEY` empty (or set `BELONG_AGENT=claude`).
 
@@ -318,8 +311,8 @@ trust page offers it or shows an address for it (marked parts: `<!--#channel-->`
 sent or read. It is never on for real accounts. An account's email address is still what it signs in with. The tests
 exercise the channel with it on, and `tests/test_channel_off.py` the default (TRUST.md #136).
 
-**The Matchmaker AI** matches everyone, real accounts and the demo alike, when `OPENAI_API_KEY` is set (the presenter
-panel and the admin panel say "Matchmaker AI: OpenAI ...; embeddings: text-embedding-3-small", or "Matching is off:
+**The Matchmaker AI** matches everyone, real accounts and simulation runs alike, when `OPENAI_API_KEY` is set (Belong staff's
+page says "Matchmaker AI: OpenAI ...; embeddings: text-embedding-3-small", or "Matching is off:
 ..." when it can't run: then nothing is matched). Its settings: `OPENAI_MATCHMAKER_MODEL` (else `OPENAI_MODEL`; else
 pair verdicts and the check of one listing alone both on gpt-6.1-terra, `belong/models.py`); `BELONG_MATCHMAKER_URL`
 to use another server that speaks the Chat Completions format (a self-hosted open-weights model behind vLLM, llama.cpp
@@ -328,13 +321,12 @@ one (the OpenAI key only ever goes to OpenAI); `BELONG_MATCHMAKER_TIMEOUT` (seco
 embeddings `BELONG_EMBEDDINGS_URL` (the same rules; OpenAI's by default, but when `BELONG_MATCHMAKER_URL` names another
 server there are no embeddings unless it is set), `BELONG_EMBEDDINGS_KEY` (its own key: `BELONG_MATCHMAKER_KEY` never
 goes to it, and the OpenAI key only to OpenAI) and `OPENAI_EMBEDDING_MODEL` (default text-embedding-3-small).
-`BELONG_MATCHMAKER` and `BELONG_LOCAL_MATCHMAKER` are no longer read: there is no rules option. Only the phones'
-listings are matched in the demo, so only their pairs reach it. **Cost:** each focus listing is embedded once per
+`BELONG_MATCHMAKER` and `BELONG_LOCAL_MATCHMAKER` are no longer read: there is no rules option. **Cost:** each focus listing is embedded once per
 version of it (about 300 tokens) and asked about alone once per version (a small request) before any of its pairs is
 sent; at most 400 pairs a run go to the judge, the likeliest by embedding similarity first across every focus listing
 (each takes its next few best candidates in turn, so every listing gets its top few before any gets more), at most 20
 candidates a request, the rest waiting for the next run; each
-verdict is kept until a listing of its request changes; the presenter panel shows the tokens used. If it fails, or the
+verdict is kept until a listing of its request changes. If it fails, or the
 Warden's check stops a request, those pairs wait.
 
 **The batch run is the Matchmaker AI's.** `python3 -m belong run [--ai-pairs N]` runs the week with it (live: it needs
@@ -415,10 +407,10 @@ goes first, the server refuses to start rather than lose anything.
 
 A local server (`python3 -m belong serve`) keeps its own throwaway database, `out/belong.db` with its key in
 `out/account.key`: test accounts only, never shared with the online server (no database credentials on a laptop, and
-a localhost passkey can't sign in online anyway). Delete both files to start fresh. Phone windows sign in per browser:
-open them from the presenter's own browser, or sign in on another device with a passkey.
+a localhost passkey can't sign in online anyway). Delete both files to start fresh. Each browser signs in on its own, or on another device with a
+passkey.
 **Updates deploy themselves.** Once set up, every merge to `main` is sent to the VM by GitHub
-([ci.yml](.github/workflows/ci.yml)) straight away, and the demo restarts fresh. Its tests ran on the pull request:
+([ci.yml](.github/workflows/ci.yml)) straight away, and the server restarts (accounts stay; listings start again). Its tests ran on the pull request:
 the quick set (every test but those marked `full_only` in `tests/helpers.py`, in six shares side by side,
 `tools/test_shard.py`) and the leak runs; the full suite runs on demand (Actions > Tests and deploy > Run workflow), always
 before a public launch, and nightly when `main` has changed since the last nightly run. One-time setup:
@@ -432,7 +424,7 @@ When GitHub Actions can't run (its free minutes used up for the month), merge as
 own computer with `sh tools/deploy.sh` (the same upload, with the deploy key at `~/.ssh/belong_deploy`). It sends
 `main` as it is on GitHub, never the folder's own changes, so run the tests yourself before merging.
 
-### The account site (app.belong.one) and the demo
+### The account site (app.belong.one) and what is left of the demo
 
 One server, two parts that share nothing (TRUST.md #127, #128). **The account site** is the product: `/` is the web app
 once signed in (`web/app.html`, its own `app.js` and `app.css`; its data from `GET /me/phone`, its actions through
@@ -442,13 +434,14 @@ the sign-in routes the website's Sign in page (belong.one/signin.html) calls, `/
 `tour.js`, and the narration in `voice/*.mp3`, generated once from `voice/script.json`), listed one by one in
 `server.TOUR_FILES`. It holds real accounts only, matched by the Matchmaker AI through the same Warden checks as the demo; each person's own agent is OpenAI's model
 when `OPENAI_API_KEY` is set (else the rules; never Claude: TRUST.md #132); it runs on real time (#131) and needs no demo
-password. **The demo** (two phones, inspector, trust page, and the channel's inboxes when it is on) lives under
-`/demo` with its synthetic people, behind `BELONG_PASSWORD`; its old paths (`/welcome`, `/trust`, ...) redirect there.
+password. **What is left of the demo** (the trust page, and the channel's inboxes when it is on) lives under `/demo`, on a
+session with no synthetic people, behind `BELONG_PASSWORD`, until it moves; the two-phone demo, its presenter panel,
+the inspector and its Take over, the landing page and the demo's admin panel are retired, and their old paths answer 404.
 The connector demo is off.
 
 **On this computer:** `python3 -m belong serve` (the web app at http://localhost:8000/ once signed in, the account page at
-http://localhost:8100/account.html on the website, the demo at
-http://localhost:8000/demo), and for the sign-in and account pages `python3 tools/build_site.py --app http://localhost:8000`
+http://localhost:8100/account.html on the website, the trust page at
+http://localhost:8000/demo/trust), and for the sign-in and account pages `python3 tools/build_site.py --app http://localhost:8000`
 then `python3 -m http.server 8100 -d out/site` (http://localhost:8100/signin.html; the app answers that origin by default).
 Locally both parts share one name; on the VM they don't. The web app opens on one chat with the person's agent, full screen; the menu's Dashboard item opens the dashboard (wide windows get the desktop one, narrower than 1024 px the phone's layout, and its rail's last button switches light and dark) and its Chat item goes back. Settings' Tour row starts the tour of the dashboard (it runs in the browser and sends nothing, plays on the dashboard alone and pauses on a narrower window; nothing offers it by itself, and `localStorage["belong.tour"]` remembers that it was seen).
 
@@ -459,7 +452,7 @@ Locally both parts share one name; on the VM they don't. The web app opens on on
    the IP, so the demo's own name needs no DNS.
 3. `/etc/belong/env` (root only): `BELONG_HOSTS=app.belong.one,34-66-86-34.sslip.io,demo.34-66-86-34.sslip.io` (the
    first name is the one the account page shows for adding Belong to an AI), `BELONG_DEMO_HOSTS=demo.34-66-86-34.sslip.io`
-   (the demo answers only there; with none set the hosted server has no demo), and for Continue with Google
+   (the trust page answers only there; with none set the hosted server has none), and for Continue with Google
    `GOOGLE_CLIENT_ID=...` and `GOOGLE_CLIENT_SECRET=...`. `BELONG_SITE_ORIGIN` defaults to `https://belong.one` and
    `BELONG_RP_ID` (passkeys) to `belong.one`. Then `sudo systemctl restart belong`; it prints whether Google is on and how
    many accounts have no password and no Google (a count only).
@@ -636,8 +629,8 @@ belong/                                    [open] = published as open source
   synth.py         synthetic people (regional names) + ground truth §8.1
   evaluate.py      match quality vs ground truth
   sim.py           one simulated week, end to end                      §8.5
-  demo.py          two-person demo session + boundary log, and phones for
-                   synthetic people taken over from the inspector
+  demo.py          the session: real accounts (the account site) and, in simulation
+                   mode, synthetic people for tests and runs; boundary log
   probe.py         canary test + attack suite for outside agents, and stand-in
                    Matchmaker AIs that answer as badly as they can
   doors.py         [open] the door in (text message), the compute       §2
@@ -659,8 +652,9 @@ belong/                                    [open] = published as open source
   plans.py         the numbers behind plans and doors, their ranges and fixed words  §2
   usage.py         counting the tokens a person's agents use, for their plan   §2
   server.py        web server (loopback only unless hosted; optional password)
-  web/             demo.html, trust.html, index.html (inspector), channel.html (the channel's inboxes),
-                   admin.html (admin panel), authorize.html (sign-in for your own AI), puzzle.html
+  actions.py       the actions a person's own phone can call (/me/do, the AI's tools, /me/badge)
+  web/             app.html and app.js (the web app), trust.html, channel.html (the channel's inboxes),
+                   admin.html (Belong staff's page), badges.html (the badge dashboard), authorize.html (sign-in for your own AI), puzzle.html
                    (a new listing's compute puzzle, in the person's browser), match-card.html (the match
                    card inside a person's AI, MCP Apps), connector.html and connector-callback.html (the
                    /connector demo), nav.js (menu)

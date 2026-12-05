@@ -51,7 +51,7 @@ class Http:
 
 class Flow(Served):
     """The person's own AI connects to the account site (server.APP, a session of real accounts over its own store);
-    the demo's session stays the one Served made."""
+    the channel's session stays the one Served made."""
     REDIRECT = "http://127.0.0.1:7777/cb"
     PASSWORD = "harbour lights 42"
 
@@ -118,6 +118,7 @@ class Flow(Served):
 
 class OpenPaths(Flow):
     def test_only_the_ai_paths_open_without_the_demo_password(self):
+        """The AI paths are open; what is left of the demo asks for its password; the retired demo answers 404."""
         with mock.patch.dict(os.environ, {"BELONG_PASSWORD": "secret-demo"}):
             ai = self.ai()
             for path in ("/.well-known/oauth-protected-resource/mcp", "/.well-known/oauth-protected-resource",
@@ -132,9 +133,11 @@ class OpenPaths(Flow):
             status, page = b.get("/oauth/authorize?client_id=nope")
             self.assertEqual(status, 400)
             self.assertIn("This AI can", page)
-            for path in ("/api/state", "/demo/trust", "/demo/admin", "/demo"):
+            for path in ("/api/state", "/demo/trust"):  # what is left of the demo still asks for its password
                 status, _ = b.get(path)
                 self.assertIn(status, (303, 401), path)
+            for path in ("/demo/admin", "/demo", "/demo/inspector", "/api/demo"):  # the retired demo is gone
+                self.assertEqual(b.get(path)[0], 404, path)
             self.assertEqual(b.get("/connector")[0], 404)  # the connector demo is off
 
     def test_the_issuer_is_the_allowed_name_never_the_raw_header(self):
@@ -320,8 +323,17 @@ class ThePage(Flow):
                                                          "code": out["code"], "email": "third@example.org",
                                                          "password": self.PASSWORD, "password_again": self.PASSWORD})
             self.assertEqual((status, out["error"]), (400, accounts.Limits.REFUSED))
-            self.browser().sign_up("A")  # the app's sign-up still works
+            # the app's own sign-up (the website's /auth/signup) still works: its caps are its own
+            site = Browser(self.port, host=f"localhost:{self.port}", headers={"Origin": f"http://localhost:{self.port}"})
+            status, out = site.post("/auth/sms_start", {"number": "+447700900125"})
+            self.assertEqual(status, 200, out)
+            status, out = site.post("/auth/signup", {"email": "app@example.org", "password": self.PASSWORD,
+                                                     "password_again": self.PASSWORD, "name": "Mia",
+                                                     "birthday": born(30), "gender": "woman",
+                                                     "number": "+447700900125", "code": out["code"]})
+            self.assertEqual(status, 200, out)
         self.assertEqual(self.store.count(ai=True), 1)
+        self.assertEqual(self.store.count(ai=False), 1)
 
 
 class Tokens(Flow):
@@ -361,7 +373,7 @@ class Tokens(Flow):
             ran.append(session.lock._is_owned() if hasattr(session.lock, "_is_owned") else True)
             return real(session)
         with mock.patch.object(server, "_nudge", counted), \
-                mock.patch.object(server, "_match_if_due", lambda s: matched.append(s)), \
+                mock.patch.object(type(self.session), "run_matchmaker", lambda *a, **k: matched.append(a)), \
                 mock.patch.object(server, "_beat", lambda s: matched.append(s)), \
                 mock.patch.object(type(self.session), "match_begin", lambda *a, **k: matched.append(a)):
             status, out, _ = self.mcp(tokens["access_token"], {"jsonrpc": "2.0", "id": 2, "method": "tools/call",
@@ -499,6 +511,54 @@ class PasskeySignIn(Flow):
         key3, _ = self.start(other, self.register())
         status, out = other.post("/oauth/flow/passkey/finish", {"request": key3, **answer})
         self.assertEqual(status, 400, out)
+
+
+    def test_username_sign_in_refuses_another_accounts_passkey(self):
+        """TRUST #101: with a username, the options are the same as without (no credential hint, for a real name and an
+        unknown one alike), and only a passkey of that account signs in; a username alone never does."""
+        origin = f"http://localhost:{self.port}"
+        auths = {}
+        for name, number, username in (("Odile", "+447700900123", "odile_rings"), ("Mia", "+447700900124", "mia_rings")):
+            home = self.page()
+            key, _ = self.start(home, self.register())
+            self.sign_up(home, key, number=number, name=name)
+            status, out = home.post("/me/username", {"username": username})
+            self.assertEqual(status, 200, out)
+            auths[name] = Authenticator()
+            status, out = home.post("/me/passkey/register/options", {})
+            status, out = home.post("/me/passkey/register/finish", {**auths[name].register(out["passkey"], origin),
+                                                                   "label": "Laptop"})
+            self.assertEqual(status, 200, out)
+        other = self.page()
+        replies = []
+        for name in ("odile_rings", "nobody_here", "mia_rings"):
+            key, _ = self.start(other, self.register())
+            status, out = other.post("/oauth/flow/passkey/options", {"request": key, "username": name})
+            self.assertEqual(status, 200, out)
+            replies.append({k: v for k, v in out["passkey"].items() if k != "challenge"})
+        self.assertEqual(replies[0], replies[1])
+        self.assertEqual(replies[0]["allowCredentials"], [])
+        # Odile's username with Mia's passkey: refused, and nothing is signed in for the AI.
+        key, _ = self.start(other, self.register())
+        status, out = other.post("/oauth/flow/passkey/options", {"request": key, "username": "odile_rings"})
+        status, out = other.post("/oauth/flow/passkey/finish", {"request": key,
+                                                               **auths["Mia"].assert_(out["passkey"], origin)})
+        self.assertEqual((status, out["error"]), (400, server.UNKNOWN_PASSKEY))
+        self.assertEqual(other.post("/oauth/flow/approve", {"request": key})[0], 401)
+        # An unknown username: no passkey answers it.
+        status, out = other.post("/oauth/flow/passkey/options", {"request": key, "username": "nobody_here"})
+        status, out = other.post("/oauth/flow/passkey/finish", {"request": key,
+                                                               **auths["Odile"].assert_(out["passkey"], origin)})
+        self.assertEqual(status, 400)
+        # Her own passkey with her username signs in.
+        status, out = other.post("/oauth/flow/passkey/options", {"request": key, "username": "odile_rings"})
+        status, out = other.post("/oauth/flow/passkey/finish", {"request": key,
+                                                               **auths["Odile"].assert_(out["passkey"], origin)})
+        self.assertEqual((status, out), (200, {"signed_in": True}))
+        self.assertEqual(self.page().get("/me/state")[0], 401)
+        mine = Browser(self.port, host=f"localhost:{self.port}")
+        mine.jar = dict(other.jar)
+        self.assertEqual(mine.get("/me/state")[1]["account"]["username"], "odile_rings")
 
 
 class ToolsOverHttp(Flow):

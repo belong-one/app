@@ -18,7 +18,8 @@ from belong import accounts, badges, demo, leaks, server, usernames
 from belong.accounts import AccountStore, TooSoon, UsernameTaken
 from belong.demo import DemoError, DemoSession, _Slot
 from belong.schema import SHOWN
-from tests.test_signin import Served
+from tests.test_account_site import Site
+from tests.test_signin import Browser
 from tests.helpers import born
 
 NOW = "2026-11-18T10:00:00Z"
@@ -319,96 +320,88 @@ class Session(unittest.TestCase):
         self.assertEqual(out, [])
 
 
-class OverHTTP(Served):
+class OverHTTP(Site):
+    """Usernames over HTTP on the account site: a sign-up's username, the availability check (/auth/username), the
+    change (/me/username), and the one rate limit every route that looks a typed username up shares."""
+
     def check(self, b, body, status=200):
-        code, out = b.post("/api/username/check", body)
+        code, out = b.post("/auth/username", body)
         self.assertEqual(code, status, out)
         return out
 
     def test_sign_up_takes_a_username_and_only_its_own_phone_gets_it(self):
-        a, other = self.browser(), self.browser()
         name = canary()
-        number = "+12025550142"
-        code, out = a.post("/api/sms_start", {"slot": "A", "number": number})
-        code, out = a.post("/api/sign_up", {"slot": "A", "door": "sms", "name": "Odile", "birthday": born(34), "gender": "woman",
-                                            "proof": {"number": number, "code": out["door"]["code"]},
-                                            "username": name})
+        a, code, out = self.sign_up(username=name)
         self.assertEqual(code, 200, out)
-        self.assertEqual(out["phones"]["A"]["username"], name)
-        self.assertFalse(out["phones"]["A"]["username_needed"])
-        other.sign_up("A", "Mia")
-        code, seen = other.get("/api/state")
-        self.assertNotIn(name, json.dumps(seen))
+        me = self.page(a.jar)
+        self.assertEqual(me.get("/me/state")[1]["account"]["username"], name)
+        phone = me.get("/me/phone")[1]["phone"]
+        self.assertFalse(phone.get("username_needed", False))
+        other, code, out = self.sign_up(email="mia@example.org", name="Mia")
+        them = self.page(other.jar)
+        for path in ("/me/state", "/me/phone", "/auth/whoami"):
+            self.assertNotIn(name, json.dumps(them.get(path)[1]), path)
 
     def test_existing_accounts_are_asked_until_they_pick(self):
-        b = self.browser()
-        out = b.sign_up("A")
-        self.assertTrue(out["phones"]["A"]["username_needed"])
-        code, out = b.post("/api/set_username", {"slot": "A", "username": "Picked_Now"})
+        b, *_ = self.sign_up()
+        me = self.page(b.jar)
+        self.assertIsNone(me.get("/me/state")[1]["account"]["username"])  # the account page asks for one
+        code, out = me.post("/me/username", {"username": "Picked_Now"})
         self.assertEqual(code, 200, out)
-        self.assertFalse(out["phones"]["A"]["username_needed"])
-        self.assertEqual(out["phones"]["A"]["username"], "Picked_Now")
-        self.assertIsNone(out["phones"]["A"]["username_next_change"])
+        self.assertEqual(out["account"]["username"], "Picked_Now")
+        self.assertIsNone(out["account"]["username_next_change"])  # choosing one when you had none isn't a change
 
     def test_the_check_says_only_available_or_not(self):
-        a, b = self.browser(), self.browser()
-        a.sign_up("A")
-        a.post("/api/set_username", {"slot": "A", "username": "in_use_7"})
+        a, *_ = self.sign_up(username="in_use_7")
+        b = self.site()
         for name, want in (("in_use_7", "not_available"), ("IN_USE_7", "not_available"), ("belong_x", "not_available"),
                            ("p001", "not_available"), ("free_name_7", "available"), ("no", "invalid")):
-            self.assertEqual(self.check(b, {"slot": "A", "username": name}), {"username": want}, name)
-        # its own name reads as available to the account itself
-        self.assertEqual(self.check(a, {"slot": "A", "username": "in_use_7"}), {"username": "available"})
+            self.assertEqual(self.check(b, {"username": name}), {"username": want}, name)
 
-    def test_the_check_needs_a_phone_and_is_rate_limited(self):
-        b = self.browser()
-        self.check(b, {"slot": "zz9", "username": "free_name"}, 404)
+    def test_the_check_is_rate_limited(self):
+        b = self.site()
         with mock.patch.object(server, "CHECKS", usernames.Checks()):
             for _ in range(usernames.Checks.PER_BROWSER):
-                self.check(b, {"slot": "A", "username": "free_name"})
-            out = self.check(b, {"slot": "A", "username": "free_name"}, 429)
+                self.check(b, {"username": "free_name"})
+            out = self.check(b, {"username": "free_name"}, 429)
             self.assertEqual(out["error"], usernames.Checks.REFUSED)
+        evil = Browser(self.port, host=f"localhost:{self.port}",
+                       headers={"Origin": "https://evil.example", "Sec-Fetch-Site": "cross-site"})
+        self.assertEqual(evil.post("/auth/username", {"username": "free_name"})[0], 403)  # only Belong's own pages
 
     def test_every_action_that_looks_a_username_up_shares_the_limit(self):
-        # a sign-up whose door proof fails (a door accounts no longer open through, here), or a change refused, still
-        # tells a taken name from a free one: each counts
-        b = self.browser()
-        with mock.patch.object(server, "CHECKS", usernames.Checks()):
-            for _ in range(usernames.Checks.PER_BROWSER):
-                code, out = b.post("/api/sign_up", {"slot": "A", "door": "proof_of_work", "name": "Odile", "birthday": born(34),
-                                                    "gender": "woman", "proof": {"challenge": "x", "counter": 1},
-                                                    "username": "free_name"})
-                self.assertEqual(code, 400, out)
-            code, out = b.post("/api/sign_up", {"slot": "A", "door": "proof_of_work", "name": "Odile", "birthday": born(34),
-                                                "gender": "woman", "proof": {"challenge": "x", "counter": 1},
-                                                "username": "free_name"})
-            self.assertEqual((code, out["error"]), (429, usernames.Checks.REFUSED))
-            code, out = b.post("/api/verify", {"slot": "A", "name": "Odile", "birthday": born(34), "gender": "woman",
-                                               "username": "free_name"})
-            self.assertEqual(code, 429, out)
-        a = self.browser()
-        a.sign_up("A")
+        # a change refused still tells a taken name from a free one: each counts (a sign-up refused on another field:
+        # test_a_sign_up_naming_a_username_shares_the_username_checks_limit in tests/test_account_site.py)
+        a, *_ = self.sign_up()
+        me = self.page(a.jar)
         with mock.patch.object(server, "CHECKS", usernames.Checks()):
             for i in range(usernames.Checks.PER_BROWSER):
-                a.post("/api/set_username", {"slot": "A", "username": f"pick_{i}"})
-            code, out = a.post("/api/set_username", {"slot": "A", "username": "pick_x"})
+                me.post("/me/username", {"username": f"pick_{i}"})
+            code, out = me.post("/me/username", {"username": "pick_x"})
             self.assertEqual((code, out["error"]), (429, usernames.Checks.REFUSED))
-        m = self.browser()
-        address = "maud@example.com"
-        m.post("/api/channel/send", {"from": address, "to": "hello@belong.example", "subject": "Hi", "body": "Hello",
-                                  "auth": "pass"})
-        token = server.SESSION.channel.pending[address]["token"]
-        with mock.patch.object(server, "CHECKS", usernames.Checks()):
-            with mock.patch.object(usernames.Checks, "PER_BROWSER", 0):
-                code, out = m.post("/api/channel/signup", {"token": token, "name": "Maud", "birthday": born(41), "gender": "woman",
-                                                        "username": "free_name"})
-            self.assertEqual((code, out["error"]), (429, usernames.Checks.REFUSED))
+        # the message channel's sign-up link too, while the channel's routes stay (server.SESSION)
+        session = DemoSession(seed=7, agent=None, people=30, store=AccountStore(":memory:"),
+                              account_key=secrets.token_bytes(32))
+        session.run_inline = True
+        with mock.patch.object(server, "SESSION", session):
+            m = Browser(self.port)
+            address = "maud@example.com"
+            m.post("/api/channel/send", {"from": address, "to": "hello@belong.example", "subject": "Hi",
+                                         "body": "Hello", "auth": "pass"})
+            token = session.channel.pending[address]["token"]
+            with mock.patch.object(server, "CHECKS", usernames.Checks()):
+                with mock.patch.object(usernames.Checks, "PER_BROWSER", 0):
+                    code, out = m.post("/api/channel/signup", {"token": token, "name": "Maud", "birthday": born(41),
+                                                               "gender": "woman", "username": "free_name"})
+                self.assertEqual((code, out["error"]), (429, usernames.Checks.REFUSED))
+        session.store.close()
 
     def test_set_username_from_another_browser_is_refused(self):
-        a, thief = self.browser(), self.browser()
-        a.sign_up("A")
-        code, out = thief.post("/api/set_username", {"slot": "A", "username": "stolen_1"})
+        self.sign_up()
+        thief = self.page()
+        code, out = thief.post("/me/username", {"username": "stolen_1"})
         self.assertEqual(code, 401)
+        self.assertIsNone(self.store.username_of(self.store._db.execute("SELECT id FROM accounts").fetchone()[0]))
 
 
 class Limits(unittest.TestCase):

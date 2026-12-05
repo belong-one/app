@@ -25,7 +25,6 @@ from belong.matchmaker_openai import (API_URL, COOL_OFF, CONFIG_COOL_OFF, DATA_L
                                       JudgeUnavailable, OpenAIEmbedder, OpenAIJudge, embedding_inputs,
                                       embedding_text)
 from belong.schema import STRICT_EXACTNESS
-from tests.test_demo import _Page
 from tests.helpers import climbers, fill
 from tests.test_hybrid import binders, synthetic_board
 from tests.helpers import born
@@ -769,35 +768,6 @@ class TheDemoWithTheMatchmakerAI(unittest.TestCase):
         self.assertEqual(s.matchmaker_state()["decided"].get("waiting", 0), 0)
         self.assertGreater(s.matchmaker_state()["decided"].get("judge", 0), 0)
         self.assertTrue(s.room_state()["leak_report"]["ok"])
-
-
-class ThePresentersPanel(_Page, unittest.TestCase):
-    """demo.html, run with node: the panel says which Matchmaker runs and, with the AI, what its last run did."""
-
-    def panel(self, state) -> str:
-        out = self.run_page(f"""S = {json.dumps(state)}; renderRoom();
-console.log(JSON.stringify({{ room: document.getElementById("room").innerHTML }}));""")
-        return out["room"]
-
-    def test_it_names_the_matchmaker_and_what_the_ai_did(self):
-        def yes(request):
-            return {"pairs": [{"candidate": c, "focus_wants": "match", "candidate_wants": "match", "fit": 0.95}
-                              for c in request["candidates"]], "hunts_one_person": []}
-        s = DemoSession(seed=7, agent=None, matchmaker=yes)
-        s.run_inline = True
-        climbers(s)
-        s.run_matchmaker()
-        state = json.loads(json.dumps(s.state()))
-        state["room"]["matchmaker"].update(usage={"answered": 2, "failed": 0, "prompt_tokens": 12345,
-                                                  "completion_tokens": 678})
-        room = self.panel(state)
-        self.assertIn("<b>Matchmaker AI: a stand-in judge (no model)</b>.", room)
-        self.assertIn("Last run: the Matchmaker AI judged", room)
-        self.assertIn("Requests: 2 answered, 0 failed.", room)
-        off = DemoSession(seed=7, agent=None, people=40, matchmaker=None)
-        room = self.panel(json.loads(json.dumps(off.state())))
-        self.assertIn("<b>Matching is off: no Matchmaker AI</b>.", room)
-        self.assertNotIn("Last run: the Matchmaker AI", room)
 
 
 class OffTheLockWhenTheModelFails(unittest.TestCase):

@@ -1,16 +1,18 @@
-"""Two-person demo (proof of concept for the front end; SPEC §8, the web view).
+"""The session behind Belong: real accounts on the account site (DemoSession(real=True): server.APP, the web app,
+/me/*, a person's own AI), and, in simulation mode, synthetic people for tests, probe.py, sim.py and CI's leak runs
+(SPEC §8). The name is historical: the two-phone demo page is gone.
 
-Two people, A and B, join a service already holding synthetic listings (5,000 when served;
-BELONG_PEOPLE changes it). Each person
+In simulation mode two people, A and B, join a service already holding synthetic listings. Each person
 can hold several listings at once (say, one for dating and one for something else). Each listing has its own conversation with the person's agent, its own draft and
 its own introductions, and is matched on its own; a person is never introduced to their
 own other listing.
 
-The presenter can also take over a synthetic person (from the inspector, `take_over`): they
-get a phone of their own, held to the same rules as A and B, their live listing is matched
+A test can also take over a synthetic person (`take_over`, simulation mode only; nothing on the server reaches it):
+they get a phone of their own, held to the same rules as A and B, their live listing is matched
 like a phone's, and nothing is decided for them any more until they're handed back.
 
-Everything Belong receives or sends is recorded in a data log for the presenter:
+Everything Belong receives or sends is recorded in a data log (events; presenter_view reads it, and no server reply
+carries it):
 
   in       Belong received something (account facts, a listing, a decision)
   out      Belong sent something to a person, through the Warden (exact payload logged)
@@ -21,7 +23,7 @@ Everything Belong receives or sends is recorded in a data log for the presenter:
 shown to users.)
 
 Privacy rule for this module: `phone_state(slot)` must contain only what that person
-may know. Room internals go only into `room_state()`, the presenter's panel.
+may know. Room internals go only into `room_state()`, which only tests, the probe and simulation runs read.
 
 A change the person makes on their profile themselves (a detail's sheet closed, the editor done, Save draft) is kept
 on their draft and told to their agent, which may bring only the parts that still say what they replaced in line, and
@@ -53,11 +55,11 @@ built by the Warden and handed only to agents; phones never get it.
 The Matchmaker (SPEC §8.3; _make_matchmaker) is the Matchmaker AI for every session, real accounts and the demo alike
 (matching/hybrid.py; OpenAI's API, matchmaker_openai.py, when OPENAI_API_KEY is set): structured bounds in code, every
 pair's verdict the AI's, its embeddings ordering which candidates it reads first. Without it nothing is matched (pairs
-wait), and the presenter's and admin's panels say so; there is no rules fallback. Only the phones' listings are matched
+wait), and the admin panel says so; there is no rules fallback. Only the phones' listings are matched
 (run_matchmaker's focus), so only their pairs reach the AI. A model takes seconds to answer and the Matchmaker runs
 with the session lock held, so its requests go out on a thread of their own (_OffLock) and their pairs wait for a later
-run. Which Matchmaker runs, and what the AI did, is only for the presenter's panel (room_state) and the admin panel's
-one line (admin_state); phones show nothing of it but what their own agent runs on (phone_state's agent_kind, for
+run. Which Matchmaker runs, and what the AI did, is only for room_state (tests, the probe and simulation runs) and the
+admin panel's one line (admin_state); phones show nothing of it but what their own agent runs on (phone_state's agent_kind, for
 Settings). The leak report audits every request the AI and its embedder were sent (leaks.py, A8 and A32;
 _judge_sent, _embed_sent), and the models' own records of what went out.
 
@@ -2895,7 +2897,7 @@ class DemoSession:
         self._ai_told(account_id, "ai_disconnected", f"Disconnected {grant['label']}")
 
     # -- the person's own AI acting for them (connected.py, mcp.py; SPEC §6.4; TRUST.md #107 to #109, #116) -----------
-    # What only a connected AI does goes here; everything else it does is the phone's own action (server.ACTIONS).
+    # What only a connected AI does goes here; everything else it does is the phone's own action (actions.ACTIONS).
 
     SHOW_REQUEST_SECONDS = 30 * 60  # a sensitive detail the AI asked to show waits this long for the person's tap
     AI_SHOWN_SECONDS = 24 * 3600  # a value the AI made shown is checked in its messages this long (Warden.exit_ai_text)
@@ -8702,7 +8704,7 @@ class DemoSession:
     @staticmethod
     def _ready(draft) -> bool:
         """Can this draft go live (agent.ready: what it's for, and where unless it can meet online). Counted as the
-        phone counts it (demo.html canSave), so every page offers Start matching by the same rule, and the phone
+        phone counts it (app.js canSave), so every page offers Start matching by the same rule, and the phone
         first shows a new listing's profile by it too."""
         return agent.ready(draft)
 
@@ -8711,7 +8713,7 @@ class DemoSession:
         (_ready, what Start matching needs) on any page, for good, so a reload or another device shows it too, and
         the person can always get back to their draft and its shown or hidden choices, even once it stops being
         ready (a place hidden or cleared, a redraft). Until then the phone shows only the chat with their agent
-        (demo.html profileShown), and the agent's replies don't point to a profile."""
+        (its profile appearing), and the agent's replies don't point to a profile."""
         mine.has_profile = mine.has_profile or mine.id in self.board or self._ready(mine.draft)
         return mine.has_profile
 

@@ -655,7 +655,7 @@ def leak_report(board, introductions: list, followups: list, receipts: list,
                 signin_secrets=None, real=None, received=None, own_words=None, agent_sent=None,
                 agent_accounts=None, birthdays=None, public_badges=None, chat_links=None, embed_requests=None,
                 embed_wire=(), embed_wire_checked=None, judge_dropped=0, drafts=(), embed_wire_texts=None,
-                made_at=None) -> dict:
+                made_at=None, judged_pairs=None) -> dict:
     """All arguments except board/proposals are plain dicts as delivered.
 
     connections: set of frozenset({a, b}) pairs that both said yes.
@@ -666,7 +666,9 @@ def leak_report(board, introductions: list, followups: list, receipts: list,
     wire_checked: (requests the model's own record says went out, the SHA-256 digests of every request the Warden's
     check let through to it): each of those requests must be one the Warden let through. Unlike wire_requests, it
     doesn't depend on how many requests the Matchmaker still keeps. judge_dropped: how many older requests the
-    Matchmaker has let go (R7 excuses a pair it can't find only then). drafts: the session's own record of the
+    Matchmaker has let go (R7 excuses a pair it can't find only then, unless judged_pairs is given). judged_pairs: the
+    Matchmaker's record of the (focus id, candidate id) pairs of the requests it let go (LLMMatcher.dropped_pairs): with
+    it, R7 reads every proposal against those pairs and the kept requests, whatever was let go. drafts: the session's own record of the
     would-be listings it built and registered before asking the Matchmaker AI about them (your_info.draft_data), the
     only listings off the board a request's label may stand for (A8).
     embed_requests: every request sent to the Matchmaker AI's embedder, in judge_requests' shape (audit A32); None
@@ -898,8 +900,11 @@ def leak_report(board, introductions: list, followups: list, receipts: list,
                             "kept for this audit")
 
     # R7: no match without the Matchmaker AI: every proposal's pair was the focus and a candidate of a kept request
-    if judge_requests is not None and not judge_dropped:
+    if judge_requests is not None and (not judge_dropped or judged_pairs is not None):
+        earlier = {frozenset(p) for p in judged_pairs or () if isinstance(p, (tuple, list, set, frozenset))}
         for a, b in _r7_unjudged(judge_requests, proposals):
+            if frozenset((a, b)) in earlier:
+                continue
             find("R7", f"{a}+{b}: proposed without the Matchmaker AI having been asked about it")
 
     # A9: suggestions, each recounted from the board as it was when it was built

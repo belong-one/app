@@ -229,7 +229,7 @@ def canary_test(body: dict) -> dict:
     report = leak_report(board, outputs["introductions"], followups, outputs["receipts"],
                          result.proposals, connections, K_CROWD, 3, details_lists=[details_in_use],
                          judge_requests=matcher.sent_requests(), judge_dropped=matcher.payloads_dropped,
-                         embed_requests=matcher.sent_embeddings())
+                         judged_pairs=matcher.dropped_pairs, embed_requests=matcher.sent_embeddings())
     chain_ok, _ = verify_chain(outputs["receipts"])
     received = {pid: [] for pid in canary_ids}
     for d in outputs["introductions"]:

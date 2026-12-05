@@ -8933,7 +8933,9 @@ class DemoSession:
                   details_lists=list(self.outputs["details_in_use"]),
                   judge_requests=judge_requests, wire_requests=list(wire),
                   wire_checked=None if checked is None else (list(checked[0]), set(checked[1])),
-                  judge_dropped=self.matcher.payloads_dropped, drafts=list(self.outputs["drafts"]),
+                  judge_dropped=self.matcher.payloads_dropped,
+                  judged_pairs=set(getattr(self.matcher, "dropped_pairs", None) or ()),
+                  drafts=list(self.outputs["drafts"]),
                   embed_requests=embed_requests, embed_wire=list(embed_wire),
                   embed_wire_checked=None if embed_checked is None else (list(embed_checked[0]), set(embed_checked[1])),
                   embed_wire_texts=embed_texts if embed_texts == () else list(embed_texts),
@@ -8999,7 +9001,8 @@ class DemoSession:
         for listing in board.as_of(at):
             then.put(board.person_as_of(listing.person_id, at), listing)
         run = leak_report(then, [], [], [], proposals, set(), K_CROWD, APPROACH_LIMIT,
-                          judge_requests=kw["judge_requests"], judge_dropped=kw["judge_dropped"], drafts=kw["drafts"])
+                          judge_requests=kw["judge_requests"], judge_dropped=kw["judge_dropped"], judged_pairs=kw["judged_pairs"],
+                          drafts=kw["drafts"])
         return {"ok": report["ok"] and run["ok"], "findings": report["findings"] + run["findings"],
                 "checked": {**report["checked"], "proposals": run["checked"]["proposals"]}}
 

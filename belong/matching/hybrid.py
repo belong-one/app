@@ -650,7 +650,8 @@ class LLMMatcher:
     first; it may raise (JudgeWaiting: those listings' pairs wait; anything else: board order this run).
 
     Kept for the audit and the presenter panel, never sent anywhere from here: payloads (every request sent, exactly
-    as sent, at most PAYLOADS_KEPT, older ones counted in payloads_dropped), labels (each one's labels' listing ids),
+    as sent, at most PAYLOADS_KEPT, older ones counted in payloads_dropped and their pairs of listing ids, nothing
+    else, kept in dropped_pairs), labels (each one's labels' listing ids),
     payload_changes (the board change each one was built at; sent_requests() gives all three together, as
     leaks.leak_report reads them), the same for embedding requests (embed_payloads, embed_labels, embed_changes,
     embed_dropped; sent_embeddings()), run_payloads (the last run's requests), last_run (the last run's counts: pairs,
@@ -674,6 +675,7 @@ class LLMMatcher:
         self.embed_batch = max(1, int(embed_batch))
         self.payloads, self.labels, self.payloads_dropped, self.run_payloads = [], [], 0, []
         self.payload_changes = []  # the board change each kept request was built at (parallel to payloads)
+        self.dropped_pairs = set()  # {focus id, candidate id} of every request let go, so R7 still reads every pair
         self.payloads_kept = None if payloads_kept is None else max(1, int(payloads_kept))
         self.embed_payloads, self.embed_labels, self.embed_changes, self.embed_dropped = [], [], [], 0
         self._change = 0  # the board change the current run reads
@@ -880,6 +882,8 @@ class LLMMatcher:
         self.labels.append(labels)
         self.payload_changes.append(change)
         while self.payloads_kept is not None and len(self.payloads) > self.payloads_kept:
+            gone, ids = self.payloads[0], self.labels[0]
+            self.dropped_pairs.update(frozenset((ids[gone["focus"]], ids[c])) for c in gone["candidates"])
             del self.payloads[0], self.labels[0], self.payload_changes[0]
             self.payloads_dropped += 1
 

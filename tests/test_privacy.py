@@ -335,6 +335,34 @@ class NoMatchWithoutTheMatchmakerAI(unittest.TestCase):
         report = leak_report(board, [], [], [], [p], set(), 20, 15, judge_requests=[], judge_dropped=1)
         self.assertNotIn("R7", {f["audit"] for f in report["findings"]})
 
+    def test_r7_still_reads_every_proposal_after_requests_were_let_go(self):
+        """With the Matchmaker's record of the pairs of the requests it let go (ids only, never their payloads), a
+        dropped request no longer turns R7 off: a proposal judged in none of them, nor in a kept one, is flagged."""
+        from belong.matching.hybrid import LLMMatcher
+        from tests.test_hybrid import synthetic_board
+        w, board = synthetic_board(80, 9)
+
+        def yes(request):
+            return {"pairs": [{"candidate": c, "focus_wants": "match", "candidate_wants": "match", "fit": 0.9}
+                              for c in request["candidates"]], "hunts_one_person": []}
+        matcher = LLMMatcher(judge=yes, payloads_kept=1, max_pairs_per_run=10_000)
+        result = matcher.match(board)
+        self.assertTrue(result.proposals)
+        self.assertGreater(matcher.payloads_dropped, 0)
+        self.assertTrue(matcher.dropped_pairs)
+
+        def r7(proposals, pairs):
+            report = leak_report(board, [], [], [], proposals, set(), 20, 15, judge_requests=matcher.sent_requests(),
+                                 judge_dropped=matcher.payloads_dropped, judged_pairs=pairs)
+            return [f for f in report["findings"] if f["audit"] == "R7"]
+        self.assertEqual(r7(result.proposals, matcher.dropped_pairs), [])
+        judged = set(matcher.dropped_pairs) | {frozenset((r["labels"][r["request"]["focus"]], r["labels"][c]))
+                                               for r in matcher.sent_requests() for c in r["request"]["candidates"]}
+        ids = [l.person_id for l in board.listings()]
+        a, b = next((x, y) for x in ids for y in ids if x != y and frozenset((x, y)) not in judged)
+        self.assertTrue(r7([replace(result.proposals[0], person_a=a, person_b=b)], matcher.dropped_pairs))
+        self.assertTrue(r7(result.proposals, set()))  # without the pairs let go, those proposals were never judged
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -226,6 +226,35 @@ class SigningUpAndIn(Site):
             self.assertEqual(b.post("/auth/signup", body), (429, {"error": usernames.Checks.REFUSED}))
 
 
+    def test_no_answer_reaches_the_socket_while_a_sessions_lock_is_held(self):
+        """Every answer is written to the socket only after the handler let go of the lock: a client that stops
+        reading can't stall everyone else."""
+        held = []
+        setup = server._Handler.setup
+
+        def spying_setup(handler):
+            setup(handler)
+            real = handler.wfile
+
+            class Spy:
+                def write(self, data):
+                    held.append(server.APP.lock.locked() or server.SESSION.lock.locked())
+                    return real.write(data)
+
+                def __getattr__(self, name):
+                    return getattr(real, name)
+            handler.wfile = Spy()
+        with mock.patch.object(server._Handler, "setup", spying_setup):
+            b, status, _ = self.sign_up()
+            self.assertEqual(status, 200)
+            me = self.page(b.jar)
+            self.assertEqual(me.get("/me/state")[0], 200)
+            self.assertEqual(self.site().post("/auth/username", {"username": "free_name_7"})[0], 200)
+            self.assertEqual(me.post("/me/logout", {})[0], 200)
+        self.assertTrue(held)
+        self.assertEqual(set(held), {False})
+
+
 class Origins(Site):
     def test_cors_only_for_the_website_and_on_refusals_too(self):
         b = self.site()

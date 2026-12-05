@@ -160,6 +160,7 @@ import collections
 import hashlib
 import hmac
 import html
+import io
 import ipaddress
 import json
 import os
@@ -2024,6 +2025,22 @@ def _loopback(address) -> bool:
 
 
 class _Handler(BaseHTTPRequestHandler):
+    def handle_one_request(self):
+        """One request, its whole answer written into memory first and sent to the socket only once its handler has
+        returned, after every hold of a session's lock has unwound: a client that stops reading can stall only its
+        own connection, never everyone else's requests or matching."""
+        sock, self.wfile = self.wfile, io.BytesIO()
+        try:
+            super().handle_one_request()
+        finally:
+            out, self.wfile = self.wfile.getvalue(), sock
+            if out:
+                try:
+                    sock.write(out)
+                    sock.flush()
+                except OSError:
+                    self.close_connection = True
+
     def _host(self):
         """The allowed name this request is for, or None (then 421)."""
         name = host_name(self.headers.get("Host", ""))

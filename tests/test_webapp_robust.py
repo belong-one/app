@@ -97,6 +97,33 @@ class OutOfOrder(_Page, unittest.TestCase):
   out.sent = env.calls.filter(c => c.url === "/me/do/message" || c.url === "/me/do/main_message").length;""", self.connected)
         self.assertEqual((out["main"], out["thread"], out["sent"]), ("", "", 2))
 
+    def test_words_typed_while_a_message_is_on_its_way_are_kept_when_it_fails(self):
+        out = self.run_page(f"""env.onAct = () => ({{ delay: 1000, status: 400, body: {{ error: "That didn't work." }} }});
+  env.type("comp-main", "Someone to sail with"); env.click("send-main"); await env.advance(100);
+  env.type("comp-main", "and a boat"); await env.advance(1500);
+  out.main = env.el("comp-main").value;
+  env.click("menu-btn"); await env.advance(10); env.click("mi-dashboard"); await env.advance(10);
+  env.click("nav-found"); await env.advance(10); env.click("frow-{self.iid}"); await env.advance(10);
+  env.type("comp-{self.iid}", "Fair winds"); env.click("send-{self.iid}"); await env.advance(100);
+  env.type("comp-{self.iid}", "See you Sunday"); await env.advance(1500);
+  out.thread = env.el("comp-{self.iid}").value;""", self.connected)
+        self.assertEqual(out["main"], "Someone to sail with\nand a boat")
+        self.assertEqual(out["thread"], "Fair winds\nSee you Sunday")
+
+    def test_words_held_aside_for_a_suggestion_come_back_after_what_was_typed_meanwhile(self):
+        bare = json.loads(json.dumps(self.ada))   # nothing open beside the chat: its suggestions are there
+        bare["listings"], bare["chat_seq"]["listings"] = [], {}
+        out = self.run_page("""const after = JSON.parse(JSON.stringify(env.view())); after.version = "v2";
+  env.onAct = () => ({ delay: 1000, body: after });
+  env.type("comp-main", "my own words"); const pr = env.ctx.document.querySelector(".prompt-btn"); out.prompt = !!pr;
+  pr.click(); await env.advance(10); out.filled = env.el("comp-main").value;
+  env.click("send-main"); await env.advance(100);
+  env.type("comp-main", "typed meanwhile"); await env.advance(1500);
+  out.main = env.el("comp-main").value;""", bare, width=1440)
+        self.assertTrue(out["prompt"])
+        self.assertNotEqual(out["filled"], "my own words")
+        self.assertEqual(out["main"], "typed meanwhile\nmy own words")
+
 
 if __name__ == "__main__":
     unittest.main()

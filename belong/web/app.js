@@ -2024,11 +2024,14 @@ async function sendConcierge() {
       ui.drafting = { lid: started[started.length - 1] };
     }
   }
-  if (!out) ui.drafts.main = text;
-  // Words held aside for a suggestion (fillPrompt) come back once it is sent, unless something was typed meanwhile.
-  else if (ui.heldMain) { if (!ui.drafts.main) { ui.drafts.main = ui.heldMain; ui.caretEnd = true; } ui.heldMain = null; }
+  // Nothing typed is ever lost: a message that didn't go comes back above what was typed meanwhile, and words held aside
+  // for a suggestion (fillPrompt) come back once it is sent, after anything typed meanwhile.
+  if (!out) ui.drafts.main = joinTyped(text, ui.drafts.main);
+  else if (ui.heldMain) { ui.drafts.main = joinTyped(ui.drafts.main, ui.heldMain); ui.caretEnd = true; ui.heldMain = null; }
   checkDrafting(); ui.focusNext = "comp-main"; render();
 }
+// Two pieces of what someone wrote, one above the other (either may be empty).
+const joinTyped = (a, b) => [a, b].filter(x => x && String(x).trim()).join("\n");
 async function sendThread(id) {
   const text = (ui.drafts[id] || "").trim();
   if (!text || ui.tSending[id]) return;
@@ -2037,7 +2040,7 @@ async function sendThread(id) {
   const ok = await act("message", { intro_id: id, text });
   if (mine !== epoch) return;
   delete ui.tSending[id];
-  if (!ok) ui.drafts[id] = text;
+  if (!ok) ui.drafts[id] = joinTyped(text, ui.drafts[id]);
   markSeen(F(id)); ui.focusNext = "comp-" + id; render();
 }
 function startEdit(lid, key) {

@@ -476,6 +476,23 @@ class Opportunities(unittest.TestCase):
         self.assertTrue(s.slots["A"].listing(lid).intro_ids)  # and the match went out
         self.assertIn("coptic", your_info.find(s.slots["A"].info, "me:binding style")["values"])
 
+    def test_a_card_that_no_longer_passes_changes_nothing_in_their_info(self):
+        """What they picked on a card that isn't open any more is never kept: the refusal means nothing happened."""
+        from unittest import mock
+        from tests.helpers import detail
+        s = session(wanters=0)
+        seed(s, 3, "yr", extra=(detail("binding style", "coptic", about="them"),))
+        live(s)
+        tell(s)
+        s.set_tab("A", {"opportunities": True})
+        card = s.phone_state("A")["opportunities"][0]
+        st = s.slots["A"]
+        before = json.dumps((st.info, sorted(map(str, st.info_removed)), st.info_rev), default=str)
+        with mock.patch.object(s, "_opportunity", lambda *a, **k: None), self.assertRaises(DemoError):
+            s.take_opportunity("A", card["id"], {"binding style": "coptic"})
+        self.assertIsNone(your_info.find(st.info, "me:binding style"))
+        self.assertEqual(json.dumps((st.info, sorted(map(str, st.info_removed)), st.info_rev), default=str), before)
+
     def test_the_audit_finds_a_card_that_shows_a_hidden_detail(self):
         s = session()
         live(s)

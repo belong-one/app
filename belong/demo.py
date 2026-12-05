@@ -8221,11 +8221,13 @@ class DemoSession:
             raise DemoError("That opportunity isn't open any more.")
         if self.matching_busy():  # the Matchmaker AI's verdict can't be read while a run is going (_matcher_now)
             raise DemoError("Belong is matching right now. Try again in a moment.")
+        kept = copy.deepcopy((st.info, st.info_removed, st.info_rev))
         if answers:
             self._answer_wishes(st, self.board.listing(about), answers)
         found = self._opportunity(st, self.board.listing(about))
         if found is None:
             st.opportunities = (None, [])
+            st.info, st.info_removed, st.info_rev = kept  # not taken: what they picked on it isn't kept either
             raise DemoError("That opportunity isn't open any more.")
         card, cand, rows, _, verdict = found
         lid = self.new_listing(slot)

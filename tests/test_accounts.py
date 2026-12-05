@@ -526,6 +526,21 @@ class ThePersonOnTheBoard(unittest.TestCase):
         self.assertTrue(w.withdraw(verified, "ada-2", board))
         self.assertEqual(board.person("ada-2"), verified)  # still readable for the audit once withdrawn
 
+    def test_nobody_is_read_at_a_change_before_they_joined(self):
+        """Before a person's first listing they weren't on the board: the audit never reads them then as they are
+        later (verified since, say), so an output claiming that change is checked against nobody."""
+        from belong.leaks import _verified_then
+        w, board = warden(), Marketboard()
+        self.assertTrue(w.admit(person("bea"), replace(listing("bea-1"), owner_id="bea"), board).accepted)
+        before = board.changes
+        ada = person("ada", verified=True)
+        self.assertTrue(w.admit(ada, replace(listing("ada-1"), owner_id="ada"), board).accepted)
+        with self.assertRaises(KeyError):
+            board.person_as_of("ada-1", before)
+        self.assertEqual(board.person_as_of("ada-1", board.changes), ada)
+        self.assertFalse(_verified_then(board, "ada-1", before))
+        self.assertTrue(_verified_then(board, "ada-1", board.changes))
+
 
 class Endpoints(unittest.TestCase):
     def test_the_door_has_its_actions_and_the_old_ones_are_gone(self):

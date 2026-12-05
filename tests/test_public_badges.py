@@ -3581,6 +3581,24 @@ class ModelOutputOfAnyShape(unittest.TestCase):
                                                ["photo"]))
         self.assertFalse(w.ai_needs_ok([[]]))
 
+
+class ProfileLinksInTheAudit(unittest.TestCase):
+    def test_a_link_to_a_profile_site_is_found_with_a_user_part_before_its_host_too(self):
+        import sqlite3
+        import threading
+        from belong.leaks import _profile_proof_problems
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE public_badges (sites TEXT)")
+        db.execute("INSERT INTO public_badges VALUES (?)", (json.dumps(["profiles.example"]),))
+        pb = {"db": db, "lock": threading.Lock()}
+
+        def found(text):
+            return _profile_proof_problems(pb, {}, {"introduction": [{"reason": text}]})
+        self.assertTrue(found("see https://profiles.example/ana"))
+        self.assertTrue(found("see https://ana@profiles.example/ana"))
+        self.assertTrue(found("see https://ana:pw@www.profiles.example/ana"))
+        self.assertEqual(found("see https://elsewhere.example/ana"), [])
+
 if __name__ == "__main__":
     unittest.main()
 

@@ -5283,7 +5283,9 @@ def _profile_proof_problems(pb: dict, code_outputs: dict, link_outputs: dict) ->
                     except ValueError:
                         got = None
                     sites |= {x for x in got if isinstance(x, str)} if isinstance(got, list) else set()
-    link = re.compile(r"(?i)https?://(?:[a-z0-9-]+\.)*(?:" + "|".join(re.escape(x) for x in sorted(sites)) + r")\b") \
+    # A link to one of those sites, with or without a user part before its host ("https://name@site/...").
+    link = re.compile(r"(?i)https?://(?:[^\s/@]+@)?(?:[a-z0-9-]+\.)*(?:"
+                      + "|".join(re.escape(x) for x in sorted(sites)) + r")\b") \
         if sites else None
 
     def text_of(v) -> str:

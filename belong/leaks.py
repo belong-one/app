@@ -4968,6 +4968,7 @@ def _public_badge_problems(pb: dict) -> list:
             if _a29_not_theirs(rows, account, key, asks):
                 out.append(f"badge reply {n}: a badge application shown to {pid} that isn't theirs")
             with lock:
+                out += [f"badge reply {n}: {p} (to {pid})" for p in _a29_unlike_store(db, rows)]
                 out += [f"badge reply {n}: {p} (to {pid})" for p in _a29_codes_not_theirs(db, rows, account, key)]
                 out += [f"badge reply {n}: {p} (to {pid})" for p in _a29_places_unlike_store(db, rows, account, key)]
                 out += [f"badge reply {n}: {p} (to {pid})" for p in _a29_active_unlike_store(db, rows, account, key)]

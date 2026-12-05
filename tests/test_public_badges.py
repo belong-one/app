@@ -779,6 +779,15 @@ class ExitsAndAudit(unittest.TestCase):
         found = [f["detail"] for f in a29_a30(s3)]
         self.assertEqual(len(found), 2, found)
         self.assertTrue(all("isn't theirs" in f for f in found))
+        # Kept without its moment check, a person's own list is read against the store now in full: a checklist that
+        # isn't the badge's own is found there too.
+        s4 = opened(Checker())
+        s4.proof_checks()
+        with s4.lock:
+            row = app(s4)
+            forged = [{**row, "checklist": list(reversed(row["checklist"]))}]
+            s4.public_badge_replies.append({"person": s4.slots["A"].person_id, "rows": forged})
+        self.assertTrue(any("checklist shown that isn't" in f["detail"] for f in a29_a30(s4)), a29_a30(s4))
         # A made-names list or a review request naming something not made or not proposed then, the same.
         with s3.lock:
             names = ["Kiln builders"]

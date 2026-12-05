@@ -244,8 +244,8 @@ def ai_merge(args: dict, current, remove=()) -> tuple:
     the call leaves out, built-in, sensitive or open, shown or hidden, goes into the call as it is, with the visibility
     it has; after a change of kind only what is about the person carries over (agent.carry_over's rule for built-ins,
     so never a sensitive one, which the person has to give and show again for the new request; keep_details's for open
-    details). A built-in the call lists with no value keeps the value it has (its shown or hidden
-    is still the call's to choose). A detail goes only when remove names its key (a built-in is then listed with no value,
+    details). A built-in the call lists with no value stays exactly as it is, value and shown or hidden (only a value
+    the call gives is a change). A detail goes only when remove names its key (a built-in is then listed with no value,
     which build_draft clears on purpose; an open detail is left out). Built-ins that aren't sensitive are already kept
     by build_draft's own carry_over, so only sensitive ones are added here. The result goes through build_draft and the
     Warden like any save; nothing here decides anything about anyone else."""
@@ -257,9 +257,10 @@ def ai_merge(args: dict, current, remove=()) -> tuple:
     fields, details = args.get("fields"), args.get("details")
     if not isinstance(fields or [], list) or not isinstance(details or [], list):
         return args, [], set()  # build_draft refuses its form
-    # A built-in listed with no value keeps the value it has (only its shown or hidden is chosen): only remove takes one off.
+    # A built-in listed with no value stays as it is, value and shown or hidden: only remove takes one off, and only a
+    # value given changes it (so a mention can never show a hidden detail, nor hide one the person showed with a tap).
     fields = [{**f, "values": [str(v) for v in on[f["key"]]["value"]] if isinstance(on[f["key"]]["value"], (list, tuple))
-               else [str(on[f["key"]]["value"])]}
+               else [str(on[f["key"]]["value"])], "visibility": on[f["key"]].get("visibility", HIDDEN)}
               if isinstance(f, dict) and f.get("key") in on and not is_detail_key(f.get("key")) and not f.get("values")
               and f.get("key") not in (*ACCOUNT_KEYS, "kind")
               else f for f in fields or []]

@@ -162,11 +162,18 @@ class PartialSaves(unittest.TestCase):
         self.assertEqual(self.fields(data["listing"])["religion"], ("Quaker", "hidden"))
         self.assertEqual(audit(self.s), [])
 
-    def test_a_built_in_listed_with_no_value_keeps_its_value(self):
-        out = self.save(fields=[field("headline", visibility="hidden")], message="Hide the headline.")
+    def test_a_built_in_listed_with_no_value_stays_exactly_as_it_is(self):
+        # Listed with no value, a built-in keeps its value and its shown or hidden, whatever visibility the call sends:
+        # a mention never shows a hidden detail (set_visibility is the way to change that).
+        before = self.fields(self.item)
+        out = self.save(fields=[field("headline", visibility="hidden"), field("neighborhood", visibility="shown")],
+                        message="Keep those as they are.")
         after = self.fields(out["structuredContent"]["listing"])
-        self.assertEqual(after["headline"], ("Sharing a kiln for weekend firings", "hidden"))
+        self.assertEqual(after["headline"], before["headline"])
+        self.assertEqual(after["neighborhood"], before["neighborhood"])
+        self.assertEqual(after["neighborhood"][1], "hidden")
         self.assertEqual(out["structuredContent"]["removed"], [])
+        self.assertEqual(audit(self.s), [])
 
     def test_a_sensitive_detail_the_person_showed_stays_shown_when_left_out(self):
         with self.s.lock:

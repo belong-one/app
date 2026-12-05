@@ -279,7 +279,7 @@ class TheAiTools(unittest.TestCase):
         self.assertNotIn("verif", json.dumps(tools.table).lower())
 
     def test_the_match_card_shows_only_the_wardens_verified(self):
-        self.assertIn('if (m.verified === BADGE_WORDS[0])', CARD)  # nothing to show when a match carries none
+        self.assertIn('if (BADGE_WORDS.includes(m.verified))', CARD)  # only the Warden's own word; nothing when a match carries none
 
 
 class ByChannel(unittest.TestCase):

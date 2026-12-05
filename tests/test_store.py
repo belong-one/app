@@ -87,6 +87,28 @@ class Store(unittest.TestCase):
             self.assertFalse(store.check_key(secrets.token_bytes(32)), column)
             self.assertTrue(store.check_key(key), column)
 
+    def test_each_report_counts_one_try_even_after_a_newer_one(self):
+        """Overlapping polls around a new attempt can bring an older report back after a newer one was counted: it
+        isn't counted again."""
+        aid = self.store.create(FACTS, NOW)
+        ref = secrets.token_hex(16)
+        self.store._write("INSERT INTO payments(ref, account_id, kind, state, created_on) "
+                          "VALUES (?, ?, 'identity', 'open', '2026-11-15')", (ref, aid))
+        self.assertEqual(self.store.count_try(ref, "vr_a", 3), 1)
+        self.assertEqual(self.store.count_try(ref, "vr_b", 3), 2)
+        self.assertIsNone(self.store.count_try(ref, "vr_a", 3))  # the older report again: already counted
+        self.assertIsNone(self.store.count_try(ref, "vr_b", 3))
+        self.assertIsNone(self.store.count_try(ref, "vr_c vr_d", 3))  # never two at once
+        self.assertEqual(self.store.payment(ref)["tries"], 2)
+        self.assertEqual(self.store.count_try(ref, "vr_c", 3), 3)
+        self.assertIsNone(self.store.count_try(ref, "vr_d", 3))  # the cap
+        from belong.leaks import stripe_kept_problems
+        audit = lambda: [p for p in stripe_kept_problems({"db": self.store._db, "lock": self.store._lock})
+                         if "counted report" in p]
+        self.assertEqual(audit(), [])  # every counted report is a report id (A22)
+        self.store._write("UPDATE payments SET counted_vr='vr_a anything' WHERE ref=?", (ref,))
+        self.assertEqual(len(audit()), 1)
+
     def test_only_the_token_hash_is_kept(self):
         aid = self.store.create(FACTS, NOW)
         token = self.store.new_session(aid, NOW)

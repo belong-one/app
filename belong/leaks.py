@@ -3586,7 +3586,8 @@ def stripe_kept_problems(stripe: dict) -> list:
                 out.append(f"{label}: holds a Stripe id its state doesn't need")
             if cus is not None and not (str(cus).startswith("cus_") and kind in ("fee", "monthly", "signup_fee")):
                 out.append(f"{label}: holds a customer id it shouldn't")
-            if r.get("counted_vr") is not None and not str(r["counted_vr"]).startswith("vr_"):
+            if r.get("counted_vr") is not None and not (str(r["counted_vr"]).split() and all(
+                    v.startswith("vr_") for v in str(r["counted_vr"]).split(" "))):
                 out.append(f"{label}: a counted report that isn't a report id")
             if kind == "identity" and state in ("creating", "open", "verified") and _S_DAY.fullmatch(
                     str(r.get("created_on"))) and _S_DAY.fullmatch(str(stripe.get("today"))) and \

@@ -1214,14 +1214,28 @@ class AccountStore:
         return ref, True
 
     def count_try(self, ref: str, report_id: str, cap: int) -> int | None:
-        """A failed try on an identity row, counted once per report (a report counted before isn't counted again):
-        the tries after it, or None if this report was already counted (or the cap already reached)."""
+        """A failed try on an identity row, counted once per report (every report counted on the row is kept, in
+        counted_vr separated by spaces, so one counted before is never counted again, even after a newer one): the
+        tries after it, or None if this report was already counted (or the cap already reached)."""
+        if not isinstance(report_id, str) or not report_id or report_id.split() != [report_id]:
+            return None
         with self._lock:
-            cur = self._write("UPDATE payments SET tries=tries+1, counted_vr=? WHERE ref=? AND kind='identity' AND "
-                              "tries<? AND counted_vr IS NOT ?", (report_id, ref, cap, report_id))
-            if cur.rowcount != 1:
-                return None
-            return self._db.execute("SELECT tries FROM payments WHERE ref=?", (ref,)).fetchone()[0]
+            self._db.execute("BEGIN IMMEDIATE")
+            try:
+                row = self._db.execute("SELECT tries, counted_vr FROM payments WHERE ref=? AND kind='identity'",
+                                       (ref,)).fetchone()
+                counted = (row["counted_vr"] or "").split() if row is not None else []
+                if row is None or row["tries"] >= cap or report_id in counted:
+                    self._db.execute("COMMIT")
+                    return None
+                self._db.execute("UPDATE payments SET tries=tries+1, counted_vr=? WHERE ref=?",
+                                 (" ".join(counted + [report_id]), ref))
+                self._db.execute("COMMIT")
+            except BaseException:
+                self._db.execute("ROLLBACK")
+                raise
+            self._private()
+            return row["tries"] + 1
 
     def apply_payment(self, ref: str, from_state: str, to_state: str, now, account_id=None, facts=None, plan=None,
                       covers_to=None, event_id=None, cols=None) -> tuple:

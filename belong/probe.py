@@ -1709,7 +1709,7 @@ def _ai_tool_attacks(attempt, seed: int) -> None:
     from .accounts import AccountStore
     from .demo import DemoError, DemoSession
     from .doors import zero_bits
-    from .server import ACTIONS
+    from .actions import ACTIONS
 
     issuer = "https://belong.test"
     cb = "https://agent.example/cb"

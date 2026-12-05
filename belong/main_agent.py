@@ -611,7 +611,7 @@ def _line(text, limit=200) -> str:
 
 
 def card_asks(card: dict) -> list:
-    """What an opportunity card asks before Interested, as the phone draws it (demo.html opportunityCard): each
+    """What an opportunity card asks before Interested, as the phone draws it (app.js opportunityCard): each
     missing wish with the choices that listing itself shows for it."""
     fields = (card.get("view") or {}).get("fields") or {}
     out = []

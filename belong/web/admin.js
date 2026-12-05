@@ -1,12 +1,9 @@
 // The admin panel's script (belong/web/admin.html), served from this server alone: the page allows no inline script
 // (server.py, ADMIN_CSP), so even a value drawn by mistake as markup can't run with the staff session's cookie.
-// Two places serve it: Belong staff's page on the account site (/staff: real accounts' numbers, badges, words and the
-// person tools, for a staff account's own session) and the demo's (/demo/admin: the demo's numbers and badges alone).
-const STAFF_PAGE = location.pathname === "/staff";
-const API = STAFF_PAGE
-  ? {state: "/staff/api/numbers", numbers: "/staff/api/numbers", badges: "/staff/api/badges", banned: "/staff/api/banned",
-     people: "/staff/api/people/"}
-  : {state: "/api/admin", numbers: "/api/admin", badges: "/api/admin/badges", banned: null, people: null};
+// It is Belong staff's page on the account site (/staff: real accounts' numbers, badges, words and the person tools, for
+// a staff account's own session).
+const API = {state: "/staff/api/numbers", numbers: "/staff/api/numbers", badges: "/staff/api/badges",
+             banned: "/staff/api/banned", people: "/staff/api/people/"};
 // Each number in belong/plans.py, under the heading it belongs to, with what it means. The server holds the ranges
 // and checks every change (plans.validated); the page only shows them.
 const GROUPS = [
@@ -355,9 +352,9 @@ function peopleSay(text, error) {
   $("people-status").textContent = text || "";
 }
 function people(state) {
-  // On the account site staff are signed in with their own account; the demo has no person tools and no word list.
-  $("people").hidden = !STAFF_PAGE;
-  $("words-title").closest("section").hidden = !STAFF_PAGE;
+  // Staff are signed in with their own account.
+  $("people").hidden = false;
+  $("words-title").closest("section").hidden = false;
   $("people-off").hidden = !!state.on;
   $("people-tools").hidden = !state.on || !state.signed_in;
 }

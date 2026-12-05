@@ -1,22 +1,16 @@
-// The badge dashboard's script (badges.html), served from the server alone, so the page runs no inline script. Two places
-// serve it: the account site's /badges, for the signed-in account (its session, /me/badges), and the demo's
-// /demo/badges, for one of this browser's demo phones (?phone=, through the server's own check of that phone's
-// session). Either way it shows what the Warden let out (exit_badge_counts): the badges, their invites, and counts only
-// as floored once a day. A new invite's code comes back once and is shown once; the server keeps only its keyed hash.
-const PRODUCT = location.pathname === "/badges";
+// The badge dashboard's script (badges.html), served from the server alone, so the page runs no inline script: the
+// account site's /badges, for the signed-in account (its session, /me/badges). It shows what the Warden let out
+// (exit_badge_counts): the badges, their invites, and counts only as floored once a day. A new invite's code comes back
+// once and is shown once; the server keeps only its keyed hash.
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
-const LABEL = /^[A-Za-z0-9]{1,16}$/;
-let phone = new URLSearchParams(location.search).get("phone");
-if (phone && !LABEL.test(phone)) phone = null;
 let data = null, fresh = null, editing = null, ending = null, removing = null, inviting = null, status = ["", false];
 
 function say(text, error) { status = [text, !!error]; draw(); }
 async function call(body) {
   const res = body
-    ? await fetch(PRODUCT ? "/me/badges" : "/api/badges", {method: "POST", headers: {"Content-Type": "application/json"},
-                                                         body: JSON.stringify(PRODUCT ? body : {...body, phone})})
-    : await fetch(PRODUCT ? "/me/badges" : "/api/badges" + (phone ? `?phone=${encodeURIComponent(phone)}` : ""));
+    ? await fetch("/me/badges", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)})
+    : await fetch("/me/badges");
   const out = await res.json().catch(() => ({error: "Couldn't reach the badge dashboard."}));
   return [res.status, out];
 }
@@ -40,24 +34,9 @@ document.addEventListener("keydown", e => { if (e.key === "Escape") document.que
 function blocked(text) {
   $("app").innerHTML = `<div class="card" style="max-width: 560px"><h2 class="heading-s" style="margin-top:0">You can't issue badges yet</h2>
     <p class="body-s secondary">${esc(text)}</p>
-    <div class="actions">${PRODUCT ? '<a class="btn secondary sm" href="/">Open your account</a>'
-      : `<a class="btn secondary sm" href="/demo${phone ? `?phone=${encodeURIComponent(phone)}` : ""}">Open your phone</a>`}</div></div>`;
+    <div class="actions"><a class="btn secondary sm" href="/">Open your account</a></div></div>`;
 }
-function choose(labels) {
-  $("app").innerHTML = `<div class="card" style="max-width: 560px"><h2 class="heading-s" style="margin-top:0">Which account?</h2>
-    <p class="body-s secondary">This browser is signed in to more than one account. Pick the one that issues these badges.</p>
-    <div class="actions">${labels.map(l => `<a class="btn secondary sm" href="/demo/badges?phone=${encodeURIComponent(l)}">Phone ${esc(l)}</a>`).join("")}</div></div>`;
-}
-
 async function load() {
-  if (!PRODUCT && !phone) {
-    const [code, out] = await call();
-    if (code !== 200) return blocked(out.error || "Couldn't reach the badge dashboard.");
-    const labels = (out.phones || []).filter(l => LABEL.test(l));
-    if (!labels.length) return blocked("Sign in on your phone first.");
-    if (labels.length > 1) return choose(labels);
-    phone = labels[0];
-  }
   const [code, out] = await call();
   if (code !== 200) return blocked(out.error || "Couldn't reach the badge dashboard.");
   data = out;

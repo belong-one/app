@@ -1,16 +1,18 @@
-"""Two-person demo (proof of concept for the front end; SPEC §8, the web view).
+"""The session behind Belong: real accounts on the account site (DemoSession(real=True): server.APP, the web app,
+/me/*, a person's own AI), and, in simulation mode, synthetic people for tests, probe.py, sim.py and CI's leak runs
+(SPEC §8). The name is historical: the two-phone demo page is gone.
 
-Two people, A and B, join a service already holding synthetic listings (5,000 when served;
-BELONG_PEOPLE changes it). Each person
+In simulation mode two people, A and B, join a service already holding synthetic listings. Each person
 can hold several listings at once (say, one for dating and one for something else). Each listing has its own conversation with the person's agent, its own draft and
 its own introductions, and is matched on its own; a person is never introduced to their
 own other listing.
 
-The presenter can also take over a synthetic person (from the inspector, `take_over`): they
-get a phone of their own, held to the same rules as A and B, their live listing is matched
+A test can also take over a synthetic person (`take_over`, simulation mode only; nothing on the server reaches it):
+they get a phone of their own, held to the same rules as A and B, their live listing is matched
 like a phone's, and nothing is decided for them any more until they're handed back.
 
-Everything Belong receives or sends is recorded in a data log for the presenter:
+Everything Belong receives or sends is recorded in a data log (events; presenter_view reads it, and no server reply
+carries it):
 
   in       Belong received something (account facts, a listing, a decision)
   out      Belong sent something to a person, through the Warden (exact payload logged)
@@ -2895,7 +2897,7 @@ class DemoSession:
         self._ai_told(account_id, "ai_disconnected", f"Disconnected {grant['label']}")
 
     # -- the person's own AI acting for them (connected.py, mcp.py; SPEC §6.4; TRUST.md #107 to #109, #116) -----------
-    # What only a connected AI does goes here; everything else it does is the phone's own action (server.ACTIONS).
+    # What only a connected AI does goes here; everything else it does is the phone's own action (actions.ACTIONS).
 
     SHOW_REQUEST_SECONDS = 30 * 60  # a sensitive detail the AI asked to show waits this long for the person's tap
     AI_SHOWN_SECONDS = 24 * 3600  # a value the AI made shown is checked in its messages this long (Warden.exit_ai_text)
@@ -8702,7 +8704,7 @@ class DemoSession:
     @staticmethod
     def _ready(draft) -> bool:
         """Can this draft go live (agent.ready: what it's for, and where unless it can meet online). Counted as the
-        phone counts it (demo.html canSave), so every page offers Start matching by the same rule, and the phone
+        phone counts it (app.js canSave), so every page offers Start matching by the same rule, and the phone
         first shows a new listing's profile by it too."""
         return agent.ready(draft)
 
@@ -8711,7 +8713,7 @@ class DemoSession:
         (_ready, what Start matching needs) on any page, for good, so a reload or another device shows it too, and
         the person can always get back to their draft and its shown or hidden choices, even once it stops being
         ready (a place hidden or cleared, a redraft). Until then the phone shows only the chat with their agent
-        (demo.html profileShown), and the agent's replies don't point to a profile."""
+        (its profile appearing), and the agent's replies don't point to a profile."""
         mine.has_profile = mine.has_profile or mine.id in self.board or self._ready(mine.draft)
         return mine.has_profile
 

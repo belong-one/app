@@ -1673,7 +1673,7 @@ def still_needs(draft) -> list:
 
 def ready(draft) -> bool:
     """Can this draft go live: nothing still_needs lists. One rule for offering Start matching (DemoSession._ready, which
-    demo.html canSave mirrors on screen), for when the phone first shows a new listing's profile (demo.html profileShown), for what a
+    app.js canSave mirrors on screen), for when the phone first shows a new listing's profile (its profile appearing), for what a
     model agent is told after a save (agent_llm._summary), and for the person's own AI (connected.py)."""
     return bool(draft) and not still_needs(draft)
 

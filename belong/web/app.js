@@ -60,7 +60,7 @@ const WORDMARK = '<img class="wordmark on-light" src="/ds/logo/belong-wordmark-s
   '<img class="wordmark on-dark" src="/ds/logo/belong-wordmark-small-cream.svg" alt="Belong">';
 const BICON = '<img class="rail-logo" src="/ds/logo/belong-icon.svg" alt="Belong" width="32" height="32">';
 
-// ---------- what the person's agent drafted, read as their phone reads it (demo.html's profile rules) ----------
+// ---------- what the person's agent drafted, read as their phone reads it (the phone's profile rules) ----------
 const KIND_LABELS = { dating: "Dating", other: "Something else" };
 const UNDERSTOOD = ["kind", "wants_gender", "wants_age"];
 const detailParts = key => { const m = /^(me|them|both):(.+)$/.exec(key || ""); return m ? { about: m[1], name: m[2] } : null; };
@@ -1531,7 +1531,7 @@ const chatItemHtml = it => `<div class="chat-item" data-chat-item="${esc(it.key)
 const askHtml = () => `<div class="row"><button class="btn secondary sm" id="ask-yes" data-act="opp-ask" data-yes="1">Yes, show me</button><button class="btn ghost sm" id="ask-no" data-act="opp-ask" data-yes="0">No thanks</button></div>`;
 const suggestionCard = () => `<div class="card sm intro"><p class="body-s" style="margin:0">${esc(cap(P.suggestion.seeking))} is wanted in ${esc(P.suggestion.city)}.</p>
     <div class="row" style="margin-top: var(--space-3)"><button class="btn secondary sm" id="suggest-start" data-act="suggest">Start a listing</button><button class="btn ghost sm" id="suggest-no" data-act="suggest-dismiss">Dismiss</button></div></div>`;
-// An opportunity card (demo.html's): who, what they're looking for, and what they'd like that your info lacks, asked
+// An opportunity card: who, what they're looking for, and what they'd like that your info lacks, asked
 // right here from the choices their own listing shows; once picked, Interested is a direct match.
 function oppAsks(o) {
   const f = (o.view && o.view.fields) || {};
@@ -2336,7 +2336,7 @@ const ACTS = {
   "opp-take": async el => { const id = el.dataset.id, had = new Set(listings().map(l => l.id));
     if (await act("take_opportunity", { id, answers: ui.oppPicks[id] || {} })) {
       delete ui.oppPicks[id];
-      // Said only when its match really went out (demo.html's rule): the new listing is live with a match waiting.
+      // Said only when its match really went out (the phone's rule): the new listing is live with a match waiting.
       const made = listings().find(l => !had.has(l.id));
       toast(made && made.listed && shownIntros(made).some(i => i.status === "waiting" || i.status === "connected")
         ? "Match sent with your yes. You're connected if they say yes too." : "Listing made from your info.");

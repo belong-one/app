@@ -1,11 +1,12 @@
 """Web server. By default loopback only (127.0.0.1 and ::1), never on a network interface.
 
-Two parts, on two sessions that share no store, key, board, Matchmaker or sign-in state (TRUST.md #127, #128):
+Two parts, on two sessions that share no store, key, board, Matchmaker or sign-in state (TRUST.md #127, #128): the
+account site, and what is left of the demo (the trust page and the message channel).
 
 The account site (app.belong.one; route_kind "product", on APP, DemoSession(real=True): real accounts only, no
-synthetic people, matched by the Matchmaker AI through the same Warden checks as the demo, each person's own agent
-OpenAI's model or the rules). Open without the demo's password; each part has its own
-sign-in. On the hosted server it answers on every allowed name but BELONG_DEMO_HOSTS.
+synthetic people, matched by the Matchmaker AI through the Warden's checks, each person's own agent OpenAI's model or
+the rules). Open without the demo's password; each part has its own sign-in. On the hosted server it answers on every
+allowed name but BELONG_DEMO_HOSTS.
   /                         the web app (belong/web/app.html, /app.js) for a signed-in account, else 303 to the
                             website's sign-in page (site_origin() + "/signin.html")
   /chat/<id>                one of the signed-in account's own chats (a connection on its own phone) in a window of its
@@ -30,51 +31,22 @@ sign-in. On the hosted server it answers on every allowed name but BELONG_DEMO_H
   /api/stripe/webhook       Stripe's webhook (its own signature)
   The session is the cookie __Host-belong_id (belong_id on http loopback): HttpOnly, Path=/, SameSite=Lax, no Domain.
 
-The demo (not the product; route_kind "demo", on SESSION, with its synthetic people), behind BELONG_PASSWORD, and on
-the hosted server only on the names in BELONG_DEMO_HOSTS (with BELONG_HOSTS set and none named, the demo is off):
-  /demo                     two-person demo (belong/web/demo.html)
+What is left of the demo (not the product; route_kind "demo", on SESSION: no synthetic people, its accounts in a store
+in memory), until the trust page (PR3) and the message channel (PR4) move, behind BELONG_PASSWORD, and on the hosted
+server only on the names in BELONG_DEMO_HOSTS (with BELONG_HOSTS set and none named, it is off). The two-phone demo, its
+presenter's panel, the inspector and its Take over, the landing page and the demo's admin panel are gone; any other
+/demo or /api/ path (but Stripe's webhook) answers 404 as unknown ones do.
   /demo/login               the demo's password
-  /demo/welcome             landing page (belong/web/landing.html)
-  /demo/trust               trust page (belong/web/trust.html)
-  /demo/inspector           batch-run inspector (belong/web/index.html + out/run.json); "Take over" gives a
-                            synthetic person a phone in the live demo (/demo?phone=<their id>)
-  /demo/admin               the demo's numbers and badges (belong/web/admin.html), presenter only
-  /demo/badges              the badge dashboard (belong/web/badges.html) for a demo phone's own badges
-  /demo/channel             the demo's inboxes for the message channel (belong/web/channel.html), only while it is on
-  /api/...                  demo actions (all but Stripe's webhook); each POST returns the full demo state, or, with
-                            ?phone=<slot> (a single-phone page), that phone's state alone (sms_start adds "door": the
-                            sign-up code; signup_puzzle, "puzzle": the sign-up's compute puzzle). While text messages
-                            and the ID check are off (switches.py, the default), the actions only they need (sms_start,
-                            verify, get_verified, pay_gender) answer 404 as unknown ones do, and signup_puzzle only
-                            then. A "slot" must be a phone that exists: A, B, someone taken over, or someone who signed
-                            up through the message channel (C1, C2, ...)
-  The demo's old page paths (/welcome, /trust, /inspector, /admin, /login, ...) answer 308 to their /demo path.
-  The connector demo (/connector, /chat, /api/connector/...) is off: the account site's OAuth now opens real accounts.
-
-Kept accounts (belong/accounts.py, SPEC §2 "Signing in"): serve() alone opens the accounts' database (open_accounts:
-BELONG_DB, else out/belong.db; the key from BELONG_ACCOUNT_KEY, else out/account.key) and says which. Then a "slot" in
-a request or ?phone= is the browser's own label (A, B, c1, c2, ..., or a simulated person it took over), read with its
-cookies through accounts.resolve_phone: an account's phone only with that account's session cookie, A or B without
-one only to open an account, anything else "No such phone.". Every reply is shaped by view(): this browser's phones,
-and the presenter's view filtered to them (DemoSession.presenter_view). Only Belong's own pages may act: the Host must
-be one of allowed_hosts() (else 421), and a POST must come from the same origin (Sec-Fetch-Site or Origin).
-  POST /api/account/logout              {slot}: this browser's session for that phone ends
-  POST /api/account/logout_all          {slot}: every session of that account ends
-  POST /api/account/delete              {slot, confirm: true}: the account deleted (DemoSession.delete_account)
-  After a log out, an account nobody can sign back into is deleted; the reply says so ("account_deleted").
-  Passkeys (belong/passkeys.py, SPEC §2 "Passkeys"), each {slot} one of this browser's phones; without the
-  cryptography package every one answers 503:
-  POST /api/passkey/register/options    {slot}: options for adding a passkey ("passkey"); with one already, only
-                                        after a confirmation
-  POST /api/passkey/register/finish     {slot, rawId, response: {clientDataJSON, attestationObject}, label?}
-  POST /api/passkey/signin/options      {slot: A or B}: options for signing in with a passkey
-  POST /api/passkey/signin/finish       {slot, rawId, response: {clientDataJSON, authenticatorData, signature,
-                                        userHandle}}: a fresh session for that label ("signed_in")
-  POST /api/passkey/confirm/options     {slot}: options for confirming it's you with one of the account's passkeys
-  POST /api/passkey/confirm/finish      {slot, rawId, response}: this session confirmed for 5 minutes
-  POST /api/passkey/rename              {slot, id, label}
-  POST /api/passkey/remove              {slot, id}: after a confirmation
-  A phone's state carries "signin": whether passkeys work here, and an account's own passkeys.
+  /demo/trust               trust page (belong/web/trust.html), /demo/trust/TRUST.md, /demo/nav.js
+  /demo/channel             the message channel's inboxes (belong/web/channel.html), only while it is on
+  GET  /api/state?phone=<slot>          one phone's own state for the channel page (without ?phone=, none); with kept
+                                        accounts a "slot" is the browser's own label, read with its cookies through
+                                        accounts.resolve_phone: an account's phone only with that account's session
+                                        cookie, A or B without one as a title screen, anything else "No such phone.".
+                                        No reply carries matching internals (there is no presenter's view)
+  POST /api/username/check              the channel's sign-up page's availability check (username_check)
+  Only Belong's own pages may act: the Host must be one of allowed_hosts() (else 421), and a POST must come from the
+  same origin (Sec-Fetch-Site or Origin).
 
 The message channel (belong/channel.py, SPEC §6.3), simulated: each address has an inbox in memory, and nothing is
 sent. Off unless BELONG_CHANNEL=on (switches.channel_on): while off, every route below, the page
@@ -91,22 +63,8 @@ sent. Off unless BELONG_CHANNEL=on (switches.channel_on): while off, every route
   POST /api/channel/puzzle              {token}: the sign-up link's compute puzzle (only while they are off; then
                                         /api/channel/sms answers 404)
   Each answers {"address", "slot", "messages", ...}. A phone's own address, the code that confirms it and its choices
-  go through /api/channel_address, /api/channel_confirm and /api/channel_settings, like any phone action.
-
-The admin panel (presenter only: never from a single-phone page, ?phone=). That is all "presenter only" means: the
-demo's password is the one credential, and a single-phone link is a view, not a permission, so whoever has the
-password can open the panel (TRUST.md, limit 34):
-  GET  /api/admin                       every number with its range, and counts of accounts by door, by plan and
-                                        verified or not, over the demo's phones and the kept accounts
-                                        (admin_state)
-  POST /api/admin                       {numbers: {name: whole number}}: all checked (plans.validated) or none changed;
-                                        each change a receipt in the log, and kept in out/admin.json (git-ignored) by
-                                        the running server only
-  GET  /api/admin/badges                private badges: counts only, floored; public badges: names, states and
-                                        floored interest, never who asked (admin_badges)
-  POST /api/admin/badges                {find: number} or {revoke: number, confirm: true}: Belong removes a whole badge
-                                        at once (admin_badges_post); holders keep their accounts. {public: approve |
-                                        refuse | remove | clear, ref, ...}: Belong's review of a public badge by hand
+  go through /api/channel_address, /api/channel_confirm and /api/channel_settings (CHANNEL_PHONE_ACTIONS), each
+  {slot, ...} for one of this browser's account phones, the reply that phone alone.
 
 Belong staff's person tools (admin_people.py; TRUST.md #103 to #105, #126): on the account site (above), each a
 POST with a JSON body from the app's own pages, for a fresh staff session: /staff/api/people/search {q},
@@ -115,16 +73,10 @@ POST with a JSON body from the app's own pages, for a fresh staff session: /staf
 panel's numbers, badges and words, for real accounts). Each a receipt with no content; capped per staff account and
 per day.
 
-The badge dashboard (SPEC §2, "Badges"; kept accounts only, else 503), each for one of this browser's own account
-phones (?phone=<label> or {phone}), through accounts.resolve_phone (401 without its session); the account must be
-Verified and reachable by a passkey, a password, Google or a confirmed channel address (403 with what to do):
-  GET  /api/badges                      without ?phone=: {"phones": the labels this browser holds accounts for}; with
-                                        it, {"badges": ...} as Warden.exit_badge_counts lets it out
-  POST /api/badges                      {phone, action: create|edit|end|invite_new|invite_enable|invite_replace|
-                                        remove_by_invite, ...}: the dashboard after it, and a new invite's code and link
-                                        once ("code", "link"; only its keyed hash is kept)
-A phone's own badges go through the phone actions badge_preview {slot, code}, badge_accept {slot, code},
-badge_decline {slot}, badge_leave {slot, number} and badge_confirm {slot, number}; its state carries "badges".
+The badge dashboard (SPEC §2, "Badges"): /badges and GET or POST /me/badges on the account site, for the signed-in
+account's own badges; the account must be able to issue (DemoSession.badge_issuer: 403 with what to do), and what it
+gets is what Warden.exit_badge_counts lets out. A phone's own badges go through /me/badge/{preview,accept,decline,leave,
+confirm} (the badge_* actions in belong/actions.py); its state carries "badges".
 
 The person's own AI (oauth.py; SPEC §2, "Your own AI"; TRUST.md #110 to #115), open to anyone (no demo password),
 each with its issuer taken from the allowed name the request is for (https behind the proxy, or http on this computer;
@@ -185,22 +137,15 @@ from .channel import TEST_ONLY, TOKEN_DAYS, ChannelError, address as channel_add
 ROOT = Path(__file__).resolve().parent.parent
 WEB = ROOT / "belong" / "web"
 _HTML, _JS = "text/html; charset=utf-8", "text/javascript; charset=utf-8"
-# The demo (not the product, never public): its pages under /demo, behind the demo's password, on the demo's own host
-# when BELONG_DEMO_HOSTS names one (demo_here), on DemoSession SESSION with its synthetic people. Its actions keep their
-# /api/... paths (all but Stripe's webhook are the demo's).
+# What is left of the demo (not the product, never public), until the trust page (PR3) and the message channel (PR4)
+# move: their pages under /demo, behind the demo's password, on the demo's own host when BELONG_DEMO_HOSTS names one
+# (demo_here), on DemoSession SESSION, which has no synthetic people. Their reads and actions keep their /api/... paths
+# (DEMO_API).
 DEMO_FILES = {
-    "/demo": (WEB / "demo.html", _HTML),
-    "/demo/welcome": (WEB / "landing.html", _HTML),
     "/demo/trust": (WEB / "trust.html", _HTML),
     "/demo/trust/TRUST.md": (ROOT / "TRUST.md", "text/plain; charset=utf-8"),
-    "/demo/inspector": (WEB / "index.html", _HTML),
     "/demo/channel": (WEB / "channel.html", _HTML),
-    "/demo/admin": (WEB / "admin.html", _HTML),
-    "/demo/admin.js": (WEB / "admin.js", _JS),
-    "/demo/badges": (WEB / "badges.html", _HTML),
-    "/demo/badges.js": (WEB / "badges.js", _JS),
     "/demo/nav.js": (WEB / "nav.js", _JS),
-    "/demo/run.json": (ROOT / "out" / "run.json", "application/json"),
 }
 # The product (app.belong.one): the account page and its scripts, Belong staff's page, the sign-in page for a person's
 # own AI and the puzzle page, on APP, real accounts only. Open without the demo's password: each has its own sign-in.
@@ -221,9 +166,6 @@ TOUR_VOICE = ("0", "1a", "1b", "2a", "2b", "2c", "2d", "3a", "3b", "3c", "3d", "
 TOUR_FILES = {"/tour/tour.json": (WEB / "tour" / "tour.json", "application/json"),
               "/tour/tour.js": (WEB / "tour" / "tour.js", _JS),
               **{f"/tour/voice/{n}.mp3": (WEB / "tour" / "voice" / f"{n}.mp3", "audio/mpeg") for n in TOUR_VOICE}}
-# The demo's old page paths: a permanent redirect to their /demo path (behind the password), where the demo is served.
-OLD_DEMO_PATHS = {"/welcome", "/trust", "/trust/TRUST.md", "/inspector", "/admin", "/admin.js", "/nav.js",
-                  "/run.json", "/login"}
 # The connector demo is off: it played an AI connecting through OAuth, and the product's OAuth now makes real accounts,
 # so it is never pointed at it (TRUST.md #127). Its paths answer as unknown ones.
 CONNECTOR_OFF = {"/connector", "/chat", "/connector/callback", "/demo/connector", "/demo/chat", "/demo/connector/callback",
@@ -233,9 +175,9 @@ MAX_BODY = 64 * 1024
 PROBE_SLOTS = 2
 _PROBE_SLOTS = threading.BoundedSemaphore(PROBE_SLOTS)
 
-# How many synthetic people the demo starts with (BELONG_PEOPLE; tests use DemoSession's own 300).
-PEOPLE = int(os.environ.get("BELONG_PEOPLE", "5000"))
-SESSION = DemoSession(people=PEOPLE, badge_reviewer="auto", proof_checker="auto")
+# The trust page's and the message channel's session (route_kind "demo"): no synthetic people, its accounts in memory
+# (serve() gives it a store of its own), never real accounts. Real people never meet it (separation_problems).
+SESSION = DemoSession(people=0)
 # Real people's accounts (the account site, OAuth and /mcp for a person's own AI, Stripe): a session of their own with no
 # synthetic people, only seated accounts' listings on its board, matched by the Matchmaker AI through the same Warden
 # checks as the demo (nothing is matched without it), and OpenAI's model as each person's own agent when
@@ -244,123 +186,17 @@ SESSION = DemoSession(people=PEOPLE, badge_reviewer="auto", proof_checker="auto"
 # never sends a real person's proof anywhere. It shares no store, key, board, Matchmaker or sign-in state with the demo.
 APP = DemoSession(people=0, agent="auto", real=True, badge_reviewer="auto", proof_checker="auto")
 
-# action -> function(session, body)
-ACTIONS = {
-    "reset": lambda s, b: s.reset(),
-    "verify": lambda s, b: s.verify(b.get("slot"), b.get("name"), b.get("birthday"), b.get("gender"),
-                                    b.get("channel_address"), b.get("username")),
-    # The door (doors.py): a sign-up code by text message (simulated: the reply carries the code), an unverified
-    # account through it, and the ID check that makes an account verified (simulated payment, or included with Monthly).
-    "sms_start": lambda s, b: s.sms_start(b.get("slot"), b.get("number")),
-    # While text messages are off (switches.py): a compute puzzle for a new account, solved by the page and sent with
-    # sign_up's "proof_of_work".
-    "signup_puzzle": lambda s, b: s.signup_puzzle(b.get("slot")),
-    "sign_up": lambda s, b: s.sign_up(b.get("slot"), b.get("door"), b.get("name"), b.get("birthday"), b.get("gender"),
-                                      b.get("proof"), b.get("channel_address"), username=b.get("username")),
-    # The account's own username (usernames.py), chosen or changed in Settings: kept accounts only.
-    "set_username": lambda s, b: s.set_username(b.get("slot"), b.get("username")),
-    "get_verified": lambda s, b: s.get_verified(b.get("slot"), b.get("via") or "payment"),
-    # Plans (plans.py, simulated payment): Monthly, its ID check included, and back to Free.
-    "subscribe": lambda s, b: s.subscribe(b.get("slot")),
-    "end_plan": lambda s, b: s.end_plan(b.get("slot")),
-    "new_listing": lambda s, b: s.new_listing(b.get("slot")),
-    "update_profile": lambda s, b: s.update_profile(b.get("slot"), b.get("name")),
-    "set_birthday": lambda s, b: s.set_birthday(b.get("slot"), b.get("birthday")),
-    "delete_listing": lambda s, b: s.delete_listing(b.get("slot"), b.get("listing_id")),
-    "set_active": lambda s, b: s.set_active(b.get("slot"), b.get("listing_id"), b.get("active")),
-    # "close": the app's one switch, close matches and questions together; "prefs": each flag (the demo's tests).
-    "set_prefs": lambda s, b: s.set_prefs(b.get("slot"), b.get("listing_id"),
-                                          {"notify_close": b["close"] is True, "notify_questions": b["close"] is True}
-                                          if isinstance(b.get("close"), bool) else b.get("prefs")),
-    "settings": lambda s, b: s.set_settings(b.get("slot"), b.get("settings")),
-    # The person's profile icon's style, one of schema.AVATAR_STYLES (TRUST.md #138).
-    "set_avatar": lambda s, b: s.set_avatar(b.get("slot"), b.get("style")),
-    "message": lambda s, b: s.send_message(b.get("slot"), b.get("intro_id"), b.get("text")),
-    "react": lambda s, b: s.react(b.get("slot"), b.get("intro_id"), b.get("index"), b.get("emoji")),
-    "open_listing": lambda s, b: s.open_listing(b.get("slot"), b.get("listing_id")),
-    "prefill": lambda s, b: s.prefill(b.get("slot"), b.get("text"), b.get("listing_id")),
-    "visibility": lambda s, b: s.set_visibility(b.get("slot"), b.get("listing_id"), b.get("visibility"),
-                                                b.get("confirmed")),
-    # The person's own tap for a sensitive detail their connected AI asked to show (DemoSession.ai_request_shown).
-    "confirm_shown": lambda s, b: s.confirm_shown(b.get("slot"), b.get("listing_id"), b.get("key"), b.get("yes")),
-    "agent": lambda s, b: s.agent_message(b.get("slot"), b.get("text"), b.get("listing_id")),
-    # Save draft, and a change kept on the profile (a detail sheet closed, the editor done): saved, then the person's
-    # agent is told what changed so the rest of the profile can say the same (its turn runs off the lock), or the
-    # phone offers that change in the other parts.
-    "save_draft": lambda s, b: s.keep_change(b.get("slot"), b.get("draft") or {}, b.get("listing_id")),
-    "offers": lambda s, b: s.answer_offers(b.get("slot"), b.get("listing_id"), b.get("keys")),
-    "submit": lambda s, b: s.submit(b.get("slot"), b.get("listing") or {}, b.get("listing_id")),
-    "match": lambda s, b: s.run_matchmaker(),
-    "answer": lambda s, b: s.answer_followup(b.get("slot"), b.get("question_id"), b.get("answer") or {},
-                                             b.get("listing_id")),
-    "decide": lambda s, b: s.decide(b.get("slot"), b.get("intro_id"), b.get("yes")),
-    "attack": lambda s, b: s.attack(),
-    # The presenter's panel: the badge batch now (accepted badges count, left ones go), so holders only can be shown
-    # without waiting up to badges.TICK_MINUTES. Never from a single-phone page.
-    "badge_batch": lambda s, b: s.badge_batches(force=True),
-    # The inspector's "Take over": a phone for a synthetic person (the reply carries its "slot").
-    "take_over": lambda s, b: s.take_over(b.get("persona_id")),
-    "hand_back": lambda s, b: s.hand_back(b.get("slot")),
-    # The Belong tab beyond the person's listings (SPEC §6.1): their own info and its chat with their agent (off the lock,
-    # as "agent" is), the suggestion and the opportunity cards.
-    "tab_settings": lambda s, b: s.set_tab(b.get("slot"), b.get("settings")),
-    "info_message": lambda s, b: s.info_message(b.get("slot"), b.get("text")),
-    # The main agent (main_agent.py): off the lock, as "agent" is; it acts only through the methods above.
-    # "_cards": set by the server, True only from the web app, whose chat draws the cards (never the request's own).
-    "main_message": lambda s, b: s.main_message(b.get("slot"), b.get("text"), b.get("context"), b.get("_cards") is True),
-    "suggest_ask": lambda s, b: s.suggest_ask(b.get("slot")),
-    "app_opened": lambda s, b: s.app_opened(b.get("slot")),
-    "info_visibility": lambda s, b: s.set_info_visibility(b.get("slot"), b.get("key"), b.get("visibility")),
-    "info_remove": lambda s, b: s.remove_info(b.get("slot"), b.get("key"), b.get("value"), b.get("visibility")),
-    "info_edit": lambda s, b: s.edit_info(b.get("slot"), b.get("key"), b.get("visibility"), b.get("values")),
-    # A suggestion for their info from what a listing's agent heard them say about themselves: add it, or let it go.
-    "info_accept": lambda s, b: s.accept_info_suggestion(b.get("slot"), b.get("key"), b.get("value")),
-    "info_dismiss": lambda s, b: s.dismiss_info_suggestion(b.get("slot"), b.get("key"), b.get("value")),
-    "dismiss_suggestion": lambda s, b: s.dismiss_suggestion(b.get("slot")),
-    "start_suggested": lambda s, b: s.start_suggested(b.get("slot")),
-    "dismiss_opportunity": lambda s, b: s.dismiss_opportunity(b.get("slot"), b.get("id")),
-    "take_opportunity": lambda s, b: s.take_opportunity(b.get("slot"), b.get("id"), b.get("answers")),
-    # A yes or no to the main agent's one question before opportunities are on (its buttons in the chat).
-    "opportunity_ask": lambda s, b: s.answer_ask(b.get("slot"), b.get("yes")),
-    # The message channel (channel.py), only while it is on: the phone's own address (confirmed by a code sent to
-    # it), and its choices.
+# The actions a person's own phone can call (belong/actions.py): the web app's /me/do/<action> (APP_PHONE_ACTIONS), the
+# person's own AI's tools (connected.Tools) and /me/badge/<step>.
+from .actions import ACTIONS, APP_PHONE_ACTIONS, UNLOCKED, app_action, app_body  # noqa: E402,F401
+
+# The message channel's own phone actions (channel.py, only while it is on; the channel page's /api/<name>), until it
+# moves (PR4): the phone's own address (confirmed by a code sent to it), and its choices.
+CHANNEL_PHONE_ACTIONS = {
     "channel_address": lambda s, b: s.set_channel_address(b.get("slot"), b.get("address")),
     "channel_confirm": lambda s, b: s.confirm_channel(b.get("slot"), b.get("code")),
     "channel_settings": lambda s, b: s.set_channel_prefs(b.get("slot"), b.get("settings")),
-    # Private badges (badges.py; SPEC §2, "Badges"): a phone's own. Opening a code and declining record nothing.
-    # "_peer": the connection's address, always set by the server (never the request's own), for the cap on failed
-    # invite codes per connection (badges.Attempts).
-    "badge_preview": lambda s, b: s.badge_preview(b.get("slot"), b.get("code"), b.get("_peer")),
-    "badge_accept": lambda s, b: s.badge_accept(b.get("slot"), b.get("code"), b.get("_peer")),
-    "badge_decline": lambda s, b: s.badge_decline(b.get("slot")),
-    "badge_leave": lambda s, b: s.badge_leave(b.get("slot"), b.get("number")),
-    "badge_confirm": lambda s, b: s.badge_confirm(b.get("slot"), b.get("number")),
-    # Public badges (badges.py, "Applying"): leave one held, or withdraw an application. Proof goes only through the web
-    # app's own upload path (POST /me/proof), never through an action.
-    "badge_public_leave": lambda s, b: s.badge_public_leave(b.get("slot"), b.get("ref")),
-    # Turn a public badge they hold on (shown on their profile) or off (kept, never shown or used): at most
-    # badges.ACTIVE_MAX on at once.
-    "badge_public_active": lambda s, b: s.badge_public_active(b.get("slot"), b.get("ref"), b.get("active")),
-    # Where they hold a badge they applied for (a country, and a region from its research's list when it asks one).
-    "badge_public_place": lambda s, b: s.badge_public_place(b.get("slot"), b.get("ref"), b.get("country"),
-                                                            b.get("region")),
-    # Stripe (payments.py): back from Stripe's page (the page's own same-origin check: a ref, or none for the account's
-    # own ID check under way), and the person's own gender when their document gave none. Only with Stripe keys and
-    # kept accounts (_pay_post); otherwise there is nothing to finish.
-    "pay_return": lambda s, b: _no_payments(),
-    "pay_gender": lambda s, b: _no_payments(),
 }
-UNLOCKED = {ACTIONS["agent"], ACTIONS["info_message"], ACTIONS["main_message"]}
-
-# What the web app (app.belong.one/, POST /me/do/<action>) may do: exactly what a person's own phone can, for their own
-# account (TRUST.md #134). Never the presenter's tools, signing up, verifying, paying or a plan (those are the account
-# page's or the demo's), and never the name or username (the account page's).
-APP_PHONE_ACTIONS = frozenset({
-    "new_listing", "open_listing", "delete_listing", "set_active", "set_prefs", "settings", "prefill", "agent",
-    "save_draft", "offers", "visibility", "confirm_shown", "submit", "answer", "decide", "message", "react",
-    "tab_settings", "info_message", "info_edit", "info_visibility", "info_remove", "info_accept", "info_dismiss", "main_message",
-    "dismiss_suggestion", "start_suggested", "suggest_ask", "dismiss_opportunity", "app_opened", "take_opportunity", "opportunity_ask",
-    "set_birthday", "set_avatar", "badge_public_leave", "badge_public_place", "badge_public_active"})
 
 
 class AppLimits(connected.Limits):
@@ -372,18 +208,6 @@ class AppLimits(connected.Limits):
 APP_LIMITS = AppLimits()
 
 
-def app_action(name):
-    """The phone's action the web app may run under this name (APP_PHONE_ACTIONS), or None: any other name answers as
-    an unknown route does."""
-    return ACTIONS.get(name) if isinstance(name, str) and name in APP_PHONE_ACTIONS else None
-
-
-def app_body(body: dict, slot: str, peer) -> dict:
-    """A web app action's body, its slot the signed-in account's own (never one the body names) and its peer the
-    server's."""
-    return {**(body if isinstance(body, dict) else {}), "slot": slot, "_peer": peer, "_cards": True}
-
-
 def same_origin_ok(fetch_site, origin, own: str) -> bool:
     """A change from Belong's own pages: Sec-Fetch-Site, when sent, exactly same-origin (same-site is refused: a
     sibling name or the website can't act here); without it, Origin exactly this server's own. Neither: refused."""
@@ -393,13 +217,10 @@ def same_origin_ok(fetch_site, origin, own: str) -> bool:
 # Text messages and the ID check (switches.py; DemoSession.verify_on): what exists only while they are on, and what only
 # while they are off. Each is answered as an unknown route otherwise (route_on), so nothing reachable asks for a phone
 # number or an identity document, or sends a code, while they are off.
-VERIFY_ACTIONS = {"verify", "sms_start", "get_verified", "pay_gender"}
-NO_VERIFY_ACTIONS = {"signup_puzzle"}
 VERIFY_CHANNEL = {"sms"}
 NO_VERIFY_CHANNEL = {"puzzle"}
 VERIFY_FLOW = {"sms_start"}
 NO_VERIFY_FLOW = {"puzzle"}
-VERIFY_ADMIN = {"/api/admin/people/verify", "/api/admin/people/unverify"}
 
 
 # The message channel (switches.channel_on; DemoSession.channel_on): its phone actions, answered as unknown routes while
@@ -417,15 +238,8 @@ def channel_route_on(session: DemoSession, name: str = None) -> bool:
     """Does this route exist now: the message channel's (CHANNEL_ACTIONS, or name None: its own routes and page) only
     while it is on; any other always."""
     return session.channel_on or (name is not None and name not in CHANNEL_ACTIONS)
-# With Stripe on (SESSION.payments): what goes to payments.py instead of the simulated paths, off the session's lock
-# (calls to Stripe take seconds); "verify" only for a phone with no account here (a new account through the ID check).
-PAY_ACTIONS = {"get_verified", "subscribe", "end_plan", "pay_return", "pay_gender"}
+# Stripe's webhook: the one /api/ path that is the product's (Stripe's dashboard is set to it).
 STRIPE_WEBHOOK = "/api/stripe/webhook"
-SIGNUP_SECONDS = 24 * 3600  # the sign-up cookie: one per browser, for a new account's ID check through Stripe
-
-
-def _no_payments():
-    raise DemoError(payments.NOTHING)
 # Belong staff (TRUST.md #126): accounts marked as staff on the server alone (python3 -m belong staff), signed in like any
 # account; their caps and when each staff session last acted, in memory only (admin_people.Staff).
 STAFF = admin_people.Staff()
@@ -575,20 +389,6 @@ CHANNEL_POSTS = {"send", "sms", "signup", "puzzle"}
 # only in memory.
 LIMITS = Limits()
 AI_LIMITS = Limits()  # the AI sign-in page's own caps (Browser.may_open_account(ai=True))
-# Starts of a sign-up through Stripe (a payments row, a Checkout and a hold in payments.PendingSignups each), counted per
-# connection's address before any account opens, so one caller can't fill the holds or flood Stripe
-# (Browser.may_start_signup).
-SIGNUP_STARTS = Limits(per_peer=accounts.SIGNUP_STARTS_PER_HOUR)
-# What a phone with no account in this browser may do: open one (and the steps before it), nothing else.
-ANONYMOUS = {"sign_up", "verify", "sms_start", "signup_puzzle"}
-OPENS = {"sign_up", "verify"}  # of those, what opens an account
-PRESENTER = {"reset", "match", "attack", "take_over", "badge_batch"}  # the presenter's actions, which take no phone
-PRESENTER_ONLY = {"badge_batch"}  # refused from a single-phone page (?phone=), which is a view, not a permission
-ACCOUNT_POSTS = {"logout", "logout_all", "delete", "disconnect_ai"}  # /api/account/<name>
-# /api/passkey/<name>: add a passkey (register), sign in with one on A or B (signin), confirm it's you with one
-# (confirm: needed for adding a second, removing one, and deleting the account), rename and remove.
-PASSKEY_POSTS = {"register/options", "register/finish", "signin/options", "signin/finish", "confirm/options",
-                 "confirm/finish", "rename", "remove"}
 PASSKEYS_OFF = "Passkeys aren't available on this server."
 PASSKEYS_NEED = "Passkeys need a secure connection to this site's own name (https, or localhost on this computer)."
 CONFIRM_FIRST = "Confirm it's you with your passkey first."
@@ -596,10 +396,6 @@ EXPIRED = "That passkey request has expired or was already used. Try again."
 UNKNOWN_PASSKEY = "This passkey isn't one Belong knows."
 # The availability check's rate limit, shared with the username sign-in (usernames.Checks; addresses in memory only).
 CHECKS = usernames.Checks()
-# Every action that can look a typed username up in the store (and so tell a taken name from a free one, by its refusal
-# or by getting further) shares that rate limit, whatever else it then checks: the sign-ups (the phone's and the channel's
-# sign-up link's) and the change in Settings.
-USERNAME_ACTIONS = {"sign_up", "verify", "set_username"}
 
 
 def username_next_change(changed_on, now) -> str | None:
@@ -735,15 +531,6 @@ class Browser:
                 out[label] = phone
         return out
 
-    def visible(self) -> dict:
-        """{slot: label}: what this browser may see in the presenter's view, its own accounts and its own take-overs
-        (the simulated people are always seen)."""
-        labels = {p.slot: label for label, p in self.account_phones().items()}
-        for slot in list(self.session.take_overs):
-            if self.resolve(slot).kind == "simulated":
-                labels[slot] = slot
-        return labels
-
     def label_of_address(self, address: str):
         """This browser's label for the kept account whose confirmed address this is, or None."""
         account = self._address_account(address)
@@ -803,14 +590,6 @@ class Browser:
         if not ok:
             raise DemoError(Limits.REFUSED)
 
-    def may_start_signup(self) -> None:
-        """A sign-up through Stripe starting from this connection's address: refused past SIGNUP_STARTS_PER_HOUR in an
-        hour (and past payments.PENDING_CAP an hour across the server), else counted now, whether or not an account
-        opens later."""
-        if not SIGNUP_STARTS.allowed(self.peer, 0, payments.PENDING_CAP, 1):
-            raise DemoError(Limits.REFUSED)
-        SIGNUP_STARTS.record(self.peer)
-
     def next_label(self) -> str:
         """The next channel-style label (c1, c2, ...) this browser holds no account under."""
         held = set(accounts.account_labels(self.jar, self.secure))
@@ -847,10 +626,6 @@ class Browser:
     def sign_out(self, label: str) -> None:
         self._cookie(cookie_name("account", self.secure, label), "", 0)
         self._resolved.pop(label, None)
-
-    def take_cookie(self, slot: str, token: str = None) -> None:
-        self._cookie(cookie_name("take", self.secure, slot), token or "", 3600 * 24 if token else 0)
-        self._resolved.pop(slot, None)
 
 
 # -- The account site (app.belong.one; SPEC §2, "Signing in"; TRUST.md #123 to #130) ---------------------------------
@@ -941,19 +716,24 @@ def tour_preview_on() -> bool:
     return os.environ.get("BELONG_TOUR_PREVIEW", "").strip().lower() == "on" and not _env_list("BELONG_HOSTS")
 
 
+# The demo's /api/... paths still answered (route_kind "demo"): the trust page's reads and probes, and the message
+# channel's inbox, actions, phone view and username check, until those move (PR3, PR4). Any other /api/ path but Stripe's
+# webhook is unknown.
+DEMO_API = ("/api/trust/", "/api/probe/", "/api/channel")
+DEMO_API_PATHS = {"/api/state", "/api/username/check"}
+
+
 def route_kind(path: str):
-    """What a path is: "product" (the account site, APP), "demo" (behind the demo's password, SESSION), "static" (the
-    design files and the icon, for both), "old" (a demo page's old path), or None (unknown: 404)."""
+    """What a path is: "product" (the account site, APP), "demo" (the trust page and the message channel, behind the
+    demo's password, SESSION), "static" (the design files and the icon, for both), or None (unknown: 404)."""
     if path in CONNECTOR_OFF:
         return None
     if path.startswith(("/ds/", "/tour/")) or path == "/apple-touch-icon.png":
         return "static"
     if path == STRIPE_WEBHOOK:
         return "product"
-    if path == "/demo" or path.startswith("/demo/") or path.startswith("/api/"):
+    if path in DEMO_FILES or path == "/demo/login" or path in DEMO_API_PATHS or path.startswith(DEMO_API):
         return "demo"
-    if path in OLD_DEMO_PATHS:
-        return "old"
     if path == "/talk" or path.startswith("/talk/"):  # a chat link and its window (TRUST.md #166)
         return "product"
     if chat_window(path):  # one of the signed-in account's own chats in a window of its own
@@ -1008,9 +788,6 @@ class AccountBrowser(Browser):
         phone = self.resolve(self.LABEL)
         return {self.LABEL: phone} if phone.kind == "account" else {}
 
-    def visible(self) -> dict:
-        return {}
-
     def next_label(self) -> str:
         return self.LABEL
 
@@ -1032,9 +809,6 @@ class AccountBrowser(Browser):
     def sign_out(self, label: str = "me") -> None:
         self._cookie(self.account_cookie(), "", 0)
         self._resolved.pop(self.LABEL, None)
-
-    def take_cookie(self, slot: str, token: str = None) -> None:
-        raise DemoError("Not for real accounts.")
 
     def channel_binding(self, create: bool = False):
         return None
@@ -1634,38 +1408,27 @@ def flow_step(session: DemoSession, who: Browser, step: str, key: str, cookie: s
 
 
 def view(session: DemoSession, who: Browser = None, phone=None) -> tuple:
-    """(status, body) for every reply about the demo, GET, POST and error alike, with the session's lock held.
-    Without kept accounts, as before: one phone (?phone=) or every phone with the presenter's view. With them, for
-    this browser only: a phone it holds (its label's account, the title screen for A or B, a simulated person it took
-    over), or 404 "No such phone." for anything else; without ?phone=, its own phones and the presenter's view filtered
-    to them (DemoSession.presenter_view)."""
+    """(status, body) for a reply about one phone, GET, POST and error alike, with the session's lock held. On the
+    account site (an AccountBrowser) its one account's page (account_page), or none. On the message channel's session
+    (SESSION), one phone (?phone=): without kept accounts that slot, with them a phone this browser holds (its label's
+    account, or the title screen for A or B), or 404 "No such phone." for anything else; without ?phone=, no phone at
+    all. No reply carries matching internals (there is no presenter's view on the server: TRUST.md #170)."""
     if isinstance(who, AccountBrowser):  # the account site: its one account's page (account_page), or none
         found = who.resolve("me")
         return 200, {"account": account_page(session, who, found) if found.kind == "account" else None}
+    if phone is None:
+        return 200, {"phones": {}}
     if session.store is None or who is None:
-        if phone is not None:
-            if phone not in session.slots:
-                return 404, {"error": "No such phone."}
-            return 200, {"phones": {phone: session.phone_state(phone)}}
-        return 200, session.state()
-    if phone is not None:
-        found = who.resolve(phone)
-        if found.kind == "none":
+        if phone not in session.slots:
             return 404, {"error": "No such phone."}
-        return 200, {"phones": {phone: who.phone_view(found)}}
-    phones = {}
-    for label in dict.fromkeys(list(accounts.APP_LABELS) + list(who.account_phones())):
-        found = who.resolve(label)
-        if found.kind != "none":
-            phones[label] = who.phone_view(found)
-    labels = who.visible()
-    for slot, label in labels.items():
-        if label == slot:  # a simulated person this browser took over
-            phones[slot] = session.phone_state(slot)
-    return 200, {"phones": phones, "room": session.presenter_view(labels)}
+        return 200, {"phones": {phone: session.phone_state(phone)}}
+    found = who.resolve(phone)
+    if found.kind == "none":
+        return 404, {"error": "No such phone."}
+    return 200, {"phones": {phone: who.phone_view(found)}}
 
 
-# -- The admin panel (/admin): the numbers behind plans and doors ----------------------------------
+# -- Belong staff's numbers, badges and words (/staff): the numbers behind plans and doors ----------------
 
 # Where the running server keeps the admin panel's numbers between restarts. None until serve() sets it: tests and
 # imports never read or write it, and their numbers live in memory alone. Beside the accounts' database when BELONG_DB
@@ -1724,11 +1487,10 @@ def save_admin(path: Path, numbers: dict = None, banned_extra: list = None) -> N
         os.replace(tmp, path)
 
 
-def admin_state(session: DemoSession = None) -> dict:
-    """The admin panel's numbers and counts: the demo's phones and simulated people, each account once, and the kept
-    accounts counted from the database (floored). session: the demo's (SESSION, the default) or the real accounts'
-    (APP, for Belong staff)."""
-    SESSION_ = SESSION if session is None else session
+def admin_state(session: DemoSession) -> dict:
+    """Belong staff's numbers and counts (/staff/api/numbers, on APP): each account once, and the kept accounts counted
+    from the database (floored). Any other session (a test's, in simulation mode) also counts its simulated people."""
+    SESSION_ = session
     with SESSION_.lock:
         rows, state = SESSION_.account_rows(), SESSION_.admin_state(counts={})
         if SESSION_.store is not None:
@@ -1787,10 +1549,9 @@ def floored(counts):
     return f"fewer than {COUNT_FLOOR}" if isinstance(counts, int) and counts < COUNT_FLOOR else counts
 
 
-def admin_post(body: dict, session: DemoSession = None) -> dict:
+def admin_post(body: dict, session: DemoSession) -> dict:
     """The admin panel's change (DemoSession.set_plan_numbers): the real accounts' numbers (APP, Belong staff's page)
-    kept in the file when the server runs with one; the demo's in memory only."""
-    session = SESSION if session is None else session
+    kept in the file when the server runs with one; any other session's in memory only."""
     with _admin_lock:  # changed and saved in one go, so two staff saves reach the file in the order they were made
         with session.lock:
             changed = session.set_plan_numbers(body.get("numbers"))
@@ -1818,7 +1579,7 @@ BANNED_ADD_PER_HOUR = 30
 _banned_changes: list = []
 
 
-def admin_banned_post(body: dict, session: DemoSession = None) -> dict:
+def admin_banned_post(body: dict, session: DemoSession) -> dict:
     """{"add": word, "mode": "token" | "substring", "category": "slur" | "abuse" | "hate"} or {"remove": id}: Belong
     staff's additions to the words that aren't allowed (banned.add_problem: at least 3 letters, a word found inside
     others at least 6, and never one that would refuse an ordinary name or word). Kept in the admin file (save_admin),
@@ -1846,13 +1607,12 @@ def admin_banned_post(body: dict, session: DemoSession = None) -> dict:
             if any(r["e"] == entry for r in rows):
                 raise DemoError("That word is already on the list.")
             kept = rows + [{"id": secrets.token_hex(4), "mode": mode, "cat": body["category"], "e": entry,
-                            "added": (SESSION if session is None else session)._real_now()[:10]}]
+                            "added": session._real_now()[:10]}]
             action = "add"
         banned.set_extra(kept)
         _banned_changes.append(now)
         if _admin_path is not None:
             save_admin(_admin_path, banned_extra=kept)
-        session = SESSION if session is None else session
         with session.lock:
             session.warden.record_banned_word(action, entry)
     return {"banned_extra": banned_rows_shown()}
@@ -1880,12 +1640,11 @@ def proof_photo(value) -> tuple:
     return raw, head
 
 
-def admin_badges(session: DemoSession = None) -> dict:
+def admin_badges(session: DemoSession) -> dict:
     """Private badges, for the admin panel: counts only (badges by status, holdings in all), each under COUNT_FLOOR said
     only as "fewer than 20". Never a badge's holders. And public badges: counts by state and each proposal's name, state,
     interest (floored the same way), days, proof and refusal, with the number of people who must ask and whether a
     review agent runs. Never who asked."""
-    session = SESSION if session is None else session
     with session.lock:
         return {"badges": floored(session.badges.counts()), "public": _public_admin(session)}
 
@@ -1902,13 +1661,12 @@ def _public_admin(session: DemoSession) -> dict:
             "kinds": list(badge_review.allowed_kinds(session.verify_on)), "reasons": list(badge_review.REVIEW_CODES)}
 
 
-def admin_badges_post(body: dict, session: DemoSession = None) -> dict:
+def admin_badges_post(body: dict, session: DemoSession) -> dict:
     """{"find": number}: whether a badge with that number is live, and its name and issuer name (what anyone it was
     offered to saw), so Belong can act on a report; {"revoke": number, "confirm": true}: Belong removes the whole badge
     at once (holders keep their accounts), with an admin_badge_revoked receipt whose commitment alone holds the
     number. {"public": "approve" | "refuse" | "remove" | "clear", "ref", ...}: Belong's review of a public badge by
     hand (DemoSession.public_badge_admin), each an admin_public_badge receipt."""
-    session = SESSION if session is None else session
     if "public" in body:
         with session.lock:
             done = session.public_badge_admin(body)
@@ -1952,7 +1710,7 @@ SECURITY_HEADERS = {
 # The admin panel, where a staff session's cookie lives: no inline script at all (its script is /admin.js), so a value
 # drawn by mistake as markup could never run with it.
 ADMIN_CSP = SECURITY_HEADERS["Content-Security-Policy"].replace("script-src 'self' 'unsafe-inline'", "script-src 'self'")
-STRICT_SCRIPT_PAGES = {"/demo/admin", "/demo/badges", "/staff", "/oauth/authorize", "/puzzle", "/", "/badges"}
+STRICT_SCRIPT_PAGES = {"/staff", "/oauth/authorize", "/puzzle", "/", "/badges"}
 # The account site's pages (the account page, Belong staff's page) and Belong's sign-in and consent page for an AI: no
 # inline script and never framed by anyone, themselves included (a click on Delete, Disconnect or Connect must be the
 # person's own, on Belong's page).
@@ -1989,9 +1747,10 @@ def _too_many_failures(record: bool = False) -> bool:
 
 
 def _safe_next(target: str) -> str:
-    """Only one of the demo's own paths (never another site, never the account site) after the demo's sign-in."""
-    ok = target.startswith(("/demo", "/api/")) and not target.startswith("//") and "\\" not in target
-    return target if ok and (target == "/demo" or target.startswith(("/demo/", "/demo?", "/api/"))) else "/demo"
+    """Only one of the demo's own paths (never another site, never the account site) after the demo's sign-in: the
+    trust page by default."""
+    ok = target.startswith(("/demo/", "/api/")) and not target.startswith("//") and "\\" not in target
+    return target if ok else "/demo/trust"
 
 
 # -- Which addresses the server answers to, and requests from other sites ---------------------------------------------
@@ -2289,7 +2048,7 @@ class _Handler(BaseHTTPRequestHandler):
         kind, host = route_kind(path), self._host()
         if kind == "static":
             return kind, True
-        if kind in ("demo", "old"):
+        if kind == "demo":
             return kind, demo_here(host)
         if kind == "product":
             return kind, product_here(host)
@@ -2310,15 +2069,7 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._send(200, route[0].read_bytes(), route[1])
             route = PRODUCT_FILES[path]
             return self._send(200, route[0].read_bytes(), route[1])
-        if kind == "old" and here:
-            query = self.path[len(path):]
-            self.send_response(308)
-            self.send_header("Location", "/demo" + path + query)
-            self.end_headers()
-            return
         if not here:
-            if path == "/" and demo_here(self._host()):  # a name only the demo answers on
-                return self._redirect("/demo")
             return self.send_error(404)
         if kind == "product":
             return self._product_get(path)
@@ -2327,17 +2078,17 @@ class _Handler(BaseHTTPRequestHandler):
         return self._demo_get(path)
 
     def _demo_get(self, path: str):
-        """The demo's GETs (behind its password): its pages under /demo and its /api/... reads, on SESSION."""
+        """What is left of the demo's GETs (behind its password), on SESSION: its sign-in, the trust page and its reads,
+        and the message channel's page, inbox and one phone's view, until they move (PR3, PR4)."""
         if path == "/demo/login":
             if _authorized(self.headers.get("Cookie", "")):  # signed in already, or no password set
-                return self._redirect(_safe_next(self._query().get("next", "/demo")))
-            return self._login_page(next_path=self._query().get("next", "/demo"))
+                return self._redirect(_safe_next(self._query().get("next", "/demo/trust")))
+            return self._login_page(next_path=self._query().get("next", "/demo/trust"))
         if path == "/api/state":
+            # The message channel's page: one phone alone (?phone=), never more. With kept accounts, only what this
+            # browser holds (view).
             phone = self._query().get("phone")
             with SESSION.lock:
-                _match_if_due(SESSION)
-                # A single-phone page (a phone of its own, or a taken-over person): just that phone, without the
-                # presenter's view and its leak audit. With kept accounts, only what this browser holds (view).
                 who = self._browser(SESSION) if SESSION.store is not None else None
                 return self._json(*view(SESSION, who, phone))
         if path == "/api/channel":
@@ -2345,7 +2096,6 @@ class _Handler(BaseHTTPRequestHandler):
                 return self.send_error(404)
             q = self._query()
             with SESSION.lock:
-                _match_if_due(SESSION)
                 SESSION.channel.sync()
                 who = self._browser(SESSION) if SESSION.store is not None else None
                 if q.get("phone") is not None:
@@ -2357,28 +2107,11 @@ class _Handler(BaseHTTPRequestHandler):
                 if not channel_address(q.get("address")):
                     return self._json(400, {"error": "Give an address."})
                 return self._json(200, inbox(SESSION, q["address"], who))
-        if path in ("/api/admin", "/api/admin/badges"):
-            if self._query().get("phone") is not None:
-                return self._json(403, {"error": "The admin panel is for the presenter only."})
-            if path == "/api/admin":
-                # The demo's numbers alone: Belong staff's person tools are on the account site (/staff), never here.
-                return self._json(200, {**admin_state(), "people": {"on": False, "signed_in": False}})
-            return self._json(200, admin_badges())
-        if path == "/api/badges":
-            return self._badges(self._query().get("phone"), None)
-        if path == "/api/demo":
-            # What the live demo holds, so the inspector can tell whether its run shows the same people.
-            return self._json(200, {"seed": SESSION.seed, "people": SESSION.people, "verify": SESSION.verify_on})
         if path.startswith("/api/trust/"):
             return self._trust_get(path.removeprefix("/api/trust/"))
-        if path == "/api/layout":
-            # The profile's rows for a kind of match, when the person changes the kind in the editor.
-            return self._json(200, SESSION.layout(self._query().get("kind")))
         route = DEMO_FILES.get(path)
         if path == "/demo/channel" and not channel_route_on(SESSION):  # off (switches.channel_on): no such page
             route = None
-        if path == "/demo/run.json" and route and not route[0].exists():
-            return self._json(503, {"preparing": True})  # the inspector's run is still being built
         if route is None or not route[0].exists():
             return self.send_error(404)
         body = route[0].read_bytes()
@@ -2387,9 +2120,6 @@ class _Handler(BaseHTTPRequestHandler):
             # only while the message channel is (switches.strip_channel).
             body = switches.strip_channel(switches.strip_verify(body.decode(), SESSION.verify_on),
                                           SESSION.channel_on).encode()
-        if path == "/demo/admin":
-            body = body.replace(b'src="/nav.js"', b'src="/demo/nav.js"').replace(b'src="/admin.js"',
-                                                                              b'src="/demo/admin.js"')
         self._send(200, body, route[1])
 
     def _design_file(self, rel: str):
@@ -2454,7 +2184,8 @@ class _Handler(BaseHTTPRequestHandler):
         return self._demo_post(path)
 
     def _demo_post(self, path: str):
-        """The demo's POSTs (behind its password): its sign-in and its /api/... actions, on SESSION."""
+        """What is left of the demo's POSTs (behind its password), on SESSION: its sign-in, the trust page's probes, and
+        the message channel's actions and username check, until they move (PR3, PR4)."""
         if self._cross_site():
             return self._drop_body(403, {"error": "Refused: this request didn't come from Belong's own pages."})
         if path == "/demo/login":
@@ -2483,30 +2214,6 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._json(400, {"error": f"Bad request: {e}"})
             finally:
                 _PROBE_SLOTS.release()
-        if path in ("/api/admin", "/api/admin/badges"):
-            length = self._body_length()
-            if length is None:
-                return self._json(400, {"error": "Bad request: Content-Length"})
-            if length > MAX_BODY:
-                return self._json(413, {"error": "Request too large."})
-            if self._query().get("phone") is not None:
-                self.rfile.read(length)
-                return self._json(403, {"error": "The admin panel is for the presenter only."})
-            try:
-                body = json.loads(self.rfile.read(length) or b"{}")
-                if not isinstance(body, dict):
-                    raise ValueError
-            except ValueError:
-                return self._json(400, {"error": "Bad request."})
-            try:
-                return self._json(200, admin_post(body) if path == "/api/admin" else admin_badges_post(body))
-            except DemoError as e:
-                return self._json(400, {"error": str(e), **(admin_state() if path == "/api/admin" else {})})
-        if path == "/api/badges":
-            body = self._read_json()
-            if body is None:
-                return
-            return self._badges(body.get("phone"), body)
         if path == "/api/username/check":
             body = self._read_json()
             if body is None:
@@ -2550,82 +2257,41 @@ class _Handler(BaseHTTPRequestHandler):
                 SESSION.changes += 1
                 SESSION.persist_accounts()
             return self._json(200, out)
-        if path.startswith("/api/account/"):
-            name = path.removeprefix("/api/account/")
-            if name not in ACCOUNT_POSTS:
-                return self.send_error(404)
-            body = self._read_json()
-            if body is None:
-                return
-            return self._account_post(name, body, self._query().get("phone"))
-        if path.startswith("/api/passkey/"):
-            name = path.removeprefix("/api/passkey/")
-            if name not in PASSKEY_POSTS:
-                return self.send_error(404)
-            body = self._read_json()
-            if body is None:
-                return
-            return self._passkey_post(name, body, self._query().get("phone"))
-        session, shape = SESSION, lambda s: s.state()
-        phone = self._query().get("phone")
-        if phone is not None:
-            # A single-phone page: every answer is that phone alone, as its GET is, never the other phones or the
-            # presenter's view; and it acts only for that phone.
-            shape = lambda s: {"phones": {phone: s.phone_state(phone)} if phone in s.slots else {}}
-        action = ACTIONS.get(path.removeprefix("/api/"))
-        if not path.startswith("/api/") or action is None or \
-                not route_on(session, path.removeprefix("/api/"), VERIFY_ACTIONS, NO_VERIFY_ACTIONS) or \
-                not channel_route_on(session, path.removeprefix("/api/")):
-            return self.send_error(404)
-        length = self._body_length()
-        if length is None:
-            return self._json(400, {"error": "Bad request: Content-Length"})
-        if length > MAX_BODY:
-            return self._json(413, {"error": "Request too large."})
-        try:
-            body = json.loads(self.rfile.read(length) or b"{}")
-            if not isinstance(body, dict):
-                raise ValueError
-        except ValueError:
-            return self._json(400, {"error": "Bad request."})
-        body["_peer"] = self._peer()  # the server's own, whatever the request said
-        body["_cards"] = False  # the demo's phone draws no chat cards (only the web app's, app_body)
-        if path.removeprefix("/api/") in PRESENTER_ONLY and phone is not None:
-            return self._json(403, {"error": "Only the presenter's page can do that."})
-        if session.store is not None:
-            return self._kept_post(path.removeprefix("/api/"), action, body, phone)
-        if "slot" in body:
-            if phone is not None and body["slot"] != phone:
-                with session.lock:
-                    return self._json(400, {"error": "This page is another phone.", **shape(session)})
-            # A, B, or a synthetic person taken over in this session; nothing else.
-            with session.lock:
-                known = isinstance(body["slot"], str) and body["slot"] in session.slots
-                if not known:
-                    return self._json(400, {"error": "No such phone.", **shape(session)})
-        try:
-            if action in UNLOCKED:
-                result = action(session, body)  # takes the session lock itself, around the slow agent call
-            else:
-                with session.lock:
-                    result = action(session, body)
-            if not (action is ACTIONS["submit"] and result == "unchanged"):  # exactly what is live: nothing new
-                with session.lock:
-                    session.changes += 1  # something happened: the Matchmaker will look again
-        except DemoError as e:
-            with session.lock:
-                return self._json(400, {"error": str(e), **shape(session)})
+        name = path.removeprefix("/api/")
+        if name in CHANNEL_PHONE_ACTIONS and channel_route_on(SESSION, name):
+            return self._channel_action(name)
+        return self.send_error(404)
+
+    def _channel_action(self, name: str):
+        """POST /api/<channel_address | channel_confirm | channel_settings>[?phone=<label>], only while the message
+        channel is on: one of its page's phone actions (CHANNEL_PHONE_ACTIONS) for one phone, the reply that phone alone
+        (view). With kept accounts, only for an account phone this browser holds (its session)."""
+        session, phone = SESSION, self._query().get("phone")
+        body = self._read_json()
+        if body is None:
+            return
         with session.lock:
-            out = shape(session)
-            if action is ACTIONS["take_over"]:
-                out["slot"] = result
-            if action is ACTIONS["sms_start"]:
-                out["door"] = result  # the sign-up code
-            if action is ACTIONS["signup_puzzle"]:
-                out["puzzle"] = result  # the sign-up's compute puzzle
-            if action is ACTIONS["submit"] and isinstance(result, str):
-                out["result"] = result  # "unchanged": a save of what is already live
-            return self._json(200, out)
+            who = self._browser(session) if session.store is not None else None
+            fail = lambda code, error: self._json(code, {"error": error, **view(session, who, phone)[1]})
+            if phone is not None and body.get("slot") != phone:
+                return fail(400, "This page is another phone.")
+            if who is None:
+                if not (isinstance(body.get("slot"), str) and body["slot"] in session.slots):
+                    return fail(400, "No such phone.")
+            else:
+                found = who.resolve(body.get("slot"))
+                if found.kind == "none":
+                    return fail(404, "No such phone.")
+                if found.kind != "account":
+                    return fail(401, "Sign in first.")
+                body["slot"] = found.slot
+            try:
+                CHANNEL_PHONE_ACTIONS[name](session, body)
+            except DemoError as e:
+                return fail(400, str(e))
+            session.changes += 1
+            session.persist_accounts()
+            return self._json(*view(session, who, phone))
 
     # -- the account site (app.belong.one): every route on APP ----------------------------------------------------
 
@@ -2681,9 +2347,7 @@ class _Handler(BaseHTTPRequestHandler):
             if not theirs:
                 return self.send_error(404)
             if path == "/badges":  # the badge dashboard for this account (DemoSession.badge_issuer decides who may issue)
-                page = self._page("badges.html").replace(b'<script src="/demo/nav.js"></script>\n', b"").replace(
-                    b'src="/demo/badges.js"', b'src="/badges.js"')
-                return self._send(200, page, _HTML)
+                return self._send(200, self._page("badges.html"), _HTML)
             if path == "/" or chat_window(path):  # the web app (app.html: no inline script; its data from GET /me/phone)
                 return self._send(200, self._page("app.html").replace(b'href="https://belong.one/"',
                                                                       f'href="{site_origin()}/"'.encode()), _HTML)
@@ -2742,10 +2406,7 @@ class _Handler(BaseHTTPRequestHandler):
             if staff is None:
                 return self.send_error(404)
             if path == "/staff":
-                page = self._page("admin.html").replace(b'<script src="/nav.js"></script>', b"").replace(
-                    b'src="/admin.js"', b'src="/staff.js"').replace(b'<p class="eyebrow">Presenter only</p>',
-                                                                  b'<p class="eyebrow">Belong staff</p>')
-                return self._send(200, page, _HTML)
+                return self._send(200, self._page("admin.html"), _HTML)
             name = path.removeprefix("/staff/api/")
             if name == "numbers":
                 STAFF.allow(staff, "numbers")
@@ -3161,7 +2822,7 @@ class _Handler(BaseHTTPRequestHandler):
                       "plan/verify": "get_verified"}[name]
             if action == "get_verified" and not session.verify_on:
                 return self._json(404, {"error": NOT_HERE})
-            return self._pay_post(action, {**body, "slot": "me"}, None, session)
+            return self._pay_post(action, {**body, "slot": "me"}, session)
         with session.lock:
             who = self._browser(session)
             phone = who.resolve("me")
@@ -3639,40 +3300,9 @@ class _Handler(BaseHTTPRequestHandler):
         connected.PUZZLES.solved(ticket)
         return self._json(200, {"done": True})
 
-    def _badges(self, phone, body) -> None:
-        """The badge dashboard (GET with body None, else one action): for one of this browser's own account phones, its
-        account Verified and reachable (DemoSession.badge_issuer). Without a phone named, the labels it holds accounts
-        for. Never a holder, never another issuer's badge (they read as "No such badge.")."""
-        session = SESSION
-        with session.lock:
-            if session.store is None:
-                return self._json(503, {"error": "Badges need kept accounts, which this server doesn't keep."})
-            who = self._browser(session)
-            if phone is None and body is None:
-                return self._json(200, {"phones": sorted(who.account_phones())})
-            found = who.resolve(phone)
-            if found.kind != "account":
-                return self._json(401, {"error": "Sign in on your phone first."})
-            try:
-                session.badge_issuer(found.account)
-            except DemoError as e:
-                return self._json(403, {"error": str(e)})
-            try:
-                if body is None:
-                    return self._json(200, session.badge_dashboard(found.account))
-                out = session.badge_issue(found.account, body, self._origin())
-            except DemoError as e:
-                try:
-                    current = session.badge_dashboard(found.account)
-                except DemoError:
-                    current = {}
-                return self._json(400, {"error": str(e), **current})
-            session.changes += 1
-            return self._json(200, out)
-
     def _my_badges(self, body) -> None:
         """The account site's badge dashboard (GET with body None, else one action), for this browser's own signed-in
-        account on APP, the same as the demo's (_badges): its account able to issue (DemoSession.badge_issuer), what the
+        account on APP: its account able to issue (DemoSession.badge_issuer), what the
         Warden lets out (exit_badge_counts), never a holder, never another issuer's badge."""
         session = APP
         with session.lock:
@@ -3716,140 +3346,6 @@ class _Handler(BaseHTTPRequestHandler):
             return None
         return body
 
-    def _account_post(self, name: str, body: dict, phone) -> None:
-        """Log out (this browser), log out of every device, and delete the account: each needs that account's session
-        in this browser. After a log out, an account nobody can sign back into (no session, passkey or confirmed
-        address) is deleted (DemoSession.release), and the reply says so."""
-        session = SESSION
-        with session.lock:
-            who = self._browser(session) if session.store is not None else None
-            fail = lambda code, error: self._json(code, {"error": error, **view(session, who, phone)[1]})
-            if who is None:
-                return fail(400, "This server keeps no accounts.")
-            label = body.get("slot")
-            if phone is not None and label != phone:
-                return fail(400, "This page is another phone.")
-            found = who.resolve(label)
-            if found.kind != "account":
-                return fail(404 if found.kind == "none" else 401,
-                            "No such phone." if found.kind == "none" else "Sign in first.")
-            if name == "disconnect_ai":
-                try:
-                    session.disconnect_ai(found.slot, body.get("id"))
-                except DemoError as e:
-                    return fail(400, str(e))
-                session.changes += 1
-                session.persist_accounts()
-                return self._json(*view(session, who, phone))
-            deleted = False
-            if name == "delete":
-                if body.get("confirm") is not True:
-                    return fail(400, "Confirm that you want to delete your account.")
-                if session.store.passkeys_of(found.account) and \
-                        not session.challenges.confirmed(accounts.token_hash(found.token), found.account):
-                    return fail(403, CONFIRM_FIRST)
-                session.delete_account(found.slot)
-                deleted = True
-                sweep_soon(session)  # what Stripe is owed for it, off the lock
-            elif name == "logout":
-                session.store.end_session(found.token)
-                session.challenges.forget(binding=accounts.token_hash(found.token))
-            else:
-                session.store.end_all(found.account)
-                session.challenges.forget(account_id=found.account)
-            who.sign_out(label)
-            if not deleted:
-                deleted = session.release(found.account)
-            session.changes += 1
-            session.persist_accounts()
-            code, out = view(session, who, phone)
-            return self._json(code, {**out, "account_deleted": deleted})
-
-    def _passkey_post(self, name: str, body: dict, phone) -> None:
-        """The passkey endpoints (PASSKEY_POSTS), each for one of this browser's phones, with the session's lock held
-        throughout (passkey_action). Without the cryptography package every one answers 503."""
-        session = SESSION
-        with session.lock:
-            who = self._browser(session) if session.store is not None else None
-            fail = lambda code, error: self._json(code, {"error": error, **view(session, who, phone)[1]})
-            if who is None:
-                return fail(400, "This server keeps no accounts.")
-            label = body.get("slot")
-            if phone is not None and label != phone:
-                return fail(400, "This page is another phone.")
-            found = who.resolve(label)
-            if found.kind == "none":
-                return fail(404, "No such phone.")
-            if not passkeys.available():
-                return fail(503, PASSKEYS_OFF)
-            try:
-                extra = passkey_action(session, who, found, name, body)
-            except passkeys.PasskeyError as e:
-                return fail(400, str(e))
-            except Refused as e:
-                return fail(e.code, str(e))
-            session.changes += 1
-            session.persist_accounts()
-            code, out = view(session, who, phone)
-            return self._json(code, {**out, **extra})
-
-    def _kept_post(self, name: str, action, body: dict, phone) -> None:
-        """An action with kept accounts. Every phone it names goes through resolve_phone for this browser: an
-        account's only with its session, a simulated person only for the browser that took them over, and a phone
-        with no account here (A or B) may only open one; a sign-up signs this browser in. The presenter's actions see
-        only this browser's phones: attack uses only its own listings, a take-over is held by this browser alone, and
-        reset also logs it out of A and B. Every reply is shaped by view()."""
-        session = SESSION
-        result = None
-        if session.payments is not None and (name in PAY_ACTIONS or name == "verify"):
-            with session.lock:
-                found = self._browser(session).resolve(body.get("slot"))
-            if name != "verify" or found.kind == "anonymous":
-                return self._pay_post(name, body, phone, session)
-        with session.lock:
-            who = self._browser(session)
-            fail = lambda code, error: self._json(code, {"error": error, **view(session, who, phone)[1]})
-            if phone is not None and "slot" in body and body["slot"] != phone:
-                return fail(400, "This page is another phone.")
-            if name in PRESENTER:
-                try:
-                    result = self._presenter(name, body, who)
-                except DemoError as e:
-                    return fail(400, str(e))
-                return self._reply(session, who, phone, name, result)
-            found = who.resolve(body.get("slot"))
-            if found.kind == "none":
-                return fail(404, "No such phone.")
-            if name in USERNAME_ACTIONS and body.get("username") is not None and found.kind in ("anonymous", "account"):
-                browser = ("s:" + accounts.token_hash(found.token)) if found.kind == "account" else \
-                    "p:" + hashlib.sha256(who.pre().encode()).hexdigest()
-                if not CHECKS.allow(who.peer, browser):
-                    return fail(429, usernames.Checks.REFUSED)
-            if found.kind == "anonymous":
-                if name not in ANONYMOUS:
-                    return fail(401, "Sign in first.")
-                try:
-                    result = self._anonymous(name, body, who, found.label)
-                except DemoError as e:
-                    return fail(400, str(e))
-                return self._reply(session, who, phone, name, result)
-            if name == "hand_back":
-                if found.kind != "simulated":
-                    return fail(400, "Only a synthetic person who was taken over can be handed back.")
-                who.take_cookie(found.slot)
-            body["slot"] = found.slot
-        try:
-            if action in UNLOCKED:
-                result = action(session, body)  # takes the session lock itself, around the slow agent call
-            else:
-                with session.lock:
-                    result = action(session, body)
-        except DemoError as e:
-            with session.lock:
-                return fail(400, str(e))
-        with session.lock:
-            return self._reply(session, who, phone, name, result)
-
     # -- Stripe (payments.py): the phone's actions, the return check and the webhook --------------------------------
 
     def _pay_origin(self):
@@ -3867,71 +3363,38 @@ class _Handler(BaseHTTPRequestHandler):
             port = None
         return ("https://" if https else "http://") + name + (f":{int(port)}" if port else "")
 
-    def _pay_post(self, name: str, body: dict, phone, session: DemoSession = None) -> None:
-        """get_verified, subscribe, end_plan, a new account's verify, pay_return and pay_gender with Stripe on. The
-        browser's phones are resolved with the lock held; Stripe is called off it; only the apply (inside payments.py)
-        and opening a new account take it again. The reply is the phone's view plus "payment": where the phone goes
-        next (a Stripe address only, checked here too), or what happened."""
+    def _pay_post(self, name: str, body: dict, session: DemoSession = None) -> None:
+        """/me/plan/{verify,subscribe,end,return} with Stripe on (get_verified, subscribe, end_plan, pay_return), for this
+        browser's own signed-in account. Its account is resolved with the lock held; Stripe is called off it; only the
+        apply (inside payments.py) takes it again. The reply is the account's page (view) plus "payment": where the
+        browser goes next (a Stripe address only, checked here too), or what happened. New accounts never open here:
+        only through /auth/signup."""
         session = APP if session is None else session
         pay = session.payments
         with session.lock:
             who = self._browser(session)
-            fail = lambda code, error: self._json(code, {"error": error, **view(session, who, phone)[1]})
-            label = body.get("slot")
-            if phone is not None and label != phone:
-                return fail(400, "This page is another phone.")
-            found = who.resolve(label)
+            fail = lambda code, error: self._json(code, {"error": error, **view(session, who)[1]})
+            found = who.resolve(body.get("slot"))
             if found.kind == "none":
                 return fail(404, "No such phone.")
-            if found.kind == "simulated":
-                return fail(400, "A simulated person's plan can't change.")
             origin = self._pay_origin()
             if origin is None:
                 return fail(400, payments.NOTHING)
-            back = "/account" if session is APP else f"/demo?phone={label}" if phone is not None and \
-                accounts.LABEL.fullmatch(str(label)) else "/demo"
+            back = "/account"
             mine = {p.account for p in who.account_phones().values()}
-            token = who.jar.get(cookie_name("signup", who.secure))
-            typed = None
-            if name == "verify":
-                try:
-                    who.may_open_account()
-                    first, band, gender, _ = session._stated(body.get("name"), body.get("birthday"),
-                                                             body.get("gender"))
-                    username = session._username_ok(body.get("username"))
-                    address = (body.get("channel_address") or "").strip() or None
-                    session._address_ok(address)  # only while the message channel is on, and only an address
-                    if not isinstance(body.get("pay_ref"), str):
-                        who.may_start_signup()
-                except DemoError as e:
-                    return fail(400, str(e))
-                typed = {"name": first, "age_band": band, "gender": gender, "username": username, "channel_address": address}
-                if not (isinstance(token, str) and len(token) >= 20):
-                    token = secrets.token_urlsafe(32)
-                    who._cookie(cookie_name("signup", who.secure), token, SIGNUP_SECONDS)
-            elif name in ("get_verified", "subscribe", "end_plan") and found.kind != "account":
+            if name in ("get_verified", "subscribe", "end_plan") and found.kind != "account":
                 return fail(401, "Sign in first.")
         try:
-            if name == "verify" and isinstance(body.get("pay_ref"), str):
-                # Its typed facts again (after a restart lost them, or while its ID check was still processing): its own
-                # identity row checked with Stripe first, then opened below once verified.
-                reply = pay.confirm(body["pay_ref"], (), origin, back, token=token)
-            elif name == "verify":
-                reply = pay.start_signup(token, typed, origin, back)
-            elif name == "get_verified":
+            if name == "get_verified":
                 reply = pay.start_verification(found.account, origin, back)
             elif name == "subscribe":
                 reply = pay.start_monthly(found.account, origin, back)
             elif name == "end_plan":
                 reply = pay.end_monthly(found.account)
-            elif name == "pay_gender" and found.kind == "account":
-                reply = pay.set_gender(found.account, body.get("gender"))
-            elif name == "pay_gender":
-                reply = {"signup": True}
             elif body.get("ref") is None and found.kind == "account":
                 reply = pay.confirm_pending(found.account)
             else:
-                reply = pay.confirm(body.get("ref"), mine, origin, back, token=token, cancel=body.get("cancel") is True)
+                reply = pay.confirm(body.get("ref"), mine, origin, back, cancel=body.get("cancel") is True)
         except payments.PayError as e:
             with session.lock:
                 return fail(400, str(e))
@@ -3939,60 +3402,15 @@ class _Handler(BaseHTTPRequestHandler):
             with session.lock:
                 return fail(503, payments.UNREACHABLE)
         with session.lock:
-            if reply.get("signup"):
-                ref = body.get("pay_ref") if name == "verify" else body.get("ref")
-                try:
-                    reply = self._open_signup(who, label, ref, token, typed, session, body.get("gender")
-                                              if name == "pay_gender" else None)
-                except DemoError as e:
-                    return fail(400, str(e))
             session.changes += 1
             session.persist_accounts()
-            code, out = view(session, who, phone)
+            code, out = view(session, who)
             if isinstance(reply.get("redirect"), str) and not stripe_api.stripe_url(
                     reply["redirect"], stripe_api.CHECKOUT_HOSTS + stripe_api.VERIFY_HOSTS):
                 reply = {k: v for k, v in reply.items() if k != "redirect"}
             out["payment"] = {k: v for k, v in reply.items() if k in ("redirect", "pending", "needs", "done", "error",
                                                                       "retry", "signup_form")}
             return self._json(code, out)
-
-    def _open_signup(self, who: Browser, label, ref, token, typed, session, chosen) -> dict:
-        """A new account through Stripe's ID check, opened only here, from the browser that started it (lock held):
-        its verified row's derived facts, the facts it typed (held in memory, or typed again after a restart), and its
-        gender: the document's, or the one it chose (kept as stated). Signs this browser in under the label."""
-        pay = session.payments
-        row = pay.signup_ready(ref, token)
-        if row is None:
-            raise DemoError(payments.NOTHING)
-        facts = typed or pay.pending_facts(row, token)
-        if facts is None:
-            return {"signup_form": True}
-        gender, stated = row["gender"], False
-        if gender is None:
-            if chosen is None:
-                if typed is not None:  # typed again: held (in memory, for this browser) until the gender is chosen
-                    pay.pending.hold(row["covers"], payments.browser_hash(token), typed)
-                return {"needs": "gender"}
-            gender, stated = chosen, True
-        if who.resolve(label).kind != "anonymous":
-            raise DemoError("This phone already has an account.")
-        who.may_open_account()
-        slot = session.new_slot_id()
-        session.slots[slot] = _Slot(slot)
-        try:
-            account_id = session.open_signup(slot, facts, row, gender, stated)
-            if not pay.signup_opened(row, account_id):
-                session.delete_account(slot)
-                raise DemoError(payments.NOTHING)
-        except (DemoError, ChannelError) as e:
-            if slot in session.account_of:
-                session.delete_account(slot)
-            raise DemoError(str(e))
-        finally:
-            if slot not in session.account_of:
-                session.slots.pop(slot, None)
-        who.signed_up(slot, label=label)
-        return {"done": "verified"}
 
     def _stripe_webhook(self) -> None:
         """POST /api/stripe/webhook: 404 unless Stripe runs with a webhook secret; refused with any Belong cookie (Stripe
@@ -4019,81 +3437,6 @@ class _Handler(BaseHTTPRequestHandler):
             return self._json(413, {"error": "Request too large."})
         code = pay.handle_event(self.rfile.read(length), self.headers.get("Stripe-Signature"))
         return self._json(code, {"received": code == 200})
-
-    def _reply(self, session: DemoSession, who: Browser, phone, name: str, result) -> None:
-        if not (name == "submit" and result == "unchanged"):  # a save of exactly what is live: nothing new to match
-            session.changes += 1  # something happened: the Matchmaker will look again
-        session.persist_accounts()
-        code, out = view(session, who, phone)
-        if name == "take_over":
-            out["slot"] = result
-        if name == "sms_start":
-            out["door"] = result  # the sign-up code
-        if name == "signup_puzzle":
-            out["puzzle"] = result  # the sign-up's compute puzzle
-        return self._json(code, out)
-
-    def _presenter(self, name: str, body: dict, who: Browser):
-        """reset, match, attack, take_over and badge_batch, with kept accounts (lock held)."""
-        session = SESSION
-        if name == "match":
-            return session.run_matchmaker()
-        if name == "attack":
-            return session.attack(set(who.visible()))
-        if name == "badge_batch":
-            return session.badge_batches(force=True)
-        if name == "take_over":
-            pid = body.get("persona_id") if isinstance(body.get("persona_id"), str) else ""
-            mine = who.jar.get(cookie_name("take", who.secure, pid)) if accounts.TAKE_OVER_ID.fullmatch(pid) else None
-            token = mine if mine is not None and session.holds_take_over(pid, mine) else secrets.token_urlsafe(32)
-            slot = session.take_over(pid, hashlib.sha256(token.encode()).hexdigest())
-            if token is not mine:
-                who.take_cookie(slot, token)
-            return slot
-        # reset: this browser's A and B are signed out too, so it starts again on two title screens; an account
-        # nobody can sign back into then is deleted (DemoSession.release).
-        held = []
-        for label in accounts.APP_LABELS:
-            found = who.resolve(label)
-            if found.kind == "account":
-                session.store.end_session(found.token)
-                held.append(found.account)
-            who.sign_out(label)
-        session.reset()
-        for account in held:
-            session.release(account)
-        who._resolved.clear()
-        return None
-
-    def _anonymous(self, name: str, body: dict, who: Browser, label: str):
-        """A phone with no account in this browser: open one (lock held). The steps run on a slot of their own,
-        dropped unless an account was opened on it; a sign-up signs this browser in under the label."""
-        session = SESSION
-        if name in OPENS:
-            who.may_open_account()
-        asker = "pre:" + hashlib.sha256(who.pre().encode()).hexdigest()[:32]
-        slot = session.new_slot_id()
-        session.slots[slot] = _Slot(slot)
-        try:
-            if name == "sign_up":
-                session.sign_up(slot, body.get("door"), body.get("name"), body.get("birthday"), body.get("gender"),
-                                body.get("proof"), body.get("channel_address"), asker=asker, username=body.get("username"))
-            elif name == "verify":
-                session.verify(slot, body.get("name"), body.get("birthday"), body.get("gender"),
-                               body.get("channel_address"), body.get("username"))
-            elif name == "signup_puzzle":
-                return session.signup_puzzle()
-            else:
-                return session.sms_start(slot, body.get("number"), asker=asker)
-        except (DemoError, ChannelError) as e:
-            if slot in session.account_of:
-                session.delete_account(slot)  # opened, then its address refused: nothing is kept
-            raise DemoError(str(e))
-        finally:
-            if slot not in session.account_of:
-                session.slots.pop(slot, None)
-        who.signed_up(slot, label=label)
-        return None
 
     def log_message(self, *args):
         pass
@@ -4143,29 +3486,9 @@ def _housekeeping(session: DemoSession, now: float) -> None:
             sweep_soon(session)  # Stripe work owed (redactions, cancellations), off the lock
 
 
-def _match_if_due(session: DemoSession) -> None:
-    """The demo's Matchmaker runs on its own, like the real service would, so nobody has to press a button. It runs when
-    an open demo page checks in (they poll every few seconds), so nothing runs while nobody is looking, with the lock
-    held throughout (the demo's runs are small); and only when something changed or its last run sent something, plus
-    once a minute anyway. Call with the session's lock held. Real accounts run on the ticker instead (_beat), with
-    matching and the audit computed off the lock."""
-    _timers(session)
-    now = time.monotonic()
-    if not _due(session, now):
-        return
-    try:
-        more = session.run_matchmaker(quiet=True)
-    except DemoError:
-        more = False  # no demo listings yet
-    _last_match[id(session)] = {"at": now, "seen": _activity(session), "more": more}
-    if session.real:
-        _audit_if_due(session, now)
-    _housekeeping(session, now)
-
-
 def _beat(session: DemoSession) -> None:
     """One beat for real accounts (TRUST.md #131), taking the session's lock itself, phase by phase, so no save, tap or
-    page waits behind matching or the audit: under the lock the timers, the due check (as _match_if_due's) and the
+    page waits behind matching or the audit: under the lock the timers, the due check (_due) and the
     run's start (DemoSession.match_begin: what it reads, the board as a read-only snapshot); without it the
     Matchmaker's own work (match_compute); under it again the run applied through the Warden's checks against the board
     as it is then (match_apply) and the audit's inputs copied (audit_inputs); without it the audit (audit_report). A
@@ -4453,8 +3776,9 @@ def separation_problems(app: DemoSession = None, demo: DemoSession = None) -> li
 
 def serve(port: int = 8000, host: str = "127.0.0.1") -> None:
     """Listen on loopback only (IPv4 and IPv6) unless a host is given (the hosted container). Real accounts' store
-    (BELONG_DB) goes to the account site's session (APP), with Stripe and Google when their keys are set; the demo
-    gets a store of its own in memory, with a key made for this start, so nothing a demo phone does is kept."""
+    (BELONG_DB) goes to the account site's session (APP), with Stripe and Google when their keys are set; the trust
+    page's and the message channel's session (SESSION) gets a store of its own in memory, with a key made for this
+    start, so nothing done there is kept."""
     global _admin_path, _bound_host, GOOGLE
     os.umask(0o077)  # every file the server makes is its own user's alone, the accounts' database first
     _bound_host = host
@@ -4484,9 +3808,9 @@ def serve(port: int = 8000, host: str = "127.0.0.1") -> None:
             pass  # no IPv6 loopback on this machine
     where = f"http://localhost:{port}" if host == "127.0.0.1" else f"{host}:{port}"
     lock = "   password required" if os.environ.get("BELONG_PASSWORD") else ""
-    demo = ("on " + ", ".join(sorted(demo_hosts()))) if demo_hosts() else \
-        "off (set BELONG_DEMO_HOSTS)" if _env_list("BELONG_HOSTS") else f"at {where}/demo"
-    print(f"Account site at {where}   demo {demo}{lock}   (Ctrl+C to stop)", flush=True)
+    trust = ("on " + ", ".join(sorted(demo_hosts()))) if demo_hosts() else \
+        "off (set BELONG_DEMO_HOSTS)" if _env_list("BELONG_HOSTS") else f"at {where}/demo/trust"
+    print(f"Account site at {where}   trust page {trust}{lock}   (Ctrl+C to stop)", flush=True)
     print(f"Sign-in page: {site_origin()}/signin.html   Continue with Google: " + ("on" if GOOGLE else "off (no "
           "GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET)") + "   real accounts: " + APP._matchmaker_label() + ", "
           + ("OpenAI's model agent" if isinstance(APP.llm, OpenAIAgent) else "the rule-based agent"),

@@ -2,16 +2,14 @@
 // Styled from the Belong design system (NavLink, the wordmark, surface-nav-blur).
 (function () {
   const LINKS = [
-    { href: "/demo", label: "Demo" },
     { href: "/demo/trust", label: "Trust and security" },
-    { href: "/demo/inspector", label: "Inspector" },
     { href: "/demo/trust/TRUST.md", label: "Technical details" },
   ];
   const here = location.pathname.replace(/\/+$/, "") || "/";
 
   const style = document.createElement("style");
   // Every part has a class of its own (site-nav-...) and the button and links start from all: unset, so no
-  // page's styles reach them: demo.html's own .menu dropdown once dragged this button out of the bar.
+  // page's styles reach them: a page's own .menu dropdown once dragged this button out of the bar.
   style.textContent = `
     nav.site-nav { all: unset; display: block; position: sticky; top: 0; z-index: 20;
       background: var(--surface-nav-blur); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px);
@@ -40,7 +38,6 @@
       .site-nav .site-nav-links a.site-nav-link.on { border-bottom-color: var(--border-subtle); color: var(--text-accent); }
       .site-nav.open .site-nav-links { display: flex; }
     }
-    body.single .site-nav { display: none; }  /* one phone on its own (demo.html ?phone=...) */
   `;
   document.head.appendChild(style);
 
@@ -48,7 +45,7 @@
   nav.className = "site-nav";
   nav.setAttribute("aria-label", "Site");
   nav.innerHTML = `<div class="site-nav-inner">
-      <a class="site-nav-home" href="/demo"><img class="wordmark on-light" src="/ds/logo/belong-wordmark-small-ink.svg" alt="Belong"><img class="wordmark on-dark" src="/ds/logo/belong-wordmark-small-cream.svg" alt="Belong"></a>
+      <a class="site-nav-home" href="/demo/trust"><img class="wordmark on-light" src="/ds/logo/belong-wordmark-small-ink.svg" alt="Belong"><img class="wordmark on-dark" src="/ds/logo/belong-wordmark-small-cream.svg" alt="Belong"></a>
       <button class="site-nav-menu" type="button" aria-expanded="false">Menu</button>
       <div class="site-nav-links">${LINKS.map(l => {
         const on = l.href === here || (l.also || []).includes(here);

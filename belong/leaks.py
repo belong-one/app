@@ -997,14 +997,24 @@ def leak_report(board, introductions: list, followups: list, receipts: list,
         elif first_owner.setdefault(lid, version.owner) != version.owner:
             find("R6", f"listing id {lid} was taken by another person's listing")
 
-    # R5: notification opt-ins
-    broadened = {}
+    # R5: notification opt-ins, each read from the listing as it was when the question went (its board change)
+    broadened, boards_then = {}, {}
+
+    def listing_then(fu):
+        change = _change_of(fu)
+        if change is None:
+            return listings.get(fu["person_id"]), None
+        if change not in boards_then:
+            boards_then[change] = {v.person_id: v for v in board.as_of(change)}
+        return boards_then[change].get(fu["person_id"]), change
+
     for fu in followups:
-        l = listings.get(fu["person_id"])
+        l, change = listing_then(fu)
         if fu["question_id"] == "broaden":
             # The opt-in question itself: once, and only while close matches were off.
             broadened[fu["person_id"]] = broadened.get(fu["person_id"], 0) + 1
-            was_off = any(v.person_id == fu["person_id"] and not v.notify_close for v in board.history())
+            was_off = (l is not None and not l.notify_close) if change is not None else \
+                any(v.person_id == fu["person_id"] and not v.notify_close for v in board.history())
             if broadened[fu["person_id"]] > 1 or not was_off:
                 find("R5", f"'include close matches?' sent to {fu['person_id']} again, or with close matches on")
         elif l is not None and not l.notify_questions:

@@ -201,7 +201,7 @@ class IncludeCloseMatches(unittest.TestCase):
 
 class AuditR5(unittest.TestCase):
     BROADEN = {"person_id": "pf", "question_id": "broaden", "phrase": "", "offer_add": "", "seek_add": "", "pay": "",
-               "question_text": "No matches yet. Want to include close matches?", "board_change": 1}
+               "question_text": "No matches yet. Want to include close matches?", "board_change": 2}  # both listed
 
     def test_the_audit_allows_one_include_close_matches_question(self):
         w, board = repair_board(customer_close=False, fixer_questions=False)
@@ -213,6 +213,22 @@ class AuditR5(unittest.TestCase):
         followups = [self.BROADEN, self.BROADEN, {**self.BROADEN, "person_id": "pc"}]
         r5 = [f for f in leak_report(board, [], followups, [], [], set(), 20, 3)["findings"] if f["audit"] == "R5"]
         self.assertEqual(len(r5), 2, r5)  # the second to pf; the one to pc, whose close matches were on
+
+    def test_each_question_is_read_against_its_listing_as_it_was_when_it_went(self):
+        """A question sent while its listing took questions stays fine once they turn questions off; an "include close
+        matches?" sent while close matches were on is found even though they were off at an earlier version."""
+        w, board = repair_board(customer_close=False, fixer_questions=True)
+        out = w.exit_followup(FollowUp("pf", "age_range"), board)
+        self.assertIsNotNone(out)
+        self.assertTrue(w.admit(person("pf"), replace(board.listing("pf"), version=2, notify_questions=False),
+                                board).accepted)
+        report = leak_report(board, [], [out.to_dict()], [], [], set(), 20, 3)
+        self.assertTrue(report["ok"], report["findings"])
+        self.assertTrue(w.admit(person("pc"), replace(board.listing("pc"), version=2, notify_close=True),
+                                board).accepted)
+        late = {**self.BROADEN, "person_id": "pc", "board_change": board.changes}  # close matches on by then
+        r5 = [f for f in leak_report(board, [], [late], [], [], set(), 20, 3)["findings"] if f["audit"] == "R5"]
+        self.assertEqual(len(r5), 1, r5)
 
     def test_the_audit_catches_questions_and_close_matches_nobody_opted_in_to(self):
         w, board = repair_board(customer_close=False, fixer_questions=False)

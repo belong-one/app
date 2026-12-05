@@ -5460,6 +5460,8 @@ def _judge_entry_problems(entry, listing: Listing, watched: _Watched, strict: bo
     out = [f"it carries {k!r}" for k in entry if k not in _JUDGE_ENTRY_KEYS]
     if entry.get("kind", "") not in (*MATCH_KINDS, ""):
         out.append("its kind isn't one of the fixed kinds")
+    elif entry.get("kind", "") != (match_kind(listing) or ""):
+        out.append("its kind isn't the one its listing shows")  # never a hidden kind, read by the Warden's own rule
     x = entry.get("exactness", 0.5)
     try:
         own = round(min(1.0, max(0.0, float(listing.exactness))), 2)

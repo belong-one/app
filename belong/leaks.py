@@ -320,6 +320,15 @@ def _shown(listing, key):
     return f.value if f is not None and f.visibility == SHOWN else None
 
 
+def _kind_shown(listing) -> str:
+    """Its own copy of how a listing's kind of match is read from what it shows: the shown kind if it is a fixed one,
+    else "other" when it shows both phrases, else "" (a hidden kind is never read)."""
+    kind = _shown(listing, "kind")
+    if isinstance(kind, str) and kind in MATCH_KINDS:
+        return kind
+    return "other" if _shown(listing, "seeking") is not None and _shown(listing, "offering") is not None else ""
+
+
 def _about(key) -> str:
     """"me", "them" or "both" for an open detail's key; "" otherwise."""
     about, sep, name = str(key).partition(":")
@@ -3131,6 +3140,8 @@ def _entry_problems(watch, entry, version, change: int, strict: bool = False) ->
     out = [f"it carries {k!r}, which a request never does" for k in entry if k not in _ENTRY_KEYS]
     if entry.get("kind", "") not in (*MATCH_KINDS, ""):
         out.append("its kind isn't one of the fixed kinds")
+    elif entry.get("kind", "") != _kind_shown(version):
+        out.append("its kind isn't the one its owner shows")
     x = entry.get("exactness", 0.5)
     try:
         own = min(1.0, max(0.0, float(version.exactness)))

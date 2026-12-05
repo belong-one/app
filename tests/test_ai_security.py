@@ -112,6 +112,8 @@ class TheAuditOfWhatTheAIIsSent(unittest.TestCase):
         self.assertTrue(any("isn't its owner's" in f for f in planted(
             lambda s, e: e.update(description=s["request"]["listings"][other]["description"]))))
         self.assertTrue(any("exactness" in f for f in planted(lambda s, e: e.update(exactness=0.5000001))))
+        self.assertTrue(any("kind" in f for f in planted(lambda s, e: e.update(kind="dating"))))
+        self.assertTrue(any("kind" in f for f in planted(lambda s, e: e.update(kind=""))))
         # Each text goes as its owner wrote it: one that differs only in its capitals is not its owner's.
         self.assertTrue(any("isn't its owner's" in f for f in planted(
             lambda s, e: e.update(description=e["description"].lower()))))
@@ -449,11 +451,12 @@ class TheWardensCheckBeforeARequestGoes(unittest.TestCase):
                 lambda s, e: e.update(exactness=0.9),
                 lambda s, e: e.update(description=e["description"] + " and more"),  # words its listing never wrote
                 lambda s, e: e.update(description=e["description"].lower()),  # not as its listing wrote it
+                lambda s, e: e.update(kind="dating"),  # a kind its listing doesn't show
         ):
             self.assertFalse(planted(refused))
         self.assertFalse(w.exit_judge_request(request, None, board))  # a request the Matchmaker didn't keep
         self.assertFalse(w.exit_judge_request(request, {**labels, mine: labels[theirs]}, board))  # the wrong listing
-        self.assertEqual([r.result for r in w.receipts if r.check == "judge_request"][-12:], ["fail"] * 12)
+        self.assertEqual([r.result for r in w.receipts if r.check == "judge_request"][-13:], ["fail"] * 13)
         # A label of any other shape than the Matchmaker's own opaque one never goes, whatever it says.
         for new in ("sternwerkoptics1", "night owl", "Jonas", "ab1", "c01", "c" * 12 + "1"):
             sent = copy.deepcopy(request)

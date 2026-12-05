@@ -4615,9 +4615,11 @@ class Warden:
         held = bool(intro.held_pair) and yes is True
         # Verified people only, again at a yes to an introduction (Belong staff can remove a verification by hand,
         # DemoSession.remove_verification, after the match went out): a yes counts only while it still holds both
-        # ways on the board as it is now. The same public receipt as holders only's, whatever the Warden found.
+        # ways on the board as it is now. The same public receipt as holders only's, whatever the Warden found. A
+        # listing deleted since is read as it was last (Marketboard.listing keeps it, and its person as they are now),
+        # so deleting one's own listing never takes the other person's yes past this check.
         verified = yes is True and not passing and isinstance(board, Marketboard) \
-            and intro.person_a in board and intro.person_b in board \
+            and board.ever_held(intro.person_a) and board.ever_held(intro.person_b) \
             and (board.listing(intro.person_a).verified_only or board.listing(intro.person_b).verified_only)
         if (held or verified) and not passing:
             # Through holders only: a yes counts only while both people still hold every badge the match was first

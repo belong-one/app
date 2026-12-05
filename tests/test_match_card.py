@@ -382,6 +382,35 @@ console.log(JSON.stringify({ asked, ask, drawn: texts(root), status: status.text
         self.assertEqual(old["asked"], 0)
         self.assertIn("Your changes aren't live yet", old["drawn"])
 
+    def test_a_read_out_when_the_person_clicks_is_dropped_and_a_fresh_read_follows(self):
+        body = self.PROFILE + r"""
+await opened("save_listing");
+host(result({ note: "n", listing: SAVED }));
+timers.filter(t => t.ms === 2000).pop().f();      /* the card's own read goes out, and isn't answered yet */
+const old = calls().pop();
+find(root, e => e.tag === "button" && e.textContent === "Save changes").on.click();
+await tick();
+await answerLast({ structuredContent: { note: "n", listings: [SAVED] } });  /* still as drawn: the start goes */
+const start = calls().pop();
+host({ jsonrpc: "2.0", id: start.id, result: { structuredContent: { listing: { listing_id: "L1", live: true, active: true } } } });
+await tick(); await tick();
+host({ jsonrpc: "2.0", id: old.id, result: { structuredContent: { note: "n", listings: [SAVED] } } });  /* from before */
+await tick(); await tick();
+const names = calls().map(c => c.params.name);
+const fresh = names[names.length - 1] === "listings" && names.lastIndexOf("start_matching") < names.length - 1;
+if (fresh) await answerLast({ structuredContent: { note: "n", listings: [{ ...SAVED, changes_not_live: false }] } });
+console.log(JSON.stringify({ names, fresh, drawn: texts(root), save: hasButton("Save changes") }));
+"""
+        got = self.run_card(body)
+        self.assertEqual(got["names"], ["listings", "listings", "start_matching", "listings"])
+        self.assertTrue(got["fresh"])
+        self.assertNotIn("Your changes aren't live yet", got["drawn"])
+        self.assertFalse(got["save"])
+        # The rule taken away (no read owed while one is out): no read follows the start and Save changes stays.
+        old = self.run_card(body, swap=("if (refreshing) owed = true; else refresh();", "if (!refreshing) refresh();"))
+        self.assertFalse(old["fresh"])
+        self.assertTrue(old["save"])
+
     def test_start_matching_pause_and_withdraw_results_draw_the_listing_as_it_now_stands(self):
         got = self.run_card(self.PROFILE + r"""
 await opened("start_matching");

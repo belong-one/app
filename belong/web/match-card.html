@@ -94,10 +94,13 @@ body { background: transparent; background-image: none; padding: 0; }
    id alone. Belong refusing it shows one fixed line, never its reasons, and the button stays. Once Belong starts it, a
    card of that one listing becomes its matches card.
 
-   A profile card shows its listings as they are now, not as its result first had them (a result can be old: the host
-   may draw a card again from it, and the AI may change the listing after it): it asks the host for them again
-   (listings, for that one listing) soon after it is shown, at once after anything the card itself does and when the
-   person comes back to it, and on the matches card's schedule while it is on screen. A listing no longer on Belong
+   A profile card reads its listings again rather than keep them as its result first had them (a result can be old: the
+   host may draw a card again from it, and the AI may change the listing after it, through a call the card never hears
+   of): it asks the host for them again (listings, for that one listing) two seconds after it is shown, at once after
+   anything the card itself does (a read already out then is dropped and the new one goes as soon as it settles) and
+   when the person comes back to it, and on the matches card's schedule while it is on screen (from every 30 seconds,
+   slowing to every 5 minutes while nothing changes, stopping after 15 minutes and then saying how to see the latest).
+   So a change made outside the card shows at its next read, which can be minutes away. A listing no longer on Belong
    (withdrawn, or reset) shows one fixed line in place of the card, as a matches card does.
 
    A matches result heads each of the person's live listings (named from what it shows, and whether it is matching)
@@ -136,6 +139,8 @@ const FIRST_WAIT = 30000, LONGEST_WAIT = 300000, STOP_AFTER = 900000, FIRST_LOOK
 const LATE = new Error("no answer yet");
 let nextId = 1, timer = null, wait = FIRST_WAIT, shownAt = 0, stopped = false, listed = false, whole = false;
 let real = false, selfStarted = false, refreshing = false, focusAfter = null, filter = {}, listings = [];
+/* asked counts the card's own actions on a profile; owed marks a read asked for while another was out. */
+let asked = 0, owed = false;
 let line = null, stale = false, tornDown = false, onScreenTold = false;
 const questions = [];  /* Belong's questions about the listings the card heads (a matches result's own) */
 const questionState = new Map();  /* listing id + question id -> "out", "done" or "sent" */
@@ -428,7 +433,7 @@ function settleStart(id, result) {
   const l = profiles.get(id);
   if (l && isDetail(got) && got.listing_id === id) {
     const next = { ...l };
-    for (const k of ["live", "active", "entry"]) if (k in got) next[k] = got[k];
+    for (const k of ["live", "active", "entry", "changes_not_live"]) if (k in got) next[k] = got[k];
     profiles.set(id, next);
   }
   return null;
@@ -939,7 +944,8 @@ function later() {
   timer = setTimeout(refresh, wait);
 }
 /* One refresh at a time; a host that doesn't answer in time counts as one that refused, and the wait grows. A profile
-   card reads its listings again; a matches card the person's matches and live listings. */
+   card reads its listings again; a matches card the person's matches and live listings. A read asked for while one was
+   out (after something the person did in the card) goes as soon as that one settles. */
 async function refresh() {
   timer = null;
   if (stopped || refreshing || line) return;
@@ -952,6 +958,13 @@ async function refresh() {
     wait = Math.min(wait * 2, LONGEST_WAIT);
   }
   refreshing = false;
+  if (owed && !stopped && !line && !tornDown) {
+    owed = false;
+    if (timer) { clearTimeout(timer); timer = null; }
+    refresh();
+    return;
+  }
+  owed = false;
   later();
 }
 async function refreshMatches() {
@@ -985,12 +998,16 @@ async function refreshMatches() {
 /* A profile card's listings as Belong has them now (listings: for its one listing, else all the person's listings, as
    the card's own result had them). A listing gone (Belong answers there is no such listing, or the answer lacks every
    listing the card showed) puts one fixed line in place of the card and asks for nothing more; a changed listing is
-   drawn as it now is, and what the card said about an earlier click on it gives way to where it now stands. */
+   drawn as it now is, and what the card said about an earlier click on it gives way to where it now stands. A read sent
+   before something the person did in the card is dropped when it comes (it may be from before that), and the read
+   owed since goes in its place. */
 async function refreshProfiles() {
+  const at = asked;
   const ids = profileOrder.slice();
   const one = ids.length === 1 ? ids[0] : null;
   const r = await within(request("tools/call", { name: "listings", arguments: one ? { listing_id: one } : {} }),
                          REFRESH_WAIT, true);
+  if (at !== asked) return;  /* sent before the person's action: the read owed since goes next */
   if (mode !== "profile" || line || tornDown) return;  /* it became a matches card, or said its line, meanwhile */
   let next = null, gone = false;
   if (r && r.isError) gone = !!one && ((r.content || [])[0] || {}).text === "No such listing.";
@@ -1019,7 +1036,8 @@ async function refreshProfiles() {
   wait = FIRST_WAIT;
   show();
 }
-/* After anything the card itself does on a profile: its listings again at once, and the asking again starts over. */
+/* After anything the card itself does on a profile: its listings again at once (or as soon as a read already out
+   settles, that read being dropped), and the asking again starts over. */
 function again() {
   if (mode !== "profile" || line || tornDown) return;
   stopped = false;
@@ -1027,7 +1045,8 @@ function again() {
   wait = FIRST_WAIT;
   if (stale) { stale = false; render(); }
   if (timer) { clearTimeout(timer); timer = null; }
-  if (!refreshing) refresh();
+  asked++;
+  if (refreshing) owed = true; else refresh();
 }
 /* Draws the card, and tells the AI a card is on screen the first time one is (and never when none is). */
 function show() {

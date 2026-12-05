@@ -23,8 +23,9 @@ those replies carries a fixed note (AI_CARDS_SHOWN, AI_PROFILE_SHOWN) that it is
 instead of writing it out again. start_matching and pause_listing link the card too, so a host draws the listing as it
 now stands after them (their replies say only where it stands: the card reads the whole listing through listings before
 it draws it), and withdraw, whose card says in one fixed line that the listing is no longer on Belong. A profile card
-reads its listing again (listings) while it is on screen, so it never stays as an older reply had it. The card may call answer, match, listings, start_matching (Start matching, on the
-person's own click), answer_question, and match_card_refresh (marked for it alone, visibility ["app"], so hosts keep it
+reads its listing again (listings) while it is on screen, on a schedule that slows while nothing changes and stops after
+15 minutes, so a change made outside it shows at its next read. The card may call answer, match, listings,
+start_matching (Start matching, on the person's own click), answer_question, and match_card_refresh (marked for it alone, visibility ["app"], so hosts keep it
 from the model) for all the person's own matches and live listings again. Every card read passes Warden.exit_ai_card
 first.
 
@@ -127,10 +128,11 @@ START_RULE = (" To start matching, a listing needs, shown: seeking (who they're 
 # What the listing tools' descriptions say about the card (the replies say it too, in AI_PROFILE_SHOWN's fixed words).
 PROFILE_ON_SCREEN = (" Where the person's app shows Belong's cards, the listing's profile is on screen there once "
                      "has_profile is true: never write it out as a table, say one short line.")
-# What start_matching's, pause_listing's and withdraw's descriptions say about the card they link: it shows the listing
-# as it now stands (the card reads it again), so the AI's one short line agrees with it.
-PROFILE_NOW = (" Where the person's app shows Belong's cards, the card shows the listing as it now stands: say one short "
-               "line.")
+# What start_matching's, pause_listing's and withdraw's descriptions say about the card they link: it reads the listing
+# from Belong before it draws it (their replies say only where it stands), and may draw nothing (an app that won't run
+# the card's calls), so the AI's one short line says where the listing stands either way.
+PROFILE_NOW = (" Where the person's app shows Belong's cards, the card draws the listing once it has read it from "
+               "Belong: say one short line on where the listing stands.")
 
 _listing_schema = copy.deepcopy(UPDATE_LISTING_TOOL["input_schema"])
 for _key in ("separate_listing", "new_listing"):  # a connected AI saves one listing at a time

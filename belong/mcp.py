@@ -53,7 +53,14 @@ UI_EXTENSION = "io.modelcontextprotocol/ui"
 UI_MIME = "text/html;profile=mcp-app"
 CAPABILITIES = {"tools": {"listChanged": False}, "resources": {"listChanged": False},
                 "extensions": {UI_EXTENSION: {"mimeTypes": [UI_MIME]}}}
-RESOURCE_NOT_FOUND = -32002
+RESOURCE_NOT_FOUND = -32002  # the older versions' code for a resource that isn't there
+RESOURCE_NOT_FOUND_MODERN = -32602  # 2026-07-28's (server/resources: Invalid Params)
+# 2026-07-28: every result carries resultType ("complete": no further input asked for), and a cacheable one (discover,
+# the lists, a read) how long it stays fresh and whether it may be shared across accounts. A list of tools depends on
+# what the connection was given, so it is private and read again each time; the card is the same text for everyone (its
+# address names it), so it is public; discover and the empty lists hold nothing of anyone's.
+CACHE = {"server/discover": (300_000, "public"), "tools/list": (0, "private"), "resources/list": (300_000, "public"),
+         "resources/templates/list": (300_000, "public"), "resources/read": (300_000, "public")}
 HEADER_MISMATCH = -32020
 UNSUPPORTED_VERSION = -32022
 _ENCODED = re.compile(r"=\?base64\?([A-Za-z0-9+/=]*)\?=")
@@ -230,12 +237,13 @@ def handle(headers, body: bytes, issuer: str, check_token, tools, all_scopes=(),
     elif method == "resources/read":
         uri = params.get("uri")
         known = {r["uri"] for r in getattr(tools, "resources", None) or []}
+        missing = RESOURCE_NOT_FOUND_MODERN if modern else RESOURCE_NOT_FOUND
         if not isinstance(uri, str) or uri not in known:
-            return 200, [], _error(mid, RESOURCE_NOT_FOUND, "Resource not found")
+            return 200, [], _error(mid, missing, "Resource not found")
         account_id = account_of(grant, params)
         result = tools.read_resource(account_id, grant, uri)
         if result is None:
-            return 200, [], _error(mid, RESOURCE_NOT_FOUND, "Resource not found")
+            return 200, [], _error(mid, missing, "Resource not found")
         if audit is not None:
             audit(account_id, "resources/read", {"uri": uri}, result)
     elif method == "tools/call":
@@ -256,4 +264,8 @@ def handle(headers, body: bytes, issuer: str, check_token, tools, all_scopes=(),
             audit(account_id, name, args, result)
     else:
         return (404 if modern else 200), [], _error(mid, -32601, "Method not found")
+    if modern and isinstance(result, dict):  # added after every check: what the Warden let out is unchanged
+        result = {**result, "resultType": "complete"}
+        if method in CACHE:
+            result["ttlMs"], result["cacheScope"] = CACHE[method]
     return 200, [], {"jsonrpc": "2.0", "id": mid, "result": result}

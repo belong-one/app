@@ -87,7 +87,9 @@ class Cards(unittest.TestCase):
         self.assertLess(text.index(warden_module.AI_CARD_CSP), text.index("<script"))
         self.assertIn("--accent-default", text)  # the design tokens are written in
         self.assertNotIn("@font-face", text)
-        self.assertEqual(warden_module.ai_card_problems(reply["result"], {}), [])
+        # The Warden's check is on what it let out (the contents); the 2026-07-28 era's protocol fields go on after it.
+        self.assertEqual(set(reply["result"]) - {"contents"}, {"resultType", "ttlMs", "cacheScope"})
+        self.assertEqual(warden_module.ai_card_problems({"contents": reply["result"]["contents"]}, {}), [])
         for word in ("Odile", "Pia", "Ribeira", "Bonfim", "kiln"):
             self.assertNotIn(word, text)
         self.assertEqual(a20(self.s), [])
@@ -100,6 +102,32 @@ class Cards(unittest.TestCase):
         self.assertEqual(reply["error"]["code"], mcp.RESOURCE_NOT_FOUND)
         _, _, reply = self.a.raw("resources/read", {"uri": URI}, era="modern", headers={"Mcp-Name": "ui://x"})
         self.assertEqual(reply["error"]["code"], mcp.HEADER_MISMATCH)
+
+    def test_the_2026_07_28_era_gets_its_result_fields_and_older_eras_are_unchanged(self):
+        """2026-07-28: every result carries resultType "complete", and a cacheable one (discover, the lists, a read)
+        ttlMs and cacheScope; the card is public (the same text for everyone), the tool list private. A resource that
+        isn't there is -32602 there and -32002 in the older eras. The card's text is the Warden's, unchanged."""
+        modern = lambda method, params=None, headers=None: self.a.raw(method, params or {}, era="modern", headers=headers)[2]
+        read = modern("resources/read", {"uri": URI}, {"Mcp-Name": URI})["result"]
+        self.assertEqual((read["resultType"], read["ttlMs"], read["cacheScope"]), ("complete", 300_000, "public"))
+        self.assertEqual(read["contents"], self.read(self.a)[2]["result"]["contents"])  # the same card, as let out
+        tools = modern("tools/list")["result"]
+        self.assertEqual((tools["resultType"], tools["ttlMs"], tools["cacheScope"]), ("complete", 0, "private"))
+        for method in ("server/discover", "resources/list", "resources/templates/list"):
+            got = modern(method)["result"]
+            self.assertEqual(got["resultType"], "complete", method)
+            self.assertIsInstance(got["ttlMs"], int, method)
+            self.assertGreaterEqual(got["ttlMs"], 0, method)
+            self.assertEqual(got["cacheScope"], "public", method)
+        call = modern("tools/call", {"name": "account", "arguments": {}}, {"Mcp-Name": "account"})["result"]
+        self.assertEqual(call["resultType"], "complete")
+        self.assertNotIn("ttlMs", call)  # a tool's answer is not cacheable
+        gone = modern("resources/read", {"uri": "ui://belong/other"}, {"Mcp-Name": "ui://belong/other"})
+        self.assertEqual(gone["error"]["code"], -32602)
+        legacy = self.read(self.a)[2]["result"]
+        self.assertEqual(set(legacy), {"contents"})  # the older eras get exactly what they always did
+        self.assertNotIn("resultType", self.a.raw("tools/list")[2]["result"])
+        self.assertEqual(self.a.raw("resources/read", {"uri": "ui://belong/other"})[2]["error"]["code"], -32002)
 
     def test_refresh_gives_all_the_persons_own_matches_and_live_listings_as_the_phone_shows_them(self):
         got = self.a.data("match_card_refresh")

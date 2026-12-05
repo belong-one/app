@@ -240,7 +240,7 @@ let account = null;    // their username, for the chip (GET /me/state), best eff
 const ui = {
   nav: "belong", selected: null, filter: "all", sort: "needs", menu: false, csOpen: false, csShut: false, page: null, editing: null, gear: false, gearConfirm: false,
   focusPane: "listings", search: "", thread: null, reactOpen: null, drafts: {}, heldMain: null, filledPrompt: null, openMatches: {}, dialog: null, focusNext: null, caretEnd: false,
-  resetScroll: null, justShown: null, drafting: null, parked: null, greets: [], deciding: {}, cRelevant: false, cSending: null, tSending: {}, cSeen: null, seen: {}, oppSeen: {}, notesRead: notesReadLoad(), phone: { screen: "belong" },
+  resetScroll: null, justShown: null, drafting: null, parked: null, greets: [], deciding: {}, ages: {}, cRelevant: false, cSending: null, tSending: {}, cSeen: null, seen: {}, oppSeen: {}, notesRead: notesReadLoad(), phone: { screen: "belong" },
   concierge: { pinned: true, open: true, x: null, y: null, h: null, fw: null, fh: null }, held: [],
   // The chat's own cards: which listing cards are open in place, which one asks before it deletes, the matches said yes
   // to on this visit (their card stays to show how it goes), and an opportunity card's picks.
@@ -635,8 +635,10 @@ function questionCard(l, q) {
   const a = q.answer || { type: "yes_no" }, k = `${l.id}-${q.question_id}`;
   let controls;
   if (a.type === "age_range") {
-    const [lo, hi] = (l.wants && l.wants.default) || ["", ""];
-    controls = `<div class="row"><input class="input" id="fu-min-${esc(k)}" type="number" value="${esc(lo)}" min="18" max="99" aria-label="From age"><span class="body-s secondary">to</span><input class="input" id="fu-max-${esc(k)}" type="number" value="${esc(hi)}" min="18" max="99" aria-label="To age"></div>
+    // What they typed stays through every redraw until it is answered (ui.ages); else the listing's default ages.
+    const [lo, hi] = (l.wants && l.wants.default) || ["", ""], typed = ui.ages[k] || {};
+    const box = (end, v, label) => `<input class="input" id="fu-${end}-${esc(k)}" type="number" value="${esc(typed[end] !== undefined ? typed[end] : v)}" min="18" max="99" aria-label="${label}" data-on-input="age-typed" data-k="${esc(k)}" data-end="${end}">`;
+    controls = `<div class="row">${box("min", lo, "From age")}<span class="body-s secondary">to</span>${box("max", hi, "To age")}</div>
       <button class="btn secondary sm" style="margin-top: var(--space-3)" data-act="answer-ages" data-lid="${esc(l.id)}" data-q="${esc(q.question_id)}">Answer</button>`;
   } else {
     controls = `<div class="row"><button class="btn secondary sm" data-act="answer" data-lid="${esc(l.id)}" data-q="${esc(q.question_id)}" data-yes="1">Yes</button><button class="btn secondary sm" data-act="answer" data-lid="${esc(l.id)}" data-q="${esc(q.question_id)}" data-yes="0">No</button></div>
@@ -2248,7 +2250,8 @@ const ACTS = {
   "decide": el => decide(el.dataset.id, el.dataset.yes === "1"),
   "answer": el => act("answer", { listing_id: el.dataset.lid, question_id: el.dataset.q, answer: { yes: el.dataset.yes === "1" } }),
   "answer-ages": el => { const k = `${el.dataset.lid}-${el.dataset.q}`, lo = $("fu-min-" + k), hi = $("fu-max-" + k);
-    act("answer", { listing_id: el.dataset.lid, question_id: el.dataset.q, answer: { min: +(lo && lo.value), max: +(hi && hi.value) } }); },
+    return act("answer", { listing_id: el.dataset.lid, question_id: el.dataset.q, answer: { min: +(lo && lo.value), max: +(hi && hi.value) } })
+      .then(ok => { if (ok) delete ui.ages[k]; }); },
   // From the chat, a chat with a match opens on the dashboard's Found (the chat has no threads of its own yet).
   // A window sized for a chat, from the click itself; if a blocker stops it, the link opens the chat as links do.
   "pop-chat": (el, e) => {
@@ -2329,6 +2332,7 @@ const INPUTS = {
   "proof-text": el => { (ui.proofText = ui.proofText || {})[el.dataset.ref] = el.value; },
   "proof-link": el => { (ui.proofLink = ui.proofLink || {})[el.dataset.ref] = el.value; },
   "draft": el => { ui.drafts[el.dataset.id] = el.value; },
+  "age-typed": el => { (ui.ages[el.dataset.k] = ui.ages[el.dataset.k] || {})[el.dataset.end] = el.value; },
   "edit-value": el => { if (ui.editing) ui.editing.value = el.value; },
   "search": el => { ui.search = el.value; render(); },
   "birthday": el => { ui.birthday = el.value; },

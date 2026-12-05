@@ -197,6 +197,26 @@ class OutOfOrder(_Page, unittest.TestCase):
         self.assertEqual(out["progress"], "Ready to start matching")
         self.assertTrue(out["start"])
 
+    # ---- typing through a redraw ----
+    def test_ages_typed_into_a_question_stay_through_a_redraw_until_answered(self):
+        view = json.loads(json.dumps(self.ada))
+        l = view["listings"][0]
+        lid = l["id"]
+        l["followups"] = [{"question_id": "q-age", "question_text": "What ages would you like to meet?", "answer": {"type": "age_range"}}]
+        l["wants"] = {"default": [30, 40]}
+        k = f"{lid}-q-age"
+        out = self.run_page(f"""{self.DASH}
+  env.type("fu-min-{k}", "28"); env.type("fu-max-{k}", "45");
+  const again = JSON.parse(JSON.stringify(env.view())); again.version = "v2"; env.view = () => again; await env.advance(6000);
+  out.kept = [env.el("fu-min-{k}").value, env.el("fu-max-{k}").value];
+  env.ctx.document.querySelector('[data-act="answer-ages"]').click(); await env.advance(10);
+  out.post = env.calls.filter(c => c.url === "/me/do/answer").map(c => c.body.answer);
+  const third = JSON.parse(JSON.stringify(env.view())); third.version = "v3"; env.view = () => third; await env.advance(6000);
+  out.after = [env.el("fu-min-{k}").value, env.el("fu-max-{k}").value];""", view)
+        self.assertEqual(out["kept"], ["28", "45"])
+        self.assertEqual(out["post"], [{"min": 28, "max": 45}])
+        self.assertEqual(out["after"], ["30", "40"])   # answered: back to what the listing says
+
 
 if __name__ == "__main__":
     unittest.main()

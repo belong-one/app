@@ -422,9 +422,9 @@ const realTransport = {
     if (!r.ok) return { error: data.error || "That didn't work. Try again." };
     return data;
   },
-  async act(name, body) {
+  async act(name, body, opts = {}) {
     const r = await fetch("/me/do/" + encodeURIComponent(name), { method: "POST", credentials: "same-origin",
-      headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
+      headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}), ...(opts.keepalive ? { keepalive: true } : {}) });
     const data = await r.json().catch(() => ({}));
     if (r.status === 401) { location.replace(data.signin || "/"); return { error: "Sign in first." }; }
     if (r.status === 500) return { error: HELD_NOTE, held: true };  // the view refused: the last good one stays
@@ -1919,21 +1919,34 @@ function select(id) { ui.selected = id; ui.page = null; ui.editing = null; ui.dr
 // Say yes: green at once, and the choice goes straight away. Not now: the card blinks red and fades, and only then does the
 // choice go (and the card leave). Pressing again while that plays does nothing.
 const DECLINE_MS = 1000, YES_MS = 900;
-// Each card on its own (two answered in a row both play); a page put back meanwhile (the tour's checkpoints) drops any
-// Not now still waiting to go.
+// Each card on its own (two answered in a row both play); a page put back meanwhile (the tour's checkpoints) or a switch
+// to another transport (the tour left for the real account, or the other way) drops any Not now still waiting to go.
+// A page closed while a Not now plays sends it on the way out (sendDeclines), so the red blink is never a choice lost.
 function decide(id, yes) {
   if (ui.deciding[id]) return;
-  const mine = ui.deciding[id] = { yes, at: now() };
+  const mine = ui.deciding[id] = { yes, at: now() }, ep = epoch;
   if (yes) ui.chatKept[id] = true;
   render();
   const clear = () => { if (ui.deciding[id] === mine) { delete ui.deciding[id]; render(); } };
   if (yes) { act("decide", { intro_id: id, yes: true }); setTimeout(clear, YES_MS); }
   else setTimeout(async () => {
-    if (ui.deciding[id] !== mine) return;
+    if (ui.deciding[id] !== mine || epoch !== ep) return;
+    if (mine.sent) { clear(); return; }
+    mine.sent = true;
     const before = cardTops();
     await act("decide", { intro_id: id, yes: false }); clear();
     slideUp(before);
   }, DECLINE_MS);
+}
+// The page is going away (closed, reloaded, another address): each Not now still playing goes now, kept alive past the
+// page by the browser (keepalive), and only on the real account's transport.
+function sendDeclines() {
+  if (tourOn) return;
+  for (const [id, d] of Object.entries(ui.deciding)) {
+    if (d.yes || d.sent) continue;
+    d.sent = true;
+    transport.act("decide", { intro_id: id, yes: false }, { keepalive: true }).catch(() => {});
+  }
 }
 // Where each match card is on screen, so that when one leaves, the ones below it slide up into its place instead of
 // jumping there.
@@ -2493,6 +2506,7 @@ window.addEventListener("resize", () => {
 });
 document.addEventListener("visibilitychange", () => { if (!document.hidden) wake(); else schedule(); });
 window.addEventListener("focus", wake);
+window.addEventListener("pagehide", sendDeclines);
 // Back from another page out of the browser's memory: nothing from before is kept on screen; it is read again.
 window.addEventListener("pageshow", e => { if (e.persisted && !tourOn) { P = null; version = null; render(); if (!tourOn) wake(); } });
 
@@ -2500,7 +2514,7 @@ window.addEventListener("pageshow", e => { if (e.persisted && !tourOn) { P = nul
 async function startReal(opened = true, first = null) {
   tourOn = false; transport = realTransport; newEpoch();
   // (greets too: a greeting belongs to the chat it was offered in, and the tour's sample chat isn't this account's)
-  P = null; version = null; Object.assign(ui, { nav: "belong", selected: null, page: null, editing: null, drafting: null, parked: null, cSending: null, tSending: {}, drafts: {}, thread: null, seen: {}, oppSeen: {}, notesRead: notesReadLoad(), cSeen: null, greets: [], phone: { screen: "belong" }, mode: "chat", side: { pick: null, closed: false, known: {}, held: false, from: null } });
+  P = null; version = null; Object.assign(ui, { deciding: {}, nav: "belong", selected: null, page: null, editing: null, drafting: null, parked: null, cSending: null, tSending: {}, drafts: {}, thread: null, seen: {}, oppSeen: {}, notesRead: notesReadLoad(), cSeen: null, greets: [], phone: { screen: "belong" }, mode: "chat", side: { pick: null, closed: false, known: {}, held: false, from: null } });
   closeAll(); render();
   try { take(first || await realTransport.get(false)); lastPoll = now(); } catch (e) { toast("Belong couldn't be reached. Try again."); }
   ui.lastAgentLines = agentLines();
@@ -2554,7 +2568,7 @@ async function mount() {
 window.BelongApp = {
   ui, render, act, toast, startReal,
   get view() { return P; },
-  useTour(view, t) { tourOn = true; clearTimeout(pollTimer); transport = t; newEpoch(); P = view; version = null; account = null; ui.cSeen = agentLines(); ui.lastAgentLines = ui.cSeen; render(); },
+  useTour(view, t) { tourOn = true; clearTimeout(pollTimer); transport = t; newEpoch(); ui.deciding = {}; P = view; version = null; account = null; ui.cSeen = agentLines(); ui.lastAgentLines = ui.cSeen; render(); },
   setView(view) { P = view; afterChange(); },
   get transport() { return transport; },
   isDesk, assembling,

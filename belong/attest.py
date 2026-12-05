@@ -45,6 +45,7 @@ MATCHMAKER_FILES = [
     "matching/hybrid.py",  # the Matchmaker: structured bounds, the injected judge decides, the embedder orders
     "matchmaker_openai.py",  # that judge and embedder: models over OpenAI's API by default, outside matching/
     "models.py",  # which model answers each request (and each personal-agent use), and when one steps up
+    "vector_store.py",  # where the embedder's vectors are kept, as 32-bit floats, outside matching/
     "matching/intent.py",
     "matching/narrow.py",
 ]

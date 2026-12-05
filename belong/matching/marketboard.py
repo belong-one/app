@@ -41,6 +41,7 @@ class Marketboard:
         # What happened to each listing, by change number: (change, the new version, or None when it was
         # withdrawn). The audit rebuilds the board as it was at any change (as_of).
         self._events: dict[str, list] = {}
+        self._of_owner: dict[str, dict] = {}  # each listing's own owner (Listing.owner) -> its live listings' ids
         self.changes = 0  # goes up whenever a listing is added, updated or withdrawn
         self._counts = None  # (the change they were counted at, value_counts())
         # Which board this is: a snapshot carries its board's (snapshot), so a cache kept per (origin, changes) reads a
@@ -58,6 +59,7 @@ class Marketboard:
         snap._person_events = {k: list(v) for k, v in self._person_events.items()}
         snap._listings, snap._withdrawn = dict(self._listings), dict(self._withdrawn)
         snap._versions = {k: list(v) for k, v in self._versions.items()}
+        snap._of_owner = {k: dict(v) for k, v in self._of_owner.items()}
         snap._events = {k: list(v) for k, v in self._events.items()}
         snap.changes, snap._counts, snap.origin, snap.read_only = self.changes, self._counts, self.origin, True
         return snap
@@ -95,6 +97,10 @@ class Marketboard:
         if self._persons.get(person.id) != person:
             self._persons[person.id] = person
             self._person_events.setdefault(person.id, []).append((self.changes, person))
+        before = self._listings.get(listing.person_id)
+        if before is not None and before.owner != listing.owner:
+            self._of_owner.get(before.owner, {}).pop(listing.person_id, None)
+        self._of_owner.setdefault(listing.owner, {})[listing.person_id] = None
         self._listings[listing.person_id] = listing
         self._versions.setdefault(listing.person_id, []).append(listing)
         self._events.setdefault(listing.person_id, []).append((self.changes, listing))
@@ -153,6 +159,7 @@ class Marketboard:
         self._writable()
         self.changes += 1
         self._withdrawn[listing_id] = self._listings.pop(listing_id)
+        self._of_owner.get(self._withdrawn[listing_id].owner, {}).pop(listing_id, None)
         self._events.setdefault(listing_id, []).append((self.changes, None))
 
     def person(self, listing_id: str) -> Person:
@@ -171,6 +178,12 @@ class Marketboard:
     def listings(self, include_withdrawn: bool = False) -> list[Listing]:
         everything = {**self._withdrawn, **self._listings} if include_withdrawn else self._listings
         return [everything[k] for k in sorted(everything)]
+
+    def listings_of(self, owner: str) -> list[Listing]:
+        """The live listings whose own owner (Listing.owner) is this, in id order: the same as
+        [l for l in listings() if l.owner == owner], without reading the whole board (the entry check asks it for every
+        listing it admits)."""
+        return [self._listings[k] for k in sorted(self._of_owner.get(owner, ()))]
 
     def __contains__(self, listing_id: str) -> bool:
         return listing_id in self._listings

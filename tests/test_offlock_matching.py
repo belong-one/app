@@ -640,6 +640,16 @@ class TheBoardSnapshot(unittest.TestCase):
         self.assertFalse(snap.changed_since(la, snap.changes))
         self.assertTrue(s.board.changed_since(la, snap.changes))
 
+    def test_a_snapshot_lists_each_owners_listings_as_its_board_did(self):
+        s, (a, la), (b, lb) = world()
+        with s.lock:
+            owner = s.board.listing(la).owner
+            mine = [l.person_id for l in s.board.listings_of(owner)]
+            snap = s.board.snapshot()
+            s.delete_listing(a, la)
+        self.assertEqual([l.person_id for l in snap.listings_of(owner)], mine)
+        self.assertNotIn(la, [l.person_id for l in s.board.listings_of(owner)])
+
     def test_the_redactor_is_never_reused_across_boards_that_differ_at_one_change(self):
         s, (a, la), (b, lb) = world()
         with s.lock:

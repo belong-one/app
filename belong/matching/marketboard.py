@@ -161,9 +161,12 @@ class Marketboard:
         return self._persons[self._owners[listing_id]]
 
     def person_as_of(self, listing_id: str, change: int) -> Person:
-        """The person who owns the listing as they were right after change number `change` (for the audit)."""
+        """The person who owns the listing as they were right after change number `change` (for the audit). KeyError
+        if they weren't on the board yet then: nobody is read as they were before they joined."""
         then = [p for at, p in self._person_events[self._owners[listing_id]] if at <= change]
-        return then[-1] if then else self.person(listing_id)
+        if not then:
+            raise KeyError(listing_id)
+        return then[-1]
 
     def listings(self, include_withdrawn: bool = False) -> list[Listing]:
         everything = {**self._withdrawn, **self._listings} if include_withdrawn else self._listings

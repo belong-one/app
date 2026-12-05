@@ -69,6 +69,56 @@ class Store(unittest.TestCase):
         self.assertEqual(before, after)
         self.assertIsNone(server.SESSION.store, "importing the server opens no database")
 
+    def test_the_account_key_check_covers_the_sign_in_hashes(self):
+        """A store whose only keyed data is sign-in data (a password, a sign-in address, a Google id: all keyed
+        with the account key) refuses another key, so the wrong key never replaces the check."""
+        key = secrets.token_bytes(32)
+        for column, value in (("password", "scrypt$x"), ("login", "aa" * 32), ("google", "bb" * 32)):
+            store = AccountStore(":memory:")
+            self.addCleanup(store.close)
+            self.assertTrue(store.check_key(key))
+            aid = store.create({**FACTS, "door": "proof_of_work", "door_key": None}, NOW)
+            if column == "password":
+                store.set_password(aid, value, NOW)
+            elif column == "login":
+                store.set_login(aid, "odile@example.com", value)
+            else:
+                store.set_google(aid, value)
+            self.assertFalse(store.check_key(secrets.token_bytes(32)), column)
+            self.assertTrue(store.check_key(key), column)
+
+    def test_each_report_counts_one_try_even_after_a_newer_one(self):
+        """Overlapping polls around a new attempt can bring an older report back after a newer one was counted: it
+        isn't counted again."""
+        aid = self.store.create(FACTS, NOW)
+        ref = secrets.token_hex(16)
+        self.store._write("INSERT INTO payments(ref, account_id, kind, state, created_on) "
+                          "VALUES (?, ?, 'identity', 'open', '2026-11-15')", (ref, aid))
+        self.assertEqual(self.store.count_try(ref, "vr_a", 3), 1)
+        self.assertEqual(self.store.count_try(ref, "vr_b", 3), 2)
+        self.assertIsNone(self.store.count_try(ref, "vr_a", 3))  # the older report again: already counted
+        self.assertIsNone(self.store.count_try(ref, "vr_b", 3))
+        self.assertIsNone(self.store.count_try(ref, "vr_c vr_d", 3))  # never two at once
+        self.assertEqual(self.store.payment(ref)["tries"], 2)
+        self.assertEqual(self.store.count_try(ref, "vr_c", 3), 3)
+        self.assertIsNone(self.store.count_try(ref, "vr_d", 3))  # the cap
+        from belong.leaks import stripe_kept_problems
+        audit = lambda: [p for p in stripe_kept_problems({"db": self.store._db, "lock": self.store._lock})
+                         if "counted report" in p]
+        self.assertEqual(audit(), [])  # every counted report is a report id (A22)
+        self.store._write("UPDATE payments SET counted_vr='vr_a anything' WHERE ref=?", (ref,))
+        self.assertEqual(len(audit()), 1)
+
+    def test_a_payment_failing_another_constraint_isnt_called_a_document_conflict(self):
+        """Only the unique document index makes a payment fail as "document": an account gone meanwhile (a foreign
+        key) is an ordinary failure, and the row stays where it was."""
+        ref = secrets.token_hex(16)
+        self.store._write("INSERT INTO payments(ref, kind, state, created_on) VALUES (?, 'fee', 'open', '2026-11-15')",
+                          (ref,))
+        with self.assertRaises(StoreError):
+            self.store.apply_payment(ref, "open", "paid", NOW, account_id=secrets.token_hex(16))
+        self.assertEqual(self.store.payment(ref)["state"], "open")
+
     def test_only_the_token_hash_is_kept(self):
         aid = self.store.create(FACTS, NOW)
         token = self.store.new_session(aid, NOW)

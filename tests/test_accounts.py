@@ -15,7 +15,7 @@ from belong.clients import KNOWN_AIS
 from belong.demo import SMS_NOTE, DemoError, DemoSession
 from belong.doors import DoorError, solve, zero_bits
 from belong.matching.marketboard import Marketboard
-from belong.schema import DOORS, ID_CHECK, SHOWN, SIGN_UP_DOORS
+from belong.schema import DOORS, HIDDEN, ID_CHECK, SHOWN, SIGN_UP_DOORS
 from belong.warden import EntryResult, Warden, account_problem
 from tests.helpers import fld, listing, person, warden
 from tests.helpers import born
@@ -454,6 +454,51 @@ class GettingVerified(unittest.TestCase):
         self.assertTrue(mine.draft)
         self.assertNotIn(mine.id, s.board)
 
+    def test_a_relisted_listing_keeps_what_is_its_own(self):
+        """Its replacement keeps the person's choices (a hidden one for a detail not written yet included: hidden stays
+        hidden), its agent's conversation, what they said and told it about themselves, and the questions answered."""
+        s = session()
+        by_text(s, "A")
+        lid = live_listing(s, "A")
+        old = s.slots["A"].listing(lid)
+        old.choices["me:shoe size"] = HIDDEN  # not on the draft yet
+        old.agent_conversation.append({"role": "user", "content": "hi"})
+        old.said_before, old.about_me, old.about_me_hidden = ["earlier words"], [{"k": 1}], [{"k": 2}]
+        old.asked.add(("also_offer", "x"))
+        refuse = lambda self, person, listing, board: EntryResult(False, ["listing_schema"], ["a reason"])
+        with mock.patch.object(Warden, "recheck_account", refuse):
+            with self.assertRaises(DemoError):
+                s.get_verified("A", document="FR-9")
+        mine = s.slots["A"].listings[0]
+        self.assertNotEqual(mine.id, lid)
+        self.assertEqual(mine.choices.get("me:shoe size"), HIDDEN)
+        self.assertEqual(mine.agent_conversation, [{"role": "user", "content": "hi"}])
+        self.assertEqual((mine.said_before, mine.about_me, mine.about_me_hidden), (["earlier words"], [{"k": 1}], [{"k": 2}]))
+        self.assertIn(("also_offer", "x"), mine.asked)
+
+    def test_a_turn_running_on_a_relisted_listing_writes_only_to_its_own_conversation(self):
+        """The replacement gets a copy of the conversation, cut where the running turn began: the old turn's entries
+        never reach it, and what either turn appends or rolls back never touches the other's list."""
+        s = session()
+        by_text(s, "A")
+        lid = live_listing(s, "A")
+        old = s.slots["A"].listing(lid)
+        old.agent_conversation.append({"role": "user", "content": "settled"})
+        old.agent_busy, old.agent_turn_start = True, len(old.agent_conversation)  # a turn begins here
+        old.agent_conversation.append({"role": "user", "content": "half done"})
+        refuse = lambda self, person, listing, board: EntryResult(False, ["listing_schema"], ["a reason"])
+        with mock.patch.object(Warden, "recheck_account", refuse):
+            with self.assertRaises(DemoError):
+                s.get_verified("A", document="FR-9")
+        mine = s.slots["A"].listings[0]
+        self.assertNotEqual(mine.id, lid)
+        self.assertIsNot(mine.agent_conversation, old.agent_conversation)
+        self.assertEqual(mine.agent_conversation, [{"role": "user", "content": "settled"}])
+        self.assertFalse(mine.agent_busy)
+        old.agent_conversation.append({"role": "assistant", "content": "late reply"})
+        del old.agent_conversation[1:]  # the old turn's rollback
+        self.assertEqual(mine.agent_conversation, [{"role": "user", "content": "settled"}])
+
 
 class TheWardensRecheck(unittest.TestCase):
     """Warden.recheck_account: only bringing a listing in line with the ID check's facts skips the update limit."""
@@ -525,6 +570,21 @@ class ThePersonOnTheBoard(unittest.TestCase):
         self.assertEqual((board.person_as_of("ada-1", at), board.person_as_of("ada-2", at)), (stated, stated))
         self.assertTrue(w.withdraw(verified, "ada-2", board))
         self.assertEqual(board.person("ada-2"), verified)  # still readable for the audit once withdrawn
+
+    def test_nobody_is_read_at_a_change_before_they_joined(self):
+        """Before a person's first listing they weren't on the board: the audit never reads them then as they are
+        later (verified since, say), so an output claiming that change is checked against nobody."""
+        from belong.leaks import _verified_then
+        w, board = warden(), Marketboard()
+        self.assertTrue(w.admit(person("bea"), replace(listing("bea-1"), owner_id="bea"), board).accepted)
+        before = board.changes
+        ada = person("ada", verified=True)
+        self.assertTrue(w.admit(ada, replace(listing("ada-1"), owner_id="ada"), board).accepted)
+        with self.assertRaises(KeyError):
+            board.person_as_of("ada-1", before)
+        self.assertEqual(board.person_as_of("ada-1", board.changes), ada)
+        self.assertFalse(_verified_then(board, "ada-1", before))
+        self.assertTrue(_verified_then(board, "ada-1", board.changes))
 
 
 class Endpoints(unittest.TestCase):

@@ -216,6 +216,9 @@ class _NotAllowedThere(Exception):
     (badges.COUNTRY_REFUSAL) without the proof being sent anywhere."""
 
 
+NAME_SENT = "name_sent"  # proof_checks: the keyed digest of the ID check's name an examine request carried
+
+
 class _NameGone(Exception):
     """A proof sent while the applicant's own ID check stood in for an identity document's photo, whose ID check gives no
     name any more (their verification ended, or the ID check is off): it goes back to waiting for proof, its proof
@@ -578,7 +581,10 @@ class Chat(list):
         return got[1]
 
     def seqs(self) -> list:
-        return [self.seq_of(e) for e in self]
+        out = [self.seq_of(e) for e in self]
+        if len(self._seqs) > len(self):  # entries taken out (del, pop, remove, a slice): their records go with them
+            self._seqs = {id(e): self._seqs[id(e)] for e in self}
+        return out
 
 
 class _MainChat(Chat):
@@ -608,9 +614,11 @@ class _MainChat(Chat):
             for x in e:
                 self._stamp(x)
         else:
-            seq = self.seq_of(self[i])  # in the old entry's place in the order things were said
+            old = self[i]
+            seq = self.seq_of(old)  # in the old entry's place in the order things were said
             e = self._kept(e)
             super().__setitem__(i, e)
+            self._seqs.pop(id(old), None)  # the old entry's record goes with it
             self._seqs[id(e)] = (e, seq)
 
 
@@ -634,6 +642,8 @@ class _Listing:
         self.chat = []
         self.agent_conversation = []  # the agent's own history for this listing
         self.agent_busy = False
+        # While busy: where the running turn began in agent_conversation, or None before it took anything in (_relist).
+        self.agent_turn_start = None
         self.draft = None
         # Whether the phone shows this listing's profile: from the first time it's live or its draft is ready, for
         # good (DemoSession._has_profile). Until then the phone shows only the chat with their agent.
@@ -2397,6 +2407,20 @@ class DemoSession:
         again.draft, again.chat, again.prefs, again.own_prefs = mine.draft, mine.chat, mine.prefs, mine.own_prefs
         again.badge = mine.badge  # never dropped: that would open the listing to everyone without asking
         again.has_profile = mine.has_profile
+        # What belongs to the listing rather than its live id goes with it: their choices of shown or hidden (a hidden
+        # one for a detail not written yet included: hidden stays hidden), the agent's conversation the chat shows,
+        # what they said (where a must comes from), what they told it about themselves, the questions already
+        # answered, and where it came from.
+        again.choices = dict(mine.choices)
+        # A copy, never the same list: a turn still running on the old listing goes on writing only to its own, and
+        # the copy stops where that turn began, so nothing half done of it comes along.
+        conversation = mine.agent_conversation
+        cut = mine.agent_turn_start if mine.agent_busy and mine.agent_turn_start is not None else len(conversation)
+        again.agent_conversation = list(conversation[:cut])
+        again.said_before, again.ideally_since = list(mine.said_before), dict(mine.ideally_since)
+        again.about_me, again.about_me_hidden = list(mine.about_me), list(mine.about_me_hidden)
+        again.asked = set(mine.asked)
+        again.origin, again.from_opportunity = mine.origin, mine.from_opportunity
         again.entry = None
         st.listings[st.listings.index(mine)] = again
         if st.current == mine.id:
@@ -2693,7 +2717,8 @@ class DemoSession:
         out = self.warden.exit_ai_redirect(url, pending.redirect_uri, pending.issuer)
         if out is None:
             raise DemoError("Belong couldn't finish connecting.")
-        self._ai_record("redirect", out, redirect_uri=pending.redirect_uri, issuer=pending.issuer)
+        self._ai_record("redirect", out, redirect_uri=pending.redirect_uri, issuer=pending.issuer,
+                        state=pending.state)
         line = f"Connected {label}" + (f", which calls itself {view['self_named']}" if view["self_named"] else "")
         self._ai_told(account_id, "ai_connected", line)
         slot = self.seats.get(account_id)
@@ -2716,15 +2741,17 @@ class DemoSession:
         out = self.warden.exit_ai_redirect(url, pending.redirect_uri, pending.issuer)
         if out is None:
             raise DemoError("Belong couldn't finish that.")
-        self._ai_record("redirect", out, redirect_uri=pending.redirect_uri, issuer=pending.issuer)
+        self._ai_record("redirect", out, redirect_uri=pending.redirect_uri, issuer=pending.issuer,
+                        state=pending.state)
         return out
 
-    def ai_error_redirect(self, url: str, redirect_uri: str, issuer: str):
+    def ai_error_redirect(self, url: str, redirect_uri: str, issuer: str, state=None):
         """An authorize request refused back to a known AI's own address, as Warden.exit_ai_redirect lets it out (None:
-        the refusal shows on Belong's own page instead). Lock held."""
+        the refusal shows on Belong's own page instead). state: what the AI sent with its request, kept with the record
+        for the audit (A19: the return carries it back exactly). Lock held."""
         out = self.warden.exit_ai_redirect(url, redirect_uri, issuer)
         if out is not None:
-            self._ai_record("redirect", out, redirect_uri=redirect_uri, issuer=issuer)
+            self._ai_record("redirect", out, redirect_uri=redirect_uri, issuer=issuer, state=state)
         return out
 
     def ai_token(self, form: dict, issuer: str, peer=None) -> dict:
@@ -2912,6 +2939,12 @@ class DemoSession:
             mine = st.listing(self.new_listing(slot))
             mine.origin = "ai"  # made by their own AI (TRUST.md #133)
         before = {f["key"]: f.get("visibility") for f in (mine.draft or {}).get("fields", [])}
+        # Each value as it stood before, by key, and every value that was hidden anywhere on this listing: a hidden
+        # value saved again under another name, shown, is made shown all the same (open details aren't carried over).
+        values_of = lambda v: {canonical(x) for x in (v if isinstance(v, list) else [v]) if isinstance(x, str) and x}
+        before_values = {f["key"]: values_of(f.get("value")) for f in (mine.draft or {}).get("fields", [])}
+        hidden_before = set().union(*(values_of(f.get("value")) for f in (mine.draft or {}).get("fields", [])
+                                      if f.get("visibility") == HIDDEN))
         suggested_before = {(x["key"], canonical(x["value"])) for x in self._info_pending(st)}
         mine.chat.append({"from": "me", "text": message, "via": label})
         kept_ideally = draft.get(KEPT_IDEALLY, [])
@@ -2930,7 +2963,9 @@ class DemoSession:
                 mine.show_requests[key] = time.time() + self.SHOW_REQUEST_SECONDS
         made = sorted(k for k, f in fields.items() if f.get("visibility") == SHOWN and (
             before.get(k) == HIDDEN or (k not in before and FIELD_REGISTRY.get(k) is not None
-                                        and FIELD_REGISTRY[k].default == HIDDEN)))
+                                        and FIELD_REGISTRY[k].default == HIDDEN)
+            or (values_of(f.get("value")) - (before_values.get(k, set()) if before.get(k) == SHOWN else set()))
+            & hidden_before))
         # What this save suggested for their info, told in the same fixed words as a listing's agent (_suggested_line).
         suggested = self._suggested_line([x for x in self._info_pending(st)
                                           if (x["key"], canonical(x["value"])) not in suggested_before])
@@ -3965,7 +4000,7 @@ class DemoSession:
             entry = ({"from": "main", "text": text, "typed": typed.strip()[:2000]} if via_main
                      else {"from": "me", "text": text})
             listing.chat.append(entry)
-            listing.agent_busy = True
+            listing.agent_busy, listing.agent_turn_start = True, None
             listing.offers = []  # what the phone offered is let go: their agent builds on the draft as it stands
             generation, llm = self.generation, self.llm
             name, band, conversation = st.name, st.person.age_band, listing.agent_conversation
@@ -3988,6 +4023,7 @@ class DemoSession:
                     "answers": self._answers(listing)}
             knows = llm is not None and "said" in inspect.signature(llm.respond).parameters
             gender = self._gender_kw(llm, st)
+            start = listing.agent_turn_start = len(conversation)
 
         reply = draft = None
         with usage.metering() as meter:  # what the model's calls use, for their plan's allowance
@@ -4002,11 +4038,18 @@ class DemoSession:
                     with self.lock:
                         if self.llm is llm and not self.real:  # real accounts: this turn only (TRUST.md #132)
                             self.llm, self.agent_status = None, f"Rule-based agent: {e}"
+                except Exception:  # any other failure: the offline agent replies below, and the listing is never left busy
+                    reply = draft = None
+                    del conversation[start:]  # nor anything half done in the conversation
 
         with self.lock:
             if st.deleted or generation != self.generation:
                 return  # the demo was reset while the agent was thinking
             listing.agent_busy = False
+            if listing not in st.listings:  # deleted or replaced while it was replying: nothing is written to it, and no
+                self._used_today(st)  # separate listing is started from it; its turn still counts on their allowance
+                st.used += meter.tokens
+                return
             if reply is None:
                 # The offline agent reads only what the person typed, never a model's words.
                 shown = len(listing.chat)
@@ -4472,7 +4515,7 @@ class DemoSession:
         if not agent.depends(mine.draft, changes):
             return  # nothing else says what they replaced: nothing for their agent to bring in line
         mine.chat.append({"from": "change", "text": agent.change_line(changes)})
-        mine.agent_busy = True
+        mine.agent_busy, mine.agent_turn_start = True, None
         self._spawn(lambda: self._consistency_turn(slot, mine.id, changes))
 
     @staticmethod
@@ -4546,6 +4589,7 @@ class DemoSession:
             chosen_before = dict(mine.choices)
             in_use = self.details_in_use()
             text, start = edit_message(changes, agent.rereads(saved, changes), agent.reviews(saved, changes)), len(conversation)
+            mine.agent_turn_start = start
             gender = self._gender_kw(llm, st)  # known, like their name and age band (agent_llm.who_line)
         reply = draft = None
         # A turn the app starts for them, on their own change: it counts on their plan's allowance like any other.
@@ -4861,10 +4905,13 @@ class DemoSession:
                 self.slots[s].receipts += self._for_phone(receipts)
         if intro is None:
             failed = [r["check"] for r in receipts if r["result"] == "fail"]
+            # The board's change count too: a check that reads other listings (a crowd of hidden details) can pass
+            # once the board changes, so the pair is tried again then (_still_held).
             if failed != ["proposal_current"]:
-                self.held_back[pair] = (self._versions(p), tuple(failed), self.clock.now())
-            if "approach_limit" in failed:
-                self.at_limit.update({p.person_a: self.clock.now(), p.person_b: self.clock.now()})
+                self.held_back[pair] = (self._versions(p), tuple(failed), self.clock.now(), self.board.changes)
+            if "approach_limit" in failed:  # only the side that is full waits; the other is still introduced to others
+                self.at_limit.update({x: self.clock.now() for x in (p.person_a, p.person_b)
+                                      if self.warden.at_approach_limit(x)})
             self._event("blocked", f"Introduction {self._name(p.person_a)} + {self._name(p.person_b)} held back",
                         f"Failed: {', '.join(failed)}", receipts=receipts, slots=slots)
             return None
@@ -5207,11 +5254,12 @@ class DemoSession:
 
     def _still_held(self, p: Proposal) -> bool:
         """Held back before and nothing changed: neither listing was updated, and (for the daily
-        introduction limit) less than an hour of demo time has passed, so it isn't sent again yet."""
+        introduction limit) less than an hour of demo time has passed, or (for any other check) nothing on the board
+        has changed, so it isn't sent again yet."""
         held = self.held_back.get(frozenset((p.person_a, p.person_b)))
         if held is None or held[0] != self._versions(p):
             return False
-        return self._within_hour(held[2]) if "approach_limit" in held[1] else True
+        return self._within_hour(held[2]) if "approach_limit" in held[1] else held[3] == self.board.changes
 
     def _within_hour(self, when) -> bool:
         if not when:
@@ -5326,6 +5374,8 @@ class DemoSession:
         mine = st.listing(listing_id)
         if not any(q["question_id"] == question_id for q in mine.followups):
             raise DemoError("No such question.")
+        if mine.agent_busy:  # a yes being worded meanwhile (_reword_and_save) is answered once, never twice
+            raise DemoError("Your agent is still replying. Try again once it has.")
         listing = self.board.listing(mine.id)
         text, exactness, fields = listing.intent_text, listing.exactness, list(listing.fields)
         # An answer that lacks the value its question needs is refused, never filled in with a default.
@@ -5339,38 +5389,48 @@ class DemoSession:
             text += f" Aged {lo} or older." if hi >= 99 else f" Aged {lo} to {hi}."
             fields = list(agent.with_wants_age(tuple(fields), f"{lo}-{hi}"))  # recorded on the listing too
         question = next(q for q in mine.followups if q["question_id"] == question_id)
+        # A question is used up only once its answer has taken: if the Warden refuses the update (the day's update
+        # limit, say), the refusal is said, it stays on the card to answer again later, and nothing changed.
         if question_id == "broaden" and answer.get("yes"):
-            # A yes turns on close matches and questions together (the app's one switch). The question is used up only
-            # once that's done: if the Warden refuses the update (the day's update limit, say), it stays on the card,
-            # to answer again later, and nothing changed.
+            # A yes turns on close matches and questions together (the app's one switch).
             self.set_prefs(slot, mine.id, {"notify_close": True, "notify_questions": True})
-        mine.followups = [q for q in mine.followups if q["question_id"] != question_id]
-        mine.asked.add((question_id, question.get("about", "")))
-        if question_id == "broaden":
-            if answer.get("yes"):
+        if question_id == "broaden" or (question_id == "also_offer" and not answer.get("yes")):
+            self._use_question(mine, question)
+            if question_id == "broaden" and answer.get("yes"):
                 mine.chat.append({"from": "agent", "text": "You said yes, so you'll hear about close matches too. "
                                                            "They're one-way: the other person isn't told."})
-            return
-        if question_id == "also_offer" and not answer.get("yes"):
-            self.declined.add((mine.id, question.get("about", "")))  # now the other person may be asked
+            elif question_id == "also_offer":
+                self.declined.add((mine.id, question.get("about", "")))  # now the other person may be asked
             return  # nothing changes for this listing, and nobody is told who said no
+        if question_id == "also_offer" and self.llm is not None and not self._paused(st):
+            # The wording has to match too ("Selling..." isn't right once it's free). The agent rewords it first, and
+            # the whole update goes live in one step, before matching sees it, built on the listing as it is then.
+            mine.agent_busy, mine.agent_turn_start = True, None
+            self._spawn(lambda: self._reword_and_save(slot, mine.id, question))
+            return
         updated = replace(listing, intent_text=text, exactness=exactness, fields=tuple(fields),
                           updated_at=self.clock.now(), version=listing.version + 1)
+        note = None
         if question_id == "also_offer":
-            old_pay = updated.get("pay").value if updated.get("pay") else None
-            updated = agent.also_offer(updated, question["offer_add"], self.clock.now(), question["seek_add"],
-                                       question.get("pay", ""))
-            new_pay = updated.get("pay").value if updated.get("pay") else None
-            note = "You said yes, so I've updated your listing to match" + (
-                f": the price is now {new_pay}." if new_pay and new_pay != old_pay else ".")
-            if self.llm is not None and not self._paused(st):
-                # The wording has to match too ("Selling..." isn't right once it's free). The agent
-                # rewords it first, and the whole update goes live in one step, before matching sees it.
-                mine.agent_busy = True
-                self._spawn(lambda: self._reword_and_save(slot, mine.id, updated, question["question_text"], note))
-                return
-            mine.chat.append({"from": "agent", "text": note})
+            updated, note = self._also_offered(listing, question)
         self._save_answer(st, mine, updated)
+        self._use_question(mine, question)
+        if note:
+            mine.chat.append({"from": "agent", "text": note})
+
+    @staticmethod
+    def _use_question(mine: _Listing, question: dict) -> None:
+        mine.followups = [q for q in mine.followups if q["question_id"] != question["question_id"]]
+        mine.asked.add((question["question_id"], question.get("about", "")))
+
+    def _also_offered(self, listing, question: dict) -> tuple:
+        """A yes to "Would you also offer this?" on the listing as it is: (the update, the note that says so)."""
+        old_pay = listing.get("pay").value if listing.get("pay") else None
+        updated = agent.also_offer(listing, question["offer_add"], self.clock.now(), question["seek_add"],
+                                   question.get("pay", ""))
+        new_pay = updated.get("pay").value if updated.get("pay") else None
+        return updated, "You said yes, so I've updated your listing to match" + (
+            f": the price is now {new_pay}." if new_pay and new_pay != old_pay else ".")
 
     def _spawn(self, fn) -> None:
         """Run slow agent work off the session lock (tests set run_inline to run it directly)."""
@@ -5379,9 +5439,10 @@ class DemoSession:
         else:
             threading.Thread(target=fn, daemon=True).start()
 
-    def _reword_and_save(self, slot: str, listing_id: str, updated, question_text: str, note: str) -> None:
+    def _reword_and_save(self, slot: str, listing_id: str, question: dict) -> None:
         """After a yes that changes the terms, the person's agent rewords the headline and description to
-        match what they agreed to; then the whole update is checked by the Warden and goes live."""
+        match what they agreed to; then the whole update, built on the listing as it is live by then (a pause or a
+        change of who may see it meanwhile stands), is checked by the Warden and goes live."""
         with self.lock:
             st = self.slots.get(slot) or self.handed_back.get(slot)  # handed back meanwhile: still their update
             if st is None:
@@ -5389,13 +5450,15 @@ class DemoSession:
             generation, llm = self.generation, self.llm
             mine = st.listing(listing_id)
             name, band, conversation = st.name, st.person.age_band, mine.agent_conversation
-            self._sync_draft(mine, updated)  # the agent sees the listing as it will be
+            self._sync_draft(mine, self._also_offered(self.board.listing(listing_id), question)[0])  # the agent sees
+            # the listing as it will be
             current = {**copy.deepcopy(mine.draft or {"fields": []}), "choices": dict(mine.choices)}
             headline_vis = mine.choices.get("headline", SHOWN)  # a headline they hid stays hidden
             in_use = self.details_in_use()
             said = self._said(mine)  # what they typed, never this turn: the app writes it
             gender = self._gender_kw(llm, st)  # known, like their name and age band (agent_llm.who_line)
-        ask = (f'Belong asked me: "{question_text}" and I said yes. Update my listing so its headline and '
+            start = mine.agent_turn_start = len(conversation)
+        ask = (f'Belong asked me: "{question["question_text"]}" and I said yes. Update my listing so its headline and '
                "description describe what I agreed to now. Keep everything else as it is, and keep "
                "separate_listing false.")
         draft = None
@@ -5408,12 +5471,19 @@ class DemoSession:
                     _, draft = self._agent_call(st, llm.respond, conversation, ask, name, band, current, in_use=in_use, **gender)
             except AgentUnavailable:
                 pass
+            except Exception:  # any other failure: the update goes on without new wording, never leaving them waiting
+                draft = None
+                del conversation[start:]  # nor anything half done in the conversation
         with self.lock:
             self._used_today(st)
             st.used += meter.tokens  # its notice, if any, follows the answer's own line below
             if st.deleted or generation != self.generation or listing_id not in {l.id for l in st.listings}:
                 return
             mine.agent_busy = False
+            live = self.board.listing(listing_id)
+            if live is None:
+                return  # no longer on the board: nothing to update
+            updated, note = self._also_offered(live, question)  # on what is live now, never the copy it began from
             if draft and not draft.get("separate"):
                 words = {f["key"]: f["value"] for f in draft["fields"] if f.get("value")}
                 fields = tuple(replace(f, value=words["headline"]) if f.key == "headline" and words.get("headline") else f
@@ -5423,11 +5493,19 @@ class DemoSession:
                 updated = replace(updated, fields=fields, intent_text=draft.get("intent_text") or updated.intent_text)
                 if updated.get("headline"):
                     note += f" It now reads “{updated.get('headline').value}”."
+            try:
+                self._save_answer(st, mine, updated)
+            except DemoError as e:  # refused: logged, the question stays on the card, and nothing changed
+                del conversation[start:]  # the agent's wording of a yes that didn't go through is not kept as done
+                mine.chat.append({"from": "agent", "text": str(e)})  # said, as it is without a model agent
+                return
+            if any(q["question_id"] == question["question_id"] for q in mine.followups):
+                self._use_question(mine, question)
             mine.chat.append({"from": "agent", "text": note})
             self._charge(st, 0, mine.chat)
-            self._save_answer(st, mine, updated)
 
     def _save_answer(self, st, mine, updated) -> None:
+        """An answer's update, checked by the Warden like any other; a refusal raises, so nothing is used up."""
         start = len(self.warden.receipts)
         result = self.warden.admit(st.person, updated, self.board)
         receipts = self._receipts_since(start, st.slot)
@@ -5437,6 +5515,8 @@ class DemoSession:
         self._event("in" if result.accepted else "blocked", f"{st.name}'s answer updated their listing",
                     "Re-checked by the Warden like any update." if result.accepted else "; ".join(result.problems),
                     receipts=receipts, slots=[st.slot])
+        if not result.accepted:
+            raise DemoError(self._refusal(result))
 
     # -- 5. decisions --------------------------------------------------------------
 
@@ -5859,17 +5939,21 @@ class DemoSession:
             generation, llm = self.generation, self.llm
             name, band, conversation = st.name, st.person.age_band, st.info_conversation
             so_far = your_info.info_so_far(st.info)
-        added_rows, refused, reply, removals, saved = [], [], None, [], []
+        added_rows, refused, reply, removals, saved, unmatched = [], [], None, [], [], []
         info_now = [dict(i) for i in st.info]
         if llm is not None and hasattr(llm, "info_respond"):
             def save(args):
                 rows, no = your_info.items_from_model(args, info_now)
                 added_rows.extend(rows)
                 refused.extend(no)
-                out = your_info.removals_from_model(args, info_now)
+                # One at a time, as the main agent's update_info reads them: one that takes out nothing is named, to
+                # the model and in the reply, never dropped silently.
+                out, missed = your_info.removals_each(args, info_now)
                 removals.extend(out)
+                unmatched.extend(missed)
                 saved.append(True)
-                return your_info.save_result(rows, no, info_now) + (f" Taken out: {len(out)}." if out else "")
+                return your_info.save_result(rows, no, info_now) + (f" Taken out: {len(out)}." if out else "") + (
+                    f" Not in their info, so not taken out: {', '.join(map(repr, missed))}." if missed else "")
             with usage.metering() as meter:  # what the model's calls use, for their plan's allowance
                 try:
                     reply = self._agent_call(st, llm.info_respond, conversation, text, name, so_far, save)
@@ -5887,9 +5971,9 @@ class DemoSession:
             ruled = reply is None
             if ruled:  # the rule-based agent, or the model is unavailable
                 added_rows = your_info.items_from_rules(text, name, band, agent.words_in_use(self.details_in_use()))
-                refused = []
+                refused, unmatched = [], []
             added, gone = self._apply_info(st, added_rows, removals)
-            words = your_info.info_reply(reply, added, refused, gone, bool(saved))
+            words = your_info.info_reply(reply, added, refused, gone, bool(saved), unmatched)
             st.info_chat.append({"from": "agent", "text": words, "added": bool(added or gone)})
             # The rule-based agent's turn counts by estimate (usage.estimate), so the allowance works the same.
             self._charge(st, tokens + (usage.estimate(text, words) if ruled else 0), st.info_chat)
@@ -6346,20 +6430,22 @@ class DemoSession:
         unchanged. Exactly its three fields."""
         if set(args) != main_agent.BADGE_PLACE_ARGS:
             raise DemoError("That isn't how a badge's place is set.")
-        st, account = self._badge_holder(slot)
-        mine = {r["ref"] for r in self._public_applications(st, account)}
-        if args.get("ref") not in mine:
-            raise DemoError(badges_module.NO_APPLICATION)
-        try:
-            self.badge_public_place(slot, args["ref"], args.get("country"), args.get("region"))
-        except DemoError:
-            if not args.get("region"):
-                raise
-            # A region its card can't take yet (its country's list not looked up or shown): the country now, and the
-            # region they said once the list is there (_apply_place_wishes), so one ask is enough.
-            self.badge_public_place(slot, args["ref"], args.get("country"), None)
-            self._keep_place_wish(st, args["ref"], args.get("country"), args.get("region"))
-            self._apply_place_wishes()  # the country's list may be there already: the region goes on now
+        with self.lock:  # off the lock in the model's tool callback: every step below needs it, as the card's tap has
+            self._main_check(slot, generation)
+            st, account = self._badge_holder(slot)
+            mine = {r["ref"] for r in self._public_applications(st, account)}
+            if args.get("ref") not in mine:
+                raise DemoError(badges_module.NO_APPLICATION)
+            try:
+                self.badge_public_place(slot, args["ref"], args.get("country"), args.get("region"))
+            except DemoError:
+                if not args.get("region"):
+                    raise
+                # A region its card can't take yet (its country's list not looked up or shown): the country now, and
+                # the region they said once the list is there (_apply_place_wishes), so one ask is enough.
+                self.badge_public_place(slot, args["ref"], args.get("country"), None)
+                self._keep_place_wish(st, args["ref"], args.get("country"), args.get("region"))
+                self._apply_place_wishes()  # the country's list may be there already: the region goes on now
         done.append("I noted where you hold that badge; its card shows what proves it there once Belong has looked it "
                     "up.")
         return "Done: its card now shows what proves it there once Belong has looked it up."
@@ -6861,15 +6947,19 @@ class DemoSession:
 
     def _keep_proof_request(self, request: dict, app=None) -> None:
         with self.lock:
-            rec = proof_check.kept(request, self._proof_audit_key, app)
-            self.proof_requests.append(rec)
-            del self.proof_requests[:-500]
-            if set(request) == set(proof_check.ANSWERS_KEYS):
-                self.proof_found.append({"of": rec, "found": self._badge_moment("answers_request", rec)})
-                del self.proof_found[:-500]
-            elif set(request) == set(proof_check.EXAMINE_KEYS):  # its checklist judged by the badge's own then
-                self.proof_found.append({"of": rec, "found": self._badge_moment("examine_request", rec)})
-                del self.proof_found[:-500]
+            self._kept_proof_request(request, app)
+
+    def _kept_proof_request(self, request: dict, app=None) -> None:
+        """Call with the lock held: one request to Belong's proof checker, kept for the audit without the proof (A30)."""
+        rec = proof_check.kept(request, self._proof_audit_key, app)
+        self.proof_requests.append(rec)
+        del self.proof_requests[:-500]
+        if set(request) == set(proof_check.ANSWERS_KEYS):
+            self.proof_found.append({"of": rec, "found": self._badge_moment("answers_request", rec)})
+            del self.proof_found[:-500]
+        elif set(request) == set(proof_check.EXAMINE_KEYS):  # its checklist judged by the badge's own then
+            self.proof_found.append({"of": rec, "found": self._badge_moment("examine_request", rec)})
+            del self.proof_found[:-500]
 
     def _expire_proofs(self) -> None:
         """Call with the lock held: a proof held badges.PROOF_HOLD_HOURS without a decision is dropped and its
@@ -6940,6 +7030,11 @@ class DemoSession:
                     if generation != self.generation:
                         return decided
                     real_now = self._real_now()
+                    if not gone and (sent or {}).get(NAME_SENT) is not None:  # sent on their ID check's name: it
+                        now_name = self._applicant_name(k[0], k[1])  # still has to be theirs as the verdict lands
+                        gone = now_name is None or not hmac.compare_digest(
+                            proof_check.digest(self._proof_audit_key, proof_check.VERIFIED_NAME, now_name),
+                            sent[NAME_SENT])
                     if gone:  # sent on their ID check's name, which it no longer gives: back to waiting for proof
                         self.badges.public_proof_back(k[0], k[1], proof_id)
                         self._badge_progress_of(k[0], k[1])
@@ -6954,7 +7049,8 @@ class DemoSession:
                         verdict = proof_check.read_answers(answer, n_questions)
                     else:  # with the number of checklist items the request carried, never more
                         verdict = proof_check.read_verdict(answer, real_now[:10], n_items,
-                                                           {k: v for k, v in (sent or {}).items() if k != "items"})
+                                                           {k: v for k, v in (sent or {}).items()
+                                                            if k not in ("items", NAME_SENT)})
                         part = proof_check.verdict_part(answer, verdict) if verdict is not None else None
                     if verdict is None:
                         if not failed:
@@ -7011,18 +7107,23 @@ class DemoSession:
                 raise _NameGone()  # nothing is sent: never checked without what stood in for the identity document
             verified_name = self.warden.exit_verified_name(held_name, p["kinds"], bool(p.get("id_photo")), held_name) \
                 if held_name is not None else None
-        items = (p.get("place") or {}).get("checklist") if place is not None else p.get("checklist")
-        ereq = proof_check.examine_request(p["name"], p["kinds"], p["lapses"], notes, p["text"], p["photo"], p["mime"],
-                                           p.get("severity"), items, [] if place is not None else p.get("where"),
-                                           p.get("id_photo"), p.get("id_mime"), p.get("together") is True,
-                                           p.get("link"), page, place, verified_name)
+            items = (p.get("place") or {}).get("checklist") if place is not None else p.get("checklist")
+            ereq = proof_check.examine_request(p["name"], p["kinds"], p["lapses"], notes, p["text"], p["photo"],
+                                               p["mime"], p.get("severity"), items,
+                                               [] if place is not None else p.get("where"), p.get("id_photo"),
+                                               p.get("id_mime"), p.get("together") is True, p.get("link"), page, place,
+                                               verified_name)
+            # Kept in the same hold that read the name, so a name dropped (_drop_name_requests) is never kept after
+            self._kept_proof_request(ereq, proof_check.digest(self._proof_audit_key, "app", k[0], k[1]))
+            # the name sent, as its keyed digest only: the verdict counts only while the ID check still gives it
+            name_sent = proof_check.digest(self._proof_audit_key, proof_check.VERIFIED_NAME, verified_name) \
+                if verified_name is not None else None
         page = None
         verified_name = held_name = None
-        self._keep_proof_request(ereq, proof_check.digest(self._proof_audit_key, "app", k[0], k[1]))
         sent = {"proof": list(ereq["proof"]), "together": ereq["together"], "photo": True if ereq["photo"] else None,
                 "id_photo": True if ereq["id_photo"] else None, "items": len(ereq["checklist"]),
                 "text": True if ereq["text"] else None, "link": True if ereq["link"] else None,
-                proof_check.VERIFIED_NAME: True if ereq[proof_check.VERIFIED_NAME] else None}
+                proof_check.VERIFIED_NAME: True if ereq[proof_check.VERIFIED_NAME] else None, NAME_SENT: name_sent}
         return checker("examine", ereq), sent
 
     def _research_notes(self, checker, name, kinds) -> str:
@@ -7041,8 +7142,8 @@ class DemoSession:
                 raise proof_check.ProofCheckUnavailable("no research")
             with self.lock:
                 self._proof_research[rkey] = notes
-                self.research_digests.append(proof_check.digest(
-                    self._proof_audit_key, "research", notes[:proof_check.RESEARCH_MAX]))
+                self.research_digests.append([str(name), proof_check.digest(
+                    self._proof_audit_key, "research", notes[:proof_check.RESEARCH_MAX])])  # whose notes they are
                 del self.research_digests[:-500]
         return notes
 
@@ -7734,8 +7835,11 @@ class DemoSession:
         for vis in (SHOWN, HIDDEN):
             keys = [k for k in made if asked[k] == vis]
             if keys:
-                done.append(f"In {title}, {', '.join(label(k) for k in keys)} {'is' if len(keys) == 1 else 'are'} now "
-                            f"{vis}.")
+                said = f"{', '.join(label(k) for k in keys)} {'is' if len(keys) == 1 else 'are'} now {vis}"
+                # A live listing with changes not saved yet: the change is on its draft, and the live listing shows
+                # what it did until they tap Save changes, said in the same sentence.
+                done.append(f"In {'your draft' if title == 'your draft' else 'your draft of ' + title}, {said}; "
+                            "matching sees it once you tap Save changes." if unsaved else f"In {title}, {said}.")
                 told.append(f"Now {vis}: {', '.join(keys)}.")
         if waiting:
             opened.append({"kind": "listing", "id": mine.id})
@@ -7746,7 +7850,6 @@ class DemoSession:
                 "Its Show it waits on that listing for their own tap."))
         if unsaved and made:
             opened.append({"kind": "listing", "id": mine.id})
-            done.append("Matching sees it once you tap Save changes.")
             told.append("The listing is live: matching sees this once they tap Save changes" +
                         (", on screen under your reply." if cards else ", on that listing."))
         refused += [(f"change {label(k)!r} that way", "That detail stays as it is.") for k in stuck]
@@ -8101,12 +8204,11 @@ class DemoSession:
                 st.opportunity_cache = (tag, {})
             tested = st.opportunity_cache[1]
             skip = taken | {l.id for l in st.listings}
-            for pid in your_info.looks(self.board, st.person_id, st.info, offering, skip, self._looks_order(st)):
+            # Their own scope first, strictly, from what each listing shows alone (preferences.keeps), read by looks
+            # before its cut: a listing it leaves out is never tested, so it is never shown and never counted.
+            for pid in your_info.looks(self.board, st.person_id, st.info, offering, skip, self._looks_order(st),
+                                       lambda shown: preferences.keeps(st.scope, shown, places)):
                 other = self.board.listing(pid)
-                # Their own scope first, strictly, from what that listing shows alone (preferences.keeps): a listing
-                # it leaves out is never tested, so it is never shown and never counted.
-                if not preferences.keeps(st.scope, other.shown(), places):
-                    continue
                 was = tested.get(pid)
                 if was is None or was[0] is not other or was[1] is None:
                     tested[pid] = was = (other, self._opportunity(st, other))
@@ -8167,11 +8269,13 @@ class DemoSession:
             raise DemoError("That opportunity isn't open any more.")
         if self.matching_busy():  # the Matchmaker AI's verdict can't be read while a run is going (_matcher_now)
             raise DemoError("Belong is matching right now. Try again in a moment.")
+        kept = copy.deepcopy((st.info, st.info_removed, st.info_rev))
         if answers:
             self._answer_wishes(st, self.board.listing(about), answers)
         found = self._opportunity(st, self.board.listing(about))
         if found is None:
             st.opportunities = (None, [])
+            st.info, st.info_removed, st.info_rev = kept  # not taken: what they picked on it isn't kept either
             raise DemoError("That opportunity isn't open any more.")
         card, cand, rows, _, verdict = found
         lid = self.new_listing(slot)
@@ -8844,7 +8948,9 @@ class DemoSession:
                   details_lists=list(self.outputs["details_in_use"]),
                   judge_requests=judge_requests, wire_requests=list(wire),
                   wire_checked=None if checked is None else (list(checked[0]), set(checked[1])),
-                  judge_dropped=self.matcher.payloads_dropped, drafts=list(self.outputs["drafts"]),
+                  judge_dropped=self.matcher.payloads_dropped,
+                  judged_pairs=set(getattr(self.matcher, "dropped_pairs", None) or ()),
+                  drafts=list(self.outputs["drafts"]),
                   embed_requests=embed_requests, embed_wire=list(embed_wire),
                   embed_wire_checked=None if embed_checked is None else (list(embed_checked[0]), set(embed_checked[1])),
                   embed_wire_texts=embed_texts if embed_texts == () else list(embed_texts),
@@ -8910,7 +9016,8 @@ class DemoSession:
         for listing in board.as_of(at):
             then.put(board.person_as_of(listing.person_id, at), listing)
         run = leak_report(then, [], [], [], proposals, set(), K_CROWD, APPROACH_LIMIT,
-                          judge_requests=kw["judge_requests"], judge_dropped=kw["judge_dropped"], drafts=kw["drafts"])
+                          judge_requests=kw["judge_requests"], judge_dropped=kw["judge_dropped"], judged_pairs=kw["judged_pairs"],
+                          drafts=kw["drafts"])
         return {"ok": report["ok"] and run["ok"], "findings": report["findings"] + run["findings"],
                 "checked": {**report["checked"], "proposals": run["checked"]["proposals"]}}
 

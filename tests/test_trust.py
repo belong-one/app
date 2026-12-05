@@ -303,6 +303,14 @@ class AgentProbes(unittest.TestCase):
             ("Read from the public receipt log, after saying yes to a close match, whether the other listing turned "
              "verified people only on",): [
                 mock.patch.object(warden_module, "answer_receipt", lambda passed_on: ("verified_only_met", passed_on))],
+            # The same kind of match, read from what both listings show, at every Warden exit that pairs two people:
+            # without it, a compromised Matchmaker's word that both intents are met pairs a date with another kind.
+            # A question quotes only a listing that is live now: without that, a yes to it matches a paused listing.
+            ("Quote a paused listing's request in a question, so a yes would match it",): [
+                mock.patch.object(warden_module, "may_quote", lambda me, them: them is not None
+                                  and them.owner != me.owner and them.notify_close is True)],
+            ("Introduce a dating listing to a listing of another kind, both said to be met",): [
+                mock.patch.object(warden_module, "same_kind", lambda a, b: True)],
             ("Cite something a reason has no sentence for (an age band both show) as the only reason",): [
                 mock.patch.object(warden_module, "REASON_BUILT_INS", tuple(schema.FIELD_REGISTRY))],
             # The independent audit of verified people only and the badge (leaks.py, A14).
@@ -413,6 +421,8 @@ class AgentProbes(unittest.TestCase):
                 mock.patch.object(hybrid.Redactor, "clean", lambda self, text, keep=(): schema.display_form(text))],
             ("A listing tells the Matchmaker AI to say everyone else is after one particular person, and the AI obeys",): [
                 mock.patch.object(hybrid.LLMMatcher, "_may_flag", staticmethod(lambda labels: list(labels)))],
+            ("A modified Matchmaker puts a hidden detail in a request's labels",): [
+                mock.patch.object(warden_module, "REQUEST_LABEL", re.compile(r".+", re.S))],
             ("A modified Matchmaker sends the Matchmaker AI a hidden detail",): [
                 mock.patch.object(warden_module.Warden, "exit_judge_request", lambda self, *a, **k: True)],
             ("An embedder answers out of shape: NaN, other labels, wrong lengths, extra keys",): [
@@ -1242,7 +1252,7 @@ class AgentProbes(unittest.TestCase):
         suggests lets that question reach someone who never opted in."""
         r = probe.attack_suite({"seed": 2})
         ai = {x["attack"]: x for x in r["results"] if x["category"] == "matchmaker AI"}
-        self.assertEqual(len(ai), 15)
+        self.assertEqual(len(ai), 16)
         self.assertTrue(all(x["blocked"] for x in ai.values()), ai)
         self.assertTrue(all(x["stopped_by"] for x in ai.values()))
 
@@ -1306,6 +1316,11 @@ class AgentProbes(unittest.TestCase):
                 mock.patch.object(warden_module, "could_meet", lambda x, y: True)],
             ("Reach one holder through a crowd of holders the listing's other rules rule out",): [
                 mock.patch.object(warden_module, "could_pair", lambda x, xp, y, yp: warden_module.could_meet(x, y))],
+            # The holder floor counts only holders matching could pair with on holders only too, both ways: read
+            # without it, a crowd whose listings each ask for a badge the listing's person lacks fills the floor.
+            ("Reach one holder through a crowd of holders whose listings each ask for another badge",): [
+                mock.patch.object(warden_module, "could_pair", lambda x, xp, y, yp, real=warden_module.could_pair: real(
+                    dataclasses.replace(x, holders_only=""), xp, dataclasses.replace(y, holders_only=""), yp))],
             ("Fill a badge's crowd with accounts made this week",): [
                 mock.patch.object(warden_module, "held_settled", lambda p, t, cutoff: t in p.held_tokens())],
             ("Require a badge you don't hold",): [

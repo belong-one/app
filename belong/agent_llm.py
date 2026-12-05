@@ -75,13 +75,13 @@ from .agent import (_BY_KIND, _COMMON, _KIND_NAMES, CLEARED, COUNTRY_ANSWERED, C
                     asked_about,
                     carries, carry_over, city_country, detail_field, detail_row, field_options, fill_account_gender,
                     fill_gaps,
-                    ground_exactness, ground_wishes, keep_edit, mentions_sensitive, part_value, ready, said_words,
+                    ground_exactness, ground_wishes, keep_edit, mentions_sensitive, part_value, ready, said_words, still_needs,
                     wants_text)
 from . import places, usage
 from .matching.intent import ages_text, default_age_range, parse_intent
 from .schema import (ABOUTS, AGE_MAX, AGE_MIN, COMPARES, FIELD_REGISTRY, FREE_TEXT_MAX, GENDERS, HEADLINE_MAX, HIDDEN,
                      LIST_CAPS, LIST_LONG_RUN, LIST_LONG_RUN_CHARS, LIST_PHRASE_KEYS, LIST_PHRASE_WORDS, LIST_PREFIX,
-                     LIST_TEXT_MAX, LIST_UNSPACED_CHARS, STRICT_EXACTNESS,
+                     LIST_TEXT_MAX, LIST_UNSPACED_CHARS, NEED_PLACE, STRICT_EXACTNESS,
                      LIST_UNSPACED_SCRIPTS, LIST_VALUE_WORDS, PRIVATE_FIELDS, PRIVATE_VALUE_MAX, SENSITIVE_FIELD, SHOWN,
                      STEPS_MAX, STEPS_MIN, Field, age_span_choice, canonical, detail_problems, display_form,
                      is_detail_key, meeting_format, name_problems, sensitive_categories, shown_claim_problems, split_key,
@@ -228,6 +228,13 @@ UPDATE_LISTING_TOOL = {
                                "pottery teacher', 'make another listing for...'). false when it updates the "
                                "current listing.",
             },
+            "new_listing": {
+                "type": ["integer", "null"],
+                "description": "With separate_listing true: a number you choose for that new listing, the same on "
+                               "every save of it in this reply (1 for the first new listing, 2 for another), so a "
+                               "correction of it updates it instead of making another. null when separate_listing is "
+                               "false.",
+            },
             "about_me": {
                 "type": "array",
                 "items": {"type": "string"},
@@ -266,7 +273,7 @@ UPDATE_LISTING_TOOL = {
             },
         },
         "required": ["kind", "intent_text", "exactness", "fields", "details", "suggestions", "separate_listing",
-                     "about_me", "about_me_hidden", "same_role", "singles_out"],
+                     "new_listing", "about_me", "about_me_hidden", "same_role", "singles_out"],
         "additionalProperties": False,
     },
 }
@@ -464,7 +471,8 @@ on the profile (shown to you below) plus what's new. Never invent details they d
 listing shown to you (another kind of person or purpose, e.g. a pottery teacher while their listing is a \
 squash partner), call update_listing with separate_listing true and a complete new listing (its own kind, \
 headline, phrases, details and place; don't carry over details that belong to the other search). It becomes a new \
-listing and the current one stays as it is. Otherwise keep separate_listing false.
+listing and the current one stays as it is. Give it a new_listing number, and the same number on every later save \
+of that new listing in this reply. Otherwise keep separate_listing false.
 - With each save, suggest the two to four things that would most help this particular person find \
 the right match, using common sense for what they asked: for a repair, the problem and when; for \
 dating, interests; for a quiz team, the subjects they're strong in. Don't suggest what doesn't fit the request \
@@ -1247,8 +1255,13 @@ def build_draft(args: dict, first_name: str, age_band: str, current=None, in_use
         problems.append(f"kind must be one of {', '.join(KINDS)}")
         return None, problems, notes
 
+    raw_fields = args.get("fields")
+    if raw_fields is not None and (not isinstance(raw_fields, list) or not all(isinstance(f, dict) for f in raw_fields)):
+        # An odd shape is a refusal the model can fix, never an exception that ends the turn.
+        problems.append(FIELDS_SHAPE)
+        return None, problems, notes
     fields_in = {}
-    for f in args.get("fields") or []:
+    for f in raw_fields or []:
         if f.get("key") in EDITABLE_KEYS:
             fields_in[f["key"]] = f
 
@@ -1597,7 +1610,9 @@ def build_draft(args: dict, first_name: str, age_band: str, current=None, in_use
     # can't. Dating is always in person. Without a format, the description decides (as in matching).
     fmt = meeting_format(merged.get("format"))
     online = kind != "dating" and (fmt in ("Online", "In person or online") or (fmt is None and parsed.remote_ok))
-    if not online and "country" not in merged:
+    # Where they are is read as ready reads it too (agent.still_needs: shown values only, as matching reads place and
+    # format): a hidden country or format never tells the agent nothing is missing while Start matching isn't offered.
+    if (not online and "country" not in merged) or NEED_PLACE in still_needs(draft):
         missing.append("where they are: country, and city if they have one")
 
     where = merged.get("city") or merged.get("country")
@@ -1607,6 +1622,8 @@ def build_draft(args: dict, first_name: str, age_band: str, current=None, in_use
         understood += ", interested in " + wants_text(merged.get("wants_gender"), merged.get("wants_age"))
     draft.update({"understood": understood, "notes": notes, "missing": missing, "complete": not missing, "by": "claude",
                   "suggestions": _suggestions(args.get("suggestions")), "separate": args.get("separate_listing") is True})
+    if new_listing(args) is not None:
+        draft[NEW_LISTING] = new_listing(args)  # which new listing of the turn it is (builds_on, turn_drafts)
     about = _about_me(args.get("about_me"))
     if about:
         draft["about_me"] = about  # only suggested for their own info (your_info.pending), never a field of the listing
@@ -1616,6 +1633,9 @@ def build_draft(args: dict, first_name: str, age_band: str, current=None, in_use
     if ideally:
         draft[KEPT_IDEALLY] = ideally
     return draft, [], notes
+
+
+FIELDS_SHAPE = "fields must be a list of objects with key, values and visibility"
 
 
 def _edit_problem(key: str, why: str, saved) -> str:
@@ -1794,30 +1814,50 @@ def singles_out(args) -> bool:
     return isinstance(args, dict) and args.get("singles_out") is True
 
 
-def fresh_from(outcomes: list, errored: bool, fresh: int, replies: list) -> tuple:
+def fresh_from(outcomes: list, errored: bool, fresh: int, replies: list, saved_any: bool = False) -> tuple:
     """Where a turn's reply starts, and whether a save was refused so far, after one round of saves (outcomes: for each
     update_listing call of the round, whether it saved). The words a model wrote before it saw a save work, after an
     earlier one this turn was refused, speak of the refusal ("I couldn't save that"), so the reply is only what it
-    wrote after that (or, if nothing, the reply true to what it saved: quiet_reply). Returns (fresh, errored)."""
-    if any(outcomes) and errored:
+    wrote after that (or, if nothing, the reply true to what it saved: quiet_reply). The other way round too: words
+    written alongside a save that was refused, after a save this turn went through (saved_any), may confirm the change
+    that wasn't saved, so the reply starts after them as well (honest then adds the note). Returns (fresh, errored)."""
+    if (any(outcomes) and errored) or (outcomes and not outcomes[-1] and saved_any):
         fresh = len(replies)
     return fresh, errored or not all(outcomes)
 
 
-def honest(reply: str, attempted: bool, saved: bool, singled_out: bool = False, edit: bool = False) -> str:
+def honest(reply: str, attempted: bool, saved: bool, singled_out: bool = False, edit: bool = False,
+           last_refused: bool = False) -> str:
     """Never let a reply suggest a change was made when no draft was actually saved. When the model refused a save
     because it judged the request singles out one person (singled_out), the person is told so in fixed words,
     whatever the model's own reply says, and even when it went on to save something else in the same reply. After a
-    kept change (edit), a save that never went through says the rest of the profile wasn't updated."""
+    kept change (edit), a save that never went through says the rest of the profile wasn't updated. last_refused: the
+    turn's last update_listing call was refused, so that change wasn't saved even if an earlier one was."""
     if singled_out:
         return f"{reply}\n\n{SINGLED_OUT_NOTE}".strip()
-    if attempted and not saved and not reply.startswith(NOT_SAVED_START):  # it says itself
+    if attempted and (not saved or last_refused) and not reply.startswith(NOT_SAVED_START):  # it says itself
         return f"{reply}\n\n{EDIT_UNSAVED_NOTE if edit else UNSAVED_NOTE}".strip()
     return reply
 
 
+NEW_LISTING = "new_listing"  # a separate draft's turn-local number (update_listing's new_listing)
+
+
+def new_listing(args) -> int | None:
+    """Which new listing of this turn a separate save is (update_listing's new_listing: a whole number, the same on
+    every save of one new listing), or None (not separate, or no number)."""
+    if not isinstance(args, dict) or args.get("separate_listing") is not True:
+        return None
+    n = args.get("new_listing")
+    return n if type(n) is int else None
+
+
 def _search(draft: dict) -> tuple:
-    """Which search a separate draft is: its kind, and what it looks for (its seeking phrase, else headline)."""
+    """Which search a separate draft is: the new listing its saves numbered it (new_listing), so a correction that
+    rewords it is still the same one; without a number, its kind and what it looks for (its seeking phrase, else
+    headline)."""
+    if type(draft.get(NEW_LISTING)) is int:
+        return (NEW_LISTING, draft[NEW_LISTING])
     words = {f.get("key"): f.get("value") for f in draft.get("fields") or []}
     said = next((w for w in (words.get("seeking"), words.get("headline")) if isinstance(w, str) and w), "")
     return draft.get("kind"), canonical(said)
@@ -1825,7 +1865,8 @@ def _search(draft: dict) -> tuple:
 
 def turn_drafts(saved: list):
     """Everything one turn saved, as one draft to hand back: the current listing's latest draft, then
-    each separate listing's latest (one per search: its kind and what it looks for), in that order. The
+    each separate listing's latest (one per search: its new_listing number, else its kind and what it looks for), in
+    that order. The
     last is returned, carrying the others under "earlier" for whoever applies them in order (a "both"
     answer makes two listings, each with its own kind). Each lists every wish any of that listing's saves
     this turn kept as ideally (KEPT_IDEALLY): the agent was told about each. None if nothing was saved."""
@@ -1856,10 +1897,13 @@ def turn_start(args: dict, current):
 
 
 def builds_on(args: dict, saved: list, current):
-    """The profile a save replaces: nothing for a separate (new) listing; else this turn's last save for
-    the current listing, or the profile as it was, each with the person's choices of shown or hidden."""
+    """The profile a save replaces: for a separate (new) listing, this turn's last save of that same new listing (its
+    new_listing number), else nothing; else this turn's last save for the current listing, or the profile as it was,
+    each with the person's choices of shown or hidden."""
     if args.get("separate_listing") is True:
-        return None
+        n = new_listing(args)
+        same = [d for d in saved if d.get("separate") and n is not None and d.get(NEW_LISTING) == n]
+        return same[-1] if same else None
     mine = [d for d in saved if not d.get("separate")]
     if not mine:
         return current
@@ -2075,14 +2119,15 @@ class ClaudeAgent:
              said=None, gender="") -> tuple:
         system = SYSTEM_PROMPT + who_line(first_name, age_band, gender) + profile_so_far(current)
         replies, draft, attempted, saved, checked, singled, refused = [], None, False, [], None, False, set()
-        rounds, fresh, errored = 0, 0, False
+        rounds, fresh, errored, last_refused = 0, 0, False, False
         last_problems = []  # the last refused save's (quiet_reply)
         while rounds < MAX_TOOL_ROUNDS + (checked is not None):  # the save check is one round more
             rounds += 1
             response = self._call(system, with_list(conversation, in_use))
             if response.stop_reason == "refusal":
                 conversation.append({"role": "assistant", "content": "I can't help with that one."})
-                return honest(refused_reply(draft), attempted, draft is not None, singled, bool(edit)), draft
+                return honest(refused_reply(draft), attempted, draft is not None, singled, bool(edit),
+                              last_refused), draft
             conversation.append({"role": "assistant", "content": response.content})
             if checked is None:  # after the save check, only its save counts: the reply was already written
                 replies += [b.text for b in response.content if b.type == "text" and b.text.strip()]
@@ -2116,12 +2161,13 @@ class ClaudeAgent:
                     saved.append(new_draft)
                     results.append({"type": "tool_result", "tool_use_id": block.id, "content": _summary(new_draft)})
             conversation.append({"role": "user", "content": results})
-            fresh, errored = fresh_from(outcomes, errored, fresh, replies)
+            fresh, errored = fresh_from(outcomes, errored, fresh, replies, bool(saved))
+            last_refused = not outcomes[-1] if outcomes else last_refused
             draft = turn_drafts(saved)
         if checked is not None and not attempted:
             del conversation[checked:]  # nothing to save: the check leaves no trace
         reply = said_once(replies[fresh:]) or quiet_reply(draft, bool(edit), last_problems)
-        return honest(reply, attempted, draft is not None, singled, bool(edit)), draft
+        return honest(reply, attempted, draft is not None, singled, bool(edit), last_refused), draft
 
     def info_respond(self, conversation: list, user_text: str, first_name: str, so_far: str, save) -> str:
         """The person's chat with their agent about their own info (your_info.py, SPEC §6.1): append their message, let

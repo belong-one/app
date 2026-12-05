@@ -160,6 +160,7 @@ import collections
 import hashlib
 import hmac
 import html
+import io
 import ipaddress
 import json
 import os
@@ -1132,8 +1133,8 @@ def auth_signin(session: DemoSession, who: AccountBrowser, body: dict) -> dict:
         SIGNIN_LIMITS.failed(lk, who.peer)
         raise Refused(401, signin.MISMATCH)
     SIGNIN_LIMITS.succeeded(lk, who.peer)
-    with session.lock:
-        if session.store.get(account_id) is None:
+    with session.lock:  # the very hash that was checked, still the account's: a change meanwhile wins
+        if session.store.get(account_id) is None or session.store.password_hash_of(account_id) != stored:
             raise Refused(401, signin.MISMATCH)
         who.signed_in(account_id)
     return {"next": "/"}
@@ -1147,7 +1148,8 @@ def auth_signup(session: DemoSession, who: AccountBrowser, body: dict, pending=N
     not the address has an account; then whether the address is free (said only TAKEN_PER_DAY times a day to one
     connection, and spending the puzzle, so one solved puzzle asks about one address at most); then the password hashed
     and DemoSession.sign_up on APP (the caps on new accounts), with the sign-in name and password kept with it. A
-    sign-up refused after the hash spends its puzzle too, so no puzzle runs scrypt twice. pending: a Google identity
+    sign-up spends its puzzle just before the hash (ProofOfWork.claim), so no puzzle runs scrypt twice, and the caps
+    are checked again where the new account is recorded. pending: a Google identity
     to finish ({google_key, email}), which takes the place of the email and password."""
     via_google = pending is not None
     challenge, counter = _proof(body)
@@ -1161,6 +1163,7 @@ def auth_signup(session: DemoSession, who: AccountBrowser, body: dict, pending=N
                 except DoorError:
                     pass
 
+    asker = asker or "app:" + hashlib.sha256(who.pre().encode()).hexdigest()[:32]
     with session.lock:
         try:
             who.may_open_account(ai=front == "ai")
@@ -1168,6 +1171,10 @@ def auth_signup(session: DemoSession, who: AccountBrowser, body: dict, pending=N
             raise Refused(400, str(e))
         if sms:
             door, proof = "sms", {"number": body.get("number"), "code": body.get("code")}
+            try:  # checked (a wrong code counted) before anything else, used up only when the account opens
+                session.doors.sms.valid(proof["number"], proof["code"], asker, session._real_now())
+            except DoorError as e:
+                raise Refused(400, str(e))
         else:
             door, proof = "proof_of_work", {"challenge": challenge, "counter": counter}
             try:
@@ -1202,8 +1209,20 @@ def auth_signup(session: DemoSession, who: AccountBrowser, body: dict, pending=N
             if not SIGNIN_LIMITS.taken_answer(who.peer):
                 raise Refused(429, signin.PAUSED)
             raise Refused(400, signin.EMAIL_TAKEN)
+        if not sms:  # the puzzle spent before scrypt, so one puzzle runs it once (sign_up redeems the claim)
+            with session.lock:
+                try:
+                    proof = {"claim": session.doors.pow.claim(challenge, counter, session._real_now())}
+                except DoorError as e:
+                    raise Refused(400, str(e))
         stored = signin.hash_password(body["password"], key)
     with session.lock:
+        try:  # the caps on new accounts again, checked and recorded (who.signed_up) in this one hold of the lock
+            who.may_open_account(ai=front == "ai")
+        except DemoError as e:
+            if "claim" in proof:
+                session.doors.pow.drop(proof["claim"])
+            raise Refused(400, str(e))
         if via_google and address:
             lk = signin.login_key(key, address)
             if session.store.find_by_login_key(lk) is not None:  # someone typed this address first: not linked,
@@ -1212,7 +1231,7 @@ def auth_signup(session: DemoSession, who: AccountBrowser, body: dict, pending=N
         session.slots[slot] = _Slot(slot)
         try:
             session.sign_up(slot, door, body.get("name"), body.get("birthday"), body.get("gender"), proof,
-                            asker=asker or "app:" + hashlib.sha256(who.pre().encode()).hexdigest()[:32],
+                            asker=asker,
                             username=body.get("username"), front=front)
             account_id = session.account_of[slot]
             try:
@@ -1228,15 +1247,12 @@ def auth_signup(session: DemoSession, who: AccountBrowser, body: dict, pending=N
         except (DemoError, ChannelError) as e:
             if slot in session.account_of:
                 session.delete_account(slot)
-            if not sms and not via_google:
-                try:
-                    session.doors.pow.check(challenge, counter, session._real_now())  # its scrypt ran: used up
-                except DoorError:
-                    pass
             raise Refused(400, str(e))
         finally:
             if slot not in session.account_of:
                 session.slots.pop(slot, None)
+            if "claim" in proof:
+                session.doors.pow.drop(proof["claim"])  # redeemed or refused: its puzzle stays spent
         who.signed_up(slot, ai=front == "ai")
         session.changes += 1
         session.persist_accounts()
@@ -1683,7 +1699,7 @@ def load_admin(session: DemoSession, path: Path) -> None:
         print(f"Ignoring the added words in {path}: not in the right shape.", flush=True)
 
 
-_admin_lock = threading.Lock()
+_admin_lock = threading.RLock()  # the admin file, and each staff change from reading what's kept to saving it
 
 
 def save_admin(path: Path, numbers: dict = None, banned_extra: list = None) -> None:
@@ -1775,11 +1791,12 @@ def admin_post(body: dict, session: DemoSession = None) -> dict:
     """The admin panel's change (DemoSession.set_plan_numbers): the real accounts' numbers (APP, Belong staff's page)
     kept in the file when the server runs with one; the demo's in memory only."""
     session = SESSION if session is None else session
-    with session.lock:
-        changed = session.set_plan_numbers(body.get("numbers"))
-        numbers = dict(session.plan_numbers)
-    if changed and _admin_path is not None and session is APP:
-        save_admin(_admin_path, numbers=numbers)
+    with _admin_lock:  # changed and saved in one go, so two staff saves reach the file in the order they were made
+        with session.lock:
+            changed = session.set_plan_numbers(body.get("numbers"))
+            numbers = dict(session.plan_numbers)
+        if changed and _admin_path is not None and session is APP:
+            save_admin(_admin_path, numbers=numbers)
     return {**admin_state(session), "changed": changed}
 
 
@@ -1807,36 +1824,37 @@ def admin_banned_post(body: dict, session: DemoSession = None) -> dict:
     others at least 6, and never one that would refuse an ordinary name or word). Kept in the admin file (save_admin),
     each add or remove an admin_banned_word receipt over the entry's hash alone. Not retroactive: only text that is
     new or changed is checked against it. At most BANNED_ADD_PER_HOUR changes an hour."""
-    now = time.monotonic()
-    _banned_changes[:] = [t for t in _banned_changes if now - t < 3600]
-    if len(_banned_changes) >= BANNED_ADD_PER_HOUR:
-        raise DemoError("Too many changes to the word list this hour. Try again later.")
-    rows = banned.extra_rows()
-    if "remove" in body:
-        kept = [r for r in rows if r.get("id") != body.get("remove")]
-        if len(kept) == len(rows):
-            raise DemoError("No such word.")
-        gone = next(r for r in rows if r.get("id") == body.get("remove"))
-        action, entry = "remove", gone["e"]
-    else:
-        mode = {"token": "t", "substring": "s"}.get(body.get("mode"))
-        word = body.get("add")
-        problem = banned.add_problem(word, mode, body.get("category"))
-        if problem:
-            raise DemoError(problem)
-        entry = banned.encode(word.strip())
-        if any(r["e"] == entry for r in rows):
-            raise DemoError("That word is already on the list.")
-        kept = rows + [{"id": secrets.token_hex(4), "mode": mode, "cat": body["category"], "e": entry,
-                        "added": (SESSION if session is None else session)._real_now()[:10]}]
-        action = "add"
-    banned.set_extra(kept)
-    _banned_changes.append(now)
-    if _admin_path is not None:
-        save_admin(_admin_path, banned_extra=kept)
-    session = SESSION if session is None else session
-    with session.lock:
-        session.warden.record_banned_word(action, entry)
+    with _admin_lock:  # read, changed and saved in one go, so no staff change is lost to another
+        now = time.monotonic()
+        _banned_changes[:] = [t for t in _banned_changes if now - t < 3600]
+        if len(_banned_changes) >= BANNED_ADD_PER_HOUR:
+            raise DemoError("Too many changes to the word list this hour. Try again later.")
+        rows = banned.extra_rows()
+        if "remove" in body:
+            kept = [r for r in rows if r.get("id") != body.get("remove")]
+            if len(kept) == len(rows):
+                raise DemoError("No such word.")
+            gone = next(r for r in rows if r.get("id") == body.get("remove"))
+            action, entry = "remove", gone["e"]
+        else:
+            mode = {"token": "t", "substring": "s"}.get(body.get("mode"))
+            word = body.get("add")
+            problem = banned.add_problem(word, mode, body.get("category"))
+            if problem:
+                raise DemoError(problem)
+            entry = banned.encode(word.strip())
+            if any(r["e"] == entry for r in rows):
+                raise DemoError("That word is already on the list.")
+            kept = rows + [{"id": secrets.token_hex(4), "mode": mode, "cat": body["category"], "e": entry,
+                            "added": (SESSION if session is None else session)._real_now()[:10]}]
+            action = "add"
+        banned.set_extra(kept)
+        _banned_changes.append(now)
+        if _admin_path is not None:
+            save_admin(_admin_path, banned_extra=kept)
+        session = SESSION if session is None else session
+        with session.lock:
+            session.warden.record_banned_word(action, entry)
     return {"banned_extra": banned_rows_shown()}
 
 
@@ -2009,6 +2027,22 @@ def _loopback(address) -> bool:
 
 
 class _Handler(BaseHTTPRequestHandler):
+    def handle_one_request(self):
+        """One request, its whole answer written into memory first and sent to the socket only once its handler has
+        returned, after every hold of a session's lock has unwound: a client that stops reading can stall only its
+        own connection, never everyone else's requests or matching."""
+        sock, self.wfile = self.wfile, io.BytesIO()
+        try:
+            super().handle_one_request()
+        finally:
+            out, self.wfile = self.wfile.getvalue(), sock
+            if out:
+                try:
+                    sock.write(out)
+                    sock.flush()
+                except OSError:
+                    self.close_connection = True
+
     def _host(self):
         """The allowed name this request is for, or None (then 421)."""
         name = host_name(self.headers.get("Host", ""))
@@ -2941,6 +2975,9 @@ class _Handler(BaseHTTPRequestHandler):
                     pending = google_pending(who.jar.get(self._g_cookie("gp")), take=False)
                     if pending is None:
                         raise Refused(400, "That Google sign-in ran out. Start again.")
+                if body.get("username") is not None and not CHECKS.allow(  # the username check's own limit
+                        who.peer, "p:" + hashlib.sha256(who.pre().encode()).hexdigest()):
+                    raise Refused(429, usernames.Checks.REFUSED)
                 out = auth_signup(APP, who, body, pending)
                 if pending is not None:
                     google_pending(who.jar.get(self._g_cookie("gp")), take=True)
@@ -3227,7 +3264,11 @@ class _Handler(BaseHTTPRequestHandler):
         if problems:
             raise Refused(400, problems[0])
         new = signin.hash_password(body["new"], key)
-        with session.lock:
+        with session.lock:  # still signed in, and the password still the one checked: a log out or change meanwhile wins
+            if session.store.session_made(phone.token) is None:
+                raise Refused(401, "Sign in first.")
+            if session.store.password_hash_of(phone.account) != stored:
+                raise Refused(409, "Your password changed meanwhile. Reload and try again.")
             if not facts.get("login_email"):
                 lk = signin.login_key(key, address)
                 if session.store.find_by_login_key(lk) not in (None, phone.account):
@@ -3402,7 +3443,7 @@ class _Handler(BaseHTTPRequestHandler):
             return self._auth_page(400, error=str(e))
         except oauth.RedirectError as e:
             with APP.lock:
-                url = APP.ai_error_redirect(e.url, params.get("redirect_uri"), issuer)
+                url = APP.ai_error_redirect(e.url, params.get("redirect_uri"), issuer, params.get("state"))
             if url is None:
                 return self._auth_page(400, error=oauth.BAD_REQUEST)
             self.send_response(302)
@@ -3450,16 +3491,18 @@ class _Handler(BaseHTTPRequestHandler):
                     auth_signin(APP, who, body)
                 else:
                     held = None
-                    if body.get("via") == "google":
-                        held = google_pending(who.jar.get(self._g_cookie("gp")), take=True)
+                    if body.get("via") == "google":  # looked at now, taken only once the account opens
+                        held = google_pending(who.jar.get(self._g_cookie("gp")), take=False)
                         if held is None:
                             raise Refused(400, "That Google sign-in ran out. Start again.")
-                        self._g_set("gp", "", 0)
                     if body.get("username") is not None and not CHECKS.allow(
                             who.peer, "f:" + hashlib.sha256(cookie.encode()).hexdigest()):
                         raise Refused(429, usernames.Checks.REFUSED)
                     auth_signup(APP, who, body, held, front="ai",
                                 asker="flow:" + hashlib.sha256(cookie.encode()).hexdigest()[:32])
+                    if held is not None:
+                        google_pending(who.jar.get(self._g_cookie("gp")), take=True)
+                        self._g_set("gp", "", 0)
             except Refused as e:
                 return self._json(e.code, {"error": str(e)})
             except DemoError as e:

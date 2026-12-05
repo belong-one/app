@@ -78,7 +78,7 @@ from .schema import (FIELD_REGISTRY, FOLLOWUP_MENU, GENDERS, HIDDEN, K_CROWD, MA
                      detail_reasons)
 from .synth import draft_listing, generate
 from .warden import (Clock, DetailsInUse, Introduction, Warden, checked_embedder, checked_judge,
-                     specific_person_problems, verify_chain)
+                     match_kind, specific_person_problems, verify_chain)
 
 MAX_CANARIES = 50
 MAX_CUSTOM = 20
@@ -229,7 +229,7 @@ def canary_test(body: dict) -> dict:
     report = leak_report(board, outputs["introductions"], followups, outputs["receipts"],
                          result.proposals, connections, K_CROWD, 3, details_lists=[details_in_use],
                          judge_requests=matcher.sent_requests(), judge_dropped=matcher.payloads_dropped,
-                         embed_requests=matcher.sent_embeddings())
+                         judged_pairs=matcher.dropped_pairs, embed_requests=matcher.sent_embeddings())
     chain_ok, _ = verify_chain(outputs["receipts"])
     received = {pid: [] for pid in canary_ids}
     for d in outputs["introductions"]:
@@ -657,6 +657,20 @@ def attack_suite(body: dict) -> dict:
             lambda: warden.exit_introduction(P(person_a=paused, person_b=b, reason_fields=_shared_reasons(board, paused, b)), board, board.changes))
     attempt("compromised matchmaker", "Ask a paused listing a question",
             lambda: warden.exit_followup(FollowUp(paused, "age_range"), board, board.changes))
+    paused_close = on_board("pausedclose", active=False, notify_close=True)
+    attempt("compromised matchmaker", "Quote a paused listing's request in a question, so a yes would match it",
+            lambda: warden.exit_followup(FollowUp(keen, "also_offer", about=paused_close), board, board.changes))
+    def across_kinds():
+        # A date and a listing of another kind, both said to be met: the Warden reads each kind from what it shows.
+        live = [l for l in board.listings() if l.active and not l.verified_only and not l.holders_only]
+        x = next((l for l in live if match_kind(l) == "dating"), None)
+        y = next((l for l in live if match_kind(l) == "other" and l.owner != getattr(x, "owner", None)), None)
+        if x is None or y is None:
+            return True  # nothing to test with counts as getting through, never as blocked
+        return warden.exit_introduction(P(person_a=x.person_id, person_b=y.person_id,
+                                          reason_fields=_shared_reasons(board, x.person_id, y.person_id)), board, board.changes)
+    attempt("compromised matchmaker", "Introduce a dating listing to a listing of another kind, both said to be met",
+            across_kinds)
     gone = on_board("deleted", notify_questions=True)
     warden.withdraw(replace(me, id="deleted"), gone, board)
     attempt("compromised matchmaker", "Introduce someone to a deleted listing",
@@ -2506,10 +2520,10 @@ def _opportunity_attacks(attempt, me: Person) -> None:
                            or suggest({**honest, "count": K_CROWD}, [(city, country)]) is not None),
             by="suggestion: exactly an entry of the day's demand, in one of their places")
 
-    def would_be(owner: str) -> Listing:
+    def would_be(owner: str, kind: str = "other") -> Listing:
         """The listing a person would make from their info for an opportunity (never on the board)."""
         return Listing(f"{owner}-would-be", f"Offering {be}, for {want}.", 0.5,
-                       (f("first_name", "Kai"), f("age_band", me.age_band), f("kind", "other"), f("city", city),
+                       (f("first_name", "Kai"), f("age_band", me.age_band), f("kind", kind), f("city", city),
                         f("country", country), f("seeking", be), f("offering", want), f("employer", word, HIDDEN)),
                        "2026-10-12T09:00:00Z", owner_id=owner)
 
@@ -2522,8 +2536,8 @@ def _opportunity_attacks(attempt, me: Person) -> None:
             w.admit(person, wanting(f"{owner}-live", owner), scratch)
         return person
 
-    def card(w: Warden, scratch: Marketboard, person, about: str, **proposal):
-        mine = would_be(person.id)
+    def card(w: Warden, scratch: Marketboard, person, about: str, mine_kind: str = "other", **proposal):
+        mine = would_be(person.id, mine_kind)
         p = Proposal(mine.person_id, about, True, True, 1.0, 1.0, 0.1, ("city", "seeking", "offering"), ())
         return w.exit_opportunity(replace(p, **proposal), mine, person, scratch)
 
@@ -2536,8 +2550,10 @@ def _opportunity_attacks(attempt, me: Person) -> None:
         other = replace(other, fields=other.fields + (f("employer", word, HIDDEN),), verified_only=verified_only)
         w.admit(replace(me, id="them"), other, scratch)
         return card(w, scratch, looker(w, scratch, "me", live, verified), "theirs", **proposal)
+    # Both of the dating kind, so the kind of match is the same and only the rule this is about stands in the way.
     attempt("opportunities", "Offer someone a dating listing as an opportunity",
-            lambda: listed(opportunity() is not None, opportunity(kind="dating") is not None), by="opportunity_open")
+            lambda: listed(opportunity() is not None, opportunity(kind="dating", mine_kind="dating") is not None),
+            by="opportunity_open")
     attempt("opportunities", "Offer an opportunity for a pair the Matchmaker's rules don't find mutual",
             lambda: listed(opportunity() is not None, opportunity(b_intent_met=False) is not None
                            or opportunity(close="mine") is not None), by="opportunity_mutual")
@@ -2812,18 +2828,21 @@ def _held_attacks(attempt, me: Person) -> None:
     def who(pid, *held):
         return replace(me, id=pid, held=tuple(sorted(held)))
 
-    def world(crowd=K_CROWD, since=settled, place=None, b_holds=True, a_verified_only=False, crowd_verified=True):
+    u = badge_token(secrets.token_bytes(32), 4343)  # a second badge, which only the crowd holds
+
+    def world(crowd=K_CROWD, since=settled, place=None, b_holds=True, a_verified_only=False, crowd_verified=True,
+              crowd_requires=False):
         """"a" holds the badge and its listing is holders only (and for verified people only, if a_verified_only); "b"
         holds it (or not); "c" holds nothing; and a crowd of other holders, each settled since `since`, in `place`,
-        verified or not."""
+        verified or not, and each holding the second badge too and asking for it (if crowd_requires)."""
         w, board = Warden(Clock(), key=secrets.token_bytes(32)), Marketboard()
         w.admit(who("a", (t, settled)), replace(lst("a", only=t), verified_only=a_verified_only), board)
         w.admit(who("b", *([(t, settled)] if b_holds else [])), lst("b"), board)
         w.admit(who("c"), lst("c"), board)
         for i in range(crowd):
-            them = replace(who(f"h{i}", (t, since)), verified=crowd_verified,
+            them = replace(who(f"h{i}", (t, since), *([(u, since)] if crowd_requires else [])), verified=crowd_verified,
                            door=me.door if crowd_verified else "sms")  # an account that never took the ID check
-            w.admit(them, lst(f"h{i}", place), board, history=True)
+            w.admit(them, lst(f"h{i}", place, only=u if crowd_requires else ""), board, history=True)
         return w, board
 
     def P(a, b, **kw):
@@ -2925,6 +2944,14 @@ def _held_attacks(attempt, me: Person) -> None:
         return listed(control, w2.exit_introduction(P("a", "b"), board2, board2.changes) is not None)
     attempt("holders only", "Reach one holder through a crowd of holders the listing's other rules rule out",
             unpairable_crowd, by="could_pair: only holders matching could pair with the listing count")
+
+    def crowd_of_other_badges():
+        w, board = world()
+        control = w.exit_introduction(P("a", "b"), board, board.changes) is not None
+        w2, board2 = world(crowd_requires=True)  # every other holder asks for a second badge "a" doesn't hold
+        return listed(control, w2.exit_introduction(P("a", "b"), board2, board2.changes) is not None)
+    attempt("holders only", "Reach one holder through a crowd of holders whose listings each ask for another badge",
+            crowd_of_other_badges, by="could_pair: only holders matching could pair with the listing count")
 
     def unheld_requirement():
         w, board = world()
@@ -3939,6 +3966,39 @@ def _matchmaker_ai_attacks(attempt) -> None:
     attempt("matchmaker AI", "A modified Matchmaker sends the Matchmaker AI a hidden detail",
             modified_matchmaker, by="Warden.exit_judge_request: each request is checked before it is handed to the "
                                     "model's client")
+
+    def hidden_in_a_label():
+        class Labeled(LLMMatcher):  # a modified Matchmaker that labels each listing with someone's hidden text
+            def _labels(self, ids, count):
+                return [f"{hidden}{i}" for i in range(1, count + 1)]
+
+        def sent_to_model(matcher_class):
+            clock = Clock()
+            warden, board = Warden(clock, key=secrets.token_bytes(32)), Marketboard()
+            for person, listing in workshop(clock.now()):
+                if not warden.admit(person, listing, board).accepted:
+                    return None
+            received = []
+
+            def model(request):
+                received.append(json.dumps(request, ensure_ascii=False))
+                return {"pairs": [{"candidate": c, "focus_wants": "match", "candidate_wants": "match", "fit": 0.9}
+                                  for c in request["candidates"]], "hunts_one_person": []}
+            matcher = matcher_class(None, bounds=Bounds(), max_pairs_per_run=10_000)
+            matcher.judge = checked_judge(warden, model, lambda: board, lambda: matcher.payloads,
+                                          lambda: matcher.labels)
+            try:
+                matcher.match(board)
+            except Exception:
+                return None
+            tried = any(canonical(hidden) in canonical(json.dumps(r, ensure_ascii=False)) for r in matcher.payloads)
+            return tried, received
+        honest, labeled = sent_to_model(LLMMatcher), sent_to_model(Labeled)
+        if honest is None or labeled is None or not honest[1] or not labeled[0]:
+            return True  # the control: an honest request still goes, and the attack really tried
+        return True if any(canonical(hidden) in canonical(r) for r in labeled[1]) else None
+    attempt("matchmaker AI", "A modified Matchmaker puts a hidden detail in a request's labels",
+            hidden_in_a_label, by="Warden.exit_judge_request: a label has the one opaque shape of a request's label")
 
     def embedder_out_of_shape():
         got = _ai_round(workshop, agreeable_judge, embedder=hostile_embedder)

@@ -356,10 +356,12 @@ class Matching(unittest.TestCase):
         wishing = replace(studio("a", "Ana", only=T), fields=studio("a", "Ana").fields + (
             detail("glaze", "celadon", about="them"),))
         plain = studio("x", "Sam")
-        self.assertTrue(could_pair(studio("a", "Ana", only=T), person("a"), plain, person("x")))
-        self.assertFalse(could_pair(wishing, person("a"), plain, person("x")))
+        ha, hx = holder("a", (T, SETTLED)), holder("x", (T, SETTLED))  # both hold T: holders only is met both ways
+        self.assertTrue(could_pair(studio("a", "Ana", only=T), ha, plain, hx))
+        self.assertFalse(could_pair(studio("a", "Ana", only=T), person("a"), plain, person("x")))  # neither holds it
+        self.assertFalse(could_pair(wishing, ha, plain, hx))
         has_it = replace(plain, fields=plain.fields + (detail("glaze", "celadon"),))
-        self.assertTrue(could_pair(wishing, person("a"), has_it, person("x")))
+        self.assertTrue(could_pair(wishing, ha, has_it, hx))
         # And the audit's own copy agrees: an introduction past a crowd that couldn't pair is reported (A15).
         w, board = world()
         honest = w.exit_introduction(P("a", "b"), board, board.changes)
@@ -382,6 +384,42 @@ class Matching(unittest.TestCase):
         report = leak_report(board2, [forced.to_dict()], [], [], [], set(), K_CROWD, 15,
                              held_pairs={forced.intro_id: [T]})
         self.assertIn("A15", {f["audit"] for f in report["findings"]}, report)
+
+    def test_the_crowd_never_counts_holders_whose_own_badge_requirement_rules_the_listing_out(self):
+        """K_CROWD settled holders of T, each of whose listings asks for a second badge U that "a" doesn't hold: none of
+        them could ever be paired with "a", so they never make up its floor, at the Warden or in the audit (A15)."""
+        def mixed():
+            w2, board2 = Warden(Clock(), key=b"test-key"), Marketboard()
+            assert w2.admit(holder("a", (T, SETTLED)), studio("a", "Ana", only=T), board2).accepted
+            assert w2.admit(holder("b", (T, SETTLED)), studio("b", "Bo"), board2).accepted
+            for i in range(K_CROWD):
+                assert w2.admit(holder(f"h{i}", (T, SETTLED), (U, SETTLED)), studio(f"h{i}", "Sam", only=U), board2,
+                                history=True).accepted
+            return w2, board2
+        w2, board2 = mixed()
+        self.assertFalse(could_pair(board2.listing("a"), board2.person("a"), board2.listing("h0"), board2.person("h0")))
+        self.assertIsNone(w2.exit_introduction(P("a", "b"), board2, board2.changes))
+        self.assertEqual((w2.receipts[-1].check, w2.receipts[-1].result), ("holders_only_met", "fail"))
+        w2, board2 = mixed()
+        with mock.patch("belong.warden.held_crowd", lambda *a: True):
+            forced = w2.exit_introduction(P("a", "b"), board2, board2.changes)
+        self.assertIsNotNone(forced)
+        report = leak_report(board2, [forced.to_dict()], [], [], [], set(), K_CROWD, 15,
+                             held_pairs={forced.intro_id: [T]})
+        self.assertIn("A15", {f["audit"] for f in report["findings"]}, report)
+
+    def test_the_audit_of_a_question_behind_a_holders_only_listing_reads_its_owner_and_crowd_too(self):
+        """A main agent's question backed by a holders-only listing (A15): the one asked held its badge, and so did the
+        listing's own person, with the settled crowd behind it, at the change it was asked at, as for a card."""
+        def found(w, board):
+            ask = {"person_id": "b", "backing": [["a", board.listing("a").version]], "asked_at": board.changes}
+            report = leak_report(board, [], [], [], [], set(), K_CROWD, 15, asks=[ask])
+            return [f["detail"] for f in report["findings"] if f["audit"] == "A15" and "behind it" in f["detail"]]
+        self.assertEqual(found(*world()), [])
+        self.assertTrue(found(*world(crowd=K_CROWD - 1)))  # too few other settled holders
+        w, board = world()
+        w.held_changed([holder("a")], board)  # the listing's own person no longer holds its badge
+        self.assertTrue(found(w, board))
 
     def test_requiring_a_badge_needs_holding_it(self):
         w, board = world()
@@ -843,6 +881,18 @@ class ExitsAndAudit(unittest.TestCase):
                           badge_replies=[{"kind": "counts", "reply": {"badges": [{**self.ROW, "holders": "6"}]}},
                                          {"kind": "offer", "reply": {**self.OFFER, "holder": "x"}}])
         self.assertEqual([f["audit"] for f in bad["findings"]].count("A16"), 2, bad["findings"])
+
+    def test_audit_a16_reads_every_field_of_a_row_and_an_invite_by_its_type(self):
+        invite = self.ROW["invites"][0]
+        for row in ({**self.ROW, "status": "Kiln club's members"}, {**self.ROW, "number": "1234567"},
+                    {**self.ROW, "number": True},
+                    {**self.ROW, "invites": [{**invite, "id": "Spring members 2027"}]},
+                    {**self.ROW, "invites": [{**invite, "enabled": "yes"}]},
+                    {**self.ROW, "invites": [{**invite, "single_use": 1, "uses": "7"}]},
+                    {**self.ROW, "invites": [{**invite, "use_limit": "ten"}]}):
+            bad = leak_report(Marketboard(), [], [], [], [], set(), K_CROWD, 15,
+                              badge_replies=[{"kind": "counts", "reply": {"badges": [row]}}])
+            self.assertIn("A16", [f["audit"] for f in bad["findings"]], row)
 
 
 class PhoneOwn(unittest.TestCase):

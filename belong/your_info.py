@@ -289,6 +289,9 @@ _BUILT_IN_NAMES = {**{canonical(k): k for k in INFO_BUILT_INS}, "income": "incom
 # Their phone shows the age band and gender beside their info as account facts.
 FROM_ID_CHECK = {"first name": "first name", "age band": "age band", "gender": "gender"}
 ACCOUNT_FACT = "is an account fact, so Belong already knows it and it can't be changed here"
+UNNAMED = "an item with no name"  # how an entry with no name of its own is said as not done
+NO_NAME = "each item needs a name"
+NOT_IN_INFO = "your info doesn't have it"
 
 
 def info_so_far(info: list) -> str:
@@ -312,7 +315,8 @@ def items_from_model(raw, info=()) -> tuple:
     rows, refused = [], []
     items = raw.get("items") if isinstance(raw, dict) else None
     for it in items if isinstance(items, list) else []:
-        if not isinstance(it, dict) or not isinstance(it.get("name"), str):
+        if not isinstance(it, dict) or not isinstance(it.get("name"), str) or not it["name"].strip():
+            refused.append((UNNAMED, [NO_NAME]))  # said as not added, never dropped silently
             continue
         name = canonical(it["name"])
         if name in FROM_ID_CHECK:  # an account fact: known already, never kept as an item
@@ -341,23 +345,38 @@ def items_from_model(raw, info=()) -> tuple:
 
 def removals_from_model(raw, info: list) -> list:
     """The items a save_info call asks to take out, read strictly against their info as it is: (key, value or None for
-    the whole item), each naming an item their info has by its name or label, and a value it holds. Anything else is
-    ignored, never guessed."""
+    the whole item), each naming an item their info has by its name or label, and a value it holds, or an empty or
+    blank value for the whole item. Anything else (a missing or non-string value among them) is ignored, never guessed:
+    removals_each names each such entry."""
     out = []
     asked = raw.get("remove") if isinstance(raw, dict) else None
     for it in asked if isinstance(asked, list) else []:
-        if not isinstance(it, dict) or not isinstance(it.get("name"), str):
+        if not isinstance(it, dict) or not isinstance(it.get("name"), str) or not isinstance(it.get("value"), str):
             continue
         name = canonical(it["name"])
         item = next((i for i in info if canonical(i["label"]) == name or i["key"] == (_BUILT_IN_NAMES.get(name)
                                                                                      or f"me:{name}")), None)
         if item is None:
             continue
-        value = it.get("value") if isinstance(it.get("value"), str) and it.get("value").strip() else None
+        value = it["value"] if it["value"].strip() else None
         if value is not None and canonical(value) not in {canonical(v) for v in item["values"]}:
             continue
         out.append((item["key"], value))
     return out
+
+
+def removals_each(raw, info: list) -> tuple:
+    """A save_info call's removals read one at a time (removals_from_model): (what to take out, the name of each one
+    that takes out nothing), so a removal that matches nothing, or isn't one, is said as not done, never dropped."""
+    out, unmatched = [], []
+    asked = raw.get("remove") if isinstance(raw, dict) else None
+    for it in asked if isinstance(asked, list) else []:
+        found = removals_from_model({"remove": [it]}, info)
+        out += found
+        if not found:
+            name = it.get("name") if isinstance(it, dict) else None
+            unmatched.append(name if isinstance(name, str) and name.strip() else UNNAMED)
+    return out, unmatched
 
 
 def save_result(rows: list, refused: list, info=()) -> str:
@@ -381,11 +400,13 @@ def save_result(rows: list, refused: list, info=()) -> str:
     return " ".join(parts)
 
 
-def info_reply(model_reply, added: list, refused: list, removed=(), saved=False) -> str:
-    """What the info chat says after a turn: the model's own words only when everything it tried was done, and, if it
-    saved, its save changed something; otherwise (or with no model) what was added, taken out and refused, in fixed
-    words, so the reply never claims more than happened."""
-    if not refused and (added or removed or not saved) and isinstance(model_reply, str) and model_reply.strip():
+def info_reply(model_reply, added: list, refused: list, removed=(), saved=False, not_removed=()) -> str:
+    """What the info chat says after a turn: the model's own words only when everything it tried was done (nothing
+    refused, no removal that took out nothing: not_removed, by name), and, if it saved, its save changed something;
+    otherwise (or with no model) what was added, taken out, refused and not taken out, in fixed words, so the reply
+    never claims more than happened."""
+    if not refused and not not_removed and (added or removed or not saved) and isinstance(model_reply, str) \
+            and model_reply.strip():
         return " ".join(model_reply.split())[:1000]
     parts = []
     if added:
@@ -394,6 +415,8 @@ def info_reply(model_reply, added: list, refused: list, removed=(), saved=False)
         parts.append("Taken out of your info: " + ", ".join(removed) + ".")
     for name, problems in refused:
         parts.append(f"I couldn't add {name!r}: {problems[0]}.")
+    for name in not_removed:
+        parts.append(f"I couldn't take {name!r} out: {NOT_IN_INFO}.")
     return " ".join(parts) or NOTHING_ADDED
 
 
@@ -521,12 +544,19 @@ def candidate(other: Listing, info: list, owner: str, first_name: str, age_band:
             {"key": "kind", "value": "other", "visibility": SHOWN},
             {"key": "seeking", "value": seeking, "visibility": SHOWN},
             {"key": "offering", "value": offering, "visibility": SHOWN}]
+    # Their city and country as one of their own places (city, country) that the other listing shows it is near
+    # (near_place, the rule looks admits it by), the same city first: never a city of one place with the country of
+    # another. With none near (a listing that meets online), each as below.
+    near = [p for p in places(info) if near_place(p, other.shown())]
+    place = next((p for p in near if canonical(p[0]) == canonical(_shown(other, "city") or "")), near[0] if near else None)
     for key in ("city", "country", "travel"):
         item = find(info, key)
         if item is None:
             continue
         theirs = _shown(other, key)
         value = next((v for v in item["values"] if theirs and canonical(v) == canonical(theirs)), item["values"][0])
+        if place is not None and key != "travel":
+            value = place[0] if key == "city" else place[1]
         rows.append({"key": key, "value": value, "visibility": visibility_of(item, value)})
     for f in other.fields:
         about, name = split_key(f.key)
@@ -538,10 +568,13 @@ def candidate(other: Listing, info: list, owner: str, first_name: str, age_band:
             values = values_at(item, vis)
             values = values[:1] if f.compare == "steps" else values  # their own value on a scale is one step
             rows.append(agent.detail_row("me", name, f.compare, f.steps, values, vis))
+    mine = {canonical(v) for v in fitted_values(info)}
     for f in other.fields:  # what the request shares, when their info says it: always shown, as a shared detail is
         about, name = split_key(f.key)
         if about == "both" and f.visibility == SHOWN and not says_nothing(f) and _shares(f, info):
-            rows.append(agent.detail_row("both", name, f.compare, f.steps, list(f.strings()), SHOWN))
+            # Only the values their info shows (_shares' own reading), never one of the other listing's they never gave
+            rows.append(agent.detail_row("both", name, f.compare, f.steps,
+                                         [v for v in f.strings() if canonical(v) in mine], SHOWN))
     for f in assume:
         about, name = split_key(f.key)
         rows.append(agent.detail_row("both" if about == "both" else "me", name, f.compare, f.steps,
@@ -604,12 +637,14 @@ def has_live_listing(board, person_id: str) -> bool:
     return any(l.owner == person_id and l.active for l in board.listings())
 
 
-def looks(board, person_id: str, info: list, offering=(), skip=frozenset(), order=None) -> list:
+def looks(board, person_id: str, info: list, offering=(), skip=frozenset(), order=None, keep=None) -> list:
     """The listings worth trying for this person, by structured rules only: active, not dating, by someone else, not
     skipped (their own, dismissed, taken or introduced), showing what it looks for, not exactly what a listing of theirs
     already offers, and near one of their places (near_place) or meeting online. order(listing id) -> a sort key (the
     Matchmaker AI's embedding similarity to their own listings, embedding_order), else board order. Whether they could
-    give what it looks for is the Matchmaker AI's (ai_pair), never read here. At most OPPORTUNITY_LOOKS ids."""
+    give what it looks for is the Matchmaker AI's (ai_pair), never read here. keep(shown fields): the person's own scope
+    (preferences.keeps), read here with the rest, before the cut, so a listing it leaves out never takes the place of
+    one it keeps. At most OPPORTUNITY_LOOKS ids."""
     places_ = places(info)
     own = {canonical(o) for o in offering if isinstance(o, str)}
     found = []
@@ -621,6 +656,8 @@ def looks(board, person_id: str, info: list, offering=(), skip=frozenset(), orde
                 or canonical(shown["seeking"]) in own:
             continue
         if shown.get("format") != "Online" and not any(near_place(p, shown) for p in places_):
+            continue
+        if keep is not None and not keep(shown):
             continue
         found.append(((order(other.person_id) if order is not None else 0), n, other.person_id))
     return [pid for *_, pid in sorted(found)[:OPPORTUNITY_LOOKS]]
@@ -764,10 +801,8 @@ def opportunity_ask(warden, board, person, first_name: str, info: list, offering
     if not places_:
         return None
     category, place, backing = None, None, []
-    for pid in looks(board, person.id, info, offering, skip, order):
+    for pid in looks(board, person.id, info, offering, skip, order, keep):
         other = board.listing(pid)
-        if keep is not None and not keep(other.shown()):
-            continue
         # Wording only: a miss never drops a listing the Matchmaker AI would approve (it is asked about as ASK_ANY).
         word = fitting_value(other.shown()["seeking"], info, topics_of(other.shown())) or ASK_ANY
         if canonical(word) in asked or (category and canonical(word) != canonical(category)):

@@ -188,6 +188,7 @@ def run(n: int = 300, seed: int = 7, judge=None, embedder=None, matcher=None, k_
                          round2.proposals, connections, k_crowd, approach_limit, details_lists=list_dicts,
                          judge_requests=matcher.sent_requests() if ai else None,
                          judge_dropped=matcher.payloads_dropped if ai else 0,
+                         judged_pairs=matcher.dropped_pairs if ai else None,
                          embed_requests=matcher.sent_embeddings() if ai else None)
     metrics = evaluate(personas, admitted, round2.proposals, intro_dicts, connections)
     metrics["entry_rejections"] = _count_rejections(entry_log)
@@ -391,7 +392,7 @@ def belong_tab(n: int = TAB_PEOPLE, seed: int = 7, k_crowd: int = 20, approach_l
     report = leak_report(board, [], [], receipts, [], set(), k_crowd, approach_limit,
                          suggestions=suggestions, opportunities=opportunities, asks=asks,
                          judge_requests=matcher.sent_requests(), judge_dropped=matcher.payloads_dropped,
-                         drafts=drafts)
+                         judged_pairs=matcher.dropped_pairs, drafts=drafts)
     return {"people": n, "suggestions": len(suggestions), "opportunities": len(opportunities), "asks": len(asks),
             "judge_requests": len(matcher.payloads) + matcher.payloads_dropped, "judge_dropped": matcher.payloads_dropped,
             "leak_report": report}

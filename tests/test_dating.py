@@ -538,7 +538,7 @@ class Checklist(unittest.TestCase):
 
 
 class ChecklistOnTheWebApp(Checklist):
-    """The same checklist on the web app's profile (app.js), run with node: dating needs who and what ages, "early 30s"
+    """The same checklist on the web app's profile (app.js), run with node: dating needs who (their age is optional), "early 30s"
     is understood, and the person's own gender is never asked for, shown or hidden (TRUST.md #55). The web app's
     checklist carries no "why" lines and no hidden-gender item (its agent says that in the chat), so those two
     phone-only assertions stay with Checklist."""
@@ -551,6 +551,8 @@ class ChecklistOnTheWebApp(Checklist):
                             f"console.log(JSON.stringify({json.dumps(cases)}.map(([c, l]) => checklist(c, l))));")
 
     def test_dating_needs_who_you_want_and_their_age_and_says_why_and_never_asks_your_gender(self):
+        """On the web app Start matching needs who and where for dating (agent.still_needs); their age is asked for but
+        optional (the listing's default ages stand in), so the checklist never counts it against a draft ready to start."""
         no_gender = self.case("Looking to meet a man in Osaka, who's into jazz.")
         with_suggestions = self.case("Looking to meet a man in Osaka, who's into jazz.")
         with_suggestions[0]["draft"]["suggestions"] = [{"label": "Your interests", "ask": "I'm into "}]
@@ -563,7 +565,8 @@ class ChecklistOnTheWebApp(Checklist):
             self.assertTrue(by["Interested in"]["done"])
             self.assertTrue(by["Interested in"]["need"])
             self.assertFalse(by["Their age"]["done"])
-            self.assertTrue(by["Their age"]["need"])
+            self.assertFalse(by["Their age"].get("need"))
+            self.assertTrue(by["Their age"].get("optional"))
         by = {i["label"]: i for i in lists[2]}
         self.assertTrue(by["Their age"]["done"])  # "early 30s" is understood
         by = {i["label"]: i for i in lists[4]}

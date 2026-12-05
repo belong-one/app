@@ -280,6 +280,34 @@ class ThePage(Flow):
         status, out = b2.post("/oauth/flow/approve", {"request": key2})
         self.assertEqual(status, 401)
 
+    def test_a_wrong_text_code_is_refused_before_the_address_is_looked_at(self):
+        b = self.page()
+        key, _ = self.start(b, self.register())
+        self.sign_up(b, key, number="+447700900156", email="taken@example.org")
+        b2 = self.page()
+        key2, _ = self.start(b2, self.register())
+        b2.post("/oauth/flow/sms_start", {"request": key2, "number": "+447700900157"})
+        status, out = b2.post("/oauth/flow/sign_up", {"request": key2, "name": "Ines", "birthday": born(30),
+                                                      "gender": "woman", "number": "+447700900157", "code": "x",
+                                                      "email": "taken@example.org", "password": self.PASSWORD,
+                                                      "password_again": self.PASSWORD})
+        self.assertEqual((status, out["error"]), (400, "That code isn't right."))
+
+    def test_a_google_sign_up_refused_on_a_field_keeps_its_google_sign_in(self):
+        b = self.page()
+        key, _ = self.start(b, self.register())
+        b.jar["belong_gp"] = server.google_pending_hold({"google_key": "g" * 64, "email": "ines.g@example.org"})
+        status, out = b.post("/oauth/flow/sms_start", {"request": key, "number": "+447700900158"})
+        body = {"request": key, "via": "google", "name": "Ines", "birthday": born(16), "gender": "woman",
+                "number": "+447700900158", "code": out["code"]}
+        status, out = b.post("/oauth/flow/sign_up", body)
+        self.assertEqual(status, 400, out)  # under 18: a field to fix, not a Google sign-in to redo
+        status, out = b.post("/oauth/flow/sign_up", {**body, "birthday": born(30)})
+        self.assertEqual(status, 200, out)
+        self.assertNotIn("belong_gp", b.jar)  # taken once the account opened
+        account = self.store._db.execute("SELECT id FROM accounts").fetchone()[0]
+        self.assertTrue(self.store.login_facts(account)["google"])
+
     def test_ai_page_sign_ups_have_their_own_caps(self):
         self.session.set_plan_numbers({"ai_accounts_per_hour": 1})
         with mock.patch.object(server, "AI_LIMITS", accounts.Limits()):

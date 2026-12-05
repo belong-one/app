@@ -172,6 +172,89 @@ class SigningUpAndIn(Site):
         self.assertEqual(self.store.count(), 0)
 
 
+    def test_one_puzzle_runs_scrypt_once_even_for_signups_at_the_same_time(self):
+        """A sign-up spends its puzzle before the hash: a second sign-up with the same solved puzzle, sent while the
+        first is hashing, is refused before it hashes."""
+        b = self.site()
+        status, p = b.post("/auth/puzzle", {"for": "signup"})
+        proof = solve(p["puzzle"])
+        real, hashed, second = signin.hash_password, [], []
+
+        def body(email):
+            return {"email": email, "password": PASSWORD, "password_again": PASSWORD, "name": "Ada",
+                    "birthday": born(31), "gender": "woman", "proof": proof}
+
+        def hash_and_race(password, key):
+            hashed.append(1)
+            if len(hashed) == 1:  # the same puzzle again, from another browser, while this one hashes
+                second.append(self.site().post("/auth/signup", body("bea@example.org")))
+            return real(password, key)
+        with mock.patch.object(signin, "hash_password", hash_and_race):
+            first = b.post("/auth/signup", body("ada@example.org"))
+        self.assertEqual(second, [(400, {"error": "That compute puzzle was already used."})])
+        self.assertEqual(len(hashed), 1)
+        self.assertEqual(first, (200, {"next": "/"}))
+        self.assertEqual(self.store.count(), 1)
+
+    def test_the_caps_on_new_accounts_are_checked_where_the_account_is_recorded(self):
+        """The caps are read before the hash and recorded after it: an account opened meanwhile counts."""
+        self.app.plan_numbers["accounts_per_hour"] = 1
+        real, raced = signin.hash_password, []
+
+        def hash_and_race(password, key):
+            out = real(password, key)
+            if not raced:
+                raced.append(1)
+                raced.append(self.sign_up(email="bea@example.org", name="Bea")[1])  # another account, meanwhile
+            return out
+        with mock.patch.object(signin, "hash_password", hash_and_race):
+            _, status, out = self.sign_up()
+        self.assertEqual(raced[1], 200)
+        self.assertEqual((status, out), (400, {"error": accounts.Limits.REFUSED}))
+        self.assertEqual(self.store.count(), 1)
+
+    def test_a_sign_up_naming_a_username_shares_the_username_checks_limit(self):
+        """A sign-up refused on another field still tells a taken username from a free one: each counts."""
+        from belong import usernames
+        b = self.site()
+        status, p = b.post("/auth/puzzle", {"for": "signup"})
+        body = {"email": "ada@example.org", "password": PASSWORD, "password_again": PASSWORD + "x", "name": "Ada",
+                "birthday": born(31), "gender": "woman", "username": "free_name_7", "proof": solve(p["puzzle"])}
+        with mock.patch.object(server, "CHECKS", usernames.Checks()):
+            for _ in range(usernames.Checks.PER_BROWSER):
+                self.assertEqual(b.post("/auth/signup", body), (400, {"error": signin.TWICE}))
+            self.assertEqual(b.post("/auth/signup", body), (429, {"error": usernames.Checks.REFUSED}))
+
+
+    def test_no_answer_reaches_the_socket_while_a_sessions_lock_is_held(self):
+        """Every answer is written to the socket only after the handler let go of the lock: a client that stops
+        reading can't stall everyone else."""
+        held = []
+        setup = server._Handler.setup
+
+        def spying_setup(handler):
+            setup(handler)
+            real = handler.wfile
+
+            class Spy:
+                def write(self, data):
+                    held.append(server.APP.lock.locked() or server.SESSION.lock.locked())
+                    return real.write(data)
+
+                def __getattr__(self, name):
+                    return getattr(real, name)
+            handler.wfile = Spy()
+        with mock.patch.object(server._Handler, "setup", spying_setup):
+            b, status, _ = self.sign_up()
+            self.assertEqual(status, 200)
+            me = self.page(b.jar)
+            self.assertEqual(me.get("/me/state")[0], 200)
+            self.assertEqual(self.site().post("/auth/username", {"username": "free_name_7"})[0], 200)
+            self.assertEqual(me.post("/me/logout", {})[0], 200)
+        self.assertTrue(held)
+        self.assertEqual(set(held), {False})
+
+
 class Origins(Site):
     def test_cors_only_for_the_website_and_on_refusals_too(self):
         b = self.site()
@@ -337,6 +420,49 @@ class ThePage(Site):
         self.assertNotEqual(me.jar["belong_id"], old)  # this browser gets a new session token too
         self.assertEqual(self.page(other.jar).get("/me/state")[0], 401)
         self.assertEqual(self.sign_in(password="new harbour 77")[1], 200)
+
+    def test_a_password_change_meanwhile_stops_a_sign_in_with_the_old_one(self):
+        """The hash is read under the lock and checked off it: a change that lands in between wins."""
+        self.sign_up()
+        account = self.store._db.execute("SELECT id FROM accounts").fetchone()[0]
+        real = signin.check_password
+        changed = signin.hash_password("new harbour 77", self.app._account_key)
+
+        def check_then_changed(password, stored, key):
+            ok = real(password, stored, key)
+            self.store.set_password(account, changed, self.app._real_now())  # the owner's change, meanwhile
+            return ok
+        sessions = self.store._db.execute("SELECT COUNT(*) FROM sessions").fetchone()[0]
+        with mock.patch.object(signin, "check_password", check_then_changed):
+            self.assertEqual(self.sign_in()[1:], (401, {"error": signin.MISMATCH}))
+        self.assertEqual(self.store._db.execute("SELECT COUNT(*) FROM sessions").fetchone()[0], sessions)
+
+    def test_a_password_change_in_flight_loses_to_a_log_out_everywhere_or_another_change(self):
+        """The new hash is made off the lock: a log out everywhere, or another change, meanwhile wins."""
+        b, *_ = self.sign_up()
+        account = self.store._db.execute("SELECT id FROM accounts").fetchone()[0]
+        real = signin.hash_password
+        for meanwhile, status in ((lambda: self.store.end_all(account), 401),
+                                  (lambda: self.store.set_password(account, real("other harbour 88", self.app._account_key),
+                                                                   self.app._real_now()), 409)):
+            b, *_ = self.sign_in()
+            me = self.page(b.jar)
+            before = self.store.password_hash_of(account)
+
+            def hash_then(password, key, meanwhile=meanwhile):
+                out = real(password, key)
+                meanwhile()
+                return out
+            with mock.patch.object(signin, "hash_password", hash_then):
+                got, out = me.post("/me/password", {"current": PASSWORD, "new": "new harbour 77",
+                                                    "again": "new harbour 77"})
+            self.assertEqual(got, status, out)
+            self.assertFalse(signin.check_password("new harbour 77", self.store.password_hash_of(account),
+                                                   self.app._account_key))
+            if status == 401:
+                self.assertEqual(self.store._db.execute("SELECT COUNT(*) FROM sessions").fetchone()[0], 0)
+                self.assertEqual(self.store.password_hash_of(account), before)
+            self.store.set_password(account, real(PASSWORD, self.app._account_key), self.app._real_now())
 
     def test_logging_out_never_deletes_and_deleting_needs_a_fresh_sign_in(self):
         b, *_ = self.sign_up()

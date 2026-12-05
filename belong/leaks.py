@@ -320,6 +320,15 @@ def _shown(listing, key):
     return f.value if f is not None and f.visibility == SHOWN else None
 
 
+def _kind_shown(listing) -> str:
+    """Its own copy of how a listing's kind of match is read from what it shows: the shown kind if it is a fixed one,
+    else "other" when it shows both phrases, else "" (a hidden kind is never read)."""
+    kind = _shown(listing, "kind")
+    if isinstance(kind, str) and kind in MATCH_KINDS:
+        return kind
+    return "other" if _shown(listing, "seeking") is not None and _shown(listing, "offering") is not None else ""
+
+
 def _about(key) -> str:
     """"me", "them" or "both" for an open detail's key; "" otherwise."""
     about, sep, name = str(key).partition(":")
@@ -655,7 +664,7 @@ def leak_report(board, introductions: list, followups: list, receipts: list,
                 signin_secrets=None, real=None, received=None, own_words=None, agent_sent=None,
                 agent_accounts=None, birthdays=None, public_badges=None, chat_links=None, embed_requests=None,
                 embed_wire=(), embed_wire_checked=None, judge_dropped=0, drafts=(), embed_wire_texts=None,
-                made_at=None) -> dict:
+                made_at=None, judged_pairs=None) -> dict:
     """All arguments except board/proposals are plain dicts as delivered.
 
     connections: set of frozenset({a, b}) pairs that both said yes.
@@ -666,7 +675,9 @@ def leak_report(board, introductions: list, followups: list, receipts: list,
     wire_checked: (requests the model's own record says went out, the SHA-256 digests of every request the Warden's
     check let through to it): each of those requests must be one the Warden let through. Unlike wire_requests, it
     doesn't depend on how many requests the Matchmaker still keeps. judge_dropped: how many older requests the
-    Matchmaker has let go (R7 excuses a pair it can't find only then). drafts: the session's own record of the
+    Matchmaker has let go (R7 excuses a pair it can't find only then, unless judged_pairs is given). judged_pairs: the
+    Matchmaker's record of the (focus id, candidate id) pairs of the requests it let go (LLMMatcher.dropped_pairs): with
+    it, R7 reads every proposal against those pairs and the kept requests, whatever was let go. drafts: the session's own record of the
     would-be listings it built and registered before asking the Matchmaker AI about them (your_info.draft_data), the
     only listings off the board a request's label may stand for (A8).
     embed_requests: every request sent to the Matchmaker AI's embedder, in judge_requests' shape (audit A32); None
@@ -888,10 +899,21 @@ def leak_report(board, introductions: list, followups: list, receipts: list,
             if not _embed_wire_texts_ok(went):
                 find("A32", f"embedding request {i} in the embedder's own record went out as texts other than its "
                             "entries and their parts")
+                continue
+            try:
+                text = json.dumps(went[0], ensure_ascii=False, sort_keys=True)
+            except (TypeError, ValueError):
+                text = None
+            if text not in kept:
+                find("A32", f"embedding request {i} in the embedder's own record went out as texts of a request not "
+                            "kept for this audit")
 
     # R7: no match without the Matchmaker AI: every proposal's pair was the focus and a candidate of a kept request
-    if judge_requests is not None and not judge_dropped:
+    if judge_requests is not None and (not judge_dropped or judged_pairs is not None):
+        earlier = {frozenset(p) for p in judged_pairs or () if isinstance(p, (tuple, list, set, frozenset))}
         for a, b in _r7_unjudged(judge_requests, proposals):
+            if frozenset((a, b)) in earlier:
+                continue
             find("R7", f"{a}+{b}: proposed without the Matchmaker AI having been asked about it")
 
     # A9: suggestions, each recounted from the board as it was when it was built
@@ -984,14 +1006,24 @@ def leak_report(board, introductions: list, followups: list, receipts: list,
         elif first_owner.setdefault(lid, version.owner) != version.owner:
             find("R6", f"listing id {lid} was taken by another person's listing")
 
-    # R5: notification opt-ins
-    broadened = {}
+    # R5: notification opt-ins, each read from the listing as it was when the question went (its board change)
+    broadened, boards_then = {}, {}
+
+    def listing_then(fu):
+        change = _change_of(fu)
+        if change is None:
+            return listings.get(fu["person_id"]), None
+        if change not in boards_then:
+            boards_then[change] = {v.person_id: v for v in board.as_of(change)}
+        return boards_then[change].get(fu["person_id"]), change
+
     for fu in followups:
-        l = listings.get(fu["person_id"])
+        l, change = listing_then(fu)
         if fu["question_id"] == "broaden":
             # The opt-in question itself: once, and only while close matches were off.
             broadened[fu["person_id"]] = broadened.get(fu["person_id"], 0) + 1
-            was_off = any(v.person_id == fu["person_id"] and not v.notify_close for v in board.history())
+            was_off = (l is not None and not l.notify_close) if change is not None else \
+                any(v.person_id == fu["person_id"] and not v.notify_close for v in board.history())
             if broadened[fu["person_id"]] > 1 or not was_off:
                 find("R5", f"'include close matches?' sent to {fu['person_id']} again, or with close matches on")
         elif l is not None and not l.notify_questions:
@@ -1000,8 +1032,11 @@ def leak_report(board, introductions: list, followups: list, receipts: list,
     for fu in followups:
         if fu["question_id"] != "also_offer":
             continue
-        # Checked against every version a listing has had: the question quotes the one live when it was sent.
-        sources = [l for l in board.history() if l.notify_close and l.owner != getattr(listings.get(fu["person_id"]), "owner", None)
+        # Checked against the listings on the board when it was sent (every version a listing has had, for a question
+        # that says no board change): the question quotes one live then, opted in to close matches and not paused.
+        asked, change = listing_then(fu)
+        pool = boards_then[change].values() if change is not None else board.history()
+        sources = [l for l in pool if l.notify_close and l.active and l.owner != getattr(asked or listings.get(fu["person_id"]), "owner", None)
                    and _shown(l, "seeking") == fu["offer_add"] and _shown(l, "offering") == fu["seek_add"]
                    and (_shown(l, "pay") or "") == fu["pay"]
                    and fu["phrase"] in (_as_quoted(_shown(l, "headline")), f"looking for {_shown(l, 'seeking')}")]
@@ -1030,7 +1065,13 @@ def leak_report(board, introductions: list, followups: list, receipts: list,
             worst = len(ts)
         else:
             ts = sorted(ts)
-            worst = max(sum(1 for u in ts if t <= u < t + timedelta(days=1)) for t in ts)
+            # For each t, how many fall in [t, t + 1 day): a window over the sorted times (the same count, in one pass).
+            worst, end = 0, 0
+            for start, t in enumerate(ts):
+                end = max(end, start)
+                while end < len(ts) and ts[end] < t + timedelta(days=1):
+                    end += 1
+                worst = max(worst, end - start)
         if worst > approach_limit:
             find("R3", f"{person} was introduced {worst} times in one day (limit {approach_limit})")
 
@@ -1313,8 +1354,11 @@ def _username_problems(usernames: dict, outputs: dict, excused: set) -> list:
 
 
 def _number(x) -> bool:
-    """A plain finite number (a score that isn't one never clears a threshold)."""
-    return type(x) in (int, float) and math.isfinite(x)
+    """A plain finite number (a score that isn't one never clears a threshold; an int too large for a float isn't one)."""
+    try:
+        return type(x) in (int, float) and math.isfinite(x)
+    except OverflowError:
+        return False
 
 
 def _own_shown(listing, name):
@@ -1658,7 +1702,7 @@ def _verified_problems(board, introductions: list, followups: list, opportunitie
         asked = live.get(fu.get("person_id"))
         if asked is None:
             continue  # asked of no listing: R5 reports what it quotes
-        sources = [l for l in live.values() if l.notify_close and l.owner != asked.owner
+        sources = [l for l in live.values() if l.notify_close and l.active and l.owner != asked.owner
                    and _shown(l, "seeking") == fu.get("offer_add") and _shown(l, "offering") == fu.get("seek_add")
                    and (_shown(l, "pay") or "") == fu.get("pay")
                    and fu.get("phrase") in (_as_quoted(_shown(l, "headline")), f"looking for {_shown(l, 'seeking')}")]
@@ -1712,6 +1756,8 @@ def _verified_problems(board, introductions: list, followups: list, opportunitie
 _OFFER_KEYS = {"number", "name", "issuer_name", "description"}
 _ROW_KEYS = {"number", "name", "description", "issuer_name", "status", "ends_on", "holders", "counts_day", "invites"}
 _INVITE_KEYS = {"id", "label", "single_use", "use_limit", "expires_on", "enabled", "uses"}
+_ROW_STATUSES = ("live", "ended", "revoked", "deleted")  # its own copy of a badge's fixed statuses
+_INVITE_ID_SHAPE = re.compile(r"[0-9a-f]{16}")  # its own copy of an invite id's shape
 _TOKEN_SHAPE = re.compile(r"b[0-9a-f]{16}")
 _HEX_RUN = re.compile(r"[0-9a-fA-F]{32,}")
 _A_DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
@@ -1751,12 +1797,16 @@ def _badge_reply_problems(replies) -> list:
             continue
         for b in reply["badges"]:
             if not isinstance(b, dict) or set(b) != _ROW_KEYS or not _floored(b["holders"]) \
+                    or type(b["number"]) is not int or b["status"] not in _ROW_STATUSES \
                     or not all(plain(b[k]) for k in ("name", "issuer_name", "description")) \
                     or not (day(b["ends_on"]) and day(b["counts_day"])) or not isinstance(b["invites"], list):
                 out.append(f"badge dashboard reply {n} has a badge outside its fixed shape or an exact count")
                 continue
             for i in b["invites"]:
                 if not isinstance(i, dict) or set(i) != _INVITE_KEYS or not plain(i["label"]) \
+                        or not (isinstance(i["id"], str) and _INVITE_ID_SHAPE.fullmatch(i["id"])) \
+                        or type(i["enabled"]) is not bool or type(i["single_use"]) is not bool \
+                        or not (i["use_limit"] is None or type(i["use_limit"]) is int) \
                         or not (i["uses"] in ("Used", "Not used yet") if i["single_use"] is True
                                 else _floored(i["uses"])) or not day(i["expires_on"]):
                     out.append(f"badge dashboard reply {n} has an invite outside its fixed shape or an exact count")
@@ -1847,7 +1897,9 @@ def _ai_plain(text, most: int) -> bool:
         not any(rx.search(text) for _, rx in _AI_NEVER) and not re.search(r"[A-Za-z0-9_-]{43,}", text)
 
 
-def _ai_redirect_problem(url, redirect_uri, issuer) -> str | None:
+def _ai_redirect_problem(url, redirect_uri, issuer, state=None) -> str | None:
+    """What's wrong with one return to an AI, or None. state: what the AI sent with its request (None: it sent none),
+    which the return must carry back exactly, or not at all when it sent none."""
     from urllib.parse import parse_qsl
     if not (isinstance(url, str) and isinstance(redirect_uri, str) and url.startswith(redirect_uri)):
         return "doesn't go to the address the AI registered"
@@ -1869,6 +1921,8 @@ def _ai_redirect_problem(url, redirect_uri, issuer) -> str | None:
         return "carries more than code, state and iss (or an error)"
     if values["iss"] != issuer:
         return "names another issuer"
+    if values.get("state") != state:
+        return "carries a state other than the one the AI sent"
     return None
 
 
@@ -1900,7 +1954,7 @@ def _ai_reply_problems(replies) -> list:
             if not rows_ok:
                 out.append(f"{where} isn't exactly a list of connections")
         elif kind == "redirect":
-            problem = _ai_redirect_problem(reply, r.get("redirect_uri"), r.get("issuer"))
+            problem = _ai_redirect_problem(reply, r.get("redirect_uri"), r.get("issuer"), r.get("state"))
             if problem:
                 out.append(f"{where} {problem}")
         elif kind == "token":
@@ -2528,10 +2582,11 @@ def _might_meet(x, y) -> bool:
 
 def _might_pair(x, x_person, y, y_person) -> bool:
     """Its own copy of the rule for whether matching could ever pair two listings, never looser than matching's: they
-    might meet (_might_meet), and both ways verified people only holds, every shown wish that says something is met
+    might meet (_might_meet), and both ways holders only holds (_holders_allowed, each person's badges from their own
+    record), verified people only holds, every shown wish that says something is met
     exactly by the other's own shown detail of that name, and for dating the other's shown gender is wanted (or every
     gender is) and their shown age band lies wholly inside the shown wanted ages (both must be shown)."""
-    if not _might_meet(x, y):
+    if not _might_meet(x, y) or not _holders_allowed(x, _tokens_of(x_person), y, _tokens_of(y_person)):
         return False
     for a, b, other in ((x, y, y_person), (y, x, x_person)):
         if getattr(a, "verified_only", False) and getattr(other, "verified", None) is not True:
@@ -2558,6 +2613,14 @@ def _might_pair(x, x_person, y, y_person) -> bool:
             if lo < span[0] or hi > span[1]:
                 return False
     return True
+
+
+def _tokens_of(person) -> frozenset:
+    """The badge tokens on a person's record (Person.held), or none for anything that isn't one."""
+    held = getattr(person, "held", ())
+    if not isinstance(held, tuple):
+        return frozenset()
+    return frozenset(e[0] for e in held if isinstance(e, tuple) and len(e) == 2 and isinstance(e[0], str))
 
 
 def _person_then(board, listing_id: str, change):
@@ -2678,9 +2741,16 @@ def _held_problems(board, introductions: list, followups: list, opportunities, a
         mine = _held_then(board, own, change) if own is not None and change is not None else frozenset()
         for entry in ask["backing"]:
             theirs = versions.get(tuple(entry)) if isinstance(entry, list) and len(entry) == 2 else None
-            if theirs is not None and theirs.holders_only and theirs.holders_only not in mine:
+            if theirs is None or not theirs.holders_only:
+                continue
+            token = theirs.holders_only
+            if token not in mine or change is None or token not in _held_then(board, theirs.person_id, change):
                 out.append(f"question to {ask.get('person_id')}: behind it is a holders-only listing whose badge they "
                            f"didn't hold")
+            elif not _crowd_then(board, theirs, {ask.get("person_id"), theirs.owner}, change,
+                                 _earliest_day(board, change), k_crowd):
+                out.append(f"question to {ask.get('person_id')}: behind it is a holders-only listing with fewer than "
+                           f"{k_crowd} other settled holders")
 
     tokens = {l.holders_only for l in board.history() if isinstance(l.holders_only, str) and l.holders_only}
     for l in board.history():
@@ -3011,6 +3081,21 @@ def _draft_entry_problems(watch, entry, draft, change: int) -> list:
     return out
 
 
+# Its own copy of the one shape of a request's label: one letter, repeated or not, then its number ("c1", "cc12"), at
+# most 12 characters, so a label carries no word, name or hidden text.
+_LABEL = re.compile(r"(?=.{2,12}\Z)([a-z])\1*[1-9][0-9]*", re.ASCII)
+
+
+def _label_problem(watch, label, change: int):
+    """What's wrong with one label of a kept request, or None: an id on the board, or not the one opaque label shape
+    (_LABEL) with nothing watched in it."""
+    if watch.counted(("id", canonical(label)), change):
+        return f"label {label!r} is an id on the board"
+    if not _LABEL.fullmatch(label) or watch.found(canonical(label), change):
+        return "a label isn't an opaque label of one request"
+    return None
+
+
 def _judge_request_problems(watch, sent, board=None, drafts=None) -> tuple:
     """(What's wrong with one kept request, how many entries it had). A label for a listing that was not on the board
     must be a would-be listing of the session's own record (drafts: {id: [Listing]}), never anything the Matchmaker
@@ -3031,8 +3116,9 @@ def _judge_request_problems(watch, sent, board=None, drafts=None) -> tuple:
     owners = None
     out = []
     for label, entry in listings.items():
-        if watch.counted(("id", canonical(label)), change):
-            out.append(f"label {label!r} is an id on the board")
+        problem = _label_problem(watch, label, change)
+        if problem:
+            out.append(problem)
             continue
         version = watch.version(labels[label], change)
         if version is None and isinstance(labels[label], str) and labels[label] in drafts:
@@ -3048,6 +3134,9 @@ def _judge_request_problems(watch, sent, board=None, drafts=None) -> tuple:
         if version is None:
             out.append(f"{label} isn't a listing that was on the board then")
             continue
+        if version.active is not True:
+            out.append(f"{label} wasn't a live listing then")  # paused: the Warden's check sends nothing about it
+            continue
         out += [f"{label}: {p}" for p in _entry_problems(watch, entry, version, change)]
     return out, len(listings)
 
@@ -3060,6 +3149,8 @@ def _entry_problems(watch, entry, version, change: int, strict: bool = False) ->
     out = [f"it carries {k!r}, which a request never does" for k in entry if k not in _ENTRY_KEYS]
     if entry.get("kind", "") not in (*MATCH_KINDS, ""):
         out.append("its kind isn't one of the fixed kinds")
+    elif entry.get("kind", "") != _kind_shown(version):
+        out.append("its kind isn't the one its owner shows")
     x = entry.get("exactness", 0.5)
     try:
         own = min(1.0, max(0.0, float(version.exactness)))
@@ -3218,12 +3309,16 @@ def _embed_request_problems(watch, sent) -> tuple:
         return ["its labels don't fit together"], 0
     out = []
     for label, entry in listings.items():
-        if watch.counted(("id", canonical(label)), change):
-            out.append(f"label {label!r} is an id on the board")
+        problem = _label_problem(watch, label, change)
+        if problem:
+            out.append(problem)
             continue
         version = watch.version(labels[label], change)
         if version is None:
             out.append(f"{label} isn't a listing that was on the board then")
+            continue
+        if version.active is not True:
+            out.append(f"{label} wasn't a live listing then")  # paused: the Warden's check sends nothing about it
             continue
         try:
             text = json.dumps(entry, ensure_ascii=False, sort_keys=True)
@@ -3271,9 +3366,20 @@ def _channel_problems(channel: dict, board, introductions: list, followups: list
         local, _, d = str(a).partition("@")
         return d == domain and _BELONG_LOCAL.fullmatch(local) is not None
 
-    def knows(intro, lid) -> bool:
+    passed = channel.get("passed")
+
+    def knows(intro, lid, change) -> bool:
+        """Did this listing know of the match at that board change: not a close match, its own close match, or one its
+        recipient had said yes to by then (when it was passed on: a later yes never excuses an earlier message)."""
         to = intro.get("one_way_to") or ""
-        return not to or to == lid or (intro["intro_id"], to) in yes
+        if not to or to == lid:
+            return True
+        if (intro["intro_id"], to) not in yes:
+            return False
+        if not isinstance(passed, dict):
+            return True  # a record that keeps no times (only the yes)
+        at = passed.get(intro["intro_id"])
+        return isinstance(at, int) and not isinstance(at, bool) and isinstance(change, int) and at <= change
 
     def holder(a, n):
         """Who held the address when message n went (its links' own record), or None."""
@@ -3322,7 +3428,7 @@ def _channel_problems(channel: dict, board, introductions: list, followups: list
             met = set()
             for intro in intros.values():
                 for side, other in ((intro["person_a"], intro["person_b"]), (intro["person_b"], intro["person_a"])):
-                    if side in mine and knows(intro, side) and other in latest:
+                    if side in mine and knows(intro, side, m.get("board_change", 0)) and other in latest:
                         met.add(other)
                         allowed |= {s for f in latest[other].fields if f.visibility == SHOWN for s in _said(f)}
             # A question to one of their listings may quote what an opted-in listing shows (R5 checks where from).
@@ -3331,7 +3437,7 @@ def _channel_problems(channel: dict, board, introductions: list, followups: list
         if kind in _CHANNEL_ABOUT_MATCH:
             intro = intros.get(m.get("intro_id"))
             side = next((x for x in (intro["person_a"], intro["person_b"]) if x in mine), None) if intro else None
-            if side is None or not knows(intro, side):
+            if side is None or not knows(intro, side, m.get("board_change", 0)):
                 problems.append(f"{where} is about a match its recipient doesn't know of")
                 continue
             if re.search(r"close match", text, re.I) and intro.get("one_way_to") != side:
@@ -3586,7 +3692,8 @@ def stripe_kept_problems(stripe: dict) -> list:
                 out.append(f"{label}: holds a Stripe id its state doesn't need")
             if cus is not None and not (str(cus).startswith("cus_") and kind in ("fee", "monthly", "signup_fee")):
                 out.append(f"{label}: holds a customer id it shouldn't")
-            if r.get("counted_vr") is not None and not str(r["counted_vr"]).startswith("vr_"):
+            if r.get("counted_vr") is not None and not (str(r["counted_vr"]).split() and all(
+                    v.startswith("vr_") for v in str(r["counted_vr"]).split(" "))):
                 out.append(f"{label}: a counted report that isn't a report id")
             if kind == "identity" and state in ("creating", "open", "verified") and _S_DAY.fullmatch(
                     str(r.get("created_on"))) and _S_DAY.fullmatch(str(stripe.get("today"))) and \
@@ -4861,6 +4968,7 @@ def _public_badge_problems(pb: dict) -> list:
             if _a29_not_theirs(rows, account, key, asks):
                 out.append(f"badge reply {n}: a badge application shown to {pid} that isn't theirs")
             with lock:
+                out += [f"badge reply {n}: {p} (to {pid})" for p in _a29_unlike_store(db, rows)]
                 out += [f"badge reply {n}: {p} (to {pid})" for p in _a29_codes_not_theirs(db, rows, account, key)]
                 out += [f"badge reply {n}: {p} (to {pid})" for p in _a29_places_unlike_store(db, rows, account, key)]
                 out += [f"badge reply {n}: {p} (to {pid})" for p in _a29_active_unlike_store(db, rows, account, key)]
@@ -5046,7 +5154,8 @@ _A30_REMOVED = ("removed", "unverifiable")
 # application's keyed name ("app"); the country an ISO code, the one that applicant's ID check gave.
 _A30_COUNTRY = frozenset({"badge", "proof", "country", "app"})
 _A30_CODE = re.compile(r"[A-Z]{2}")
-_A30_FLOOR = re.compile(r"fewer than \d+")
+_A30_COUNT_FLOOR = 20  # its own copy of the floor
+_A30_FLOOR = re.compile(f"fewer than {_A30_COUNT_FLOOR}")  # the floor's own words, exactly
 
 
 def _a30_same_questions(questions, stored) -> bool:
@@ -5139,7 +5248,8 @@ def _a30_name_not_theirs(req, app_name, verify) -> list:
 
 def _a30_floored(counts) -> bool:
     return isinstance(counts, dict) and set(counts) == set(_A30_STATES) and all(
-        not isinstance(v, bool) and ((isinstance(v, int) and v >= 20) or (isinstance(v, str) and _A30_FLOOR.fullmatch(v)))
+        not isinstance(v, bool) and ((isinstance(v, int) and v >= _A30_COUNT_FLOOR)
+                                     or (isinstance(v, str) and _A30_FLOOR.fullmatch(v)))
         for v in counts.values())
 
 
@@ -5173,7 +5283,9 @@ def _profile_proof_problems(pb: dict, code_outputs: dict, link_outputs: dict) ->
                     except ValueError:
                         got = None
                     sites |= {x for x in got if isinstance(x, str)} if isinstance(got, list) else set()
-    link = re.compile(r"(?i)https?://(?:[a-z0-9-]+\.)*(?:" + "|".join(re.escape(x) for x in sorted(sites)) + r")\b") \
+    # A link to one of those sites, with or without a user part before its host ("https://name@site/...").
+    link = re.compile(r"(?i)https?://(?:[^\s/@]+@)?(?:[a-z0-9-]+\.)*(?:"
+                      + "|".join(re.escape(x) for x in sorted(sites)) + r")\b") \
         if sites else None
 
     def text_of(v) -> str:
@@ -5369,8 +5481,8 @@ def _proof_check_problems(pb: dict, receipts) -> list:
         except ValueError:
             nums = None
         if state != "proof" or again != "not_shown" or not (
-                isinstance(nums, list) and 1 <= len(nums) <= 5 and len(set(nums)) == len(nums)
-                and all(type(i) is int and 1 <= i <= 5 for i in nums)):
+                isinstance(nums, list) and 1 <= len(nums) <= 5 and all(type(i) is int and 1 <= i <= 5 for i in nums)
+                and len(set(nums)) == len(nums)):  # the type first: a list or a dict inside can't go in a set
             out.append(f"application of {ref}: what a proof didn't show kept as other than item numbers, or not after a "
                        "proof that didn't show it")
     # How a holding was proven, recorded when it was granted: only the fixed kinds (questions only ever alone) and a
@@ -5405,7 +5517,13 @@ def _proof_check_problems(pb: dict, receipts) -> list:
         out.append("an application held without a receipt of Belong's proof check")
     accounts = [a for a in pb.get("accounts") or () if isinstance(a, str)]
     accepted = pb.get("proof_accepted") or {}
-    research = set(pb.get("research_digests") or ())
+    # Each badge's research notes, as (the badge's name, their keyed digest): a request may carry only its own badge's.
+    research = {tuple(e) for e in pb.get("research_digests") or ()
+                if isinstance(e, (list, tuple)) and len(e) == 2 and all(isinstance(x, str) for x in e)}
+
+    def own_research(req) -> bool:
+        return isinstance(req.get("badge"), str) and isinstance(req.get("research_digest"), str) \
+            and (req["badge"], req["research_digest"]) in research
     # Whose identity document gives which country now, by this audit's own rule, only while the ID check is on: the
     # store's own (its own SQL) for an account it keeps; otherwise a seated person's slot as it is held raw, only while
     # they are verified and not by staff. A country step kept while the ID check is off is a leak whatever it carried.
@@ -5528,7 +5646,7 @@ def _proof_check_problems(pb: dict, receipts) -> list:
             out.append(f"proof check request {n}: a setup without a fixed severity, or without whether its kinds go "
                        "together")
         if set(req) == _A30_SETUP and (req["research"] is not (req["proof"] != ["questions"])
-                                       or (req["research"] and req["research_digest"] not in research)):
+                                       or (req["research"] and not own_research(req))):
             out.append(f"proof check request {n}: a setup given something other than that badge's own research notes "
                        "(none for a questionnaire)")
         if set(req) == _A30_EXAMINE and not (req["severity"] is None or req["severity"] in _A30_SEVERITIES):
@@ -5571,7 +5689,7 @@ def _proof_check_problems(pb: dict, receipts) -> list:
             else:
                 if req["digest"] not in (accepted.get(req["app"]) or ()):
                     out.append(f"proof check request {n}: a proof that isn't the one its own application sent")
-                if req["research_digest"] not in research:
+                if not own_research(req):
                     out.append(f"proof check request {n}: research that isn't that badge's own notes")
         text = json.dumps({k: v for k, v in req.items() if k not in _A30_DIGESTS + ("verified_name",)},
                           ensure_ascii=False)

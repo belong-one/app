@@ -130,9 +130,13 @@ class WardenExitBlocksLeaks(unittest.TestCase):
         for bad in (replace(proposal(), a_intent_met="false"), replace(proposal(), b_intent_met=1),
                     replace(proposal(), score=nan), replace(proposal(), shown_score=float("inf")),
                     replace(proposal(), shown_threshold=True), replace(proposal(), reason_fields="city"),
-                    replace(proposal(), close=None)):
-            self.assertIsNone(w.exit_introduction(bad, board, board.changes), bad)
+                    replace(proposal(), close=None), replace(proposal(), score=10 ** 400),
+                    replace(proposal(), shown_threshold=-10 ** 400)):
+            self.assertIsNone(w.exit_introduction(bad, board, board.changes), bad)  # refused, never an error (an int past a float)
         self.assertIsNotNone(w.exit_introduction(proposal(), board, board.changes))  # the well-formed control still goes
+        # The audit reads such a score as no number too, and goes on (R1: a proposal that didn't clear its threshold).
+        report = leak_report(board, [], [], [], [replace(proposal(), shown_score=10 ** 400)], set(), 20, 15)
+        self.assertFalse(report["ok"])
 
     def test_hidden_values_stay_out_even_when_one_side_shows_the_same_key(self):
         """A hides diet=vegan, B shows diet=vegan. A sees B's diet (B chose to show it);
@@ -166,6 +170,10 @@ class WardenExitBlocksLeaks(unittest.TestCase):
         self.assertIsNone(w.exit_introduction(proposal(), board, board.changes))  # two in the last 24 hours
         w.clock.advance(hours=1, seconds=1)
         self.assertIsNotNone(w.exit_introduction(proposal(), board, board.changes))  # the first is now over a day old
+        self.assertEqual(len(w._approaches["pa"]), 2)  # and it is let go: only the last day's approaches are kept
+        w.clock.advance(days=2)
+        self.assertFalse(w.at_approach_limit("pa"))
+        self.assertNotIn("pa", w._approaches)
 
     def test_an_introduction_carries_when_it_was_sent(self):
         w, board = roommates_board()
@@ -205,6 +213,8 @@ class LeakReportCatchesPlantedLeaks(unittest.TestCase):
         self.assertEqual(r3([at(0), at(5), at(23)]), [])  # 3 within a day: at the limit
         self.assertEqual(r3([at(0), at(10), at(24), at(30), at(48)]), [])  # 3 a day, spread out
         self.assertEqual(len(r3([at(20), at(25), at(30), at(40)])), 2)  # 4 within 24 hours, for both people
+        self.assertEqual(r3([at(0), at(0), at(0), at(24)]), [])  # exactly a day later starts the next day
+        self.assertEqual(len(r3([at(1), at(0), at(0), at(0)])), 2)  # in any order: 4 within the hour
         no_time = {k: v for k, v in d.items() if k != "sent_at"}
         self.assertEqual(len(r3([no_time] * 2 + [at(0), at(48)])), 2)  # no send time: counted as one day
 
@@ -334,6 +344,34 @@ class NoMatchWithoutTheMatchmakerAI(unittest.TestCase):
         # Only while the Matchmaker keeps every request: one let go may have judged it.
         report = leak_report(board, [], [], [], [p], set(), 20, 15, judge_requests=[], judge_dropped=1)
         self.assertNotIn("R7", {f["audit"] for f in report["findings"]})
+
+    def test_r7_still_reads_every_proposal_after_requests_were_let_go(self):
+        """With the Matchmaker's record of the pairs of the requests it let go (ids only, never their payloads), a
+        dropped request no longer turns R7 off: a proposal judged in none of them, nor in a kept one, is flagged."""
+        from belong.matching.hybrid import LLMMatcher
+        from tests.test_hybrid import synthetic_board
+        w, board = synthetic_board(80, 9)
+
+        def yes(request):
+            return {"pairs": [{"candidate": c, "focus_wants": "match", "candidate_wants": "match", "fit": 0.9}
+                              for c in request["candidates"]], "hunts_one_person": []}
+        matcher = LLMMatcher(judge=yes, payloads_kept=1, max_pairs_per_run=10_000)
+        result = matcher.match(board)
+        self.assertTrue(result.proposals)
+        self.assertGreater(matcher.payloads_dropped, 0)
+        self.assertTrue(matcher.dropped_pairs)
+
+        def r7(proposals, pairs):
+            report = leak_report(board, [], [], [], proposals, set(), 20, 15, judge_requests=matcher.sent_requests(),
+                                 judge_dropped=matcher.payloads_dropped, judged_pairs=pairs)
+            return [f for f in report["findings"] if f["audit"] == "R7"]
+        self.assertEqual(r7(result.proposals, matcher.dropped_pairs), [])
+        judged = set(matcher.dropped_pairs) | {frozenset((r["labels"][r["request"]["focus"]], r["labels"][c]))
+                                               for r in matcher.sent_requests() for c in r["request"]["candidates"]}
+        ids = [l.person_id for l in board.listings()]
+        a, b = next((x, y) for x in ids for y in ids if x != y and frozenset((x, y)) not in judged)
+        self.assertTrue(r7([replace(result.proposals[0], person_a=a, person_b=b)], matcher.dropped_pairs))
+        self.assertTrue(r7(result.proposals, set()))  # without the pairs let go, those proposals were never judged
 
 
 if __name__ == "__main__":

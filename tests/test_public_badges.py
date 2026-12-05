@@ -779,6 +779,15 @@ class ExitsAndAudit(unittest.TestCase):
         found = [f["detail"] for f in a29_a30(s3)]
         self.assertEqual(len(found), 2, found)
         self.assertTrue(all("isn't theirs" in f for f in found))
+        # Kept without its moment check, a person's own list is read against the store now in full: a checklist that
+        # isn't the badge's own is found there too.
+        s4 = opened(Checker())
+        s4.proof_checks()
+        with s4.lock:
+            row = app(s4)
+            forged = [{**row, "checklist": list(reversed(row["checklist"]))}]
+            s4.public_badge_replies.append({"person": s4.slots["A"].person_id, "rows": forged})
+        self.assertTrue(any("checklist shown that isn't" in f["detail"] for f in a29_a30(s4)), a29_a30(s4))
         # A made-names list or a review request naming something not made or not proposed then, the same.
         with s3.lock:
             names = ["Kiln builders"]
@@ -1100,6 +1109,11 @@ class Applying(unittest.TestCase):
         self.assertNotIn("RW-4471", repr(s.proof_requests))
         self.assertNotIn(examine["photo"].split(",", 1)[1][:20], repr(s.proof_requests))
         self.assertEqual([f for f in s._leak_report()["findings"] if f.get("audit") in ("A29", "A30")], [])
+        # The research notes are that badge's own: the same notes kept as another badge's are a finding (A30).
+        badge, notes = s.research_digests[-1]
+        s.research_digests[-1] = ["Kiln club", notes]
+        self.assertTrue([f for f in s._leak_report()["findings"] if f.get("audit") == "A30"
+                         and "badge's own notes" in f["detail"]])
 
     def test_the_research_is_asked_once_for_a_badge(self):
         ck = Checker()
@@ -1380,6 +1394,13 @@ class Applying(unittest.TestCase):
         self.assertNotIn("data:image", json.dumps(got))
         self.assertEqual(admin_applications_problems({"proof": 1, "checking": 0, "held": 0, "closed": 0}),
                          ["an application count isn't floored"])
+        # Only the floor's own words: "fewer than 3" would say there are at most two.
+        from belong.leaks import _a30_floored
+        for words in ("fewer than 3", "fewer than 200", "fewer than 020"):
+            bad = {**got["applications"], "held": words}
+            self.assertEqual(admin_applications_problems(bad), ["an application count isn't floored"], words)
+            self.assertFalse(_a30_floored(bad), words)
+        self.assertTrue(_a30_floored(got["applications"]))
         with open("belong/web/admin.js", encoding="utf-8") as f:
             js = f.read()
         handlers = js[js.index("$(\"public-list\").addEventListener(\"click\""):js.index("// Belong staff's person tools")]
@@ -2826,6 +2847,11 @@ class OwnWords(unittest.TestCase):
         said = [m["text"] for m in s.slots["A"].main_chat if m.get("from") == "agent"]
         self.assertTrue(any(f"It didn't show: {CHECKLIST[0]}; {CHECKLIST[2]}." in t for t in said), said)
         self.assertEqual(a29_a30(s), [])
+        # Kept as anything but item numbers (a list inside, which can't be counted once each), it is a finding, never
+        # an audit that stops.
+        for kept in ("[[]]", '[{"a": 1}]', '["1"]'):
+            s.badges._tx(lambda db: db.execute("UPDATE public_badge_apps SET missing = ?", (kept,)))
+            self.assertTrue(any("item numbers" in f["detail"] for f in a29_a30(s)), kept)
         # numbers it has no item for, or words of its own, name nothing: the refusal stands, with no items
         for missing in ([7], ["The holder is Jane Doe"], [1, 1]):
             s2 = opened(Checker({"decision": "refuse", "part": "all", "reason": "not_shown", "lapses": None, "missing": missing}))
@@ -3539,6 +3565,39 @@ class SensitiveFieldsNameDocuments(unittest.TestCase):
         self.assertIn("guide:sensitive_ask", said)
         self.assertNotIn("faith", said)
         self.assertNotIn("Ridge", said)
+
+
+class ModelOutputOfAnyShape(unittest.TestCase):
+    def test_lists_of_anything_are_refused_not_raised(self):
+        """What a model wrote is read by type before it is counted once each: a list or a dict where text belongs is a
+        refusal with its fixed words, never an error that stops the Warden."""
+        from belong import warden as w
+        odd = [{}, []]
+        self.assertEqual(w.setup_checklist_problems(odd, ["photo"]),
+                         ["a badge's checklist item doesn't pass the Warden's check"])
+        self.assertEqual(w.setup_questions_problems(odd), ["a badge's question doesn't pass the Warden's check"])
+        self.assertEqual(w.badge_choices_problems(odd), ["a narrower badge isn't a short plain name"])
+        self.assertTrue(w.setup_where_problems([{"country": [], "proof": "x"}, {"country": [], "proof": "y"}],
+                                               ["photo"]))
+        self.assertFalse(w.ai_needs_ok([[]]))
+
+
+class ProfileLinksInTheAudit(unittest.TestCase):
+    def test_a_link_to_a_profile_site_is_found_with_a_user_part_before_its_host_too(self):
+        import sqlite3
+        import threading
+        from belong.leaks import _profile_proof_problems
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE public_badges (sites TEXT)")
+        db.execute("INSERT INTO public_badges VALUES (?)", (json.dumps(["profiles.example"]),))
+        pb = {"db": db, "lock": threading.Lock()}
+
+        def found(text):
+            return _profile_proof_problems(pb, {}, {"introduction": [{"reason": text}]})
+        self.assertTrue(found("see https://profiles.example/ana"))
+        self.assertTrue(found("see https://ana@profiles.example/ana"))
+        self.assertTrue(found("see https://ana:pw@www.profiles.example/ana"))
+        self.assertEqual(found("see https://elsewhere.example/ana"), [])
 
 if __name__ == "__main__":
     unittest.main()
@@ -4340,6 +4399,25 @@ class WhereYouHoldIt(unittest.TestCase):
         self.assertEqual(main_agent._badge_place(app(s, "B")), " It asks which country they hold it in.")
         self.assertEqual(main_agent._badge_place(app(s)), " They hold it in NZ.")
 
+    def test_their_agent_sets_the_place_under_the_lock_and_never_after_a_reset(self):
+        """The tool runs off the lock in the model's callback: it takes the lock, as the card's tap has it, and a turn
+        begun before a reset does nothing."""
+        s, ck = self.placed()
+        ref = app(s)["ref"]
+        held = []
+        real = s.badge_public_place
+        with mock.patch.object(s, "badge_public_place",
+                               lambda *a, **k: (held.append(s.lock.locked()), real(*a, **k))[1]):
+            ok, _ = s._main_tool("A", s.generation, "set_badge_place", {"ref": ref, "country": "NZ", "region": None},
+                                 [], [], [])
+        self.assertTrue(ok)
+        self.assertEqual(held, [True])
+        ref = app(s, "B")["ref"]
+        ok, _ = s._main_tool("B", s.generation - 1, "set_badge_place", {"ref": ref, "country": "AU", "region": None},
+                             [], [], [])
+        self.assertFalse(ok)
+        self.assertIsNone(app(s, "B")["place"])
+
     def test_web_search_citations_are_taken_out_and_never_make_an_answer_unreadable(self):
         url = "https://bureau.example-gov.org/pilots?utm_source=openai"
         cite = f" ([bureau.example-gov.org]({url}))"
@@ -4825,6 +4903,27 @@ class VerifiedNameStandsInForTheIdPhoto(unittest.TestCase):
         self.assertEqual(self.examined(ck), [])  # never checked without what stood in for the ID
         self.assertEqual((app(s)["state"], app(s)["id_checked"]), ("proof", False))
         self.assertEqual(s.badges._proofs, {})
+
+    def test_a_name_that_goes_while_the_check_runs_grants_nothing(self):
+        """Their verification ends while Belong's checker is reading a proof sent on their ID check's name: the verdict
+        lands on a name that no longer stands, so it counts for nothing and the proof goes back, as one caught before
+        it was sent does; no request kept on that name stays (A30)."""
+        s, ck = None, None
+
+        class EndsMeanwhile(NamedChecker):
+            def __call__(self, stage, request):
+                if stage == "examine":
+                    with s.lock:  # as staff verifying them by hand does: the name's requests dropped, then it goes
+                        s._drop_name_requests()
+                        s.slots["A"].verified_by = "staff"
+                return super().__call__(stage, request)
+        s, ck = self.session(EndsMeanwhile())
+        send_both(s, photo=PHOTO, id_photo=None)
+        s.proof_checks()
+        self.assertEqual(len(self.examined(ck)), 1)  # it was sent while the name stood
+        self.assertEqual((app(s)["state"], app(s)["id_checked"]), ("proof", False))  # never held on it
+        self.assertEqual(s.badges._proofs, {})
+        self.assertEqual([f for f in s._leak_report()["findings"] if f.get("audit") in ("A29", "A30")], [])
 
     def test_the_warden_lets_the_name_only_into_its_own_applicants_check(self):
         w, kinds = DemoSession(seed=5, agent=None, people=0).warden, ["identity_document", "issuer_confirms"]

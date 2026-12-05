@@ -647,6 +647,45 @@ class InTheDemo(unittest.TestCase):
         self.assertEqual(by["me:free time"]["value"], ["weekends"])  # one it can write: written again
         self.assertEqual(by["seeking"]["value"], "a climbing partner")
 
+    def test_an_unexpected_failure_never_leaves_the_listing_busy(self):
+        """Any failure of the model's turn, not only an unreachable one: the offline agent replies, nothing half done
+        stays in the conversation, and the listing takes the next message."""
+        class Breaks:
+            def respond(self, conversation, *a, **kw):
+                conversation.append({"role": "user", "content": "x"})
+                raise ValueError("bad answer")
+        s = DemoSession(seed=7, agent=Breaks())
+        s.verify("A", "Yuki", born(27), "woman")
+        s.agent_message("A", "Looking for a climbing partner in Osaka on weekends.")
+        mine = s.slots["A"].listing()
+        self.assertFalse(mine.agent_busy)
+        self.assertEqual(mine.agent_conversation, [])
+        self.assertIsNotNone(mine.draft)
+        s.agent_message("A", "Weekends only.")  # not refused as still replying
+
+    def test_a_turn_writes_nothing_to_a_listing_deleted_meanwhile(self):
+        """The listing was deleted while its agent was replying: its save lands nowhere, and no separate listing is
+        started from it."""
+        class DeletesMeanwhile:
+            def __init__(self, s, mine, draft):
+                self.s, self.mine, self.draft = s, mine, draft
+
+            def respond(self, conversation, text_, name, band, current, **kw):
+                self.s.delete_listing("A", self.mine.id)
+                return "Saved.", copy.deepcopy(self.draft)
+        for separate in (True, False):
+            with self.subTest(separate=separate):
+                s = DemoSession(seed=7, agent=None)
+                s.verify("A", "Yuki", born(27), "woman")
+                s.agent_message("A", "Looking for a climbing partner in Osaka on weekends.")
+                mine = s.slots["A"].listing()
+                draft = {**copy.deepcopy(mine.draft), "headline": "changed", "separate": separate}
+                s.llm = DeletesMeanwhile(s, mine, draft)
+                s.agent_message("A", "Also bouldering.", listing_id=mine.id)
+                self.assertEqual(s.slots["A"].listings, [])
+                self.assertFalse(mine.agent_busy)
+                self.assertNotEqual(mine.draft.get("headline"), "changed")
+
 
 if __name__ == "__main__":
     unittest.main()
@@ -1388,3 +1427,87 @@ class OpenAIRouting(unittest.TestCase):
             self.agent(missing).respond([], "hello", "Yuki", "25-29")
         self.assertIn("isn't available to this key", str(caught.exception))
         self.assertEqual([r["model"] for r in missing.requests], [luna])
+
+
+class ToolCallsReadStrictly(unittest.TestCase):
+    """What the model's update_listing calls say is read at the boundary: an odd shape is a refusal it can fix, the
+    notes it gets agree with what the phone offers, and its reply never confirms a save that was refused."""
+
+    def test_fields_that_arent_a_list_of_objects_are_refused_never_an_exception(self):
+        from belong.agent_llm import FIELDS_SHAPE
+        for bad in ([None], "x", [1, {"key": "city", "values": ["Osaka"], "visibility": SHOWN}]):
+            self.assertEqual(build_draft({"kind": "other", "intent_text": "x", "fields": bad}, "Yuki", "25-29")[:2],
+                             (None, [FIELDS_SHAPE]))
+        client = ScriptedClient(reply(tool({**CLIMBER, "fields": [None]}, "t1")), reply(tool(CLIMBER, "t2")),
+                                reply(text("Saved.")))
+        _, draft = ClaudeAgent(client=client).respond([], "climbing in Osaka", "Yuki", "25-29")
+        error = client.requests[1]["messages"][-1]["content"][0]
+        self.assertTrue(error["is_error"])
+        self.assertIn(FIELDS_SHAPE, error["content"])
+        self.assertEqual(draft["intent_text"], CLIMBER["intent_text"])
+        post = ScriptedPost(oa_tool({**CLIMBER, "fields": "x"}, "c1"), oa_tool(CLIMBER, "c2"), oa_text("Saved."))
+        _, draft = OpenAIAgent(api_key="test", post=post).respond([], "climbing", "Yuki", "25-29")
+        self.assertIn(FIELDS_SHAPE, post.requests[1]["messages"][-1]["content"])
+        self.assertEqual(draft["intent_text"], CLIMBER["intent_text"])
+
+    def test_a_hidden_place_still_leaves_where_they_are_missing_as_ready_reads_it(self):
+        """A country kept hidden (or a hidden online format) is never a place matching can read, so the agent is told
+        where they are is still missing, as the phone's Start matching (agent.still_needs, ready) reads it."""
+        from belong.agent import still_needs
+        from belong.schema import NEED_PLACE
+        for country in ("hidden", "shown"):
+            args = {"kind": "other", "intent_text": "Looking for a chess partner.", "exactness": 0.6, "same_role": True,
+                    "details": [], "fields": [
+                        {"key": "country", "values": ["Belgium"], "visibility": HIDDEN if country == "hidden" else SHOWN},
+                        {"key": "seeking", "values": ["a chess partner"], "visibility": SHOWN},
+                        {"key": "offering", "values": ["a chess partner"], "visibility": SHOWN},
+                        {"key": "headline", "values": ["Looking for a chess partner"], "visibility": SHOWN}]}
+            draft, problems, _ = build_draft(args, "Yuki", "25-29")
+            self.assertEqual(problems, [])
+            place_missing = any(m.startswith("where they are") for m in draft["missing"])
+            self.assertEqual(place_missing, NEED_PLACE in still_needs(draft), country)
+            self.assertEqual(draft["complete"], agent.ready(draft), country)
+            self.assertEqual(place_missing, country == "hidden")
+
+    def test_words_beside_a_refused_correction_never_confirm_it(self):
+        """A turn that saved, then had a correction refused: what the model wrote beside the refused call, before it
+        saw the result, is not the reply, and the reply says that change wasn't saved, in both providers."""
+        french = "Done, I've added that you speak French."
+        client = ScriptedClient(reply(text("Saved your listing."), tool(CLIMBER, "t1")),
+                                reply(text(french), tool(INVALID, "t2")), reply())
+        message, draft = ClaudeAgent(client=client).respond([], "climbing; add French", "Yuki", "25-29")
+        self.assertIsNotNone(draft)
+        self.assertNotIn(french, message)
+        self.assertIn("wasn't able to save", message)
+        post = ScriptedPost(oa_tool(CLIMBER, "c1", t="Saved your listing."), oa_tool(INVALID, "c2", t=french),
+                            oa_text(""))
+        message, draft = OpenAIAgent(api_key="test", post=post).respond([], "climbing; add French", "Yuki", "25-29")
+        self.assertIsNotNone(draft)
+        self.assertNotIn(french, message)
+        self.assertIn("wasn't able to save", message)
+        # Fixed in a later save: that one stands, and its words are the reply.
+        client = ScriptedClient(reply(tool(CLIMBER, "t1")), reply(tool(INVALID, "t2")), reply(tool(CLIMBER, "t3")),
+                                reply(text("All saved now.")))
+        message, _ = ClaudeAgent(client=client).respond([], "climbing", "Yuki", "25-29")
+        self.assertEqual(message, "All saved now.")
+
+    def test_a_reworded_correction_of_a_new_listing_stays_one_listing(self):
+        """Two saves of one new listing in a turn, the second rewording what it looks for: with the same new_listing
+        number they are one listing, the second built on the first; two numbers are two listings."""
+        from belong.agent_llm import builds_on
+        first = {**CLIMBER, "separate_listing": True, "new_listing": 1}
+        fields = [f for f in CLIMBER["fields"] if f["key"] not in ("seeking", "offering")] + [
+            {"key": "seeking", "values": ["a bouldering partner"], "visibility": SHOWN},
+            {"key": "offering", "values": ["a bouldering partner"], "visibility": SHOWN}]
+        second = {**first, "fields": fields}
+        client = ScriptedClient(reply(tool(first, "t1")), reply(tool(second, "t2")), reply(text("Made it.")))
+        _, draft = ClaudeAgent(client=client).respond([], "also a climbing partner", "Yuki", "25-29")
+        self.assertNotIn("earlier", draft)
+        self.assertEqual({f["key"]: f["value"] for f in draft["fields"]}["seeking"], "a bouldering partner")
+        saved, _, _ = build_draft(first, "Yuki", "25-29")
+        self.assertIs(builds_on(second, [saved], None), saved)
+        self.assertIsNone(builds_on({**second, "new_listing": 2}, [saved], None))
+        other = {**second, "new_listing": 2}
+        client = ScriptedClient(reply(tool(first, "t1"), tool(other, "t2")), reply(text("Made both.")))
+        _, draft = ClaudeAgent(client=client).respond([], "two more listings", "Yuki", "25-29")
+        self.assertEqual(len(draft["earlier"]), 1)

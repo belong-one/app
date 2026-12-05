@@ -280,7 +280,7 @@ EXIT_CHECKS = ("proposal_mutual", "proposal_known_people", "proposal_current", "
                "fields_shown", "reason_refs_only_reason_fields", "no_hidden_values",
                "reissue_reduced", "followup_menu", "details_in_use",
                "demand", "suggestion", "opportunity_mutual", "opportunity_pair", "opportunity_entry",
-               "opportunity_open", "opportunity_hidden_unused", "verified_only_met", "verified_badge",
+               "opportunity_open", "opportunity_hidden_unused", "verified_only_met", "verified_badge", "same_kind",
                "close_match_answered", "holders_only_met", "held_changed", "answer_checked")
 
 
@@ -1465,6 +1465,30 @@ def held_settled(person, token: str, cutoff: str) -> bool:
                                            and isinstance(e[1], str) and e[1] <= cutoff for e in held)
 
 
+def may_quote(me: Listing, them) -> bool:
+    """May a "Could you also help with that?" question to me quote them: another person's listing that opted in to close
+    matches and is live now (a yes would match them, and a paused listing gets no new matches)."""
+    return them is not None and them.owner != me.owner and them.notify_close is True and them.active is True
+
+
+def match_kind(listing: Listing):
+    """The kind of match a listing is for, as the Warden reads it from what it shows alone (its own copy of how matching
+    reads a kind, never looser): the shown kind if it is one of MATCH_KINDS, else "other" when it shows both phrases
+    (what it looks for and what it is), else None (it pairs with no one). A hidden kind is never read."""
+    shown = listing.shown()
+    kind = shown.get("kind")
+    if isinstance(kind, str) and kind in MATCH_KINDS:
+        return kind
+    return "other" if shown.get("seeking") is not None and shown.get("offering") is not None else None
+
+
+def same_kind(a: Listing, b: Listing) -> bool:
+    """Two listings for the same kind of match (match_kind), each read from what it shows: a fixed rule at every exit
+    that pairs two people, so a Matchmaker that claims both intents met never pairs a date with a tennis partner."""
+    kind = match_kind(a)
+    return kind is not None and kind == match_kind(b)
+
+
 def could_meet(x: Listing, y: Listing) -> bool:
     """The Warden's own fixed rule for whether two listings could meet at all, from what both show (stricter than
     matching's, never looser, so the crowd below is never larger than the people who could be reached): the same
@@ -1494,12 +1518,13 @@ def could_meet(x: Listing, y: Listing) -> bool:
 def could_pair(x: Listing, x_person, y: Listing, y_person) -> bool:
     """The Warden's own fixed rule for whether matching could ever pair these two listings, from what both show and
     their people's records on the board, stricter than matching's and never looser: they could meet (could_meet), and
-    both ways, verified people only is met, every wish the listing shows (a them: or both: detail that says something)
+    both ways, holders only is met (holders_only_met: a listing that asks for a badge its other person doesn't hold
+    never counts toward a crowd), verified people only is met, every wish the listing shows (a them: or both: detail that says something)
     is met exactly by the other's own shown value, and for dating the other's shown gender is one it shows it wants and
     the other's shown age band lies wholly inside the ages it shows it wants (a dating listing that doesn't show both
     pairs with no one here). Whether what one looks for is what the other offers is the Matchmaker AI's and isn't
     read here: this rule only counts a crowd, and counting fewer people than could be reached is the safe side."""
-    if not could_meet(x, y):
+    if not could_meet(x, y) or not holders_only_met(x, x_person, y, y_person):
         return False
     for a, b, b_person in ((x, y, y_person), (y, x, x_person)):
         if a.verified_only and not (isinstance(b_person, Person) and b_person.verified is True):
@@ -1531,7 +1556,7 @@ def held_crowd(listing: Listing, pair: tuple, board: Marketboard, today: str, k_
     """The holder floor of a holders-only listing (SPEC §5): it meets someone new only while at least k_crowd other
     people, besides the two being paired (pair: their person ids), each hold its badge and have since at least
     LIST_MIN_AGE_DAYS before today, and each have an active listing matching could pair with it (could_pair: place,
-    verified people only, its wishes and dating's who and ages, both ways). Counted in people, from the board alone. So
+    holders only, verified people only, its wishes and dating's who and ages, both ways). Counted in people, from the board alone. So
     a badge of a few holders, one holder in a town, or one holder who alone fits the listing's other rules, is never a
     way to reach one member. A k_crowd of 0 (a sandbox) sets no floor."""
     token = listing.holders_only
@@ -1889,7 +1914,7 @@ def badge_applications_problems(rows) -> list:
             return ["where a badge's proof comes from isn't a list that passes the Warden's check"]
         miss = r["missing"]
         if miss is not None and not (r["again"] == "not_shown" and isinstance(items, list) and isinstance(miss, list)
-                                     and miss and len(set(miss)) == len(miss) and all(m in items for m in miss)):
+                                     and miss and all(m in items for m in miss) and len(set(miss)) == len(miss)):
             return ["what a proof didn't show, other than its badge's own checklist items, after a proof that didn't "
                     "show it"]
         sh = r["short"]
@@ -2130,7 +2155,9 @@ def setup_questions_problems(questions) -> list:
     lo, hi = SETUP_QUESTIONS_MOST
     if not (isinstance(questions, list) and lo <= len(questions) <= hi):
         return [f"a badge's questions are {lo} to {hi}"]
-    if len({q.casefold() if isinstance(q, str) else q for q in questions}) != len(questions):
+    if not all(isinstance(q, str) for q in questions):  # before the set: a list or a dict in it can't go in one
+        return ["a badge's question doesn't pass the Warden's check"]
+    if len({q.casefold() for q in questions}) != len(questions):
         return ["a badge's question twice"]
     for q in questions:
         if setup_text_problems(q, "question"):
@@ -2144,7 +2171,9 @@ def setup_checklist_problems(items, kinds) -> list:
     lo, hi = SETUP_CHECKLIST_MOST
     if not (isinstance(items, list) and lo <= len(items) <= hi):
         return [f"a badge's checklist is {lo} to {hi} items"]
-    if len({i.casefold() if isinstance(i, str) else i for i in items}) != len(items):
+    if not all(isinstance(i, str) for i in items):  # before the set: a list or a dict in it can't go in one
+        return ["a badge's checklist item doesn't pass the Warden's check"]
+    if len({i.casefold() for i in items}) != len(items):
         return ["a badge's checklist item twice"]
     if any(setup_text_problems(i, "item", kinds) for i in items):
         return ["a badge's checklist item doesn't pass the Warden's check"]
@@ -2170,7 +2199,8 @@ def setup_where_problems(where, kinds) -> list:
     lo, hi = SETUP_WHERE_MOST
     if not (isinstance(where, list) and lo <= len(where) <= hi):
         return [f"where a badge's proof comes from is {lo} to {hi} countries"]
-    if len({e.get("country") if isinstance(e, dict) else repr(e) for e in where}) != len(where):
+    if len({e["country"] if isinstance(e, dict) and isinstance(e.get("country"), str) else repr(e)
+            for e in where}) != len(where):
         return ["a country twice in where a badge's proof comes from"]
     if not all(setup_where_entry_ok(e, kinds) for e in where):
         return ["a country of where a badge's proof comes from doesn't pass the Warden's check"]
@@ -2333,7 +2363,8 @@ def public_badges_active_over(rows) -> list:
 
 # The admin panel's application counts (TRUST.md #145): by state only, each floored, never who.
 ADMIN_APP_STATES = ("proof", "checking", "held", "closed")
-ADMIN_FLOOR_WORDS = re.compile(r"fewer than \d+")
+ADMIN_COUNT_FLOOR = 20  # the Warden's own copy of the floor
+ADMIN_FLOOR_WORDS = re.compile(f"fewer than {ADMIN_COUNT_FLOOR}")  # the floor's own words, exactly
 
 
 def admin_applications_problems(counts) -> list:
@@ -2342,8 +2373,8 @@ def admin_applications_problems(counts) -> list:
     if not isinstance(counts, dict) or set(counts) != set(ADMIN_APP_STATES):
         return ["application counts are exactly one per state"]
     for v in counts.values():
-        if isinstance(v, bool) or not ((isinstance(v, int) and v >= 20) or (isinstance(v, str) and
-                                                                             ADMIN_FLOOR_WORDS.fullmatch(v))):
+        if isinstance(v, bool) or not ((isinstance(v, int) and v >= ADMIN_COUNT_FLOOR) or (
+                isinstance(v, str) and ADMIN_FLOOR_WORDS.fullmatch(v))):
             return ["an application count isn't floored"]
     return []
 
@@ -2365,7 +2396,9 @@ def badge_choices_problems(names) -> list:
     above. Empty list = fine."""
     if not (isinstance(names, list) and 1 <= len(names) <= BADGE_CHOICES_MOST):
         return [f"narrower badges are 1 to {BADGE_CHOICES_MOST} names"]
-    if len({n.casefold() if isinstance(n, str) else n for n in names}) != len(names):
+    if not all(isinstance(n, str) for n in names):  # before the set: a list or a dict in it can't go in one
+        return ["a narrower badge isn't a short plain name"]
+    if len({n.casefold() for n in names}) != len(names):
         return ["a narrower badge twice"]
     for n in names:
         if not _badge_text_ok(n, "name") or not n.strip() or n != n.strip() or not _CHOICE_NAME.fullmatch(n) \
@@ -2727,7 +2760,7 @@ def ai_consent_problems(view) -> list:
     if view["this_computer"] is not True and view["this_computer"] is not False:
         out.append("this_computer")
     can = view["can"]
-    if not (isinstance(can, list) and can and len(set(can)) == len(can) and all(c in AI_CONSENT_LINES for c in can)):
+    if not (isinstance(can, list) and can and all(c in AI_CONSENT_LINES for c in can) and len(set(can)) == len(can)):
         out.append("can")
     return out
 
@@ -3397,8 +3430,8 @@ AI_ERROR_TEMPLATES = (
 def ai_needs_ok(part) -> bool:
     """A list of what a draft still needs: schema.START_NEEDS's phrases only, each once, joined by "; "."""
     needs = part.split("; ") if isinstance(part, str) else part
-    return isinstance(needs, list) and 0 < len(needs) == len(set(needs)) and \
-        all(isinstance(n, str) and n in START_NEEDS for n in needs)
+    return isinstance(needs, list) and all(isinstance(n, str) and n in START_NEEDS for n in needs) and \
+        0 < len(needs) == len(set(needs))
 
 
 def _ai_still_needed_ok(x) -> bool:
@@ -3640,7 +3673,7 @@ class Warden:
         self._opportunity_views: dict[str, dict[str, str]] = {}
         # (person id, listing id) -> that listing's version when check_opportunity last passed a card about it for that
         # person without showing it: what exit_opportunity_ask asks behind.
-        self._opportunity_checked: dict[tuple, int] = {}
+        self._opportunity_checked: dict[tuple, tuple] = {}  # (person, listing) -> (its version, board change)
         self._asks: dict[str, list[str]] = {}  # person id -> when the main agent's question was let out to them
         self._decisions: dict[str, dict[str, bool]] = {}
         # A close match passed on to its other person after its recipient's yes (verified_only_met held then): intro id
@@ -4200,7 +4233,8 @@ class Warden:
             # person saw on their profile, and no listing can ask for anyone under 18.
             elif f.key == "kind" and f.value not in MATCH_KINDS:
                 out.append(f"'kind' must be one of: {', '.join(MATCH_KINDS)}")
-            elif f.key == "wants_gender" and not (f.value and set(f.value) <= set(GENDERS)
+            elif f.key == "wants_gender" and not (f.value and all(isinstance(g, str) for g in f.value)
+                                                  and set(f.value) <= set(GENDERS)
                                                   and len(set(f.value)) == len(f.value)):
                 out.append(f"'wants_gender' must be one or more of: {', '.join(GENDERS)}")
             elif f.key == "wants_age" and age_span(f.value) is None:
@@ -4312,6 +4346,9 @@ class Warden:
         a, b = board.listing(a_id), board.listing(b_id)
         if not self._receipt("listings_active", a.active and b.active, subject):
             return None  # a paused listing gets no new introductions
+        # The same kind of match, from what both show (never the Matchmaker's word that both intents are met).
+        if not self._receipt("same_kind", same_kind(a, b), subject):
+            return None
         # Verified people only, both ways, from the board's own record of each person (never the Matchmaker's word).
         a_person, b_person = board.person(a_id), board.person(b_id)
         if not self._receipt("verified_only_met", verified_only_met(a, a_person, b, b_person), subject):
@@ -4488,10 +4525,22 @@ class Warden:
         self._opportunity_views[person_id] = seen
         return seen
 
+    def at_approach_limit(self, person_id: str) -> bool:
+        """Whether this listing has had its day's approaches (the approach_limit check, side by side): a read-only
+        query, so the demo waits only on the side that is full. It makes nothing and decides nothing."""
+        return self._approaches_today(person_id) >= self.approach_limit
+
     def _approaches_today(self, person_id: str) -> int:
-        """Introductions to this listing in the last 24 hours (and opportunity cards showing it, exit_opportunity)."""
+        """Introductions to this listing in the last 24 hours (and opportunity cards showing it, exit_opportunity). Only
+        those are kept: older ones are let go as they are read (as _opportunities_today does), so the record never
+        grows past a day of approaches."""
         now = _parse(self.clock.now())
-        return sum(1 for t in self._approaches.get(person_id, []) if now - _parse(t) < timedelta(days=1))
+        recent = [t for t in self._approaches.get(person_id, []) if now - _parse(t) < timedelta(days=1)]
+        if recent:
+            self._approaches[person_id] = recent
+        else:
+            self._approaches.pop(person_id, None)
+        return len(recent)
 
     # -- EXIT: follow-up questions ---------------------------------------------
 
@@ -4524,8 +4573,7 @@ class Warden:
         subject = {"p": followup.person_id, "about": followup.about}
         me = board.listing(followup.person_id)
         them = board.listing(followup.about) if followup.about in board else None
-        ok = them is not None and them.owner != me.owner and them.notify_close
-        if not self._receipt("also_offer_requester_opted_in", ok, subject):
+        if not self._receipt("also_offer_requester_opted_in", may_quote(me, them), subject):
             return None
         # A yes would match them, and the question quotes the other listing: verified people only holds both ways.
         met = verified_only_met(me, board.person(me.person_id), them, board.person(them.person_id))
@@ -4589,9 +4637,11 @@ class Warden:
         held = bool(intro.held_pair) and yes is True
         # Verified people only, again at a yes to an introduction (Belong staff can remove a verification by hand,
         # DemoSession.remove_verification, after the match went out): a yes counts only while it still holds both
-        # ways on the board as it is now. The same public receipt as holders only's, whatever the Warden found.
+        # ways on the board as it is now. The same public receipt as holders only's, whatever the Warden found. A
+        # listing deleted since is read as it was last (Marketboard.listing keeps it, and its person as they are now),
+        # so deleting one's own listing never takes the other person's yes past this check.
         verified = yes is True and not passing and isinstance(board, Marketboard) \
-            and intro.person_a in board and intro.person_b in board \
+            and board.ever_held(intro.person_a) and board.ever_held(intro.person_b) \
             and (board.listing(intro.person_a).verified_only or board.listing(intro.person_b).verified_only)
         if (held or verified) and not passing:
             # Through holders only: a yes counts only while both people still hold every badge the match was first
@@ -4703,11 +4753,12 @@ class Warden:
         """Every check of exit_opportunity, without showing anything or counting anything (SPEC §6.2): nothing is let
         out, the person's daily cap and the other listing's introduction limit stay as they were. Only what the main
         agent's one question asks behind (exit_opportunity_ask): True if a card would pass now, and then that is kept
-        for that person and that version of the listing."""
+        for that person, that version of the listing and that board change (Marketboard.changes moves with every
+        listing, person and badge change, so a pass never outlives the board it was checked on)."""
         made = self._opportunity(proposal, candidate, person, board, count=False)
         if made is None:
             return False
-        self._opportunity_checked[(person.id, made.about)] = made.version
+        self._opportunity_checked[(person.id, made.about)] = (made.version, board.changes)
         return True
 
     def exit_opportunity_ask(self, person: Person, ask, places, words, backing, board: Marketboard):
@@ -4716,8 +4767,8 @@ class Warden:
         the values of their own shown info, both from their own info; backing: the listings it asks behind. Fixed
         rules: the shape exactly (nothing can ride along: a name, a count, an id), short plain text; the category one
         of their own words (or the fixed ASK_ANY, which says nothing of anyone) and the place one of their own places; every listing behind it on the board and active, with
-        a card about it for this person passed by this Warden's own checks at its current version (check_opportunity,
-        nothing counted); and "many" only when the day's Demand has what one of those listings shows it looks for, in
+        a card about it for this person passed by this Warden's own checks at its current version and on the board as it
+        is now (check_opportunity, nothing counted); and "many" only when the day's Demand has what one of those listings shows it looks for, in
         that place (K_CROWD different people); the place one every listing behind it shows it is near (ask_near); and
         at most OPPORTUNITY_ASKS_PER_DAY questions to one person in 24 hours (ask_daily_cap), so asking about word after word says no more about who is looking than the capped cards would.
         The Warden never decides what fits a person: it only checks."""
@@ -4740,7 +4791,8 @@ class Warden:
         backing = [b for b in backing or () if isinstance(b, str)]
         backed = bool(backing) and all(
             b in board and board.listing(b).active and board.listing(b).owner != person.id
-            and self._opportunity_checked.get((person.id, b)) == board.listing(b).version for b in backing)
+            and self._opportunity_checked.get((person.id, b)) == (board.listing(b).version, board.changes)
+            for b in backing)
         if not self._receipt("ask_backed", backed, subject):
             return None
         # The place it names is one every listing behind it shows it is near (the same city in the same country, or a
@@ -4809,6 +4861,8 @@ class Warden:
             return None
         other = board.listing(other_id)
         if not self._receipt("listings_active", other.active and candidate.active, subject):
+            return None
+        if not self._receipt("same_kind", same_kind(candidate, other), subject):
             return None
         # Verified people only, both ways: a listing for verified people only is never a card for anyone else, and the
         # listing the person would make keeps its own choice too.
@@ -5156,7 +5210,11 @@ def _well_formed(p) -> bool:
     """Is this Proposal the contract's shape, exactly (security review F08)? Ids and close as text, the intent flags
     plain booleans (a string "false" is truthy), the scores finite numbers that aren't booleans, and the reason and
     hidden keys tuples or lists. Its shape only: whether the pair suits each other is never the Warden's to judge."""
-    number = lambda x: isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
+    def number(x) -> bool:
+        try:
+            return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
+        except OverflowError:  # an int too large for a float: not a number a score can be
+            return False
     try:
         return (isinstance(p, Proposal) and all(isinstance(x, str) for x in (p.person_a, p.person_b, p.close))
                 and all(type(x) is bool for x in (p.a_intent_met, p.b_intent_met))
@@ -5413,6 +5471,8 @@ def _judge_entry_problems(entry, listing: Listing, watched: _Watched, strict: bo
     out = [f"it carries {k!r}" for k in entry if k not in _JUDGE_ENTRY_KEYS]
     if entry.get("kind", "") not in (*MATCH_KINDS, ""):
         out.append("its kind isn't one of the fixed kinds")
+    elif entry.get("kind", "") != (match_kind(listing) or ""):
+        out.append("its kind isn't the one its listing shows")  # never a hidden kind, read by the Warden's own rule
     x = entry.get("exactness", 0.5)
     try:
         own = round(min(1.0, max(0.0, float(listing.exactness))), 2)
@@ -5498,10 +5558,15 @@ def embed_request_problems(request, labels, board: Marketboard, watched: _Watche
     return _entries_problems(listings, labels, board, watched)
 
 
+# The one shape of a request's label (the Matchmaker's own, hybrid.LLMMatcher._labels: one letter, repeated or not,
+# then its number, "c1", "cc12"): opaque, at most 12 characters, so no label can carry a word, a name or a hidden text.
+REQUEST_LABEL = re.compile(r"(?=.{2,12}\Z)([a-z])\1*[1-9][0-9]*", re.ASCII)
+
+
 def _entries_problems(listings: dict, labels: dict, board: Marketboard, watched: _Watched = None,
                       drafts: dict = None) -> list:
-    """The entries of a request to the Matchmaker AI or its embedder: labels that fit the Matchmaker's own record and
-    are never an id; each label a listing on the board and live (not paused) now, or a registered would-be listing off
+    """The entries of a request to the Matchmaker AI or its embedder: labels that fit the Matchmaker's own record, are
+    never an id and each have the one opaque shape of a label (REQUEST_LABEL) with nothing watched in it; each label a listing on the board and live (not paused) now, or a registered would-be listing off
     the board (`drafts`: {id: [Listing]}, Warden.expect_draft) of a person with a live listing on it, whose entry must
     be one of them with no hidden text of anyone on the board in it (strict) and none of its own first name, ids or
     hidden texts; each entry only what that listing shows now and its own description (_judge_entry_problems)."""
@@ -5514,6 +5579,9 @@ def _entries_problems(listings: dict, labels: dict, board: Marketboard, watched:
     for label, entry in listings.items():
         if canonical(label) in watched.ids or _forms_of(label) & watched.ids:
             out.append(f"label {label!r} is an id")
+            continue
+        if not REQUEST_LABEL.fullmatch(label) or any(watched.found(r) for r in _readings_of(canonical(label))):
+            out.append("a label isn't an opaque label of one request")  # never the label itself: it may be anything
             continue
         pid = labels[label]
         if pid not in board and pid in drafts:

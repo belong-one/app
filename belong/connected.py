@@ -126,8 +126,9 @@ PROFILE_ON_SCREEN = (" Where the person's app shows Belong's cards, the listing'
                      "has_profile is true: never write it out as a table, say one short line.")
 
 _listing_schema = copy.deepcopy(UPDATE_LISTING_TOOL["input_schema"])
-_listing_schema["properties"].pop("separate_listing", None)
-_listing_schema["required"] = [k for k in _listing_schema["required"] if k != "separate_listing"]
+for _key in ("separate_listing", "new_listing"):  # a connected AI saves one listing at a time
+    _listing_schema["properties"].pop(_key, None)
+_listing_schema["required"] = [k for k in _listing_schema["required"] if k not in ("separate_listing", "new_listing")]
 # A connected AI's save changes only what it names (demo.ai_merge): its copy of the schema says so where Belong's own
 # agents' says each save replaces the last.
 _values = _listing_schema["properties"]["fields"]["items"]["properties"]["values"]

@@ -134,6 +134,20 @@ class WardenExit(unittest.TestCase):
         self.assertFalse(_view_schema_ok({"fields": {}, "reason": "", "verified": "verified"}))  # in its exact words
         self.assertFalse(_view_schema_ok({"fields": {}, "reason": "", "verified": True}))
 
+    def test_a_yes_after_the_other_listing_was_deleted_still_rechecks_verified_people_only(self):
+        """B says yes, then deletes their listing, then Belong staff remove B's verification. A's listing is for
+        verified people only: A's yes is checked against the board as it is now, B's deleted listing read as it was
+        last and B as they are now, so the two never connect."""
+        w, board = board_of(("picky", True, True), ("sure", True, False))
+        intro = w.exit_introduction(P("picky", "sure"), board, board.changes)
+        self.assertIsNotNone(intro)
+        w.record_decision(intro.intro_id, "sure", True, board)
+        sure = person("sure", verified=True, door=schema.ID_CHECK)
+        self.assertTrue(w.withdraw(sure, "sure", board))
+        self.assertTrue(w.verification_removed(replace(sure, verified=False), board, "ref"))
+        w.record_decision(intro.intro_id, "picky", True, board)
+        self.assertFalse(w.is_connected(intro.intro_id))
+
     def test_verified_people_only_must_be_a_plain_true_or_false(self):
         w, board = warden(), Marketboard()
         result = w.admit(person("p1"), replace(roommate("p1", "Ann"), verified_only="yes"), board)

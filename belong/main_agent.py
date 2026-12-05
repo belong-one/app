@@ -34,14 +34,16 @@ from .schema import AGE_BANDS, GENDERS
 MAIN_ROUNDS = 6  # the main chat's rounds of tool calls in one turn
 
 MAIN_CHAT_START = ("Hi, I'm your agent for everything in Belong. Ask me to start a listing, or to show your profile, "
-                   "listings or matches. Anything that would reach another person, I put here for you to tap.")
+                   "listings or matches. Anything that would reach another person waits here for your tap, except a "
+                   "message to someone you're connected with, which I send when you ask.")
 # Right after a person's first sign-in (DemoSession.verify), their phone opens this chat on this greeting; what they
 # answer goes to Your info by its own rules (DemoSession.main_message: update_info, or your_info.items_from_rules).
 def greeting(first_name: str) -> str:
     hello = f"Hi {first_name}, I'm" if first_name else "Hi, I'm"
     return (f"{hello} your agent for everything in Belong. To start, tell me a little about yourself: where you live, "
             "what you do, your hobbies, skills and languages, as much or as little as you want to share. It goes in Your "
-            "info, which only you can see. Anything that would reach another person, I put here for you to tap.")
+            "info, which only you can see. Anything that would reach another person waits here for your tap, except a "
+            "message to someone you're connected with, which I send when you ask.")
 
 
 def ask_text(category: str, city: str, many: bool) -> str:

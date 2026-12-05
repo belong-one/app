@@ -288,7 +288,8 @@ class FilledInNeverAsked(unittest.TestCase):
         body["fields"] = [{**f, "value": "Weekend climbing in Osaka"} if f["key"] == "headline" else f
                           for f in body["fields"]]
         s.keep_change("A", body)
-        s._reword_and_save("A", mine.id, s.board.listing(mine.id), "Would you also offer this?", "Updated.")
+        s._reword_and_save("A", mine.id, {"question_id": "also_offer", "question_text": "Would you also offer this?",
+                                          "offer_add": "", "seek_add": ""})
         self.assertGreaterEqual(len(rec.genders), 3)
         self.assertEqual(set(rec.genders), {"woman"})
 

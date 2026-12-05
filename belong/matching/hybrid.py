@@ -69,7 +69,7 @@ from __future__ import annotations
 import math
 import re
 import unicodedata
-from collections import Counter, defaultdict
+from collections import Counter, OrderedDict, defaultdict
 from dataclasses import replace
 
 from ..schema import HIDDEN, MATCH_KINDS, canonical, display_form, value_strings
@@ -128,7 +128,7 @@ EMBED_BATCH = 32  # entries in one embedding request (up to three texts each: em
 VECTOR_MAX = 8192  # numbers in one vector read back; more is no vector
 VECTORS_KEPT = 100_000  # vectors kept; all let go when there are more
 FIT_FLOOR = 0.0  # a proposal's fit is the judge's own, in [0, 1]: there is no word score to clear
-CACHE_MAX = 50_000  # verdicts kept; all let go when there are more
+CACHE_MAX = 50_000  # verdicts kept; the least recently used let go first when there are more
 PAYLOADS_KEPT = 2_000  # requests kept for the audit by default; older ones are let go and counted
 
 
@@ -568,6 +568,14 @@ def read_answer(answer, candidates, labels) -> tuple:
     return verdicts, hunting, +dropped
 
 
+def _finite(x) -> bool:
+    """A plain number that is finite as a float (an integer too big for one is not)."""
+    try:
+        return math.isfinite(float(x))
+    except OverflowError:
+        return False
+
+
 def read_vectors(answer, labels, parts: dict) -> tuple:
     """Read an embedder's answer strictly: ({label: {part: unit vector as a tuple of new floats}}, Counter of what was
     dropped and why (DROPS)), or None if the answer isn't an object at all. Only {"vectors": {label: {part:
@@ -598,7 +606,7 @@ def read_vectors(answer, labels, parts: dict) -> tuple:
         for part in asked:
             vec = got[part]
             if type(vec) is not list or not 1 <= len(vec) <= VECTOR_MAX \
-                    or not all(type(x) in (int, float) and math.isfinite(x) for x in vec) \
+                    or not all(type(x) in (int, float) and _finite(x) for x in vec) \
                     or (size is not None and len(vec) != size):
                 break
             norm = math.sqrt(sum(float(x) * float(x) for x in vec))
@@ -642,7 +650,8 @@ class LLMMatcher:
     first; it may raise (JudgeWaiting: those listings' pairs wait; anything else: board order this run).
 
     Kept for the audit and the presenter panel, never sent anywhere from here: payloads (every request sent, exactly
-    as sent, at most PAYLOADS_KEPT, older ones counted in payloads_dropped), labels (each one's labels' listing ids),
+    as sent, at most PAYLOADS_KEPT, older ones counted in payloads_dropped and their pairs of listing ids, nothing
+    else, kept in dropped_pairs), labels (each one's labels' listing ids),
     payload_changes (the board change each one was built at; sent_requests() gives all three together, as
     leaks.leak_report reads them), the same for embedding requests (embed_payloads, embed_labels, embed_changes,
     embed_dropped; sent_embeddings()), run_payloads (the last run's requests), last_run (the last run's counts: pairs,
@@ -666,13 +675,14 @@ class LLMMatcher:
         self.embed_batch = max(1, int(embed_batch))
         self.payloads, self.labels, self.payloads_dropped, self.run_payloads = [], [], 0, []
         self.payload_changes = []  # the board change each kept request was built at (parallel to payloads)
+        self.dropped_pairs = set()  # {focus id, candidate id} of every request let go, so R7 still reads every pair
         self.payloads_kept = None if payloads_kept is None else max(1, int(payloads_kept))
         self.embed_payloads, self.embed_labels, self.embed_changes, self.embed_dropped = [], [], [], 0
         self._change = 0  # the board change the current run reads
         self.last_run, self.decisions = {}, {}
         # ((id, entry), (id, entry)) -> (first one's wants, second one's wants, fit, the (id, entry) of every listing
         # in the request it came from): good only while every one of them is on the board unchanged
-        self._cache = {}
+        self._cache = OrderedDict()  # least recently used first (_remember, _reused)
         self._judged_for = {}  # pair -> the focus listing whose request it was last judged in (_judged)
         self._vectors = {}  # (id, entry) -> {part: unit vector}, from the embedder (embed_parts)
         self._asked = {}  # listing id -> its (id, entry) when the judge was asked about it alone, and answered
@@ -749,6 +759,17 @@ class LLMMatcher:
         l = run.listings
         return (ea and eb) or (wa and eb and l[a].notify_close) or (wb and ea and l[b].notify_close)
 
+    def _remember(self, key, verdict) -> None:
+        """Keep a verdict, letting the least recently used go first while CACHE_MAX are kept."""
+        self._cache.pop(key, None)
+        while len(self._cache) >= CACHE_MAX:
+            self._cache.popitem(last=False)
+        self._cache[key] = verdict
+
+    def _reused(self, key) -> None:
+        """A kept verdict counted again: it is now the most recently used."""
+        self._cache.move_to_end(key)
+
     def _labels(self, ids: frozenset, count: int) -> list:
         """count labels for one request, none of them an id on the board."""
         for letter in LABEL_LETTERS:
@@ -800,6 +821,12 @@ class LLMMatcher:
             return None
         verdicts, hunting, why = read
         dropped.update(why)
+        if not cands and type(answer.get("hunts_one_person")) is not list:
+            # The question alone has one answer, a list: without it the listing isn't cleared, and its pairs wait.
+            if "hunts_one_person" not in answer:
+                dropped["hunt"] += 1
+            stats["failed_requests"] += 1
+            return None
         return {to_id[label]: v for label, v in verdicts.items()}, {to_id[label] for label in hunting}
 
     def _embed(self, pids: list, entries: dict, keys: dict, ids: frozenset, stats: Counter, dropped: Counter) -> tuple:
@@ -855,6 +882,8 @@ class LLMMatcher:
         self.labels.append(labels)
         self.payload_changes.append(change)
         while self.payloads_kept is not None and len(self.payloads) > self.payloads_kept:
+            gone, ids = self.payloads[0], self.labels[0]
+            self.dropped_pairs.update(frozenset((ids[gone["focus"]], ids[c])) for c in gone["candidates"])
             del self.payloads[0], self.labels[0], self.payload_changes[0]
             self.payloads_dropped += 1
 
@@ -1078,10 +1107,12 @@ class LLMMatcher:
                 entry_of(b)
                 got = self._cache.get((keys[f], keys[b]))
                 if got is not None and all(unchanged(k) for k in got[3]):
+                    self._reused((keys[f], keys[b]))
                     keep(f, b, *got[:3])
                 else:
                     got = self._cache.get((keys[b], keys[f]))
                     if got is not None and all(unchanged(k) for k in got[3]):
+                        self._reused((keys[b], keys[f]))
                         keep(f, b, got[1], got[0], got[2])
                     else:
                         left.append(b)
@@ -1223,9 +1254,7 @@ class LLMMatcher:
                         stats["unanswered"] += 1
                         continue
                     f_wants, b_wants, fit = answered[b]
-                    if len(self._cache) > CACHE_MAX:
-                        self._cache.clear()
-                    self._cache[(keys[f], keys[b])] = (f_wants, b_wants, fit, group)
+                    self._remember((keys[f], keys[b]), (f_wants, b_wants, fit, group))
                     keep(f, b, f_wants, b_wants, fit)
                     source[pair] = "judge"
 
@@ -1269,7 +1298,8 @@ class LLMMatcher:
         One request like any other, kept and audited (A8). A listing off the board goes only if the session registered
         it with the Warden first (Warden.expect_draft, your_info.ai_pair): its own first name, ids and hidden texts are
         taken out like everyone's, and so is every hidden text of anyone on the board wherever it stands in it (it has
-        no shown text on the board to excuse one). A verdict is kept while both listings are as they were."""
+        no shown text on the board to excuse one). A verdict is kept while both listings are as they were, and only one judged
+        with these two alone: one from a bigger request rests on its other listings too."""
         if self.judge is None or other_id not in board or not board.listing(other_id).active:
             return None
         self._change = board.changes
@@ -1297,7 +1327,8 @@ class LLMMatcher:
         if self._hunting.get(other_id) == (other_id, _frozen(entries[other_id])):
             return None
         got = self._cache.get(key)
-        if got is not None:
+        if got is not None and set(got[3]) <= set(key):  # only a verdict judged with these two listings alone
+            self._reused(key)
             return got[:3]
         stats, dropped = Counter(), Counter()
         sent = self._send(listing.person_id, [other_id], entries, ids, stats, dropped)
@@ -1305,9 +1336,7 @@ class LLMMatcher:
             return "waiting"
         if sent is None or other_id not in sent[0]:
             return None
-        if len(self._cache) > CACHE_MAX:
-            self._cache.clear()
-        self._cache[key] = (*sent[0][other_id], key)
+        self._remember(key, (*sent[0][other_id], key))
         return sent[0][other_id]
 
     def proposal_for(self, board: Marketboard, person, listing, other_id: str, verdict: tuple):

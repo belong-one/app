@@ -148,7 +148,7 @@ function checklist(c, l) {
   const lf = lookingFor(c, l);
   const essentials = d && d.kind === "dating"
     ? [{ done: lf.genders.length > 0, label: "Interested in", ask: "I'm interested in ", need: true }, where,
-       { done: !!lf.ages, label: "Their age", ask: "Ideally aged ", need: true }]
+       { done: !!lf.ages, label: "Their age", ask: "Ideally aged ", optional: true }]   // (else the listing's default ages: agent.still_needs)
     : [looking, where];
   if (d && Array.isArray(d.suggestions)) return [...essentials.map(i => ({ ...i, quiet: true })),
                                                  ...d.suggestions.map(x => ({ done: false, label: x.label, ask: x.ask }))];
@@ -240,8 +240,8 @@ let account = null;    // their username, for the chip (GET /me/state), best eff
 const ui = {
   nav: "belong", selected: null, filter: "all", sort: "needs", menu: false, csOpen: false, csShut: false, page: null, editing: null, gear: false, gearConfirm: false,
   focusPane: "listings", search: "", thread: null, reactOpen: null, drafts: {}, heldMain: null, filledPrompt: null, openMatches: {}, dialog: null, focusNext: null, caretEnd: false,
-  resetScroll: null, justShown: null, drafting: null, parked: null, greets: [], deciding: {}, cRelevant: false, cSending: null, tSending: {}, cSeen: null, seen: {}, oppSeen: {}, notesRead: notesReadLoad(), phone: { screen: "belong" },
-  concierge: { pinned: true, open: true, x: null, y: null, h: null, fw: null, fh: null }, held: null,
+  resetScroll: null, justShown: null, drafting: null, parked: null, greets: [], deciding: {}, ages: {}, cRelevant: false, cSending: null, tSending: {}, cSeen: null, seen: {}, oppSeen: {}, notesRead: notesReadLoad(), phone: { screen: "belong" },
+  concierge: { pinned: true, open: true, x: null, y: null, h: null, fw: null, fh: null }, held: [],
   // The chat's own cards: which listing cards are open in place, which one asks before it deletes, the matches said yes
   // to on this visit (their card stays to show how it goes), and an opportunity card's picks.
   chatOpen: {}, chatDel: null, chatKept: {}, oppPicks: {}, chatPicked: {},
@@ -422,9 +422,9 @@ const realTransport = {
     if (!r.ok) return { error: data.error || "That didn't work. Try again." };
     return data;
   },
-  async act(name, body) {
+  async act(name, body, opts = {}) {
     const r = await fetch("/me/do/" + encodeURIComponent(name), { method: "POST", credentials: "same-origin",
-      headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
+      headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}), ...(opts.keepalive ? { keepalive: true } : {}) });
     const data = await r.json().catch(() => ({}));
     if (r.status === 401) { location.replace(data.signin || "/"); return { error: "Sign in first." }; }
     if (r.status === 500) return { error: HELD_NOTE, held: true };  // the view refused: the last good one stays
@@ -439,16 +439,26 @@ let heldSaid = false, signingIn = false;
 function heldView() { if (!heldSaid) { heldSaid = true; toast(HELD_NOTE); } }
 let transport = realTransport;
 
-function take(data, light) {
+// Views in the order Belong made them: an action's answer is the view just after it, so a read of the page asked for
+// before that answer came may hold the view from before the action and is dropped (the next read brings the latest).
+// Each read notes viewSeq when it is asked for; each action's answer moves actSeq on.
+let viewSeq = 0, actSeq = 0;
+function tookAction(data) { if (data && data.phone) actSeq = ++viewSeq; }
+// A light view (a hidden tab's) keeps the suggestion and opportunities it leaves out, so it is no longer the view its
+// version names: the next full view is always taken, never skipped as unchanged.
+function take(data, light, asked) {
   if (!data || !data.phone) return false;
-  if (data.version && data.version === version) return false;
+  if (asked !== undefined && asked <= actSeq) return false;
+  const v = data.version ? (light ? "light:" : "") + data.version : null;
+  if (v && v === version) return false;
   const keep = light && P ? { suggestion: P.suggestion, opportunities: P.opportunities } : null;
-  P = data.phone; version = data.version || null;
+  P = data.phone; version = v;
   if (keep) Object.assign(P, keep);
   if (ui.cSeen === null) ui.cSeen = agentLines();
   return true;
 }
-// One of the phone's actions; its answer is the new view. A refusal says why, in the person's words.
+// One of the phone's actions; its answer is the new view. A refusal says why, in the person's words. A view Belong held
+// back (500) comes only after the action was done, so it counts as done ({ held: true }): a message sent stays sent.
 // An action begun on another transport (the tour's, left meanwhile) counts for nothing here: its answer is dropped and
 // it is no longer among this page's requests on their way (startReal and useTour start those again from none).
 async function act(name, body, opts = {}) {
@@ -458,9 +468,9 @@ async function act(name, body, opts = {}) {
   try {
     const out = await transport.act(name, body || {});
     if (mine !== epoch) return false;
-    if (out && out.held) { heldView(); return false; }
+    if (out && out.held) { heldView(); return { held: true }; }
     if (out && out.error) { toast(out.error); return false; }
-    take(out);
+    tookAction(out); take(out);
     return out || true;
   } catch (e) { if (mine === epoch) toast("Belong couldn't be reached. Try again."); return false; }
   finally { if (mine === epoch) { pending--; if (opts.turn) turnPending--; afterChange(); } }
@@ -473,15 +483,16 @@ function afterChange() {
   if (before !== undefined && ui.lastAgentLines > before) pingConcierge();
   checkDrafting();
   flushHeld();
+  forgetHandledNotes();
   render();
 }
 
 // ---------- polling: matches arrive and agents answer while the page is open ----------
-let pollTimer = 0, lastInput = now(), polling = false, lastPoll = 0;
+let pollTimer = 0, lastInput = now(), polling = false, lastPoll = 0, idle = false;
 function schedule() {
   clearTimeout(pollTimer);
   if (tourOn) return;
-  if (now() - lastInput > 30 * 60 * 1000) return;  // 30 minutes with nothing done: stop until they're back
+  if (now() - lastInput > 30 * 60 * 1000) { idle = true; return; }  // 30 minutes with nothing done: stop until they're back
   const hidden = typeof document.hidden === "boolean" && document.hidden;
   const ms = turnPending || (P && (P.main_busy || listings().some(l => l.agent_busy))) || (ui.drafting && ui.drafting.revealAt) ? 2500 : hidden ? 60000 : 5000;
   pollTimer = setTimeout(poll, ms);
@@ -490,14 +501,17 @@ async function poll() {
   if (tourOn || polling) return schedule();
   polling = true; lastPoll = now();
   try {
-    const hidden = typeof document.hidden === "boolean" && document.hidden;
+    const hidden = typeof document.hidden === "boolean" && document.hidden, asked = ++viewSeq;
     const data = await transport.get(hidden);
     if (data) heldSaid = false;
-    if (!tourOn && take(data, hidden)) afterChange();
+    if (!tourOn && take(data, hidden, asked)) afterChange();
   } catch (e) { if (e && e.status === 500 && !tourOn) heldView(); /* the next one tries again */ }
   finally { polling = false; schedule(); }
 }
-function wake() { lastInput = now(); if (!tourOn && now() - lastPoll > 1500) { clearTimeout(pollTimer); poll(); } else schedule(); }
+function wake() { lastInput = now(); idle = false; if (!tourOn && now() - lastPoll > 1500) { clearTimeout(pollTimer); poll(); } else schedule(); }
+
+// Back after a long while on a page that kept its focus: a tap or a key reads again at once and polling goes on.
+function touched() { lastInput = now(); if (idle) wake(); }
 
 // ---------- a new listing, drafted in the concierge ----------
 // The listing joins the column only once its profile exists (has_profile: what Start matching needs, the server's
@@ -622,8 +636,10 @@ function questionCard(l, q) {
   const a = q.answer || { type: "yes_no" }, k = `${l.id}-${q.question_id}`;
   let controls;
   if (a.type === "age_range") {
-    const [lo, hi] = (l.wants && l.wants.default) || ["", ""];
-    controls = `<div class="row"><input class="input" id="fu-min-${esc(k)}" type="number" value="${esc(lo)}" min="18" max="99" aria-label="From age"><span class="body-s secondary">to</span><input class="input" id="fu-max-${esc(k)}" type="number" value="${esc(hi)}" min="18" max="99" aria-label="To age"></div>
+    // What they typed stays through every redraw until it is answered (ui.ages); else the listing's default ages.
+    const [lo, hi] = (l.wants && l.wants.default) || ["", ""], typed = ui.ages[k] || {};
+    const box = (end, v, label) => `<input class="input" id="fu-${end}-${esc(k)}" type="number" value="${esc(typed[end] !== undefined ? typed[end] : v)}" min="18" max="99" aria-label="${label}" data-on-input="age-typed" data-k="${esc(k)}" data-end="${end}">`;
+    controls = `<div class="row">${box("min", lo, "From age")}<span class="body-s secondary">to</span>${box("max", hi, "To age")}</div>
       <button class="btn secondary sm" style="margin-top: var(--space-3)" data-act="answer-ages" data-lid="${esc(l.id)}" data-q="${esc(q.question_id)}">Answer</button>`;
   } else {
     controls = `<div class="row"><button class="btn secondary sm" data-act="answer" data-lid="${esc(l.id)}" data-q="${esc(q.question_id)}" data-yes="1">Yes</button><button class="btn secondary sm" data-act="answer" data-lid="${esc(l.id)}" data-q="${esc(q.question_id)}" data-yes="0">No</button></div>
@@ -659,9 +675,11 @@ function fieldControl(f, e) {
   const open = detailParts(f.key), label = esc(f.label);
   if (open && f.compare === "steps") return `<div class="segmented steps" role="group" aria-label="${label}">${(f.steps || []).map((o, n) => {
       const on = [].concat(e.value || []).includes(o);
-      return `<button class="${on ? "on" : ""}" aria-pressed="${on}" data-act="edit-step" data-n="${n}">${esc(o)}</button>`; }).join("")}</div>`;
-  if (f.multi && f.options && f.options.length) return `<div role="group" aria-label="${label}">${f.options.map((o, n) =>
-      `<button class="tag${[].concat(e.value || []).includes(o) ? " on" : ""}" data-act="edit-chip" data-n="${n}">${esc(optionText(f.key, o))}</button>`).join("")}</div>`;
+      return `<button class="${on ? "on" : ""}" id="edit-step-${n}" aria-pressed="${on}" data-act="edit-step" data-n="${n}">${esc(o)}</button>`; }).join("")}</div>`;
+  // (each choice says whether it is on, and keeps its id so focus stays on it through the redraw a tap makes)
+  if (f.multi && f.options && f.options.length) return `<div role="group" aria-label="${label}">${f.options.map((o, n) => {
+      const on = [].concat(e.value || []).includes(o);
+      return `<button class="tag${on ? " on" : ""}" id="edit-chip-${n}" aria-pressed="${on}" data-act="edit-chip" data-n="${n}">${esc(optionText(f.key, o))}</button>`; }).join("")}</div>`;
   if (f.options && f.options.length) return `<select class="select" id="edit-input" aria-label="${label}" data-on-change="edit-value"><option value="">Choose…</option>${f.options.map(o =>
       `<option value="${esc(o)}" ${o === e.value ? "selected" : ""}>${esc(optionText(f.key, o))}</option>`).join("")}</select>`;
   return `<input class="input" id="edit-input" aria-label="${label}" value="${esc(e.value)}"${f.multi ? ` placeholder="Separate with commas"` : ""} data-on-input="edit-value" data-on-key="edit-key">`;
@@ -1001,7 +1019,8 @@ function promptList() {
 // (answered, read, sent, seen). The most waiting first: matches and questions in the listings' own order of what waits
 // on them, then chats, newest first; at most NOTE_MAX. Dedupe with the suggestions is by the sent words.
 const NOTE_MAX = 5;
-function notifications() {
+// Every row there could be, before rows marked read or sending the same words are left out.
+function noteRows() {
   if (!P) return [];
   const out = [], named = l => !!l.own_title && nameable(l.title) && nameable(titleOf(l)), own = l => "l-" + idPart(l.id);
   const waiting = listings().filter(l => hasProfile(l) && needsYou(l))
@@ -1029,22 +1048,35 @@ function notifications() {
   if (proof) out.push(["badges", `${proof} badge application${proof > 1 ? "s" : ""} waiting on your proof`, "Show my badges", proof]);
   const newOpps = P.tab && P.tab.opportunities ? (P.opportunities || []).filter(o => !ui.oppSeen[o.id]) : [];
   if (newOpps.length) out.push(["opportunities", "New opportunities", "Any opportunities?", newOpps.map(o => o.id).join(",")]);
+  return out;
+}
+// A read mark whose row is gone (what it counted was handled) is forgotten with each new view, so the same count
+// coming back later shows again. (Not in the tour: its sample view isn't this account's.)
+function forgetHandledNotes() {
+  if (tourOn || !P) return;
+  const live = new Set(noteRows().map(r => r[0])), gone = Object.keys(ui.notesRead).filter(k => !live.has(k));
+  if (gone.length) { gone.forEach(k => delete ui.notesRead[k]); store.set(notesReadKey(), JSON.stringify(ui.notesRead)); }
+}
+// all: every row, not only the first NOTE_MAX on screen.
+function notifications(all) {
   // Two rows that send the same words are one (two connections sharing a name: one row for all of them).
   // One marked read stays away until what it counts changes (a new match, message or application): notesRead.
   const keys = new Set(), texts = new Set();
-  return out.filter(([k, , t, n]) => {
+  const rows = noteRows().filter(([k, , t, n]) => {
     if (keys.has(k) || texts.has(t.toLowerCase()) || ui.notesRead[k] === String(n)) return false;
     keys.add(k); texts.add(t.toLowerCase()); return true;
-  }).slice(0, NOTE_MAX);
+  });
+  return all ? rows : rows.slice(0, NOTE_MAX);
 }
 // Read marks on this browser (keys and counts only, never names or words), a function so the ui can load them early.
 function notesReadKey() { return "belong.notesRead"; }
 function notesReadLoad() {
   try { const o = JSON.parse(store.get(notesReadKey()) || "{}"); return o && typeof o === "object" && !Array.isArray(o) ? o : {}; } catch (e) { return {}; }
 }
-// Every notification shown now is marked read, with what it counts; it shows again only once that changes.
+// Every notification is marked read (those past the first few on screen too), with what it counts; it shows again
+// only once that changes.
 function markNotesRead() {
-  for (const [k, , , n] of notifications()) ui.notesRead[k] = String(n);
+  for (const [k, , , n] of notifications(true)) ui.notesRead[k] = String(n);
   store.set(notesReadKey(), JSON.stringify(ui.notesRead));
   render();
 }
@@ -1190,8 +1222,8 @@ function messageRows(i) {
     const theirs = (m.reactions || []).find(r => !r.mine), mine = (m.reactions || []).find(r => r.mine);
     const side = m.mine ? (theirs ? `<span class="reaction" aria-label="${esc(name)} reacted ${esc(theirs.emoji)}">${esc(theirs.emoji)}</span>` : "")
       : `<button class="${mine ? "reaction mine" : "react-btn"}" id="rb-${esc(i.intro_id)}-${n}" aria-label="${mine ? `Your reaction ${esc(mine.emoji)}, change it` : "React to this message"}" aria-expanded="${open}" data-act="react-open" data-key="${esc(key)}">${mine ? esc(mine.emoji) : SMILE_PLUS}</button>`;
-    const picker = open && !m.mine ? `<div class="react-picker" role="menu" aria-label="Reactions">${REACTIONS.map((e, k) =>
-      `<button role="menuitem" id="rp-${esc(i.intro_id)}-${n}-${k}" class="${mine && mine.emoji === e ? "on" : ""}" data-act="react" data-id="${esc(i.intro_id)}" data-n="${n}" data-e="${k}" aria-label="React ${e}">${e}</button>`).join("")}</div>` : "";
+    const picker = open && !m.mine ? `<div class="react-picker" role="menu" aria-label="Reactions" aria-orientation="horizontal" data-list>${REACTIONS.map((e, k) =>
+      `<button role="menuitem" data-item id="rp-${esc(i.intro_id)}-${n}-${k}" class="${mine && mine.emoji === e ? "on" : ""}" data-act="react" data-id="${esc(i.intro_id)}" data-n="${n}" data-e="${k}" aria-label="React ${e}">${e}</button>`).join("")}</div>` : "";
     const av = m.mine ? "" : last ? avatar(name) : `<span class="avatar-space"></span>`;
     const bubble = `<div class="bubble ${m.mine ? "me" : "them"}">${esc(m.text)}</div>`;
     // A message their agent sent for them says so, on both sides.
@@ -1237,10 +1269,10 @@ function menuHtml(up, side) {
   if (!ui.menu) return "";
   const items = [["profile", "Profile"], ["settings", "Settings"]];
   if (!tourOn) items.push(chatFirst() ? ["dashboard", "Dashboard"] : ["chat", "Chat"]);
-  return `<div class="menu${up ? " up" : ""}${side ? " side" : ""}" role="menu" aria-label="Menu">${up ? "" : `<div class="menu-who" role="presentation"><span class="body-s">${esc(P && P.name)}</span>${account && account.username ? `<span class="caption secondary">${esc(account.username)}</span>` : ""}</div>`}
-    ${items.map(([v, label]) => `<button role="menuitem" id="mi-${v}" data-act="menu-item" data-page="${v}">${label}</button>`).join("")}
-    <a role="menuitem" class="sep" id="mi-account" href="/account" target="_blank" rel="noopener" data-act="menu-out"><span class="grow">Account</span>${NEW_TAB}<span class="sr-only">, opens in a new tab</span></a>
-    <button role="menuitem" id="mi-logout" data-act="logout-ask">Log out</button></div>`;
+  return `<div class="menu${up ? " up" : ""}${side ? " side" : ""}" role="menu" aria-label="Menu" data-list>${up ? "" : `<div class="menu-who" role="presentation"><span class="body-s">${esc(P && P.name)}</span>${account && account.username ? `<span class="caption secondary">${esc(account.username)}</span>` : ""}</div>`}
+    ${items.map(([v, label]) => `<button role="menuitem" data-item id="mi-${v}" data-act="menu-item" data-page="${v}">${label}</button>`).join("")}
+    <a role="menuitem" data-item class="sep" id="mi-account" href="/account" target="_blank" rel="noopener" data-act="menu-out"><span class="grow">Account</span>${NEW_TAB}<span class="sr-only">, opens in a new tab</span></a>
+    <button role="menuitem" data-item id="mi-logout" data-act="logout-ask">Log out</button></div>`;
 }
 function userChip() {
   return `<div class="user-foot"><button class="user-chip" id="user-chip" aria-expanded="${ui.menu}" aria-haspopup="menu" aria-label="${esc(P && P.name)}, menu" data-act="menu-toggle">
@@ -1727,7 +1759,7 @@ async function sendProof(ref) {
     if (out && out.error && !out.held) { toast(out.error); return; }
     if (ui.proofPhoto) delete ui.proofPhoto[ref]; if (ui.proofIdPhoto) delete ui.proofIdPhoto[ref]; if (ui.proofText) delete ui.proofText[ref]; if (ui.proofLink) delete ui.proofLink[ref];
     if (out && out.held) { heldView(); return; }  // the proof went; the next read brings the view
-    take(out);
+    tookAction(out); take(out);
   } catch (e) { if (mine === epoch) toast("Belong couldn't be reached. Try again."); }
   finally { if (mine === epoch) { pending--; afterChange(); } }
 }
@@ -1844,22 +1876,27 @@ function render() {
   if (app.querySelectorAll) app.querySelectorAll("[data-scroll]").forEach(el => { scrolls[el.dataset.scroll] = { top: el.scrollTop, bottom: el.scrollHeight - el.scrollTop - el.clientHeight < 24 }; });
   if (!ui.drafting && (!ui.selected || !L(ui.selected) || !hasProfile(L(ui.selected)))) { const v = visibleListings(); ui.selected = v.length ? v[0].id : null; }
   if (conciergeVisible()) ui.cSeen = agentLines();
-  if (isDesk() && ui.nav === "found" && !ui.page) markSeen(ui.thread && F(ui.thread));
-  if (!isDesk() && ui.phone.screen === "chat") markSeen(F(ui.phone.chat));
-  if (POP) markSeen(F(POP));
+  // A chat is read only while it is on screen: never while the tab is hidden (back on it, the redraw marks it read).
+  const away = typeof document.hidden === "boolean" && document.hidden;
+  if (!away && isDesk() && ui.nav === "found" && !ui.page) markSeen(ui.thread && F(ui.thread));
+  if (!away && !isDesk() && ui.phone.screen === "chat") markSeen(F(ui.phone.chat));
+  if (!away && POP) markSeen(F(POP));
+  if (logObserver) logObserver.disconnect();   // (the logs about to be replaced; keepBottom watches the new ones)
   app.innerHTML = POP ? popHtml() : chatFirst() ? chatHtml() : isDesk() ? deskHtml() : phoneHtml();
   // A chat on screen in its card in the main chat is read, as one open on Found is.
-  if (chatFirst() && app.querySelectorAll) app.querySelectorAll("[data-chat-thread]").forEach(el => markSeen(F(el.dataset.chatThread)));
+  if (!away && chatFirst() && app.querySelectorAll) app.querySelectorAll("[data-chat-thread]").forEach(el => markSeen(F(el.dataset.chatThread)));
   applyWidths();
   if (app.querySelectorAll) app.querySelectorAll("[data-scroll]").forEach(el => {
     const k = el.dataset.scroll, was = scrolls[k];
     if (ui.resetScroll === k) { el.scrollTop = 0; return; }
     if (el.hasAttribute && el.hasAttribute("data-log")) {
+      // Something new pulls the log down only for someone already at its end, or for their own message just sent:
+      // someone reading further up stays where they are.
       const n = el.childElementCount, grew = was && n > (logCounts[k] || 0); logCounts[k] = n;
-      el.scrollTop = !was || was.bottom || grew ? el.scrollHeight : was.top; keepBottom(el);
+      el.scrollTop = !was || was.bottom || (grew && ui.toBottom) ? el.scrollHeight : was.top; keepBottom(el);
     } else if (was) el.scrollTop = was.top;
   });
-  ui.resetScroll = null; ui.justShown = null;
+  ui.resetScroll = null; ui.justShown = null; ui.toBottom = false;
   let target = ui.focusNext ? $(ui.focusNext) : fid ? $(fid) : null;
   if (!target && !ui.focusNext && (inCard || inPrompts) && chatFirst() && !ui.page) target = $("comp-main");
   ui.focusNext = null;
@@ -1919,21 +1956,34 @@ function select(id) { ui.selected = id; ui.page = null; ui.editing = null; ui.dr
 // Say yes: green at once, and the choice goes straight away. Not now: the card blinks red and fades, and only then does the
 // choice go (and the card leave). Pressing again while that plays does nothing.
 const DECLINE_MS = 1000, YES_MS = 900;
-// Each card on its own (two answered in a row both play); a page put back meanwhile (the tour's checkpoints) drops any
-// Not now still waiting to go.
+// Each card on its own (two answered in a row both play); a page put back meanwhile (the tour's checkpoints) or a switch
+// to another transport (the tour left for the real account, or the other way) drops any Not now still waiting to go.
+// A page closed while a Not now plays sends it on the way out (sendDeclines), so the red blink is never a choice lost.
 function decide(id, yes) {
   if (ui.deciding[id]) return;
-  const mine = ui.deciding[id] = { yes, at: now() };
+  const mine = ui.deciding[id] = { yes, at: now() }, ep = epoch;
   if (yes) ui.chatKept[id] = true;
   render();
   const clear = () => { if (ui.deciding[id] === mine) { delete ui.deciding[id]; render(); } };
   if (yes) { act("decide", { intro_id: id, yes: true }); setTimeout(clear, YES_MS); }
   else setTimeout(async () => {
-    if (ui.deciding[id] !== mine) return;
+    if (ui.deciding[id] !== mine || epoch !== ep) return;
+    if (mine.sent) { clear(); return; }
+    mine.sent = true;
     const before = cardTops();
     await act("decide", { intro_id: id, yes: false }); clear();
     slideUp(before);
   }, DECLINE_MS);
+}
+// The page is going away (closed, reloaded, another address): each Not now still playing goes now, kept alive past the
+// page by the browser (keepalive), and only on the real account's transport.
+function sendDeclines() {
+  if (tourOn) return;
+  for (const [id, d] of Object.entries(ui.deciding)) {
+    if (d.yes || d.sent) continue;
+    d.sent = true;
+    transport.act("decide", { intro_id: id, yes: false }, { keepalive: true }).catch(() => {});
+  }
 }
 // Where each match card is on screen, so that when one leaves, the ones below it slide up into its place instead of
 // jumping there.
@@ -1986,7 +2036,7 @@ async function sendConcierge() {
   const text = (ui.drafts.main || "").trim();
   if (!text || (P && P.main_busy) || ui.cSending || assembling()) { const el = $("comp-main"); if (el && el.focus) el.focus(); return; }
   const ctx = cContext(), before = ((P && P.main_chat) || []).length;
-  ui.drafts.main = ""; ui.filledPrompt = null; ui.cSending = { text, mine: mineInConcierge(), count: mineInConcierge }; ui.focusNext = "comp-main"; render();
+  ui.drafts.main = ""; ui.filledPrompt = null; ui.cSending = { text, mine: mineInConcierge(), count: mineInConcierge }; ui.focusNext = "comp-main"; ui.toBottom = true; render();
   const mine = epoch;
   const out = await act("main_message", { text, context: ctx ? ctx.id : null }, { turn: true });
   if (mine !== epoch) return;
@@ -2001,20 +2051,23 @@ async function sendConcierge() {
       ui.drafting = { lid: started[started.length - 1] };
     }
   }
-  if (!out) ui.drafts.main = text;
-  // Words held aside for a suggestion (fillPrompt) come back once it is sent, unless something was typed meanwhile.
-  else if (ui.heldMain) { if (!ui.drafts.main) { ui.drafts.main = ui.heldMain; ui.caretEnd = true; } ui.heldMain = null; }
+  // Nothing typed is ever lost: a message that didn't go comes back above what was typed meanwhile, and words held aside
+  // for a suggestion (fillPrompt) come back once it is sent, after anything typed meanwhile.
+  if (!out) ui.drafts.main = joinTyped(text, ui.drafts.main);
+  else if (ui.heldMain) { ui.drafts.main = joinTyped(ui.drafts.main, ui.heldMain); ui.caretEnd = true; ui.heldMain = null; }
   checkDrafting(); ui.focusNext = "comp-main"; render();
 }
+// Two pieces of what someone wrote, one above the other (either may be empty).
+const joinTyped = (a, b) => [a, b].filter(x => x && String(x).trim()).join("\n");
 async function sendThread(id) {
   const text = (ui.drafts[id] || "").trim();
   if (!text || ui.tSending[id]) return;
-  ui.drafts[id] = ""; ui.tSending[id] = { text, mine: mineInThread(id), count: () => mineInThread(id) }; ui.focusNext = "comp-" + id; render();
+  ui.drafts[id] = ""; ui.tSending[id] = { text, mine: mineInThread(id), count: () => mineInThread(id) }; ui.focusNext = "comp-" + id; ui.toBottom = true; render();
   const mine = epoch;
   const ok = await act("message", { intro_id: id, text });
   if (mine !== epoch) return;
   delete ui.tSending[id];
-  if (!ok) ui.drafts[id] = text;
+  if (!ok) ui.drafts[id] = joinTyped(text, ui.drafts[id]);
   markSeen(F(id)); ui.focusNext = "comp-" + id; render();
 }
 function startEdit(lid, key) {
@@ -2052,10 +2105,22 @@ async function doneEdit() {
   ui.editing = null; render();
   const change = { lid: l.id, key: f.key, value: valChanged ? value : undefined, vis: visChanged ? vis : undefined, sensitive: f.sensitive };
   if (!valChanged && !visChanged) return;
-  if (l.agent_busy) { ui.held = change; toast("Your change goes in once your agent has finished."); return; }
+  // Changes go one at a time, in the order made, each on the draft as the one before left it: one made while the agent
+  // is busy, or while another of this page's requests is on its way, waits its turn (ui.held, a queue).
+  if (l.agent_busy || pending || keeping || ui.held.length) {
+    ui.held.push(change);
+    if (l.agent_busy) toast("Your change goes in once your agent has finished.");
+    return;
+  }
   await keepChange(change);
 }
+let keeping = false;
 async function keepChange(ch) {
+  keeping = true;
+  try { await keepOne(ch); } finally { keeping = false; }
+  flushHeld();
+}
+async function keepOne(ch) {
   if (ch.vis) {
     if (!await act("visibility", { listing_id: ch.lid, visibility: { [ch.key]: ch.vis }, confirmed: ch.vis === "shown" && ch.sensitive ? [ch.key] : [] })) return;
   }
@@ -2068,11 +2133,10 @@ async function keepChange(ch) {
   }
 }
 function flushHeld() {
-  const h = ui.held; if (!h) return;
-  const l = L(h.lid);
-  if (!l) { ui.held = null; return; }
-  if (l.agent_busy || pending) return;
-  ui.held = null; keepChange(h);
+  while (ui.held.length && !L(ui.held[0].lid)) ui.held.shift();   // (its listing gone meanwhile)
+  const h = ui.held[0]; if (!h) return;
+  if (L(h.lid).agent_busy || pending || keeping) return;
+  ui.held.shift(); keepChange(h);
 }
 async function doneInfoEdit(e) {
   const i = e.info, values = String(e.value).split(",").map(s => s.trim()).filter(Boolean);
@@ -2099,12 +2163,14 @@ function toggleTheme() {
   document.documentElement.dataset.theme = next; store.set("belong.theme", next);
   ui.focusNext = "theme-btn"; render();
 }
+// Signed out only when Belong says so (or they already were): a refusal keeps them on the page, signed in, and says why.
 async function logout() {
   ui.dialog = null; render();
-  store.del(LAYOUT_KEY); store.del(notesReadKey());
   try {
     const r = await fetch("/me/logout", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: "{}" });
     const data = await r.json().catch(() => ({}));
+    if (!r.ok && r.status !== 401) { toast(data.error || "That didn't work. Try again."); return; }
+    store.del(LAYOUT_KEY); store.del(notesReadKey());
     location.replace(data.next || data.signin || "/");
   } catch (e) { toast("Belong couldn't be reached. Try again."); }
 }
@@ -2208,7 +2274,8 @@ const ACTS = {
   "decide": el => decide(el.dataset.id, el.dataset.yes === "1"),
   "answer": el => act("answer", { listing_id: el.dataset.lid, question_id: el.dataset.q, answer: { yes: el.dataset.yes === "1" } }),
   "answer-ages": el => { const k = `${el.dataset.lid}-${el.dataset.q}`, lo = $("fu-min-" + k), hi = $("fu-max-" + k);
-    act("answer", { listing_id: el.dataset.lid, question_id: el.dataset.q, answer: { min: +(lo && lo.value), max: +(hi && hi.value) } }); },
+    return act("answer", { listing_id: el.dataset.lid, question_id: el.dataset.q, answer: { min: +(lo && lo.value), max: +(hi && hi.value) } })
+      .then(ok => { if (ok) delete ui.ages[k]; }); },
   // From the chat, a chat with a match opens on the dashboard's Found (the chat has no threads of its own yet).
   // A window sized for a chat, from the click itself; if a blocker stops it, the link opens the chat as links do.
   "pop-chat": (el, e) => {
@@ -2222,9 +2289,9 @@ const ACTS = {
   "edit-vis": el => { if (!ui.editing) return; ui.editing.hidden = el.dataset.h === "1"; ui.focusNext = ui.editing.hidden ? "vis-hidden" : "vis-shown"; render(); },
   "edit-step": el => { const e = ui.editing, l = e && L(e.lid), f = l && l.draft.fields.find(x => x.key === e.key); if (!f) return;
     const o = f.steps[+el.dataset.n], about = (detailParts(f.key) || {}).about, cur = [].concat(e.value || []);
-    e.value = about === "them" ? (cur.includes(o) ? cur.filter(x => x !== o) : f.steps.filter(x => cur.includes(x) || x === o)) : [o]; render(); },
+    e.value = about === "them" ? (cur.includes(o) ? cur.filter(x => x !== o) : f.steps.filter(x => cur.includes(x) || x === o)) : [o]; ui.focusNext = el.id; render(); },
   "edit-chip": el => { const e = ui.editing, l = e && L(e.lid), f = l && l.draft.fields.find(x => x.key === e.key); if (!f) return;
-    const o = f.options[+el.dataset.n], s = new Set([].concat(e.value || [])); s.has(o) ? s.delete(o) : s.add(o); e.value = [...s]; render(); },
+    const o = f.options[+el.dataset.n], s = new Set([].concat(e.value || [])); s.has(o) ? s.delete(o) : s.add(o); e.value = [...s]; ui.focusNext = el.id; render(); },
   "edit-cancel": () => cancelEdit(),
   "edit-done": () => doneEdit(),
   "edit-remove": async () => { const e = ui.editing; if (!e || !e.info) return; ui.editing = null; render(); await act("info_remove", { key: e.info.key, visibility: e.info.visibility }); },
@@ -2289,6 +2356,7 @@ const INPUTS = {
   "proof-text": el => { (ui.proofText = ui.proofText || {})[el.dataset.ref] = el.value; },
   "proof-link": el => { (ui.proofLink = ui.proofLink || {})[el.dataset.ref] = el.value; },
   "draft": el => { ui.drafts[el.dataset.id] = el.value; },
+  "age-typed": el => { (ui.ages[el.dataset.k] = ui.ages[el.dataset.k] || {})[el.dataset.end] = el.value; },
   "edit-value": el => { if (ui.editing) ui.editing.value = el.value; },
   "search": el => { ui.search = el.value; render(); },
   "birthday": el => { ui.birthday = el.value; },
@@ -2402,7 +2470,7 @@ function runAct(el, e) {
   out.then(() => {}, () => {}).then(() => { inflight.delete(k); render(); });
 }
 document.addEventListener("click", e => {
-  lastInput = now();
+  touched();
   const t = e.target, el = t && t.closest ? t.closest("[data-act]") : null;
   let again = false;
   if (ui.reactOpen && !(t.closest && t.closest(".react-picker, .react-btn, .reaction"))) { ui.reactOpen = null; again = true; }
@@ -2429,7 +2497,7 @@ document.addEventListener("pointerup", () => {
   const r = c.getBoundingClientRect(); if (Math.round(r.width) !== ui.concierge.fw || Math.round(r.height) !== ui.concierge.fh) { ui.concierge.fw = Math.round(r.width); ui.concierge.fh = Math.round(r.height); saveLayout(); }
 });
 document.addEventListener("keydown", e => {
-  lastInput = now();
+  touched();
   const el = e.target;
   if (el && el.dataset && KEYS[el.dataset.onKey] && within(el)) { KEYS[el.dataset.onKey](el, e); if (e.defaultPrevented) return; }
   const inText = el && el.matches && el.matches("input, textarea, select, [contenteditable]");
@@ -2445,11 +2513,13 @@ document.addEventListener("keydown", e => {
   }
   if (ui.dialog && e.key === "Tab") { const a = $("dlg-cancel"), b = $("dlg-go"); if (e.shiftKey && document.activeElement === a) { e.preventDefault(); b.focus(); } else if (!e.shiftKey && document.activeElement === b) { e.preventDefault(); a.focus(); } }
   if (inText) return;
+  // Lists and menus: arrows move between their items (Left and Right on a row of them), Home and End to either end.
   const list = el && el.closest && el.closest("[data-list]");
   if (list && el.hasAttribute("data-item")) {
     const items = Array.from(list.querySelectorAll("[data-item]")), i = items.indexOf(el);
+    const row = list.getAttribute("aria-orientation") === "horizontal", fwd = row ? "ArrowRight" : "ArrowDown", back = row ? "ArrowLeft" : "ArrowUp";
     let j = null;
-    if (e.key === "ArrowDown") j = Math.min(items.length - 1, i + 1); else if (e.key === "ArrowUp") j = Math.max(0, i - 1);
+    if (e.key === fwd) j = Math.min(items.length - 1, i + 1); else if (e.key === back) j = Math.max(0, i - 1);
     else if (e.key === "Home") j = 0; else if (e.key === "End") j = items.length - 1;
     if (j !== null) { e.preventDefault(); items[j].focus(); }
   }
@@ -2491,8 +2561,9 @@ window.addEventListener("resize", () => {
     else applyWidths();
   });
 });
-document.addEventListener("visibilitychange", () => { if (!document.hidden) wake(); else schedule(); });
+document.addEventListener("visibilitychange", () => { if (!document.hidden) { render(); wake(); } else schedule(); });
 window.addEventListener("focus", wake);
+window.addEventListener("pagehide", sendDeclines);
 // Back from another page out of the browser's memory: nothing from before is kept on screen; it is read again.
 window.addEventListener("pageshow", e => { if (e.persisted && !tourOn) { P = null; version = null; render(); if (!tourOn) wake(); } });
 
@@ -2500,7 +2571,7 @@ window.addEventListener("pageshow", e => { if (e.persisted && !tourOn) { P = nul
 async function startReal(opened = true, first = null) {
   tourOn = false; transport = realTransport; newEpoch();
   // (greets too: a greeting belongs to the chat it was offered in, and the tour's sample chat isn't this account's)
-  P = null; version = null; Object.assign(ui, { nav: "belong", selected: null, page: null, editing: null, drafting: null, parked: null, cSending: null, tSending: {}, drafts: {}, thread: null, seen: {}, oppSeen: {}, notesRead: notesReadLoad(), cSeen: null, greets: [], phone: { screen: "belong" }, mode: "chat", side: { pick: null, closed: false, known: {}, held: false, from: null } });
+  P = null; version = null; Object.assign(ui, { deciding: {}, held: [], nav: "belong", selected: null, page: null, editing: null, drafting: null, parked: null, cSending: null, tSending: {}, drafts: {}, thread: null, seen: {}, oppSeen: {}, notesRead: notesReadLoad(), cSeen: null, greets: [], phone: { screen: "belong" }, mode: "chat", side: { pick: null, closed: false, known: {}, held: false, from: null } });
   closeAll(); render();
   try { take(first || await realTransport.get(false)); lastPoll = now(); } catch (e) { toast("Belong couldn't be reached. Try again."); }
   ui.lastAgentLines = agentLines();
@@ -2554,19 +2625,19 @@ async function mount() {
 window.BelongApp = {
   ui, render, act, toast, startReal,
   get view() { return P; },
-  useTour(view, t) { tourOn = true; clearTimeout(pollTimer); transport = t; newEpoch(); P = view; version = null; account = null; ui.cSeen = agentLines(); ui.lastAgentLines = ui.cSeen; render(); },
+  useTour(view, t) { tourOn = true; clearTimeout(pollTimer); transport = t; newEpoch(); ui.deciding = {}; P = view; version = null; account = null; ui.cSeen = agentLines(); ui.lastAgentLines = ui.cSeen; render(); },
   setView(view) { P = view; afterChange(); },
   get transport() { return transport; },
   isDesk, assembling,
   get busy() { return pending > 0 || !!ui.cSending || assembling() || Object.keys(ui.deciding).length > 0; },   // (a match decision still playing out counts)
   snapshot() { return clone({ nav: ui.nav, selected: ui.selected, page: ui.page, drafting: ui.drafting && { lid: ui.drafting.lid }, thread: ui.thread, phone: ui.phone, filter: ui.filter, sort: ui.sort, seen: ui.seen, cSeen: ui.cSeen, search: ui.search, greets: ui.greets.map(g => ({ mine: g.mine, t: -1e9 })) }); },
-  restore(s, view) { if (view) P = view; closeAll(); Object.assign(ui, clone(s), { editing: null, dialog: null, cSending: null, tSending: {}, drafts: {}, held: null, parked: null, deciding: {} }); ui.lastAgentLines = agentLines(); render(); },
+  restore(s, view) { if (view) P = view; closeAll(); Object.assign(ui, clone(s), { editing: null, dialog: null, cSending: null, tSending: {}, drafts: {}, held: [], parked: null, deciding: {} }); ui.lastAgentLines = agentLines(); render(); },
   // Whether the screen is already what restore(s) would draw: the same places, and nothing restore closes left open (a
   // menu, a sheet, a dialog, words typed but not sent, a change waiting, a profile being put together).
   rests(s) {
     if (JSON.stringify(this.snapshot()) !== JSON.stringify(s)) return false;
     if (ui.menu || ui.gear || ui.gearConfirm || ui.reactOpen != null || ui.editing != null || ui.dialog != null) return false;
-    if (ui.cSending || ui.held != null || ui.parked != null || Object.keys(ui.tSending).length) return false;
+    if (ui.cSending || ui.held.length || ui.parked != null || Object.keys(ui.tSending).length) return false;
     if (Object.values(ui.drafts).some(Boolean)) return false;
     return !(ui.drafting && Object.keys(ui.drafting).some(k => k !== "lid"));
   },

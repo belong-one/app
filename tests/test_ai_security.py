@@ -112,6 +112,8 @@ class TheAuditOfWhatTheAIIsSent(unittest.TestCase):
         self.assertTrue(any("isn't its owner's" in f for f in planted(
             lambda s, e: e.update(description=s["request"]["listings"][other]["description"]))))
         self.assertTrue(any("exactness" in f for f in planted(lambda s, e: e.update(exactness=0.5000001))))
+        self.assertTrue(any("kind" in f for f in planted(lambda s, e: e.update(kind="dating"))))
+        self.assertTrue(any("kind" in f for f in planted(lambda s, e: e.update(kind=""))))
         # Each text goes as its owner wrote it: one that differs only in its capitals is not its owner's.
         self.assertTrue(any("isn't its owner's" in f for f in planted(
             lambda s, e: e.update(description=e["description"].lower()))))
@@ -123,6 +125,18 @@ class TheAuditOfWhatTheAIIsSent(unittest.TestCase):
                 focus="tm2" if s["request"]["focus"] == label else s["request"]["focus"],
                 candidates=["tm2" if c == label else c for c in s["request"]["candidates"]]))))
         self.assertTrue(planted(lambda s, e: s["request"].update(note="free text")))
+
+        # A label is opaque, of one shape (one letter, then its number): never a text someone hides, a name or a word.
+        def relabel(new):
+            def change(s, e):
+                s["labels"][new] = s["labels"].pop(label)
+                s["request"]["listings"][new] = s["request"]["listings"].pop(label)
+                s["request"]["focus"] = new if s["request"]["focus"] == label else s["request"]["focus"]
+                s["request"]["candidates"] = [new if c == label else c for c in s["request"]["candidates"]]
+            return change
+        for new in ("sternwerk optics", "nightowl1", "Jonas", "ab1", "c01"):
+            self.assertTrue(any("opaque label" in f for f in planted(relabel(new))), new)
+        self.assertEqual(planted(relabel("zz9")), [])  # another label of the same shape is no finding
         # A shown phrase the listing hides now, sent as if shown.
         hid = replace(board.listing("tm2"), fields=tuple(replace(f, visibility=HIDDEN) if f.key == "seeking" else f
                                                           for f in board.listing("tm2").fields), version=2)
@@ -130,6 +144,31 @@ class TheAuditOfWhatTheAIIsSent(unittest.TestCase):
         late = copy.deepcopy(honest)
         late["board_change"] = board.changes
         self.assertTrue(any("isn't shown by its owner" in f for f in a8(audit(board, [late]))))
+        # A request kept while a listing in it was paused (the Warden's check refuses one: nothing is matched then).
+        paused = replace(board.listing("tm2"), active=False, version=3)
+        self.assertTrue(w.admit(person("tm2"), paused, board).accepted)
+        quiet = copy.deepcopy(honest)
+        quiet["board_change"] = board.changes
+        self.assertTrue(any("wasn't a live listing then" in f for f in a8(audit(board, [quiet]))))
+        embedded = {"request": {"listings": quiet["request"]["listings"]}, "labels": quiet["labels"],
+                    "board_change": board.changes}
+        found = leak_report(board, [], [], [], [], set(), 20, 15, embed_requests=[embedded])["findings"]
+        self.assertTrue(any("wasn't a live listing then" in f["detail"] for f in found if f["audit"] == "A32"))
+
+    def test_the_embedders_texts_are_of_a_request_kept_for_the_audit(self):
+        """Texts the embedder's own record says went out are audited only as texts of a request the audit also has
+        (A32): texts of a request nobody kept are a finding, however well they match their own request."""
+        from belong.leaks import _embed_texts
+        w, board = mirror_makers()
+        request = {"listings": {"c1": {"description": board.listing("tm2").intent_text}}}
+        kept = {"request": request, "labels": {"c1": "tm2"}, "board_change": board.changes}
+
+        def unkept(embed_requests):
+            report = leak_report(board, [], [], [], [], set(), 20, 15, embed_requests=embed_requests,
+                                 embed_wire_texts=[(request, _embed_texts(request))])
+            return [f for f in report["findings"] if "not kept" in f["detail"]]
+        self.assertTrue(unkept([]))
+        self.assertEqual(unkept([kept]), [])
 
     def test_read_against_the_board_as_it_was_when_sent(self):
         """Someone hiding a detail after a request went out raises no false alarm; the same text in a request built
@@ -412,11 +451,20 @@ class TheWardensCheckBeforeARequestGoes(unittest.TestCase):
                 lambda s, e: e.update(exactness=0.9),
                 lambda s, e: e.update(description=e["description"] + " and more"),  # words its listing never wrote
                 lambda s, e: e.update(description=e["description"].lower()),  # not as its listing wrote it
+                lambda s, e: e.update(kind="dating"),  # a kind its listing doesn't show
         ):
             self.assertFalse(planted(refused))
         self.assertFalse(w.exit_judge_request(request, None, board))  # a request the Matchmaker didn't keep
         self.assertFalse(w.exit_judge_request(request, {**labels, mine: labels[theirs]}, board))  # the wrong listing
-        self.assertEqual([r.result for r in w.receipts if r.check == "judge_request"][-12:], ["fail"] * 12)
+        self.assertEqual([r.result for r in w.receipts if r.check == "judge_request"][-13:], ["fail"] * 13)
+        # A label of any other shape than the Matchmaker's own opaque one never goes, whatever it says.
+        for new in ("sternwerkoptics1", "night owl", "Jonas", "ab1", "c01", "c" * 12 + "1"):
+            sent = copy.deepcopy(request)
+            sent["listings"][new] = sent["listings"].pop(mine)
+            sent["focus"] = new if sent["focus"] == mine else sent["focus"]
+            sent["candidates"] = [new if c == mine else c for c in sent["candidates"]]
+            relabeled = {(new if k == mine else k): v for k, v in labels.items()}
+            self.assertFalse(w.exit_judge_request(sent, relabeled, board), new)
 
     def test_it_reads_the_board_as_it_is_when_the_request_goes(self):
         """A request that was true when it was built goes only if it still is: not once a detail in it is hidden, its

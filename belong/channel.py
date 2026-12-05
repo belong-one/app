@@ -1034,7 +1034,7 @@ class Channel:
     def audit_input(self) -> dict:
         """Everything the leak audit (leaks.py, A13) reads about message, as plain data: every message sent, who held
         each address between which messages, the threads relayed messages come from, what each person typed themselves
-        (their own words may come back to them), and which decisions were yes."""
+        (their own words may come back to them), which decisions were yes, and when each close match was passed on."""
         own = {pid: list(words) for pid, words in self.s.departed.items()}
         for st in list(self.s.slots.values()) + list(self.s.handed_back.values()):
             own[st.person_id] = self.own_words(st)
@@ -1045,4 +1045,7 @@ class Channel:
                 "badges": self.s.verify_on,
                 "threads": {k: [{"from": m["from"], "text": m["text"], "by_channel": (k, n) in self.by_channel}
                                 for n, m in enumerate(v)] for k, v in self.s.threads.items()},
-                "yes": sorted(k for k, v in self.s.decisions.items() if v is True)}
+                "yes": sorted(k for k, v in self.s.decisions.items() if v is True),
+                # The board change each close match reached its other person at (its recipient's yes), so a message
+                # about one is read against when that yes came.
+                "passed": dict(self.s.close_passed)}

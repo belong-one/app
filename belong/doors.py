@@ -90,6 +90,7 @@ class ProofOfWork:
         self._key = key
         self._settings = settings  # plans numbers, read at each call, so the admin panel's change counts at once
         self._spent: dict[str, datetime] = {}  # a used challenge's signature -> when it runs out
+        self._claimed: dict[str, datetime] = {}  # claim -> when its challenge runs out (claim, redeem)
 
     @property
     def bits(self) -> int:
@@ -123,6 +124,27 @@ class ProofOfWork:
         if self._spent_before(signature):
             raise DoorError("That compute puzzle was already used.")
         self._spent[signature] = ends
+
+    def claim(self, challenge, counter, now) -> str:
+        """Spend a solved challenge now (check) and return a claim: a random token, never sent anywhere, that redeem
+        takes once in its place. So a sign-up spends its puzzle before its slow work (the password's scrypt) and still
+        opens the account through this door (Doors.check, proof {"claim": ...}); no puzzle runs that work twice."""
+        signature, ends, t = self._solved(challenge, counter, now)
+        self.check(challenge, counter, now)
+        self._claimed = {c: e for c, e in self._claimed.items() if e > t}
+        token = secrets.token_urlsafe(32)
+        self._claimed[token] = ends
+        return token
+
+    def redeem(self, token, now) -> None:
+        """Take a claim once (claim), or raise DoorError."""
+        ends = self._claimed.pop(token, None) if isinstance(token, str) else None
+        if ends is None or _when(now) >= ends:
+            raise DoorError("That compute puzzle was already used.")
+
+    def drop(self, token) -> None:
+        """A claim not redeemed (its sign-up refused): forgotten; its challenge stays spent."""
+        self._claimed.pop(token, None)
 
     def valid(self, challenge, counter, now) -> None:
         """The same checks as check, without spending it (raise DoorError otherwise): so a sign-up checks its puzzle
@@ -224,6 +246,21 @@ class SmsDoor:
         """The code typed by the asker it was sent for: returns the number's hash, or raises DoorError. A code works
         once, until it runs out, and is dropped after sms_wrong_codes_per_number wrong tries; an asker may type at
         most sms_wrong_codes_per_account_per_day wrong codes a day. One account per number."""
+        key, where = self._typed(number, code, asker, now)
+        del self._codes[where]
+        if self._number_taken(key):
+            raise DoorError(NUMBER_REFUSED)
+        return key
+
+    def valid(self, number, code, asker: str, now) -> None:
+        """The same checks as confirm (a wrong code counts the same), without using the code up: so a sign-up checks
+        its code before anything about the account it asks for, and confirm uses it when the account opens."""
+        key, _ = self._typed(number, code, asker, now)
+        if self._number_taken(key):
+            raise DoorError(NUMBER_REFUSED)
+
+    def _typed(self, number, code, asker: str, now) -> tuple:
+        """The typed code checked (confirm, valid): (the number's hash, where its code waits), or DoorError."""
         key = self.number_key(number)
         t = _when(now)
         wrong = self._wrong[asker] = _within_a_day(self._wrong.get(asker, []), t)
@@ -239,10 +276,7 @@ class SmsDoor:
             if pending["wrong"] >= self._settings["sms_wrong_codes_per_number"]:
                 del self._codes[where]
             raise DoorError("That code isn't right.")
-        del self._codes[where]
-        if self._number_taken(key):
-            raise DoorError(NUMBER_REFUSED)
-        return key
+        return key, where
 
     def bind(self, key: str, person_id: str) -> None:
         self._numbers[key] = person_id
@@ -322,7 +356,10 @@ class Doors:
         if door == "sms" and door in allowed:
             return self.sms.confirm(proof.get("number"), proof.get("code"), asker, now)
         if door == "proof_of_work" and door in allowed:
-            self.pow.check(proof.get("challenge"), proof.get("counter"), now)
+            if "claim" in proof:  # spent already, by its own caller (ProofOfWork.claim)
+                self.pow.redeem(proof["claim"], now)
+            else:
+                self.pow.check(proof.get("challenge"), proof.get("counter"), now)
             return None
         raise DoorError("Choose a way to sign up.")
 

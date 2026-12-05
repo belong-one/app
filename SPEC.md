@@ -843,7 +843,8 @@ and places also drop every accent (`schema.plain_place`). Values are stored as w
 - **Opportunities** (off until the person turns them on): a grey section, up to 3 cards, each a real,
   active listing by someone else (never dating, never their own) looking for what their info says they
   could offer. The listing they'd make from their info is built for it (offering what it looks for,
-  looking for what it offers, their place and the details it wishes for, with their own shown or hidden),
+  looking for what it offers, their place (the one of theirs it is near, each city with its own country) and the
+  details it wishes for, what its request shares in only the values their info shows, with their own shown or hidden),
   the pair is decided by the Matchmaker's own rules, and the card is let out only through the checks an
   introduction passes (`Warden.exit_opportunity`): only what that listing shows to anyone it is matched
   with, a reason from fields both show, no hidden value used. A card is a look at someone's profile, so
@@ -1252,7 +1253,8 @@ name, kinds and a fixed severity; an answers request kept is always a finding; `
 - **Their own scope.** What they tell the agent about which opportunities they want becomes fixed kinds of filter on
   their account (`preferences.scope_from_model`): words of what the other listing looks for (only, not), its shown age
   band, its shown gender, how it shows it meets, the distance to its shown place, and the values of a detail it shows.
-  Applied strictly in code before a card is made (`preferences.keeps`, handed only `Listing.shown()`): "only" keeps a
+  Applied strictly in code before a card is made, in the search before it cuts to the listings tried (`your_info.looks`'
+  keep; `preferences.keeps`, handed only `Listing.shown()`): "only" keeps a
   listing when what it shows says so, "not" drops one when what it shows says so. The agent repeats it back; Your info
   shows it under "Opportunities". Anything else: the agent says it can't filter by that.
 - **Display preferences** (`set_view`, `preferences.VIEW_CHOICES`): listings or opportunities first; matches sorted
@@ -1590,7 +1592,7 @@ hidden leaks, built the way the service will run.
    the focus listings whose next candidate is likeliest each take their next few, so every one gets its top few before
    any gets more; without vectors, those with the fewest pairs judged first, then the newest), each focus listing's
    pairs in requests of at most 20 candidates, sent only once it has been asked about alone; verdicts kept per pair of
-   listing versions; the rest wait for the next run.
+   listing versions (at most 50,000, the least recently used let go first); the rest wait for the next run.
    `tools/compare_judges.py` measures it against the synthetic ground truth (live, opt-in).
      Which model answers is `models.py` (published): pair verdicts on gpt-6.1-terra (faithfulness to the
      shown text matters most there), and whether one listing alone hunts one person on gpt-6.1-terra too, the

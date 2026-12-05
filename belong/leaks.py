@@ -888,6 +888,14 @@ def leak_report(board, introductions: list, followups: list, receipts: list,
             if not _embed_wire_texts_ok(went):
                 find("A32", f"embedding request {i} in the embedder's own record went out as texts other than its "
                             "entries and their parts")
+                continue
+            try:
+                text = json.dumps(went[0], ensure_ascii=False, sort_keys=True)
+            except (TypeError, ValueError):
+                text = None
+            if text not in kept:
+                find("A32", f"embedding request {i} in the embedder's own record went out as texts of a request not "
+                            "kept for this audit")
 
     # R7: no match without the Matchmaker AI: every proposal's pair was the focus and a candidate of a kept request
     if judge_requests is not None and not judge_dropped:

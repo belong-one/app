@@ -153,6 +153,21 @@ class TheAuditOfWhatTheAIIsSent(unittest.TestCase):
         found = leak_report(board, [], [], [], [], set(), 20, 15, embed_requests=[embedded])["findings"]
         self.assertTrue(any("wasn't a live listing then" in f["detail"] for f in found if f["audit"] == "A32"))
 
+    def test_the_embedders_texts_are_of_a_request_kept_for_the_audit(self):
+        """Texts the embedder's own record says went out are audited only as texts of a request the audit also has
+        (A32): texts of a request nobody kept are a finding, however well they match their own request."""
+        from belong.leaks import _embed_texts
+        w, board = mirror_makers()
+        request = {"listings": {"c1": {"description": board.listing("tm2").intent_text}}}
+        kept = {"request": request, "labels": {"c1": "tm2"}, "board_change": board.changes}
+
+        def unkept(embed_requests):
+            report = leak_report(board, [], [], [], [], set(), 20, 15, embed_requests=embed_requests,
+                                 embed_wire_texts=[(request, _embed_texts(request))])
+            return [f for f in report["findings"] if "not kept" in f["detail"]]
+        self.assertTrue(unkept([]))
+        self.assertEqual(unkept([kept]), [])
+
     def test_read_against_the_board_as_it_was_when_sent(self):
         """Someone hiding a detail after a request went out raises no false alarm; the same text in a request built
         after it is a finding."""

@@ -1864,6 +1864,7 @@ function render() {
   if (!away && isDesk() && ui.nav === "found" && !ui.page) markSeen(ui.thread && F(ui.thread));
   if (!away && !isDesk() && ui.phone.screen === "chat") markSeen(F(ui.phone.chat));
   if (!away && POP) markSeen(F(POP));
+  if (logObserver) logObserver.disconnect();   // (the logs about to be replaced; keepBottom watches the new ones)
   app.innerHTML = POP ? popHtml() : chatFirst() ? chatHtml() : isDesk() ? deskHtml() : phoneHtml();
   // A chat on screen in its card in the main chat is read, as one open on Found is.
   if (!away && chatFirst() && app.querySelectorAll) app.querySelectorAll("[data-chat-thread]").forEach(el => markSeen(F(el.dataset.chatThread)));

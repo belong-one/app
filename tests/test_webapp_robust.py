@@ -234,6 +234,17 @@ class OutOfOrder(_Page, unittest.TestCase):
         self.assertEqual(out["hidden"], 0)
         self.assertEqual(out["back"], 1)
 
+    def test_the_log_watcher_lets_go_of_logs_a_redraw_replaced(self):
+        out = self.run_page("""const watched = env.ctx.__watched;
+  for (let n = 2; n < 6; n++) { const v = JSON.parse(JSON.stringify(env.view())); v.version = "v" + n; env.view = () => v; await env.advance(6000); }
+  out.watched = watched.size; out.logs = env.ctx.document.querySelectorAll("[data-log]").length;
+  out.live = [...watched].every(el => env.ctx.document.contains(el));""", self.ada,
+                            extra="""env.ctx.__watched = new Set();
+env.ctx.ResizeObserver = class { constructor(f) {} observe(el) { env.ctx.__watched.add(el); } unobserve(el) { env.ctx.__watched.delete(el); } disconnect() { env.ctx.__watched.clear(); } };""")
+        self.assertGreaterEqual(out["logs"], 1)
+        self.assertEqual(out["watched"], out["logs"])
+        self.assertTrue(out["live"])
+
 
 if __name__ == "__main__":
     unittest.main()

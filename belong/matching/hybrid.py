@@ -1275,7 +1275,8 @@ class LLMMatcher:
         One request like any other, kept and audited (A8). A listing off the board goes only if the session registered
         it with the Warden first (Warden.expect_draft, your_info.ai_pair): its own first name, ids and hidden texts are
         taken out like everyone's, and so is every hidden text of anyone on the board wherever it stands in it (it has
-        no shown text on the board to excuse one). A verdict is kept while both listings are as they were."""
+        no shown text on the board to excuse one). A verdict is kept while both listings are as they were, and only one judged
+        with these two alone: one from a bigger request rests on its other listings too."""
         if self.judge is None or other_id not in board or not board.listing(other_id).active:
             return None
         self._change = board.changes
@@ -1303,7 +1304,7 @@ class LLMMatcher:
         if self._hunting.get(other_id) == (other_id, _frozen(entries[other_id])):
             return None
         got = self._cache.get(key)
-        if got is not None:
+        if got is not None and set(got[3]) <= set(key):  # only a verdict judged with these two listings alone
             return got[:3]
         stats, dropped = Counter(), Counter()
         sent = self._send(listing.person_id, [other_id], entries, ids, stats, dropped)

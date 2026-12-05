@@ -119,7 +119,7 @@ const RANK = { pending: 0, sent: 1, connected: 2, waiting: 3, closed: 4 };
 const NONE = "No matches yet.", NOT_MATCHING = "Nothing is matching yet.", SAID_NO = "You said no.",
       GONE_ALL = "This isn't on Belong anymore. Ask your AI for your listings.",
       STALE = "Ask your AI for your matches to see the latest.", CHAT = "Get chat link", ANSWERED = "Answered",
-      MORE = "More", NOT_TAKEN = "Belong didn't take that. Ask your AI why.",
+      MORE = "More", NOT_TAKEN = "Belong didn't take that.",
       NOT_SENT = "That didn't reach your AI. Try again.";
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
 const FIRST_WAIT = 30000, LONGEST_WAIT = 300000, STOP_AFTER = 900000, FIRST_LOOK = 2000, ANSWER_WAIT = 8000,
@@ -185,7 +185,8 @@ function tellModel(text) {
    count. Nothing is drawn for it. */
 function announce(text) {
   const s = document.getElementById("status");
-  if (s && text) s.textContent = text;
+  /* The same words twice in a row would change nothing a screen reader hears, so a repeat gets a no-break space. */
+  if (s && text) s.textContent = s.textContent === text ? text + "\u00a0" : text;
 }
 
 function el(tag, cls, text) {
@@ -483,8 +484,8 @@ async function startMatching(id) {
     return;
   }
   /* Belong refusing it: their AI is told, in fixed words and the id alone, so it can say why when asked. */
-  const refusedNote = () => tellModel("Start matching listing " + id + " was refused in the Belong card: ask Belong " +
-                                      "again with start_matching or listings to see why.");
+  const refusedNote = () => tellModel("Start matching listing " + id + " was refused in the Belong card: call listings " +
+                                      "for this listing to see why, and start it again only once the person asks.");
   if (!refused) {
     starting.set(id, "out");
     const call = request("tools/call", { name: "start_matching", arguments: { listing_id: id } });

@@ -1355,7 +1355,7 @@ name, kinds and a fixed severity; an answers request kept is always a finding; `
   "Yes to match <id>.", fixed words and Belong's id alone, never anything the other person wrote) for their AI to act
   on, and the row says "Sent to your AI"; a host that is only slow gets no message, its late result still lands, and
   the row's buttons (a question's, Start matching) stay off until that same call settles, with no timer of its own; a
-  refusal from Belong sends nothing, shows one fixed line on the row ("Belong didn't take that. Ask your AI why."), and
+  refusal from Belong sends nothing, shows one fixed line on the row ("Belong didn't take that."), and
   tells the AI "Belong refused the answer to match <id> in the Belong card."; a person's own message the host wouldn't
   take says "That didn't reach your AI. Try again." `answer_question` takes only an answer of its question's shape
   (exactly `{"yes": true|false}`, or an age range's whole-number `min` and `max`); anything else is refused and the

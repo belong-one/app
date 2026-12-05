@@ -721,10 +721,10 @@ console.log(JSON.stringify({ during, after: { yes: yes().disabled, no: no2().dis
 """)
         self.assertEqual(got["during"], {"yes": True, "no": True, "answers": 2})
         self.assertEqual(got["after"], {"yes": False, "no": False})
-        self.assertEqual(got["drawn"].count("Belong didn't take that. Ask your AI why."), 1)
+        self.assertEqual(got["drawn"].count("Belong didn't take that."), 1)
         self.assertNotIn("You've already answered.", got["drawn"])  # never Belong's reasons in the card
         self.assertIn("Belong refused the answer to match i1 in the Belong card.", got["contexts"][-1])
-        self.assertEqual(got["status"], "Belong didn't take that. Ask your AI why.")
+        self.assertEqual(got["status"], "Belong didn't take that.")
         self.assertEqual(got["messages"], 0)  # a slow host never gets the answer as a message too
 
     def test_a_late_answer_to_belongs_question_lands_and_a_refusal_or_unsent_message_says_so(self):
@@ -762,7 +762,7 @@ console.log(JSON.stringify({ during, landed, status1, refused, unsent: texts(roo
         self.assertTrue(got["during"])
         self.assertIn("Answered", got["landed"])
         self.assertEqual(got["status1"], "Answered")
-        self.assertIn("Belong didn't take that. Ask your AI why.", got["refused"]["drawn"])
+        self.assertIn("Belong didn't take that.", got["refused"]["drawn"])
         self.assertTrue(got["refused"]["enabled"])
         self.assertIn("That didn't reach your AI. Try again.", got["unsent"])
         self.assertTrue(any("Belong refused the answer to question other on listing l1 in the Belong card." in c

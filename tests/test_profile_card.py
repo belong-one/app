@@ -502,8 +502,8 @@ console.log(JSON.stringify({ during, after: texts(root), status: status.textCont
                 self.assertEqual(got["status"], "Matching")
             else:
                 self.assertIn("Matching didn't start. Ask your AI why.", got["after"])
-                self.assertIn("Start matching listing L1 was refused in the Belong card: ask Belong again with "
-                              "start_matching or listings to see why.", got["contexts"][-1])
+                self.assertIn("Start matching listing L1 was refused in the Belong card: call listings for this "
+                              "listing to see why, and start it again only once the person asks.", got["contexts"][-1])
                 self.assertNotIn("still needs", got["contexts"][-1])  # a refusal isn't assumed to be a missing detail
 
     def test_an_ask_that_didnt_reach_the_ai_says_so_and_leaves_the_button(self):

@@ -5334,6 +5334,8 @@ class DemoSession:
         mine = st.listing(listing_id)
         if not any(q["question_id"] == question_id for q in mine.followups):
             raise DemoError("No such question.")
+        if mine.agent_busy:  # a yes being worded meanwhile (_reword_and_save) is answered once, never twice
+            raise DemoError("Your agent is still replying. Try again once it has.")
         listing = self.board.listing(mine.id)
         text, exactness, fields = listing.intent_text, listing.exactness, list(listing.fields)
         # An answer that lacks the value its question needs is refused, never filled in with a default.
@@ -5347,38 +5349,48 @@ class DemoSession:
             text += f" Aged {lo} or older." if hi >= 99 else f" Aged {lo} to {hi}."
             fields = list(agent.with_wants_age(tuple(fields), f"{lo}-{hi}"))  # recorded on the listing too
         question = next(q for q in mine.followups if q["question_id"] == question_id)
+        # A question is used up only once its answer has taken: if the Warden refuses the update (the day's update
+        # limit, say), the refusal is said, it stays on the card to answer again later, and nothing changed.
         if question_id == "broaden" and answer.get("yes"):
-            # A yes turns on close matches and questions together (the app's one switch). The question is used up only
-            # once that's done: if the Warden refuses the update (the day's update limit, say), it stays on the card,
-            # to answer again later, and nothing changed.
+            # A yes turns on close matches and questions together (the app's one switch).
             self.set_prefs(slot, mine.id, {"notify_close": True, "notify_questions": True})
-        mine.followups = [q for q in mine.followups if q["question_id"] != question_id]
-        mine.asked.add((question_id, question.get("about", "")))
-        if question_id == "broaden":
-            if answer.get("yes"):
+        if question_id == "broaden" or (question_id == "also_offer" and not answer.get("yes")):
+            self._use_question(mine, question)
+            if question_id == "broaden" and answer.get("yes"):
                 mine.chat.append({"from": "agent", "text": "You said yes, so you'll hear about close matches too. "
                                                            "They're one-way: the other person isn't told."})
-            return
-        if question_id == "also_offer" and not answer.get("yes"):
-            self.declined.add((mine.id, question.get("about", "")))  # now the other person may be asked
+            elif question_id == "also_offer":
+                self.declined.add((mine.id, question.get("about", "")))  # now the other person may be asked
             return  # nothing changes for this listing, and nobody is told who said no
+        if question_id == "also_offer" and self.llm is not None and not self._paused(st):
+            # The wording has to match too ("Selling..." isn't right once it's free). The agent rewords it first, and
+            # the whole update goes live in one step, before matching sees it, built on the listing as it is then.
+            mine.agent_busy = True
+            self._spawn(lambda: self._reword_and_save(slot, mine.id, question))
+            return
         updated = replace(listing, intent_text=text, exactness=exactness, fields=tuple(fields),
                           updated_at=self.clock.now(), version=listing.version + 1)
+        note = None
         if question_id == "also_offer":
-            old_pay = updated.get("pay").value if updated.get("pay") else None
-            updated = agent.also_offer(updated, question["offer_add"], self.clock.now(), question["seek_add"],
-                                       question.get("pay", ""))
-            new_pay = updated.get("pay").value if updated.get("pay") else None
-            note = "You said yes, so I've updated your listing to match" + (
-                f": the price is now {new_pay}." if new_pay and new_pay != old_pay else ".")
-            if self.llm is not None and not self._paused(st):
-                # The wording has to match too ("Selling..." isn't right once it's free). The agent
-                # rewords it first, and the whole update goes live in one step, before matching sees it.
-                mine.agent_busy = True
-                self._spawn(lambda: self._reword_and_save(slot, mine.id, updated, question["question_text"], note))
-                return
-            mine.chat.append({"from": "agent", "text": note})
+            updated, note = self._also_offered(listing, question)
         self._save_answer(st, mine, updated)
+        self._use_question(mine, question)
+        if note:
+            mine.chat.append({"from": "agent", "text": note})
+
+    @staticmethod
+    def _use_question(mine: _Listing, question: dict) -> None:
+        mine.followups = [q for q in mine.followups if q["question_id"] != question["question_id"]]
+        mine.asked.add((question["question_id"], question.get("about", "")))
+
+    def _also_offered(self, listing, question: dict) -> tuple:
+        """A yes to "Would you also offer this?" on the listing as it is: (the update, the note that says so)."""
+        old_pay = listing.get("pay").value if listing.get("pay") else None
+        updated = agent.also_offer(listing, question["offer_add"], self.clock.now(), question["seek_add"],
+                                   question.get("pay", ""))
+        new_pay = updated.get("pay").value if updated.get("pay") else None
+        return updated, "You said yes, so I've updated your listing to match" + (
+            f": the price is now {new_pay}." if new_pay and new_pay != old_pay else ".")
 
     def _spawn(self, fn) -> None:
         """Run slow agent work off the session lock (tests set run_inline to run it directly)."""
@@ -5387,9 +5399,10 @@ class DemoSession:
         else:
             threading.Thread(target=fn, daemon=True).start()
 
-    def _reword_and_save(self, slot: str, listing_id: str, updated, question_text: str, note: str) -> None:
+    def _reword_and_save(self, slot: str, listing_id: str, question: dict) -> None:
         """After a yes that changes the terms, the person's agent rewords the headline and description to
-        match what they agreed to; then the whole update is checked by the Warden and goes live."""
+        match what they agreed to; then the whole update, built on the listing as it is live by then (a pause or a
+        change of who may see it meanwhile stands), is checked by the Warden and goes live."""
         with self.lock:
             st = self.slots.get(slot) or self.handed_back.get(slot)  # handed back meanwhile: still their update
             if st is None:
@@ -5397,14 +5410,15 @@ class DemoSession:
             generation, llm = self.generation, self.llm
             mine = st.listing(listing_id)
             name, band, conversation = st.name, st.person.age_band, mine.agent_conversation
-            self._sync_draft(mine, updated)  # the agent sees the listing as it will be
+            self._sync_draft(mine, self._also_offered(self.board.listing(listing_id), question)[0])  # the agent sees
+            # the listing as it will be
             current = {**copy.deepcopy(mine.draft or {"fields": []}), "choices": dict(mine.choices)}
             headline_vis = mine.choices.get("headline", SHOWN)  # a headline they hid stays hidden
             in_use = self.details_in_use()
             said = self._said(mine)  # what they typed, never this turn: the app writes it
             gender = self._gender_kw(llm, st)  # known, like their name and age band (agent_llm.who_line)
             start = len(conversation)
-        ask = (f'Belong asked me: "{question_text}" and I said yes. Update my listing so its headline and '
+        ask = (f'Belong asked me: "{question["question_text"]}" and I said yes. Update my listing so its headline and '
                "description describe what I agreed to now. Keep everything else as it is, and keep "
                "separate_listing false.")
         draft = None
@@ -5426,6 +5440,10 @@ class DemoSession:
             if st.deleted or generation != self.generation or listing_id not in {l.id for l in st.listings}:
                 return
             mine.agent_busy = False
+            live = self.board.listing(listing_id)
+            if live is None:
+                return  # no longer on the board: nothing to update
+            updated, note = self._also_offered(live, question)  # on what is live now, never the copy it began from
             if draft and not draft.get("separate"):
                 words = {f["key"]: f["value"] for f in draft["fields"] if f.get("value")}
                 fields = tuple(replace(f, value=words["headline"]) if f.key == "headline" and words.get("headline") else f
@@ -5435,11 +5453,17 @@ class DemoSession:
                 updated = replace(updated, fields=fields, intent_text=draft.get("intent_text") or updated.intent_text)
                 if updated.get("headline"):
                     note += f" It now reads “{updated.get('headline').value}”."
+            try:
+                self._save_answer(st, mine, updated)
+            except DemoError:
+                return  # refused: logged, the question stays on the card, and nothing changed
+            if any(q["question_id"] == question["question_id"] for q in mine.followups):
+                self._use_question(mine, question)
             mine.chat.append({"from": "agent", "text": note})
             self._charge(st, 0, mine.chat)
-            self._save_answer(st, mine, updated)
 
     def _save_answer(self, st, mine, updated) -> None:
+        """An answer's update, checked by the Warden like any other; a refusal raises, so nothing is used up."""
         start = len(self.warden.receipts)
         result = self.warden.admit(st.person, updated, self.board)
         receipts = self._receipts_since(start, st.slot)
@@ -5449,6 +5473,8 @@ class DemoSession:
         self._event("in" if result.accepted else "blocked", f"{st.name}'s answer updated their listing",
                     "Re-checked by the Warden like any update." if result.accepted else "; ".join(result.problems),
                     receipts=receipts, slots=[st.slot])
+        if not result.accepted:
+            raise DemoError(self._refusal(result))
 
     # -- 5. decisions --------------------------------------------------------------
 

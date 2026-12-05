@@ -349,6 +349,68 @@ class RewordAfterYes(unittest.TestCase):
         self.assertTrue(s.room_state()["leak_report"]["ok"])
 
 
+    def rewording_agent(self, s, meanwhile=None):
+        from belong.agent_llm import build_draft
+
+        class Agent:
+            def respond(self, conversation, text, name, band, current, **kw):
+                if meanwhile:
+                    meanwhile()
+                fields = [{"key": f["key"], "values": f["value"] if isinstance(f["value"], list) else [f["value"]],
+                           "visibility": f["visibility"]} for f in current["fields"]
+                          if f.get("value") and f["key"] not in ("first_name", "age_band", "headline")]
+                fields.append({"key": "headline", "values": ["Giving away 300 cardboard boxes"], "visibility": "shown"})
+                draft, problems, _ = build_draft({"kind": "other", "intent_text": "Giving away cardboard boxes in Tokyo.",
+                                                  "exactness": 0.6, "suggestions": [], "separate_listing": False,
+                                                  "fields": fields}, name, band)
+                assert not problems, problems
+                return "Updated.", draft
+        return Agent()
+
+    def test_a_change_made_while_it_rewords_stands(self):
+        """The update is built on the listing as it is live once the wording is back: a pause made meanwhile is never
+        undone by the answer."""
+        s = DemoSession(seed=7, agent=None, matchmaker=both_close_judge)
+        s.run_inline = True
+        seller, seeker = box_people(s)
+        s.llm = self.rewording_agent(s, meanwhile=lambda: s.set_active("A", seller, False))
+        s.run_matchmaker()
+        s.answer_followup("A", "also_offer", {"yes": True}, seller)
+        live = s.board.listing(seller)
+        self.assertFalse(live.active)
+        self.assertEqual((live.get("headline").value, live.get("pay").value), ("Giving away 300 cardboard boxes", "Free"))
+        self.assertFalse(s.slots["A"].listing(seller).agent_busy)
+
+    def test_a_refused_answer_uses_nothing_up(self):
+        """The Warden refuses the answer's update: the refusal is said, the question stays to answer again, and no
+        line says the listing changed, with or without a model agent to reword it."""
+        from types import SimpleNamespace as NS
+        from unittest import mock
+        for model in (False, True):
+            with self.subTest(model=model):
+                s = DemoSession(seed=7, agent=None, matchmaker=both_close_judge)
+                s.run_inline = True
+                seller, seeker = box_people(s)
+                if model:
+                    s.llm = self.rewording_agent(s)
+                s.run_matchmaker()
+                mine = s.slots["A"].listing(seller)
+                said = len(mine.chat)
+                refused = NS(accepted=False, problems=["too many updates today"], followups=[])
+                with mock.patch.object(s.warden, "admit", return_value=refused):
+                    if model:
+                        s.answer_followup("A", "also_offer", {"yes": True}, seller)  # refused off the request
+                    else:
+                        with self.assertRaises(DemoError):
+                            s.answer_followup("A", "also_offer", {"yes": True}, seller)
+                self.assertEqual([q["question_id"] for q in mine.followups], ["also_offer"])
+                self.assertNotIn("also_offer", {q for q, _ in mine.asked})
+                self.assertFalse(any("updated your listing" in m.get("text", "") for m in mine.chat[said:]))
+                self.assertFalse(mine.agent_busy)
+                self.assertNotEqual(s.board.listing(seller).get("pay") and s.board.listing(seller).get("pay").value,
+                                    "Free")
+
+
 class Notifications(unittest.TestCase):
     def test_the_repairman_is_asked_and_saying_yes_makes_a_match(self):
         s = DemoSession(seed=7, agent=None, matchmaker=nearly_for("a repair customer"))

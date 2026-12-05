@@ -69,6 +69,24 @@ class Store(unittest.TestCase):
         self.assertEqual(before, after)
         self.assertIsNone(server.SESSION.store, "importing the server opens no database")
 
+    def test_the_account_key_check_covers_the_sign_in_hashes(self):
+        """A store whose only keyed data is sign-in data (a password, a sign-in address, a Google id: all keyed
+        with the account key) refuses another key, so the wrong key never replaces the check."""
+        key = secrets.token_bytes(32)
+        for column, value in (("password", "scrypt$x"), ("login", "aa" * 32), ("google", "bb" * 32)):
+            store = AccountStore(":memory:")
+            self.addCleanup(store.close)
+            self.assertTrue(store.check_key(key))
+            aid = store.create({**FACTS, "door": "proof_of_work", "door_key": None}, NOW)
+            if column == "password":
+                store.set_password(aid, value, NOW)
+            elif column == "login":
+                store.set_login(aid, "odile@example.com", value)
+            else:
+                store.set_google(aid, value)
+            self.assertFalse(store.check_key(secrets.token_bytes(32)), column)
+            self.assertTrue(store.check_key(key), column)
+
     def test_only_the_token_hash_is_kept(self):
         aid = self.store.create(FACTS, NOW)
         token = self.store.new_session(aid, NOW)

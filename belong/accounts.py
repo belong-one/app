@@ -740,7 +740,8 @@ class AccountStore:
             if row is not None and hmac.compare_digest(row["value"], key_check(key)):
                 return True
             keyed = self._db.execute(
-                "SELECT 1 FROM accounts WHERE door_key IS NOT NULL OR id_key IS NOT NULL UNION ALL "
+                "SELECT 1 FROM accounts WHERE door_key IS NOT NULL OR id_key IS NOT NULL OR login_key IS NOT NULL "
+                "OR google_key IS NOT NULL OR password_hash IS NOT NULL UNION ALL "
                 "SELECT 1 FROM badges WHERE issuer_key IS NOT NULL UNION ALL SELECT 1 FROM badge_invites UNION ALL "
                 "SELECT 1 FROM badge_holdings UNION ALL SELECT 1 FROM badge_notices UNION ALL "
                 "SELECT 1 FROM public_badge_asks UNION ALL "

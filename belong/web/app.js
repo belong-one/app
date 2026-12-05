@@ -135,7 +135,8 @@ function canSave(c, l) {
   const d = c.draft;
   if (!d || (d.kind === "dating" && !lookingFor(c, l).genders.length)) return false;
   const items = checklist(c, l);
-  return (items[0].done && items[1].done) || l.listed;
+  // While the draft's agent still has questions (checklist's "asks" item), Start matching isn't offered.
+  return (items[0].done && items[1].done && !items.some(i => i.asks)) || l.listed;
 }
 function checklist(c, l) {
   const d = c.draft, { shown, hidden } = draftValues(c);
@@ -150,6 +151,12 @@ function checklist(c, l) {
     ? [{ done: lf.genders.length > 0, label: "Interested in", ask: "I'm interested in ", need: true }, where,
        { done: !!lf.ages, label: "Their age", ask: "Ideally aged ", optional: true }]   // (else the listing's default ages: agent.still_needs)
     : [looking, where];
+  // What the draft's agent still asks before matching could find the right people (schema.ASK_FIRST, agent.asks_first),
+  // only while it has some: answering them, or saying they don't matter, is what's left to do, and Start matching
+  // waits for it (agent.still_needs' NEED_ANSWERS; canSave). A change here is made there too. Last, so the essentials
+  // keep their places.
+  if (d && Array.isArray(d.ask_first) && d.ask_first.some(q => typeof q === "string" && q.trim()))
+    essentials.push({ done: false, label: "Your agent's questions", ask: "", need: true, asks: true });
   if (d && Array.isArray(d.suggestions)) return [...essentials.map(i => ({ ...i, quiet: true })),
                                                  ...d.suggestions.map(x => ({ done: false, label: x.label, ask: x.ask }))];
   if (d && d.by === "quick") return essentials;

@@ -2290,7 +2290,7 @@ _A20_TEMPLATES = (
 # What a draft still needs before matching can start: the only phrases a listing's still_needed and that refusal may
 # hold (its own copy of schema.START_NEEDS).
 _A20_NEEDS = ("who they'd like to meet", "who they're looking for", "what they are to that person",
-              "where they are, or that it can meet online")
+              "where they are, or that it can meet online", "answers to their agent's questions")
 
 
 def _a20_needs_ok(needs) -> bool:

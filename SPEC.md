@@ -371,6 +371,21 @@ TRUST.md #131) and does exactly what a person's own phone can, for their own acc
   (§6.1), never added by itself, and deleting the listing takes its suggestions with it.
 - **Each person's own agent** is OpenAI's model when the server has `OPENAI_API_KEY` (else the rules); it is sent what
   that person is shown and their own hidden details, never another person's hidden data (TRUST.md #132).
+- **Start matching waits for what the agent still asks.** One rule decides when a draft can start, for any kind
+  (`agent.still_needs`, behind `agent.ready`, `DemoSession._ready` and `_has_profile`, the main agent's
+  `start_matching`, the person's own AI's `still_needed` and `Tools._start_needs`, and the phone's `canSave` and
+  checklist in app.js): what it's for, where unless it can meet online, and no questions left from its agent. Whether
+  the agent knows enough to find the right people for this request is the agent's own judgment, per request, never a
+  list in code: every `update_listing` save carries `ask_first`, what it still needs to ask the person before matching
+  (a broad request such as a kind and a city alone could fit thousands of people), at most `schema.ASK_FIRST_MAX`
+  short plain questions held to `schema.text_problems` (`agent_llm.ask_first_problems`), kept on the person's own draft
+  (`schema.ASK_FIRST`, never shown to anyone else). While it isn't empty the draft needs `schema.NEED_ANSWERS`, so
+  Start matching isn't offered and a new listing's profile doesn't appear; each save tells the agent so and to ask its
+  questions in the same reply (`agent_llm._summary`). It empties the list once the person answered, or said it doesn't
+  matter, anyone or anything is fine, or to start anyway, so the person can always reach Start matching. A save that
+  leaves it out keeps the draft's own; the offline rules agent asks nothing this way. A built-in wish (who they'd like
+  to meet, those people's ages) is kept only when the person said it (`agent.ground_built_in_wishes`, §5): never one
+  the agent filled in while still asking.
 - **The tour** runs in the browser on fixed sample data (`belong/web/tour/tour.json`) and fixed narration
   (`belong/web/tour/voice/*.mp3`), saves and sends nothing, and leaves for the person's own empty dashboard.
 
@@ -715,6 +730,15 @@ and places also drop every accent (`schema.plain_place`). Values are stored as w
   reads whether words are theirs and when they were typed, not what they mean (TRUST.md #45, limit 28).
   The Matchmaker AI is told that a wish that isn't required, and that the other listing says nothing
   about, never makes its answer "no" or "close" on its own.
+- **A built-in wish only when said.** Who a dating listing would like to meet (`wants_gender`) and those people's ages
+  (`wants_age`) decide whom it can match and whether it can start, so an agent's guess (all three genders while it is
+  still asking) must never set them. With the person's typed words given (as for open wishes above, never in a turn
+  after a change they made themselves), a save keeps one only by one of three fixed rules, else its value is taken off
+  and the agent is told (`agent.ground_built_in_wishes`, `agent_llm.BUILT_IN_UNSAID`): the draft the turn began from
+  already had that same value (the person set it on their profile, or said it earlier); the few words the agent quotes
+  as theirs for it (`wish_words`, at most `agent.THEIR_WORDS_MAX`) are all in what they typed (`agent.quoted`: a word
+  rule checks only that they are theirs, in any language); or matching's own reading of their words says it
+  (`agent.wishes_read`: "anyone", a gender, an age range, "around my age" from their age band).
 - **Both must be looking.** A pair is proposed only if A's intent is met by B *and*
   B's intent is met by A. Nobody is approached who didn't ask.
 - **Never a specific person.** The Warden agent rejects intents narrow enough to identify one
@@ -1298,7 +1322,8 @@ name, kinds and a fixed severity; an answers request kept is always a finding; `
   passkeys, log out, delete, Connected AIs, plans and the ID check: no tool reaches payments.py or Stripe, so paying
   and getting verified stay on the person's own phone (TRUST.md #108, #120). `start_matching` follows the phone's button
   (`agent.ready`, defined by `agent.still_needs`): a draft that isn't ready is refused naming what it still needs
-  (`schema.START_NEEDS`'s fixed phrases), which every listing the AI reads carries as `still_needed` while it can't
+  (`schema.START_NEEDS`'s fixed phrases, `schema.NEED_ANSWERS` while the AI's own save still has questions in
+  `ask_first`, as `START_RULE` tells it), which every listing the AI reads carries as `still_needed` while it can't
   start; an entry the Warden refuses comes back with its own reasons, as the phone shows them.
 - **Only the phone's own view goes out.** The account comes only from the checked token (`mcp.account_of`). Ids are
   read against that account's own view, so another account's read as missing. Each reply is a projection of

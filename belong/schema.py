@@ -97,13 +97,22 @@ ASK_ANY = "something"
 # What a draft still needs before matching can start (agent.still_needs, which agent.ready is defined by): fixed short
 # phrases, true for any listing, never the person's words. A dating listing needs who they'd like to meet; any other
 # needs both phrases matching compares (who they're looking for, and what they are to that person); and every listing
-# needs a place unless it can meet online. The person's own AI is told the ones still missing (Warden.AI_REPLY_SHAPES
-# "still_needed", leaks A20 with its own copy).
+# needs a place unless it can meet online. And while the person's agent says it still has questions to ask before
+# matching could find the right people for this request (a draft's ASK_FIRST, the agent's judgment for each request),
+# NEED_ANSWERS: one fixed phrase, never the questions themselves. The person's own AI is told the ones still missing
+# (Warden.AI_REPLY_SHAPES "still_needed", leaks A20 with its own copy).
 NEED_WHO_TO_MEET = "who they'd like to meet"
 NEED_SEEKING = "who they're looking for"
 NEED_OFFERING = "what they are to that person"
 NEED_PLACE = "where they are, or that it can meet online"
-START_NEEDS = (NEED_WHO_TO_MEET, NEED_SEEKING, NEED_OFFERING, NEED_PLACE)
+NEED_ANSWERS = "answers to their agent's questions"
+START_NEEDS = (NEED_WHO_TO_MEET, NEED_SEEKING, NEED_OFFERING, NEED_PLACE, NEED_ANSWERS)
+# Where a draft keeps what its agent still needs to ask the person before matching could find the right people for this
+# request (update_listing's ask_first, agent_llm.ask_first_problems): at most ASK_FIRST_MAX short plain questions, each
+# at most FREE_TEXT_MAX characters with no contact details. The person's own data, on their own draft only; empty once
+# they've answered, or said it doesn't matter, anyone is fine or to start anyway.
+ASK_FIRST = "ask_first"
+ASK_FIRST_MAX = 3
 # Suggestions (SPEC §6.1, Warden.demand and Warden.exit_suggestion): a one-line idea for a new listing, on by default
 # (it involves nobody else). What is wanted is counted by the Warden from the board alone, by the shared list's rules:
 # what active listings that aren't dating show they are looking for, in a place (a shown city with its country), once

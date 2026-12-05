@@ -20,7 +20,8 @@ from belong.schema import GENDER_ONLY_BUILT_IN, GENDERS, HIDDEN, SHOWN, detail_p
 from belong.synth import generate
 from tests.helpers import detail, fld, listing, person, warden
 from tests.test_agent_llm import ScriptedClient, reply, text, tool
-from tests.test_demo import _Page, climbers, fill
+from tests.test_demo import _Page
+from tests.helpers import climbers, fill
 from tests.test_main_agent import MainStub, two_people
 from tests.test_dating import PAGE
 from tests.helpers import born

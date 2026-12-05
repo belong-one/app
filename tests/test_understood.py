@@ -20,7 +20,7 @@ from belong.synth import generate
 from belong.warden import reason_text
 from tests.helpers import ai_matcher, gender_on, detail, warden
 from tests.test_agent_llm import ScriptedClient, det, reply, text, tool
-from tests.test_demo import fill
+from tests.helpers import fill
 from tests.helpers import born
 
 # The two reports, each an instance of the general problem.

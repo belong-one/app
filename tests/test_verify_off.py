@@ -284,7 +284,7 @@ class TheAiTools(unittest.TestCase):
 
 class ByChannel(unittest.TestCase):
     def test_sign_up_through_the_channel_and_its_match_message_without_either(self):
-        from tests.test_demo import fill
+        from tests.helpers import fill
         from tests.test_channel import REN, REN_SAYS, YUKI_SAYS, inbox, link_in, reply_address, send
         from belong import channel as M
         s = session(people=300)

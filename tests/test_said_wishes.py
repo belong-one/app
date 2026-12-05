@@ -29,9 +29,10 @@ from belong.agent_openai import OpenAIAgent
 from belong.demo import DemoSession
 from belong.schema import HIDDEN, SHOWN, STRICT_EXACTNESS, Field, is_detail_key, split_key
 from tests.test_agent_llm import ScriptedClient, ScriptedPost, det, oa_text, oa_tool, reply, text, tool
-from tests.test_demo import _Node, box_people, fill
+from tests.test_demo import _Node
+from tests.helpers import box_people, fill
 from tests.test_kept_changes import args, kept
-from tests.helpers import born
+from tests.helpers import Node, born
 
 GHENT = "Looking for a sourdough baking partner in Ghent on Sundays."
 BAKER = args(intent=GHENT,
@@ -1282,16 +1283,7 @@ class OnThePhone(_Node, unittest.TestCase):
     about what both share reads the same either way. The page has no control that sets whether a wish must be met."""
 
     def test_a_wish_kept_as_ideally_shows_as_ideally_about_them_and_the_same_about_both(self):
-        choir = args(intent=BERGEN, fields=[("city", "Bergen", SHOWN), ("country", "Norway", SHOWN),
-                                            ("seeking", "a choir", SHOWN), ("offering", "a singer", SHOWN),
-                                            ("headline", "Singing in Bergen", SHOWN)],
-                     details=[must("voice part", "alto"), must("rehearsal night", "thursday", about="both")])
-        s = DemoSession(seed=7, agent=ClaudeAgent(client=ScriptedClient(reply(tool(choir)), reply(text("Saved.")))))
-        s.run_inline = True
-        s.verify("A", "Noor", born(36), "woman")
-        s.agent_message("A", BERGEN)
-        rows = [f for f in s.phone_state("A")["listings"][0]["draft"]["fields"] if is_detail_key(f["key"])]
-        self.assertEqual({f["key"]: f["required"] for f in rows}, {"them:voice part": False, "both:rehearsal night": False})
+        rows = _ideally_rows(self)
         must_rows = [{**f, "required": True} for f in rows]
         sentence = "console.log(JSON.stringify(%s.map(f => detailSentence(f, (k, t) => t).join(''))));"
         names = ("const detailParts", "const andList", "const orList", "function detailSentence")
@@ -1308,15 +1300,60 @@ class OnThePhone(_Node, unittest.TestCase):
         self.assertEqual(out["wishes"], ["Voice part: alto (ideally)"])
         self.assertIn("Rehearsal night: thursday", out["facts"])
         self.assertNotIn("(ideally)", " ".join(out["facts"]))
-        self.assertNotIn("required", self._setter_free_page())
+        self.assertNotIn("required", _setter_free_page("demo.html"))
 
-    @staticmethod
-    def _setter_free_page() -> str:
-        """Every assignment in the page's script that sets a field's `required` (none: the phone can't change it)."""
-        import re
-        from pathlib import Path
-        page = (Path(__file__).resolve().parent.parent / "belong" / "web" / "demo.html").read_text()
-        return " ".join(re.findall(r"\.required\s*=(?!=)[^;]*", page))
+
+class OnTheWebApp(Node, unittest.TestCase):
+    """The same on the web app (belong/web/app.js, run with node), as TRUST.md limit 28 says: "Ideally, I'd like..."
+    on the person's own profile, "(ideally)" on a match card, a wish about what both share the same either way, and no
+    control on the page that sets whether a wish must be met."""
+
+    def test_a_wish_kept_as_ideally_shows_as_ideally_about_them_and_the_same_about_both(self):
+        from tests.test_webapp_profile import MATCH_FACTS
+        rows = _ideally_rows(self)
+        must_rows = [{**f, "required": True} for f in rows]
+        sentence = "console.log(JSON.stringify(%s.map(f => detailSentence(f, (k, t) => t).join(''))));"
+        names = ("const detailParts", "const andList", "const orList", "function detailSentence")
+        self.assertEqual(self.run_js(names, sentence % json.dumps(rows)),
+                         ["Ideally, I'd like their voice part to be alto", "The rehearsal night is thursday"])
+        self.assertEqual(self.run_js(names, sentence % json.dumps(must_rows)),
+                         ["I'd like their voice part to be alto", "The rehearsal night is thursday"])
+        card = {"city": "Bergen", **{f["key"]: {"values": f["value"], "compare": f["compare"], "steps": f["steps"],
+                                                "required": f["required"]} for f in rows}}
+        out = self.run_js(MATCH_FACTS, f"console.log(JSON.stringify(matchFacts({json.dumps(card)}, false)));")
+        self.assertEqual([w["text"] for w in out["wishes"]], ["Voice part: alto (ideally)"])
+        facts = [f["text"] for f in out["facts"]]
+        self.assertIn("Rehearsal night: thursday", facts)
+        self.assertNotIn("(ideally)", " ".join(facts))
+        must = {**card, **{k: {**v, "required": True} for k, v in card.items() if k != "city"}}
+        out = self.run_js(MATCH_FACTS, f"console.log(JSON.stringify(matchFacts({json.dumps(must)}, false)));")
+        self.assertEqual([w["text"] for w in out["wishes"]], ["Voice part: alto"])
+        self.assertNotIn("required", _setter_free_page("app.js"))
+
+
+def _ideally_rows(test) -> list:
+    """A choir listing whose two wishes the rule kept as ideally (a model agent marked them must; nothing the person
+    said makes them so): the rows as the person's own phone gets them."""
+    choir = args(intent=BERGEN, fields=[("city", "Bergen", SHOWN), ("country", "Norway", SHOWN),
+                                        ("seeking", "a choir", SHOWN), ("offering", "a singer", SHOWN),
+                                        ("headline", "Singing in Bergen", SHOWN)],
+                 details=[must("voice part", "alto"), must("rehearsal night", "thursday", about="both")])
+    s = DemoSession(seed=7, agent=ClaudeAgent(client=ScriptedClient(reply(tool(choir)), reply(text("Saved.")))))
+    s.run_inline = True
+    s.verify("A", "Noor", born(36), "woman")
+    s.agent_message("A", BERGEN)
+    rows = [f for f in s.phone_state("A")["listings"][0]["draft"]["fields"] if is_detail_key(f["key"])]
+    test.assertEqual({f["key"]: f["required"] for f in rows}, {"them:voice part": False, "both:rehearsal night": False})
+    return rows
+
+
+def _setter_free_page(page: str) -> str:
+    """Every assignment in a page's script that sets a field's `required` (none: the phone can't change it)."""
+    import re
+    from pathlib import Path
+    text = (Path(__file__).resolve().parent.parent / "belong" / "web" / page).read_text()
+    return " ".join(re.findall(r"\.required\s*=(?!=)[^;]*", text))
+
 
 if __name__ == "__main__":
     unittest.main()

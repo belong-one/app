@@ -237,6 +237,11 @@ class TheName(unittest.TestCase):
         demo = (WEB / "demo.html").read_text(encoding="utf-8")
         self.assertRegex(demo, r'\[\s*\[\s*"belong"\s*,\s*"Belong\."\s*,[^\]]*\]\s*,\s*\[\s*"found"\s*,\s*"Found\."\s*,')
         self.assertRegex(demo, r'backBar\(slot,\s*"found",\s*"Found\."\)')
+        app = (WEB / "app.js").read_text(encoding="utf-8")  # the web app's phone tabs, and the dashboard rail's
+        self.assertRegex(app, r'\[\s*\[\s*"belong"\s*,\s*"Belong\."\s*,[^\]]*\]\s*,\s*\[\s*"found"\s*,\s*"Found\."\s*,')
+        self.assertIn('<span class="logo-tab">${label}<span class="stop-t">.</span></span>', app)
+        self.assertRegex(app, r'tab\("belong",\s*"Belong",')
+        self.assertRegex(app, r'tab\("found",\s*"Found",')
 
     def test_the_readers_find_what_a_person_sees_and_skip_comments(self):
         """Pages: strings, template text, markup and shown attributes (escapes read as they show), never a comment

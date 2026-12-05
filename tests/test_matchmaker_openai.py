@@ -25,7 +25,8 @@ from belong.matchmaker_openai import (API_URL, COOL_OFF, CONFIG_COOL_OFF, DATA_L
                                       JudgeUnavailable, OpenAIEmbedder, OpenAIJudge, embedding_inputs,
                                       embedding_text)
 from belong.schema import STRICT_EXACTNESS
-from tests.test_demo import _Page, climbers, fill
+from tests.test_demo import _Page
+from tests.helpers import climbers, fill
 from tests.test_hybrid import binders, synthetic_board
 from tests.helpers import born
 

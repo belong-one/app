@@ -18,7 +18,7 @@ from belong.demo import DemoError, DemoSession
 from belong.schema import HIDDEN, SHOWN
 from belong.sim import run
 from belong.synth import generate
-from tests.test_demo import fill
+from tests.helpers import fill
 from tests.helpers import born
 
 

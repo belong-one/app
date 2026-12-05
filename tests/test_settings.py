@@ -17,7 +17,8 @@ from belong import server
 from belong.demo import NOTICES, SETTINGS, DemoError, DemoSession
 from belong.matching.contract import FollowUp
 from belong.schema import SHOWN
-from tests.test_demo import _Page, climbers
+from tests.test_demo import _Page
+from tests.helpers import climbers
 from tests.helpers import born
 
 # Listings of several kinds that nobody on the demo's board is looking for: each has no match at first.

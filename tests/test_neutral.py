@@ -23,7 +23,7 @@ from belong.demo import DemoError, DemoSession
 from belong.schema import HIDDEN, SHOWN, detail_key, mentions_sensitive
 from belong.warden import reason_text
 from tests.helpers import detail
-from tests.test_demo import climbers
+from tests.helpers import climbers
 
 ROOT = Path(__file__).resolve().parent.parent / "belong"
 # The demo's examples, from the synthetic people themselves (test data, never product code): what their stories are

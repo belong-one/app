@@ -46,8 +46,8 @@ class ProfileReplies(unittest.TestCase):
         tools = {t["name"]: t for t in self.a.raw("tools/list")[2]["result"]["tools"]}
         for name in PROFILE_TOOLS + ("matches", "match", "answer", "match_card_refresh"):
             self.assertEqual(tools[name]["_meta"]["ui"]["resourceUri"], URI, name)
-        for name in ("start_matching", "pause_listing"):  # their replies are no profile: no blank card
-            self.assertNotIn("_meta", tools[name])
+        for name in ("start_matching", "pause_listing", "withdraw"):  # the card reads the listing as it now stands
+            self.assertEqual(tools[name]["_meta"]["ui"]["resourceUri"], URI, name)
         for name in ("listings", "save_listing"):
             self.assertIn(connected.PROFILE_ON_SCREEN, tools[name]["description"])
         self.assertIn("never a table", mcp.INSTRUCTIONS)
@@ -156,9 +156,10 @@ await opened("save_listing");
 host(result({ note: "n", listing: CHOIR }));
 const band = find(root, e => hasClass(e, "hidden-band"));
 const start = button("Start matching");
+const polls = timers.filter(t => t.ms === 30000).length;
+timers.filter(t => t.ms === 2000).pop().f();
 console.log(JSON.stringify({ drawn: texts(root), outside: outside(root), band: texts(band), blocks: root.children.length,
-  cls: start && start.className, polls: timers.filter(t => t.ms === 30000).length,
-  label: root.children[0].attrs["aria-label"] }));
+  cls: start && start.className, polls, again: calls().pop().params, label: root.children[0].attrs["aria-label"] }));
 """)
         self.assertEqual(got["blocks"], 1)
         self.assertEqual(got["label"], "Hi, I'm Lieve")
@@ -174,7 +175,8 @@ console.log(JSON.stringify({ drawn: texts(root), outside: outside(root), band: t
             self.assertFalse(any(secret in t for t in got["outside"]), secret)
         self.assertNotIn("Kind of match", got["drawn"])  # "other" says nothing: the phrases say what it is
         self.assertEqual(got["cls"].split(), ["btn", "sm"])  # the one primary, coral
-        self.assertEqual(got["polls"], 0)  # a profile asks for nothing again
+        self.assertEqual(got["polls"], 0)  # not on a schedule yet: first it reads the listing again soon after shown
+        self.assertEqual(got["again"], {"name": "listings", "arguments": {"listing_id": "L1"}})
 
     def test_start_matching_runs_on_the_persons_click_through_the_host(self):
         got = self.card(r"""
@@ -331,7 +333,7 @@ console.log(JSON.stringify({ call: call.params, drawn: texts(root), polls: timer
 """.replace("NAME", json.dumps(name)).replace("INPUTS", json.dumps(inputs)))
             self.assertEqual(got["call"], {"name": "listings", "arguments": want}, name)
             self.assertIn("Hi, I'm Lieve.", got["drawn"])
-            self.assertEqual(got["polls"], 0)
+            self.assertEqual(got["polls"], 1)  # then it reads the listing again on the matches card's schedule
         got = self.card(r"""
 await opened("matches");
 timers.find(t => t.ms === 2000).f();

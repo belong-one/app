@@ -77,8 +77,10 @@ body { background: transparent; background-image: none; padding: 0; }
 "use strict";
 /* The card a host that supports MCP Apps draws (TRUST.md #119, #171). It fetches nothing and reaches no network: what it
    shows is only the tools' own results the host hands it, written with textContent. It draws one of two of the person's
-   own phone screens, by the result it is handed: a listing's profile (listings, save_listing, set_visibility, offers)
-   or their matches (matches, match, answer, match_card_refresh).
+   own phone screens, by the result it is handed: a listing's profile (listings, save_listing, set_visibility, offers,
+   and start_matching and pause_listing, whose results say only where the listing stands, so the card reads the whole
+   listing again before it draws it; withdraw draws one fixed line) or their matches (matches, match, answer,
+   match_card_refresh).
 
    A listing's profile is drawn as the phone draws it, once the listing has one (has_profile; before that the card draws
    nothing for it, and a result with no listing that has one draws nothing at all and asks the host for no height, as a
@@ -90,7 +92,13 @@ body { background: transparent; background-image: none; padding: 0; }
    (else it draws the listing as it now is and waits for another click, or says it is no longer on Belong); a host that
    refuses to run it gets the ask as the person's own message to their AI (ui/message) in fixed words and the listing's
    id alone. Belong refusing it shows one fixed line, never its reasons, and the button stays. Once Belong starts it, a
-   card of that one listing becomes its matches card; otherwise a profile card asks for nothing again.
+   card of that one listing becomes its matches card.
+
+   A profile card shows its listings as they are now, not as its result first had them (a result can be old: the host
+   may draw a card again from it, and the AI may change the listing after it): it asks the host for them again
+   (listings, for that one listing) soon after it is shown, at once after anything the card itself does and when the
+   person comes back to it, and on the matches card's schedule while it is on screen. A listing no longer on Belong
+   (withdrawn, or reset) shows one fixed line in place of the card, as a matches card does.
 
    A matches result heads each of the person's live listings (named from what it shows, and whether it is matching)
    with that listing's matches under it, those waiting for an answer first, one row each: first name, the Warden's
@@ -141,12 +149,13 @@ const rowNote = new Map();  /* match id or question key -> NOT_TAKEN or NOT_SENT
 const moreOpen = new Set();  /* rows whose "More" the person opened, kept open when the card draws again */
 /* The profile screen: the tools whose result is a listing's profile, the input keys only their calls carry (for a host
    that doesn't say which tool opened the card), and the listings drawn, in the result's order. */
-const PROFILE_TOOLS = ["listings", "save_listing", "set_visibility", "offers"];
-const PROFILE_INPUT = ["listing", "person_message", "visibility", "keys"];
+const PROFILE_TOOLS = ["listings", "save_listing", "set_visibility", "offers", "start_matching", "pause_listing",
+                       "withdraw"];
+const PROFILE_INPUT = ["listing", "person_message", "visibility", "keys", "active"];
 const START = "Start matching", START_FAILED = "Matching didn't start. Ask your AI why.",
       START_CHANGED = "Your profile changed. Check it, then start matching.", SAVE = "Save changes",
       NOT_LIVE = "Your changes aren't live yet", LISTING_GONE = "This listing isn't on Belong anymore.",
-      NO_LISTINGS = "No listings yet.";
+      NO_LISTINGS = "No listings yet.", PROFILE_STALE = "Ask your AI for your listings to see the latest.";
 const GENDER_LABELS = { woman: "Female", man: "Male", nonbinary: "Other" };
 let mode = null, toolName = null, inputArgs = {};
 const profiles = new Map();
@@ -424,11 +433,6 @@ function settleStart(id, result) {
   }
   return null;
 }
-/* After Belong took it: the whole profile again as it now is, so the card never keeps showing an older one. */
-async function redraw(id) {
-  const now = await current(id);
-  if (isDetail(now) && profiles.has(id)) { profiles.set(id, now); render(); }
-}
 
 /* Belong started matching a listing on the person's click: their AI is told, and a card showing that listing alone
    becomes its matches card (headed by what it shows, "No matches yet." until one comes), asking again while on screen
@@ -439,7 +443,7 @@ function started(id, wasLive) {
   tellModel(wasLive ? "The person made the changes to listing " + id + " live in the Belong card."
                     : "The person started matching listing " + id + " in the Belong card.");
   const l = profiles.get(id);
-  if (wasLive || profileOrder.length !== 1 || !l) { redraw(id); return; }
+  if (wasLive || profileOrder.length !== 1 || !l) { again(); return; }  /* the whole profile again, as it now is */
   const shown = (Array.isArray(l.fields) ? l.fields : []).filter(f => isDetail(f) && f.visibility === "shown")
     .map(f => ({ key: f.key, label: f.label, values: f.values }));
   mode = "matches";
@@ -492,9 +496,9 @@ async function startMatching(id) {
       else {
         /* Only slow: the button stays off until this same call settles, so no second start goes out meanwhile. */
         call.then(r => { const s = settleStart(id, r);
-                         if (s) { starting.set(id, s); refusedNote(); announce(START_FAILED); render(); }
+                         if (s) { starting.set(id, s); refusedNote(); announce(START_FAILED); render(); again(); }
                          else { starting.delete(id); render(); started(id, wasLive); } },
-                  () => { starting.delete(id); render(); });
+                  () => { starting.delete(id); render(); again(); });
         return;
       }
     }
@@ -512,24 +516,37 @@ async function startMatching(id) {
   announce(state === "failed" ? START_FAILED : state === "sent" ? STATES.sent : state === "unsent" ? NOT_SENT : null);
   focusAfter = "start:" + id;
   render();
-  if (took) started(id, wasLive);
+  if (took) started(id, wasLive); else again();
 }
 
 /* A profile result into the card: the listing (save_listing, set_visibility, offers) or listings (listings) it names,
-   in place of what was drawn. Returns whether anything changed. */
+   in place of what was drawn. A result that says only where a listing stands (start_matching, pause_listing: no
+   details) changes only that on a listing already drawn, and a listing not drawn yet waits, undrawn, for the card to
+   read it whole (partial). Returns whether anything changed. */
+const partial = l => isDetail(l) && !Array.isArray(l.fields);
 function takeProfiles(data) {
   const next = (isDetail(data.listing) ? [data.listing] : data.listings)
     .filter(l => isDetail(l) && typeof l.listing_id === "string");
-  const before = JSON.stringify(profileOrder.map(id => profiles.get(id)));
+  const before = JSON.stringify(profileOrder.map(id => profiles.get(id) || null));
+  const old = new Map(profiles);
   profiles.clear();
   profileOrder.length = 0;
-  next.forEach(l => { if (!profiles.has(l.listing_id)) profileOrder.push(l.listing_id); profiles.set(l.listing_id, l); });
-  return JSON.stringify(profileOrder.map(id => profiles.get(id))) !== before;
+  next.forEach(l => {
+    const id = l.listing_id;
+    if (!profileOrder.includes(id)) profileOrder.push(id);
+    if (!partial(l)) profiles.set(id, l);
+    else if (old.has(id)) {
+      const now = { ...old.get(id) };
+      for (const k of ["live", "active", "entry"]) if (k in l) now[k] = l[k];
+      profiles.set(id, now);
+    }
+  });
+  return JSON.stringify(profileOrder.map(id => profiles.get(id) || null)) !== before;
 }
 /* Which screen a result is: matches (matches, match, answer, a refresh) or a profile (a listing or listings alone). */
 function screenOf(data) {
   if (Array.isArray(data.matches) || isDetail(data.match)) return "matches";
-  if (isDetail(data.listing) || Array.isArray(data.listings)) return "profile";
+  if (isDetail(data.listing) || Array.isArray(data.listings) || data.withdrawn === true) return "profile";
   return null;
 }
 /* Whether the card is a profile card: by the result it was handed, else the tool that opened it, else that call's
@@ -714,11 +731,18 @@ function render() {
   const keep = focusAfter || focused();
   focusAfter = null;
   const focusable = new Map();
+  if (line) {  /* one fixed line in place of everything (a no the AI said, or nothing left on Belong) */
+    const block = el("section", "block");
+    block.append(el("p", "caption none", line));
+    place(root, [block], focusable, keep);
+    return true;
+  }
   if (mode === "profile") {
     const primary = { left: true };
     const got = profileOrder.filter(id => profiles.has(id));
     const ready = got.filter(id => profiled(profiles.get(id)));
-    if (got.length && !ready.length) {  /* no listing here has a profile yet: no card at all */
+    /* No listing here has a profile yet, or none has been read whole yet: no card at all. */
+    if ((got.length && !ready.length) || (profileOrder.length && !got.length)) {
       drawNothing();
       return false;
     }
@@ -728,13 +752,8 @@ function render() {
       block.append(el("p", "caption none", NO_LISTINGS));
       drawn.push(block);
     }
+    if (stale) drawn.push(el("p", "caption stale", PROFILE_STALE));
     place(root, drawn, focusable, keep);
-    return true;
-  }
-  if (line) {  /* one fixed line in place of everything (a no the AI said, or nothing left on Belong) */
-    const block = el("section", "block");
-    block.append(el("p", "caption none", line));
-    place(root, [block], focusable, keep);
     return true;
   }
   const ids = order.filter(id => cards.has(id))
@@ -809,6 +828,11 @@ function take(result, fromRefresh) {
   }
   if (screen === "profile" && mode !== "matches") {  /* a card keeps to the screen it began with */
     mode = "profile";
+    if (data.withdrawn === true) {  /* withdrawn: one fixed line, and nothing to ask for again */
+      line = LISTING_GONE;
+      stop();
+      return true;
+    }
     return takeProfiles(data);
   }
   if (screen !== "matches" || mode === "profile") return false;
@@ -914,47 +938,106 @@ function later() {
   if (Date.now() - shownAt >= STOP_AFTER) { tooLong(); return; }
   timer = setTimeout(refresh, wait);
 }
-/* One refresh at a time; a host that doesn't answer in time counts as one that refused, and the wait grows. */
+/* One refresh at a time; a host that doesn't answer in time counts as one that refused, and the wait grows. A profile
+   card reads its listings again; a matches card the person's matches and live listings. */
 async function refresh() {
   timer = null;
   if (stopped || refreshing || line) return;
   if (Date.now() - shownAt >= STOP_AFTER) { tooLong(); return; }
   refreshing = true;
   try {
-    const result = await within(request("tools/call", { name: "match_card_refresh", arguments: {} }), REFRESH_WAIT, true);
-    const data = result && !result.isError ? result.structuredContent || {} : null;
-    if (data && Array.isArray(data.matches) && !data.matches.length && Array.isArray(data.listings) &&
-        !data.listings.length && (order.length || listings.length)) {
-      /* Nothing the card showed is on Belong anymore (a reset, or every listing withdrawn): one line says so, rather
-         than marking each match closed as if the other person had closed it. */
-      line = GONE_ALL;
-      announce(GONE_ALL);
-      stop();
-      render();
-    } else if (data) {
-      const back = new Set((data.matches || []).map(m => m && m.match_id));
-      let gone = false;
-      order.forEach(id => {
-        const m = cards.get(id);
-        if (m && !back.has(id) && m.state !== "closed" && m.state !== "sent") {
-          cards.set(id, { ...m, state: "closed" });
-          gone = true;
-        }
-      });
-      const changed = take(result, true);
-      wait = changed || gone ? FIRST_WAIT : Math.min(wait * 2, LONGEST_WAIT);
-      if (changed || gone) render();
-    } else {
-      wait = Math.min(wait * 2, LONGEST_WAIT);
-    }
+    if (mode === "profile") await refreshProfiles();
+    else await refreshMatches();
   } catch (e) {
     wait = Math.min(wait * 2, LONGEST_WAIT);
   }
   refreshing = false;
   later();
 }
+async function refreshMatches() {
+  const result = await within(request("tools/call", { name: "match_card_refresh", arguments: {} }), REFRESH_WAIT, true);
+  const data = result && !result.isError ? result.structuredContent || {} : null;
+  if (data && Array.isArray(data.matches) && !data.matches.length && Array.isArray(data.listings) &&
+      !data.listings.length && (order.length || listings.length)) {
+    /* Nothing the card showed is on Belong anymore (a reset, or every listing withdrawn): one line says so, rather
+       than marking each match closed as if the other person had closed it. */
+    line = GONE_ALL;
+    announce(GONE_ALL);
+    stop();
+    render();
+  } else if (data) {
+    const back = new Set((data.matches || []).map(m => m && m.match_id));
+    let gone = false;
+    order.forEach(id => {
+      const m = cards.get(id);
+      if (m && !back.has(id) && m.state !== "closed" && m.state !== "sent") {
+        cards.set(id, { ...m, state: "closed" });
+        gone = true;
+      }
+    });
+    const changed = take(result, true);
+    wait = changed || gone ? FIRST_WAIT : Math.min(wait * 2, LONGEST_WAIT);
+    if (changed || gone) render();
+  } else {
+    wait = Math.min(wait * 2, LONGEST_WAIT);
+  }
+}
+/* A profile card's listings as Belong has them now (listings: for its one listing, else all the person's listings, as
+   the card's own result had them). A listing gone (Belong answers there is no such listing, or the answer lacks every
+   listing the card showed) puts one fixed line in place of the card and asks for nothing more; a changed listing is
+   drawn as it now is, and what the card said about an earlier click on it gives way to where it now stands. */
+async function refreshProfiles() {
+  const ids = profileOrder.slice();
+  const one = ids.length === 1 ? ids[0] : null;
+  const r = await within(request("tools/call", { name: "listings", arguments: one ? { listing_id: one } : {} }),
+                         REFRESH_WAIT, true);
+  if (mode !== "profile" || line || tornDown) return;  /* it became a matches card, or said its line, meanwhile */
+  let next = null, gone = false;
+  if (r && r.isError) gone = !!one && ((r.content || [])[0] || {}).text === "No such listing.";
+  else if (r) {
+    const list = (r.structuredContent || {}).listings;
+    if (Array.isArray(list)) {
+      next = list.filter(l => isDetail(l) && typeof l.listing_id === "string" && !partial(l) &&
+                              (!one || l.listing_id === one));
+      gone = ids.length > 0 && !next.length;
+    }
+  }
+  if (gone) {
+    line = ids.length > 1 ? GONE_ALL : LISTING_GONE;
+    announce(line);
+    stop();
+    show();
+    return;
+  }
+  if (!next) { wait = Math.min(wait * 2, LONGEST_WAIT); return; }
+  const before = new Map(ids.map(id => [id, JSON.stringify(profiles.get(id) || null)]));
+  if (!takeProfiles({ listings: next })) { wait = Math.min(wait * 2, LONGEST_WAIT); return; }
+  profileOrder.forEach(id => {
+    const s = starting.get(id);
+    if (s !== "out" && s !== "checking" && before.get(id) !== JSON.stringify(profiles.get(id))) starting.delete(id);
+  });
+  wait = FIRST_WAIT;
+  show();
+}
+/* After anything the card itself does on a profile: its listings again at once, and the asking again starts over. */
+function again() {
+  if (mode !== "profile" || line || tornDown) return;
+  stopped = false;
+  shownAt = Date.now();
+  wait = FIRST_WAIT;
+  if (stale) { stale = false; render(); }
+  if (timer) { clearTimeout(timer); timer = null; }
+  if (!refreshing) refresh();
+}
+/* Draws the card, and tells the AI a card is on screen the first time one is (and never when none is). */
+function show() {
+  const drew = render();
+  if (!drew) onScreenTold = false;
+  else if (!onScreenTold && mode) { onScreenTold = true; tellModel(null); }
+  return drew;
+}
 document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "visible" && shownAt && !forProfile() && !tornDown && !line) {
+  if (document.visibilityState === "visible" && shownAt && (mode === "profile" || !forProfile()) && !tornDown && !line) {
     if (stopped) { stopped = false; shownAt = Date.now(); wait = FIRST_WAIT; if (stale) { stale = false; render(); } }
     refresh();
   } else if (timer) { clearTimeout(timer); timer = null; }
@@ -998,11 +1081,10 @@ window.addEventListener("message", event => {
       drawNothing();
       return;
     }
-    const drew = render();
     /* The AI knows the card drew this result, and is never told a card is on screen when none is drawn. */
-    if (!drew) onScreenTold = false;
-    else if (!onScreenTold && mode) { onScreenTold = true; tellModel(null); }
-    if (!forProfile()) later();  /* only matches change while the card is on screen */
+    show();
+    if (mode === "profile") soon(isDetail(m.params) && partial((m.params.structuredContent || {}).listing));
+    else if (!forProfile()) later();
   } else if (m.method === "ui/notifications/host-context-changed") {
     theme(m.params);
     opened(m.params);
@@ -1019,14 +1101,23 @@ function opened(context) {
   if (tool && typeof tool.name === "string") toolName = tool.name;
 }
 
-/* A profile card's own first look: the listing its call named (or all the person's listings, for a new one), once. */
+/* A profile card's own first look: the listing its call named (or all the person's listings, for a new one), once;
+   what it reads is as Belong has it now, so the asking again goes on from there on its schedule. */
 async function look() {
   const id = word(inputArgs.listing_id);
   try {
     const r = await within(request("tools/call", { name: "listings", arguments: id ? { listing_id: id } : {} }),
                            REFRESH_WAIT, true);
-    if (!real && take(r, false)) render();
+    if (!real && take(r, false)) { show(); later(); }
   } catch (e) { /* nothing drawn: the tool's own result may still come */ }
+}
+/* A profile result just handed to the card: read its listings again soon (a result may be old, as when the host draws
+   a card again from it), or at once when it said only where a listing stands, so the card draws the whole listing. */
+function soon(now) {
+  if (line || stopped) return;
+  if (timer) { clearTimeout(timer); timer = null; }
+  if (now) { refresh(); return; }
+  if (document.visibilityState === "visible") timer = setTimeout(refresh, FIRST_LOOK);
 }
 
 /* At load the card draws itself once the host is ready: if the host hands it no result soon, it asks for what its

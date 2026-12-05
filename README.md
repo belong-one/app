@@ -329,7 +329,7 @@ is charged: pay with the test card `4242 4242 4242 4242` (any future date, any C
 the ID page. Webhooks need `STRIPE_WEBHOOK_SECRET`; locally, run `stripe listen --forward-to
 localhost:8000/api/stripe/webhook` and copy the `whsec_...` it prints. Without it the return page's own check does
 what a person's flow needs, but a cancellation in Stripe's dashboard or a failed renewal isn't seen until they come
-back. The hosted demo needs its public address added as a webhook endpoint in Stripe's dashboard
+back. The hosted server needs its public address added as a webhook endpoint in Stripe's dashboard
 (`https://<host>/api/stripe/webhook`) with these events by name: `checkout.session.completed`,
 `checkout.session.expired`, `customer.subscription.updated`, `customer.subscription.deleted`,
 `invoice.payment_failed`, `identity.verification_session.verified`, `identity.verification_session.requires_input`,

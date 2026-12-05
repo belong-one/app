@@ -186,7 +186,9 @@ class Store(unittest.TestCase):
         mailed = self.store.create({**FACTS, "door_key": "ef" * 32, "channel_address": "o@example.com"}, NOW)
         keyed = self.store.create({**FACTS, "door_key": "01" * 32}, NOW)
         self.store.add_passkey(keyed, "cred", b"k", 1, -8, 0, "Phone", NOW)
-        self.assertEqual(self.store.purge(NOW, 30, 180), [lone])
+        # an address kept from the message channel's days signs nobody in, so it is no way back in
+        self.assertEqual(sorted(self.store.purge(NOW, 30, 180)), sorted([lone, mailed]))
+        self.store.delete(mailed)
         self.store.delete(lone)  # the caller deletes them (DemoSession.purge_accounts)
         self.assertEqual(sorted(self.store.purge("2027-02-01T00:00:00Z", 30, 180)), [signed])  # its session ran out
 

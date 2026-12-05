@@ -1174,9 +1174,9 @@ def _sms_account(s, name: str, n: int = 1) -> str:
 
 
 class IssuerReach(unittest.TestCase):
-    """An account issuing live badges keeps a way back in (DemoSession.badges_keep_reach, which /me/passkey/remove and the
-    channel's address change call; TRUST.md #85): an account a password or Google signs in to always has one, so this
-    is for one that only a passkey or a confirmed address reaches."""
+    """An account issuing live badges keeps a way back in (DemoSession.badges_keep_reach, which /me/passkey/remove calls;
+    TRUST.md #85): an account a password or Google signs in to always has one, so this is for one that only a passkey
+    reaches. An address confirmed while the message channel ran signs nobody in, so it is never a way back in."""
 
     def setUp(self):
         self.s = DemoSession(seed=7, agent=None, people=30, store=AccountStore(":memory:"), account_key=KEY)
@@ -1199,11 +1199,25 @@ class IssuerReach(unittest.TestCase):
         s.store.add_passkey(self.account, "cred", b"k", 1, -8, 0, "Phone", "2026-11-15")
         self.create()
         with self.assertRaisesRegex(DemoError, re.escape(server_demo.ISSUER_REACH)):
-            s.badges_keep_reach(self.account, 0, False)  # what removing its one passkey would leave
-        s.badges_keep_reach(self.account, 1, False)  # another passkey left: fine
+            s.badges_keep_reach(self.account, 0)  # what removing its one passkey would leave
+        s.badges_keep_reach(self.account, 1)  # another passkey left: fine
         s.store.end_all(self.account)
         self.assertFalse(s.release(self.account))  # signed out everywhere, it stays: its passkey is a way back in
         self.assertTrue(s.badges.issues_live(self.account))
+
+    def test_an_address_kept_from_the_message_channel_is_no_way_back_in(self):
+        """Nothing signs in with an address confirmed while the message channel ran, so it neither opens the badge
+        dashboard nor keeps a signed-out account from being deleted."""
+        s = self.s
+        s.slots[self.slot].kept_channel = ("odile@example.org", True, False)
+        s.persist_accounts()
+        self.assertEqual(s.store.get(self.account)["channel_address"], "odile@example.org")
+        with self.assertRaisesRegex(DemoError, "Add a passkey or a password first"):
+            s.badge_issuer(self.account)
+        s.store.end_all(self.account)
+        self.assertFalse(s.store.reachable(self.account, s._real_now(), 30, 180))
+        self.assertTrue(s.release(self.account))  # signed out everywhere with only that address: deleted
+        self.assertIsNone(s.store.get(self.account))
 
 
 if __name__ == "__main__":

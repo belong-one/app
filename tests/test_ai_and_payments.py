@@ -262,7 +262,6 @@ class OneMigrationPath(unittest.TestCase):
         got = store.get("a1")
         self.assertEqual((got["channel_address"], got["channel_on"], got["channel_updates"], got["front"]),
                          ("odile@example.org", 1, 1, "channel"))
-        self.assertEqual(store.find_by_channel("odile@example.org"), "a1")
 
     def test_a_newer_database_is_refused_not_written(self):
         import os

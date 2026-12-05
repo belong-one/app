@@ -3081,7 +3081,7 @@ class DemoSession:
             st.main_chat.append({"from": "agent", "text": f"Your username changed on {self._day_words()}."})
 
     def release(self, account_id: str) -> bool:
-        """After a sign-out: an account nobody can sign back into (no live session, no passkey, no confirmed address, no
+        """After a sign-out: an account nobody can sign back into (no live session, no passkey, no password or Google, no
         live connection of an AI) is deleted. Whether it was. Lock held."""
         n = self.plan_numbers
         if self.store is None or self.store.reachable(account_id, self._real_now(), n["session_days"],
@@ -3703,7 +3703,7 @@ class DemoSession:
 
     def badge_issuer(self, account_id: str) -> None:
         """Can this kept account issue badges: Verified (the ID check), or on Monthly while the ID check is off
-        (switches.py), and reachable by a passkey, a confirmed channel address, a password or Google, so its badges can't
+        (switches.py), and reachable by a passkey, a password or Google, so its badges can't
         end because nobody can sign back into it (DemoError with what to do, else)."""
         row = self.store.get(account_id) if self.store is not None else None
         if row is None:
@@ -3715,16 +3715,17 @@ class DemoSession:
             # accountable person behind a badge (one an earlier ID check verified still counts).
             raise DemoError(ISSUER_PLAN)
         facts = self.store.login_facts(account_id) or {}
-        if not (row["channel_address"] or self.store.passkeys_of(account_id) or facts.get("password_set") or facts.get("google")):
+        if not (self.store.passkeys_of(account_id) or facts.get("password_set") or facts.get("google")):
             # The ways back in that keep an account from being deleted as one nobody can sign back into
-            # (AccountStore.purge): a confirmed address, a passkey, a password or Google.
+            # (AccountStore.purge): a passkey, a password or Google. An address confirmed while the message channel
+            # ran signs nobody in, so it is none.
             raise DemoError("Add a passkey or a password first, so your badges can't end by accident.")
 
-    def badges_keep_reach(self, account_id, passkeys_after: int, address_after: bool) -> None:
-        """An account that issues a live badge keeps a way back in, a passkey or a confirmed address, so its holders'
+    def badges_keep_reach(self, account_id, passkeys_after: int) -> None:
+        """An account that issues a live badge keeps a way back in, a passkey, a password or Google, so its holders'
         badges never end because its last one was taken off (an account nobody can sign back into is deleted, and its
-        badges end with it). DemoError when this change would leave it with neither."""
-        if account_id is None or self.store is None or passkeys_after > 0 or address_after:
+        badges end with it). DemoError when this change would leave it with none."""
+        if account_id is None or self.store is None or passkeys_after > 0:
             return
         facts = self.store.login_facts(account_id) or {}
         if facts.get("password_set") or facts.get("google"):

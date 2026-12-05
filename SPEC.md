@@ -205,7 +205,7 @@ A sign-up signs that **browser** in: a random token in an HttpOnly, SameSite=Str
 and c1, c2, ... for accounts opened on an AI's sign-in page; `__Host-` and Secure over https), of which only the SHA-256 is kept, for
 30 days from the last visit and at most 180 days (admin numbers `session_days`, `session_max_days`). Log out ends that
 session, "Log out of every device" all of them (and disconnects the account's AIs), and an account nobody can sign back
-into (no session, passkey, confirmed address or live connection of an AI) is deleted. Delete account removes the account, its sessions and passkeys, and withdraws every
+into (no session, passkey, password, Google or live connection of an AI; an address kept from the retired message channel is none) is deleted. Delete account removes the account, its sessions and passkeys, and withdraws every
 listing through the Warden. A phone link is never a key: the web app acts only on the signed-in account's own slot, no server reply carries a
 presenter's view (the session's own `DemoSession.presenter_view` filters one browser's view, for tests and the probe).
 Only Belong's own
@@ -234,7 +234,7 @@ signed up stays signed in after a reload or a restart. The sign-in screen offers
 "Create your account"; Settings lists the account's passkeys (name, added, last used; rename, remove, add), "Log out
 of every device" and Delete account, each with its consequences said first, and where passkeys can't work it says why
 (no `cryptography` package, or not https or localhost). Steps that need the passkey again start with a confirmation.
-Log out says first when it would delete the account (no passkey, no confirmed address). Without kept accounts (tests)
+Log out says first when it would delete the account (no passkey, no password or Google). Without kept accounts (tests)
 none of this shows and Log out only leaves the phone. On the VM the database is
 `/var/lib/belong/belong.db` and its key is in the root-only `/etc/belong/env`, made once by `deploy/setup.sh`; a local
 server keeps its own throwaway `out/belong.db`.

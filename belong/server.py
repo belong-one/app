@@ -925,7 +925,7 @@ def passkey_action(session: DemoSession, who: Browser, found: accounts.Phone, na
         mine = [p for p in store.passkeys_of(found.account) if p["credential_id"] == cred_id]
         if mine:
             try:  # an issuer keeps a way back in (DemoSession.badges_keep_reach)
-                session.badges_keep_reach(found.account, len(store.passkeys_of(found.account)) - 1, False)
+                session.badges_keep_reach(found.account, len(store.passkeys_of(found.account)) - 1)
             except DemoError as e:
                 raise Refused(409, str(e))
         if not store.remove_passkey(found.account, cred_id):

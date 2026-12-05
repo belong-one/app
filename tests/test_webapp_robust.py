@@ -299,6 +299,24 @@ env.ctx.ResizeObserver = class { constructor(f) {} observe(el) { env.ctx.__watch
         self.assertEqual(out["reading"], 0)
         self.assertEqual(out["sent"], 1000)
 
+    # ---- keyboard ----
+    def test_a_multiple_choice_says_which_are_on_and_keeps_focus_through_a_tap(self):
+        view = json.loads(json.dumps(self.ada))
+        l = view["listings"][0]
+        l["draft"]["fields"].append({"key": "pick", "label": "Pick", "value": ["North"], "enabled": True, "visibility": "shown",
+                                     "multi": True, "options": ["North", "South", "East"]})
+        lid = l["id"]
+        out = self.run_page(f"""{self.DASH}
+  const w = env.el("fact-{lid}-pick") || env.el("w-{lid}-pick"); out.found = !!w; w.click(); await env.advance(10);
+  const pressed = () => [0, 1, 2].map(n => {{ const b = env.el("edit-chip-" + n); return b && b.getAttribute("aria-pressed"); }});
+  out.before = pressed();
+  env.el("edit-chip-1").focus(); env.click("edit-chip-1"); await env.advance(10);
+  out.after = pressed(); out.focus = env.ctx.document.activeElement.id;""", view)
+        self.assertTrue(out["found"])
+        self.assertEqual(out["before"], ["true", "false", "false"])
+        self.assertEqual(out["after"], ["true", "true", "false"])
+        self.assertEqual(out["focus"], "edit-chip-1")
+
 
 if __name__ == "__main__":
     unittest.main()

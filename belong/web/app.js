@@ -675,9 +675,11 @@ function fieldControl(f, e) {
   const open = detailParts(f.key), label = esc(f.label);
   if (open && f.compare === "steps") return `<div class="segmented steps" role="group" aria-label="${label}">${(f.steps || []).map((o, n) => {
       const on = [].concat(e.value || []).includes(o);
-      return `<button class="${on ? "on" : ""}" aria-pressed="${on}" data-act="edit-step" data-n="${n}">${esc(o)}</button>`; }).join("")}</div>`;
-  if (f.multi && f.options && f.options.length) return `<div role="group" aria-label="${label}">${f.options.map((o, n) =>
-      `<button class="tag${[].concat(e.value || []).includes(o) ? " on" : ""}" data-act="edit-chip" data-n="${n}">${esc(optionText(f.key, o))}</button>`).join("")}</div>`;
+      return `<button class="${on ? "on" : ""}" id="edit-step-${n}" aria-pressed="${on}" data-act="edit-step" data-n="${n}">${esc(o)}</button>`; }).join("")}</div>`;
+  // (each choice says whether it is on, and keeps its id so focus stays on it through the redraw a tap makes)
+  if (f.multi && f.options && f.options.length) return `<div role="group" aria-label="${label}">${f.options.map((o, n) => {
+      const on = [].concat(e.value || []).includes(o);
+      return `<button class="tag${on ? " on" : ""}" id="edit-chip-${n}" aria-pressed="${on}" data-act="edit-chip" data-n="${n}">${esc(optionText(f.key, o))}</button>`; }).join("")}</div>`;
   if (f.options && f.options.length) return `<select class="select" id="edit-input" aria-label="${label}" data-on-change="edit-value"><option value="">Choose…</option>${f.options.map(o =>
       `<option value="${esc(o)}" ${o === e.value ? "selected" : ""}>${esc(optionText(f.key, o))}</option>`).join("")}</select>`;
   return `<input class="input" id="edit-input" aria-label="${label}" value="${esc(e.value)}"${f.multi ? ` placeholder="Separate with commas"` : ""} data-on-input="edit-value" data-on-key="edit-key">`;
@@ -2285,9 +2287,9 @@ const ACTS = {
   "edit-vis": el => { if (!ui.editing) return; ui.editing.hidden = el.dataset.h === "1"; ui.focusNext = ui.editing.hidden ? "vis-hidden" : "vis-shown"; render(); },
   "edit-step": el => { const e = ui.editing, l = e && L(e.lid), f = l && l.draft.fields.find(x => x.key === e.key); if (!f) return;
     const o = f.steps[+el.dataset.n], about = (detailParts(f.key) || {}).about, cur = [].concat(e.value || []);
-    e.value = about === "them" ? (cur.includes(o) ? cur.filter(x => x !== o) : f.steps.filter(x => cur.includes(x) || x === o)) : [o]; render(); },
+    e.value = about === "them" ? (cur.includes(o) ? cur.filter(x => x !== o) : f.steps.filter(x => cur.includes(x) || x === o)) : [o]; ui.focusNext = el.id; render(); },
   "edit-chip": el => { const e = ui.editing, l = e && L(e.lid), f = l && l.draft.fields.find(x => x.key === e.key); if (!f) return;
-    const o = f.options[+el.dataset.n], s = new Set([].concat(e.value || [])); s.has(o) ? s.delete(o) : s.add(o); e.value = [...s]; render(); },
+    const o = f.options[+el.dataset.n], s = new Set([].concat(e.value || [])); s.has(o) ? s.delete(o) : s.add(o); e.value = [...s]; ui.focusNext = el.id; render(); },
   "edit-cancel": () => cancelEdit(),
   "edit-done": () => doneEdit(),
   "edit-remove": async () => { const e = ui.editing; if (!e || !e.info) return; ui.editing = null; render(); await act("info_remove", { key: e.info.key, visibility: e.info.visibility }); },

@@ -78,8 +78,8 @@ authorization server, one issuer per name the server answers to (`BELONG_HOSTS`;
 protected resource and authorization server metadata, client metadata documents (fetched under `cimd.py`'s rules: https,
 a public address, no redirects, 8 KB, 2 seconds) or stateless dynamic registrations, PKCE with S256 only, exact sign-in
 addresses, `iss` on every return. The AI sends the person to Belong's page (`/oauth/authorize`): they sign in with a
-passkey or this browser's session, or sign up (first name, birthday, gender, username, and a phone number confirmed once by
-a code; accounts opened there have caps of their own, `ai_accounts_per_hour`, `ai_accounts_max`), see what the AI may
+passkey or this browser's session, or sign up (first name, birthday, gender, username, and a compute puzzle solved in the
+browser, or with `BELONG_VERIFY=on` a phone number confirmed once by a code instead; accounts opened there have caps of their own, `ai_accounts_per_hour`, `ai_accounts_max`), see what the AI may
 do, and press Connect. Codes last 60 seconds, once; access tokens 15 minutes, never stored, checked against the
 connection and address on every call; renewal tokens kept only as hashes, rotated on every use, any reuse disconnects;
 a connection ends after 90 days unused or a year. A connection is **known** (`clients.KNOWN_AIS`, from each company's

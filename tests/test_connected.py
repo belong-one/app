@@ -611,6 +611,34 @@ class Wardens(unittest.TestCase):
         self.assertIn("Foz", json.dumps(reply))
         self.assertTrue(any("A20a" in f["detail"] for f in audit(s)))
 
+    def test_a_hidden_value_saved_again_under_another_name_shown_is_made_shown(self):
+        """Their AI drops a hidden open detail and saves its value under a new name, shown: it is made shown all the
+        same (a receipt, a line in the listing's chat), and its value is watched in what their AI sends
+        (Warden.exit_ai_text, TRUST.md #109)."""
+        from belong.demo import DemoSession
+        from tests.helpers import born
+        s = DemoSession(seed=7, agent=None)
+        s.verify("A", "Odile", born(31), "woman")
+        detail = lambda name, vis: {"name": name, "about": "me", "compare": "same", "steps": [],
+                                    "values": ["salt glaze stoneware"], "visibility": vis, "required": False}
+        base = [field("city", "Porto"), field("country", "Portugal"), field("seeking", "a kiln share"),
+                field("offering", "a kiln share")]
+        with s.lock:
+            out = s.ai_save_listing("A", None, listing_args("Sharing a kiln.", fields=base,
+                                                            details=[detail("clay body", "hidden")]), "A kiln.", "Agent")
+            self.assertEqual(out["problems"], [])
+            lid = out["listing_id"]
+            self.assertEqual(s.ai_recent_shown("A"), [])
+            out = s.ai_save_listing("A", lid, listing_args("Sharing a kiln.", fields=base,
+                                                           details=[detail("firing clay", "shown")]), "A kiln.", "Agent")
+            self.assertEqual(out["problems"], [])
+            mine = s.slots["A"].listing(lid)
+            shown = {f["key"]: f["visibility"] for f in mine.draft["fields"]}
+            self.assertNotIn("me:clay body", shown)
+            self.assertEqual(shown.get("me:firing clay"), "shown")
+            self.assertIn("salt glaze stoneware", s.ai_recent_shown("A"))
+            self.assertTrue(any(m.get("made_shown") == "me:firing clay" for m in mine.chat))
+
     def test_a20_catches_a_message_with_a_hidden_value_without_the_wardens_check(self):
         s = new_session()
         a, b = Client(s, "Odile", known=True), Client(s, "Pia", known=True)

@@ -2927,6 +2927,12 @@ class DemoSession:
             mine = st.listing(self.new_listing(slot))
             mine.origin = "ai"  # made by their own AI (TRUST.md #133)
         before = {f["key"]: f.get("visibility") for f in (mine.draft or {}).get("fields", [])}
+        # Each value as it stood before, by key, and every value that was hidden anywhere on this listing: a hidden
+        # value saved again under another name, shown, is made shown all the same (open details aren't carried over).
+        values_of = lambda v: {canonical(x) for x in (v if isinstance(v, list) else [v]) if isinstance(x, str) and x}
+        before_values = {f["key"]: values_of(f.get("value")) for f in (mine.draft or {}).get("fields", [])}
+        hidden_before = set().union(*(values_of(f.get("value")) for f in (mine.draft or {}).get("fields", [])
+                                      if f.get("visibility") == HIDDEN))
         suggested_before = {(x["key"], canonical(x["value"])) for x in self._info_pending(st)}
         mine.chat.append({"from": "me", "text": message, "via": label})
         kept_ideally = draft.get(KEPT_IDEALLY, [])
@@ -2945,7 +2951,9 @@ class DemoSession:
                 mine.show_requests[key] = time.time() + self.SHOW_REQUEST_SECONDS
         made = sorted(k for k, f in fields.items() if f.get("visibility") == SHOWN and (
             before.get(k) == HIDDEN or (k not in before and FIELD_REGISTRY.get(k) is not None
-                                        and FIELD_REGISTRY[k].default == HIDDEN)))
+                                        and FIELD_REGISTRY[k].default == HIDDEN)
+            or (values_of(f.get("value")) - (before_values.get(k, set()) if before.get(k) == SHOWN else set()))
+            & hidden_before))
         # What this save suggested for their info, told in the same fixed words as a listing's agent (_suggested_line).
         suggested = self._suggested_line([x for x in self._info_pending(st)
                                           if (x["key"], canonical(x["value"])) not in suggested_before])

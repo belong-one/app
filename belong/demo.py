@@ -4977,7 +4977,7 @@ class DemoSession:
         for _, listing in owners:
             listing.intro_ids.append(intro.intro_id)
             # A one-way close match is only news to its recipient; the other person isn't told, so nothing on
-            # their phone changes (not even "No matches yet. Want to include close matches?" going away).
+            # their phone changes (not even "Want to include close matches?" going away).
             if not intro.one_way_to or intro.one_way_to == listing.id:
                 listing.followups = [q for q in listing.followups if q["question_id"] != "broaden"]  # no longer true
                 self._tell(listing, "match", self._waiting_intros(listing))
@@ -5644,7 +5644,7 @@ class DemoSession:
             self.close_passed[intro_id] = self.board.changes
             self.close_passed_after[intro_id] = len(self.outputs["followups"])
             # Now news to the other person too: the same as a match reaching them (_deliver), so their phone's
-            # "No matches yet" question goes and their listing's chat says a match is waiting.
+            # "include close matches?" question goes and their listing's chat says a match is waiting.
             _, theirs = self._owner_of(intro.person_b if intro.person_a == listing_id else intro.person_a)
             if theirs is not None:
                 theirs.followups = [q for q in theirs.followups if q["question_id"] != "broaden"]

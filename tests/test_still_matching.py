@@ -14,7 +14,7 @@ import time
 import unittest
 from pathlib import Path
 
-from belong import connected, main_agent, probe, server
+from belong import connected, main_agent, probe, schema, server
 from belong.demo import _OffLock
 from belong.matching.hybrid import JudgeWaiting
 from tests.test_offlock_matching import beat
@@ -150,8 +150,10 @@ class TheWordsAreFixed(unittest.TestCase):
         self.assertIn('if (!n) return statusOf(l) === "live" ? STILL_MATCHING : "No matches yet";', app)
         self.assertIn('if (!q) return statusOf(l) === "live" ?', app)
         self.assertIn('l.live && l.active ? STILL : NONE', (web / "match-card.html").read_text())
-        self.assertIn('some(l => l.live && l.active) ? "Still matching." : "No matches yet."',
-                      (web / "connector.html").read_text())
+        connector = (web / "connector.html").read_text()
+        self.assertIn('some(l => l.live && l.active) ? "Still matching." : "No matches yet."', connector)
+        self.assertIn('(args || {}).state ? "No matches like that." :', connector)  # a state asked for isn't none
+        self.assertNotIn("No matches", schema.FOLLOWUP_MENU["broaden"])  # never beside "Still matching"
         for path in [*(ROOT / "belong").rglob("*.py"), *web.rglob("*.js"), *web.rglob("*.html")]:
             self.assertNotIn("still_matching", path.read_text(), path)  # no bit about waiting pairs, anywhere
 

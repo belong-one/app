@@ -20,6 +20,8 @@ from belong.matching.hybrid import (ANSWER_KEYS, FIT_FLOOR, MATCH, MIN_SHARE, PA
                                     counterpart_order, embed_parts, read_answer, read_vectors, VARIETY_POOL)
 from belong.matching.contract import FollowUp
 from belong.matching.marketboard import Marketboard
+from belong.matchmaker_openai import JudgeUnavailable
+from belong.warden import RefusedByWarden
 from belong.matching.matcher import Bounds, ShownView, detail_refs, reason_fields, understood
 from belong.schema import HIDDEN, canonical
 from belong.synth import draft_listing, generate
@@ -487,7 +489,8 @@ def circles(members=30):
 
 class NewListingsGoFirst(unittest.TestCase):
     """A judge with takes_first is asked first each listing's question alone and the pair requests holding a listing
-    whose current version has had no pair request sent before (LLMMatcher._judged's fresh): new or changed, a fact
+    whose current version has had no pair request answered or on its way before (LLMMatcher._judged's is_new; a
+    failed or refused one leaves it new): new or changed, a fact
     about that listing alone. Once a run has sent them, its later requests take their turn; a change by its person
     makes it fresh again. Nothing a person sees depends on it (TRUST.md #173). The examples (a language exchange in
     Coimbra) are not the reported ones."""
@@ -499,10 +502,13 @@ class NewListingsGoFirst(unittest.TestCase):
 
         def judge(request, first=False):
             self.calls.append((tuple(sorted(self.matcher.labels[-1].values())), bool(request["candidates"]), first))
+            if self.fail_pairs and request["candidates"]:
+                raise self.fail_pairs
             if self.hold_pairs and request["candidates"]:
                 raise JudgeWaiting()
             return verdicts("no", "no")(request)
         judge.takes_first = True
+        self.fail_pairs = None
         self.matcher = LLMMatcher(judge=judge, embedder=stub_embedder)
 
     def tomas(self, **kw):
@@ -550,6 +556,22 @@ class NewListingsGoFirst(unittest.TestCase):
         self.calls.clear()
         self.matcher.match(self.board, focus={"lx1", "lx2"})
         self.assertIs(self.firsts()[(("lx1", "lx2"), True)], True)
+
+    def test_a_failed_or_refused_request_leaves_them_first(self):
+        for failure in (JudgeUnavailable("a timeout"), RefusedByWarden("refused by the Warden's check")):
+            self.setUp()
+            admit(self.w, self.board, self.tomas())
+            admit(self.w, self.board, self.aiko())
+            self.fail_pairs = failure
+            self.matcher.match(self.board, focus={"lx1", "lx2"})
+            self.assertIs(self.firsts()[(("lx1", "lx2"), True)], True, failure)
+            self.matcher.match(self.board, focus={"lx1", "lx2"})  # its retry still goes first
+            self.assertIs(self.firsts()[(("lx1", "lx2"), True)], True, failure)
+            self.fail_pairs, self.hold_pairs = None, True
+            self.matcher.match(self.board, focus={"lx1", "lx2"})  # on its way now
+            self.assertIs(self.firsts()[(("lx1", "lx2"), True)], True, failure)
+            self.matcher.match(self.board, focus={"lx1", "lx2"})  # then it takes its turn
+            self.assertEqual(self.firsts(), {(("lx1", "lx2"), True): False}, failure)
 
     def test_nothing_about_still_matching_is_kept_or_shown(self):
         self.assertFalse(hasattr(LLMMatcher(), "still_matching"))

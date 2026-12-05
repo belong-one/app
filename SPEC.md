@@ -429,7 +429,7 @@ another country (`agent.outside_its_place`); where the list can't tell, it is ke
 by default and enforced by the Warden, each on its own. The app couples them: one "Close matches" switch per
 listing sets both, and the account setting "always include close matches" (off until turned on) starts new
 listings with both on; on a listing made before it, it turns both on, through the usual Warden-checked update,
-only where the Warden would let out "No matches yet. Want to include close matches?" (no match yet, once ever,
+only where the Warden would let out "Want to include close matches?" (no match yet, once ever,
 asked only after the run's introductions); the person is told in that listing's chat. Settings never change a
 listing's choices once it has its own. A yes to that question turns on both (TRUST.md #24, #25). "No match yet" is
 known, for every kind of listing, once enough of its candidates are judged with no full match among them: at least one

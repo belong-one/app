@@ -40,7 +40,7 @@ their region, and plain Python.
   and a date in another, up to five live listings. Each listing has its own profile, agent chat
   and matches, and a person is never matched with their own other listing.
 - **Asked when it matters.** A new listing starts with exact matches only. If it has no match
-  yet, Belong asks once: "No matches yet. Want to include close matches?" A yes turns on close
+  yet, Belong asks once: "Want to include close matches?" A yes turns on close
   matches (one-way: the other person isn't told unless you say yes). Follow-up questions ("Someone
   is looking for an air conditioner repair technician. Would that work for you?", never saying
   who) come with close matches: each listing's gear has one "Close matches" switch for both, and

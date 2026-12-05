@@ -71,7 +71,8 @@ every one.
      (_likeliest_judged). Nothing a person sees says whether pairs of theirs wait: a live listing with no match reads
      the same fixed words whatever the board holds. A judge with takes_first asks first each listing's question alone
      (sent once per version, so only for a new or changed listing) and the pair requests holding a listing whose
-     current version hasn't had its pairs sent yet (_judged's is_new): new or changed, a fact about that listing alone,
+     current version hasn't had a pair request answered or on its way yet (_judged's is_new; a failed or refused one
+     leaves it new): new or changed, a fact about that listing alone,
      never about what its candidates are or say.
 
 This file has no network: the judge and the embedder are whatever the caller passes in (outside this package, e.g. a
@@ -680,7 +681,8 @@ class LLMMatcher:
     judge's verdict, whether it was proposed, and to whom if a close match}).
 
     A judge with a true takes_first attribute is called with first=True for a listing's question alone (asked once per
-    version of it) and for a pair request holding a listing whose current version hasn't had pair requests sent before
+    version of it) and for a pair request holding a listing whose current version hasn't had a pair request answered or
+    on its way before
     (_judged's is_new): new or changed, which depends on that listing alone, never on what its candidates are or say; so
     it can ask that request before older ones."""
 
@@ -1135,7 +1137,7 @@ class LLMMatcher:
         """The judge's verdicts for this run: ({pair: (a's wants, b's wants, fit, hard)}, {pair: how it was decided or
         why it waits}, {ids that seem to hunt one particular person}). A judge with takes_first is asked first each
         listing's question alone (once per version) and each pair request holding a listing this run matches whose
-        current version has had no pair requests sent before (is_new: new or changed, a fact about that listing alone,
+        current version has had no pair request answered or on its way before (is_new; a failed or refused one leaves it new: new or changed, a fact about that listing alone,
         never about what its candidates are or say), so a new listing's requests never wait behind other listings'
         older ones. Once a run has sent pair requests holding it, its later ones take their turn (in a run off the
         session lock, from publish())."""
@@ -1160,7 +1162,7 @@ class LLMMatcher:
             return (f, b) if f < b else (b, f)
 
         def is_new(pid) -> bool:
-            """No pair request holding this version of it sent before this run: new or changed (its own entry alone)."""
+            """No pair request holding this version of it answered or on its way before this run: new or changed (its own entry alone)."""
             entry_of(pid)
             return self._pairs_sent.get(pid) != keys[pid]
 
@@ -1308,7 +1310,8 @@ class LLMMatcher:
             """Why a pair of x can't be sent yet: its own question alone is on its way or failed, else None."""
             return alone.get(x) if alone.get(x) in ("waiting", "failed") else None
 
-        sent_now = {}  # listing id -> its (id, entry), for each listing this run matches held by a pair request sent
+        sent_now = {}  # listing id -> its (id, entry), for each listing this run matches held by a pair request
+        # answered or on its way (one that failed or was refused leaves them new, so its retry still goes first)
         for f, parts in chosen.items():
             if self._hunting.get(f) == keys[f]:
                 for part in parts:  # it seems to hunt one particular person: its pairs go, so they aren't asked about
@@ -1328,7 +1331,8 @@ class LLMMatcher:
                     continue
                 matched = [x for x in (f, *part) if x in run.lists]
                 got = self._send(f, part, entries, ids, stats, dropped, first=any(is_new(x) for x in matched))
-                sent_now.update((x, keys[x]) for x in matched)
+                if got is not None:  # answered or on its way: a failed or refused request leaves them new
+                    sent_now.update((x, keys[x]) for x in matched)
                 if got is _WAITING:
                     for b in part:
                         source[pair_of(f, b)] = "waiting"

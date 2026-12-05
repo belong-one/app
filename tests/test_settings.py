@@ -358,7 +358,7 @@ class AlwaysIncludeCloseMatches(unittest.TestCase):
         self.assertEqual(intro.one_way_to, a)
         self.assertTrue(s.phone_state("A")["listings"][0]["intros"])
         # Their phone is as it was before the close match: no introduction, no news, and the one question they were
-        # asked (their own "No matches yet", their settings being off) still there, never one about the other person.
+        # asked (their own "include close matches?", their settings being off) still there, never one about the other person.
         theirs = s.phone_state("B")["listings"][0]
         self.assertEqual(theirs["intros"], [])
         self.assertEqual([q["question_id"] for q in theirs["followups"]], ["broaden"])

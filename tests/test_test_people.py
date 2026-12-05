@@ -261,7 +261,7 @@ class CloseMatchesForTestPeople(unittest.TestCase):
         report = s._leak_report()
         self.assertTrue(report["ok"], report["findings"])
 
-    def test_a_passed_on_close_match_tells_the_real_person_and_drops_no_matches_yet(self):
+    def test_a_passed_on_close_match_tells_the_real_person_and_drops_the_close_matches_question(self):
         s = self.s
         tester = person(name="Noor", wants="a go teacher")
         with s.lock:
@@ -270,7 +270,7 @@ class CloseMatchesForTestPeople(unittest.TestCase):
             s.run_matchmaker()
         mine = s.slots[slot].listings[0]
         self.assertIn("broaden", [q["question_id"] for q in mine.followups])  # no match yet: asked once
-        self.assertIn("No matches yet", json.dumps(s.phone_state(slot)))
+        self.assertIn("Want to include close matches?", json.dumps(s.phone_state(slot)))
         with s.lock:
             s.add_test_people([tester])
             s.rng = AlwaysYes(1)
@@ -282,7 +282,7 @@ class CloseMatchesForTestPeople(unittest.TestCase):
         self.assertIn("match", [m.get("notice") for m in mine.chat])  # told, as any match reaching them is
         phone = json.dumps(s.phone_state(slot))
         self.assertIn(intro.intro_id, phone)
-        self.assertNotIn("No matches yet", phone)
+        self.assertNotIn("Want to include close matches?", phone)
 
     def test_a_yes_after_the_close_matches_question_at_the_same_change_is_no_leak(self):
         """The real person is asked "include close matches?" in the same run a close match goes one way to the test

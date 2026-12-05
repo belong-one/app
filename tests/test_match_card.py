@@ -623,7 +623,7 @@ console.log(JSON.stringify({ drawn: texts(root), polls: timers.filter(t => t.ms 
         got = self.run_card(r"""
 await ready();
 host(result({ listings: [LISTING], matches: [], questions: [
-  { listing_id: "l1", question_id: "broaden", question: "No matches yet. Want to include close matches?", answer_type: "yes_no" },
+  { listing_id: "l1", question_id: "broaden", question: "Want to include close matches?", answer_type: "yes_no" },
   { listing_id: "l1", question_id: "age_range", question: "Which ages?", answer_type: "age_range" },
   { listing_id: "l9", question_id: "broaden", question: "Not this card's", answer_type: "yes_no" }] }));
 const drawn = texts(root);
@@ -638,7 +638,7 @@ host({ jsonrpc: "2.0", id: message.id, result: {} });
 await tick(); await tick();
 console.log(JSON.stringify({ drawn, cls, call: call.params, text: message.params.content[0].text, after: texts(root) }));
 """)
-        self.assertIn("No matches yet. Want to include close matches?", got["drawn"])
+        self.assertIn("Want to include close matches?", got["drawn"])
         self.assertIn("Ask your AI", got["drawn"])  # an age range is for their AI
         self.assertNotIn("Not this card's", got["drawn"])
         self.assertEqual(got["cls"].split(), ["btn", "secondary", "sm"])

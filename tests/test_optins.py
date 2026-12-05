@@ -188,7 +188,7 @@ class IncludeCloseMatches(unittest.TestCase):
         q = [f for f in ai_matcher().match(board).followups if f.question_id == "broaden"]
         self.assertEqual([f.person_id for f in q], ["pl"])
         out = w.exit_followup(q[0], board, board.changes)
-        self.assertEqual(out.question_text, "No matches yet. Want to include close matches?")
+        self.assertEqual(out.question_text, "Want to include close matches?")
         self.assertIsNone(w.exit_followup(q[0], board, board.changes))  # only ever once
         self.assertEqual(w.receipts[-1].check, "broaden_once")
 
@@ -216,7 +216,7 @@ class IncludeCloseMatches(unittest.TestCase):
 
 class AuditR5(unittest.TestCase):
     BROADEN = {"person_id": "pf", "question_id": "broaden", "phrase": "", "offer_add": "", "seek_add": "", "pay": "",
-               "question_text": "No matches yet. Want to include close matches?", "board_change": 2}  # both listed
+               "question_text": "Want to include close matches?", "board_change": 2}  # both listed
 
     def test_the_audit_allows_one_include_close_matches_question(self):
         w, board = repair_board(customer_close=False, fixer_questions=False)

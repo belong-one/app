@@ -304,8 +304,10 @@ async function run(name, args) {
     return say("Belong couldn't start it yet.");
   }
   if (name === "matches") {
+    // A state asked for isn't none: "Still matching." only for a live listing with no match at all (as the card).
     if (!(data.matches || []).length)
-      return say((data.listings || []).some(l => l.live && l.active) ? "Still matching." : "No matches yet.");
+      return say((args || {}).state ? "No matches like that." :
+                 (data.listings || []).some(l => l.live && l.active) ? "Still matching." : "No matches yet.");
     showCard(name, args, result);
     return pendingFrom(result);
   }

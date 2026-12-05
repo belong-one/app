@@ -134,7 +134,8 @@ def travel_km(view: ShownView) -> float:
 
 
 def _square(at: tuple) -> tuple:
-    return (math.floor(at[0]), math.floor(at[1]))
+    """The square of the map a point is in, its column wrapped like _squares_within's (longitude 180 is -180)."""
+    return (math.floor(at[0]), ((math.floor(at[1]) + 180) % 360) - 180)
 
 
 def _squares_within(at: tuple, km: float) -> list:

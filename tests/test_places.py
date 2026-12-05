@@ -12,7 +12,7 @@ from belong.matching.contract import Proposal
 from belong.matching.marketboard import Marketboard
 from belong.matching.matcher import ShownView
 from tests.helpers import ai_matcher
-from belong.matching.narrow import within_reach
+from belong.matching.narrow import _squares_within, within_reach
 from belong.places import canonical_place, country, distance_km, km_between, placed, resolve
 from belong.schema import HIDDEN, km_apart
 from belong.warden import reason_text
@@ -216,6 +216,21 @@ class TheWardenAndMatchingUseIt(unittest.TestCase):
                          {frozenset(("pa", "pb"))})
         self.assertEqual(pairs(roommate("pa", "Tromsø", "Norway", far), roommate("pb", "Tromso", "Norway"))[2],
                          {frozenset(("pa", "pb"))})
+
+    def test_a_center_on_the_180th_meridian_is_posted_where_it_is_looked_for(self):
+        """Longitude 180 and -180 are one line: a center on it is posted in the square the lookup wraps to, so two
+        listings a few km apart across it find each other either way."""
+        from belong.matching.matcher import understood
+        from belong.matching.narrow import _square, shortlists
+        self.assertEqual(_square((-16.5, 180.0)), _square((-16.5, -180.0)))
+        self.assertIn(_square((-16.5, 180.0)), _squares_within((-16.5, -179.95), 30))
+        for east, west in (((-16.5, 180.0), (-16.5, -179.95)), ((-16.5, -180.0), (-16.5, 179.95))):
+            a = replace(roommate("pa", "Aaa", "Fiji", "Up to 30 km"), center=east)
+            b = replace(roommate("pb", "Bbb", "Fiji", "Up to 30 km"), center=west)
+            views = {l.person_id: ShownView(l) for l in (a, b)}
+            self.assertEqual(within_reach(views["pa"], views["pb"]), "city")
+            lists = shortlists({pid: understood(v) for pid, v in views.items()}, views)
+            self.assertEqual((lists["pa"], lists["pb"]), (["pb"], ["pa"]), east)
 
     def test_the_wardens_near_one_another_reason(self):
         za = ("South Africa", "South Africa")

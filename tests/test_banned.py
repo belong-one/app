@@ -11,6 +11,7 @@ import json
 import secrets
 import subprocess
 import tempfile
+import threading
 import unittest
 from dataclasses import replace
 from pathlib import Path
@@ -321,6 +322,48 @@ class StaffAdditions(unittest.TestCase):
                 server.admin_banned_post({"add": "Annabelle", "mode": "token", "category": "slur"})
             server.admin_banned_post({"remove": out["banned_extra"][0]["id"]})
             self.assertFalse(banned.problems("zorbatine", "first_name"))
+
+    def test_staff_changes_at_the_same_time_are_never_lost(self):
+        """Each staff change is read, changed and saved in one go: a second change sent meanwhile waits its turn."""
+        session = DemoSession(seed=7, agent=None, people=30)
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(server, "SESSION", session), \
+                mock.patch.object(server, "APP", session), \
+                mock.patch.object(server, "_admin_path", Path(d) / "admin.json"), \
+                mock.patch.object(server, "_banned_changes", []), \
+                mock.patch.object(banned, "ordinary_sample", lambda: (["Annabelle"], [], [])):
+            real_problem, real_save = banned.add_problem, server.save_admin
+
+            racers = []
+
+            def meanwhile(then):  # another staff change, once, from another thread, given a moment to run
+                t = threading.Thread(target=then)
+                racers.append(t)
+                t.start()
+                t.join(0.5)
+
+            def problem_and_race(*a, **kw):
+                if not racers:
+                    meanwhile(lambda: server.admin_banned_post({"add": "Quextrolan", "mode": "token",
+                                                                "category": "slur"}))
+                return real_problem(*a, **kw)
+            with mock.patch.object(banned, "add_problem", problem_and_race):
+                server.admin_banned_post({"add": "Zorbatine", "mode": "token", "category": "slur"})
+            racers[0].join(5)
+            kept = json.loads((Path(d) / "admin.json").read_text())["banned_extra"]
+            self.assertEqual(len(kept), 2)
+            self.assertEqual(len(banned.extra_rows()), 2)
+
+            racers.clear()
+
+            def save_and_race(path, numbers=None, banned_extra=None):
+                if numbers is not None and not racers:
+                    meanwhile(lambda: server.admin_post({"numbers": {"free_tokens_per_day": 2000}}))
+                return real_save(path, numbers=numbers, banned_extra=banned_extra)
+            with mock.patch.object(server, "save_admin", save_and_race):
+                server.admin_post({"numbers": {"free_tokens_per_day": 1000}})
+            racers[0].join(5)
+            self.assertEqual(session.plan_numbers["free_tokens_per_day"], 2000)
+            self.assertEqual(json.loads((Path(d) / "admin.json").read_text())["numbers"]["free_tokens_per_day"], 2000)
 
     def test_saving_numbers_keeps_added_words(self):
         with tempfile.TemporaryDirectory() as d:

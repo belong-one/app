@@ -1699,7 +1699,7 @@ def load_admin(session: DemoSession, path: Path) -> None:
         print(f"Ignoring the added words in {path}: not in the right shape.", flush=True)
 
 
-_admin_lock = threading.Lock()
+_admin_lock = threading.RLock()  # the admin file, and each staff change from reading what's kept to saving it
 
 
 def save_admin(path: Path, numbers: dict = None, banned_extra: list = None) -> None:
@@ -1791,11 +1791,12 @@ def admin_post(body: dict, session: DemoSession = None) -> dict:
     """The admin panel's change (DemoSession.set_plan_numbers): the real accounts' numbers (APP, Belong staff's page)
     kept in the file when the server runs with one; the demo's in memory only."""
     session = SESSION if session is None else session
-    with session.lock:
-        changed = session.set_plan_numbers(body.get("numbers"))
-        numbers = dict(session.plan_numbers)
-    if changed and _admin_path is not None and session is APP:
-        save_admin(_admin_path, numbers=numbers)
+    with _admin_lock:  # changed and saved in one go, so two staff saves reach the file in the order they were made
+        with session.lock:
+            changed = session.set_plan_numbers(body.get("numbers"))
+            numbers = dict(session.plan_numbers)
+        if changed and _admin_path is not None and session is APP:
+            save_admin(_admin_path, numbers=numbers)
     return {**admin_state(session), "changed": changed}
 
 
@@ -1823,36 +1824,37 @@ def admin_banned_post(body: dict, session: DemoSession = None) -> dict:
     others at least 6, and never one that would refuse an ordinary name or word). Kept in the admin file (save_admin),
     each add or remove an admin_banned_word receipt over the entry's hash alone. Not retroactive: only text that is
     new or changed is checked against it. At most BANNED_ADD_PER_HOUR changes an hour."""
-    now = time.monotonic()
-    _banned_changes[:] = [t for t in _banned_changes if now - t < 3600]
-    if len(_banned_changes) >= BANNED_ADD_PER_HOUR:
-        raise DemoError("Too many changes to the word list this hour. Try again later.")
-    rows = banned.extra_rows()
-    if "remove" in body:
-        kept = [r for r in rows if r.get("id") != body.get("remove")]
-        if len(kept) == len(rows):
-            raise DemoError("No such word.")
-        gone = next(r for r in rows if r.get("id") == body.get("remove"))
-        action, entry = "remove", gone["e"]
-    else:
-        mode = {"token": "t", "substring": "s"}.get(body.get("mode"))
-        word = body.get("add")
-        problem = banned.add_problem(word, mode, body.get("category"))
-        if problem:
-            raise DemoError(problem)
-        entry = banned.encode(word.strip())
-        if any(r["e"] == entry for r in rows):
-            raise DemoError("That word is already on the list.")
-        kept = rows + [{"id": secrets.token_hex(4), "mode": mode, "cat": body["category"], "e": entry,
-                        "added": (SESSION if session is None else session)._real_now()[:10]}]
-        action = "add"
-    banned.set_extra(kept)
-    _banned_changes.append(now)
-    if _admin_path is not None:
-        save_admin(_admin_path, banned_extra=kept)
-    session = SESSION if session is None else session
-    with session.lock:
-        session.warden.record_banned_word(action, entry)
+    with _admin_lock:  # read, changed and saved in one go, so no staff change is lost to another
+        now = time.monotonic()
+        _banned_changes[:] = [t for t in _banned_changes if now - t < 3600]
+        if len(_banned_changes) >= BANNED_ADD_PER_HOUR:
+            raise DemoError("Too many changes to the word list this hour. Try again later.")
+        rows = banned.extra_rows()
+        if "remove" in body:
+            kept = [r for r in rows if r.get("id") != body.get("remove")]
+            if len(kept) == len(rows):
+                raise DemoError("No such word.")
+            gone = next(r for r in rows if r.get("id") == body.get("remove"))
+            action, entry = "remove", gone["e"]
+        else:
+            mode = {"token": "t", "substring": "s"}.get(body.get("mode"))
+            word = body.get("add")
+            problem = banned.add_problem(word, mode, body.get("category"))
+            if problem:
+                raise DemoError(problem)
+            entry = banned.encode(word.strip())
+            if any(r["e"] == entry for r in rows):
+                raise DemoError("That word is already on the list.")
+            kept = rows + [{"id": secrets.token_hex(4), "mode": mode, "cat": body["category"], "e": entry,
+                            "added": (SESSION if session is None else session)._real_now()[:10]}]
+            action = "add"
+        banned.set_extra(kept)
+        _banned_changes.append(now)
+        if _admin_path is not None:
+            save_admin(_admin_path, banned_extra=kept)
+        session = SESSION if session is None else session
+        with session.lock:
+            session.warden.record_banned_word(action, entry)
     return {"banned_extra": banned_rows_shown()}
 
 

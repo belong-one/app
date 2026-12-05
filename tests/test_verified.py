@@ -394,7 +394,7 @@ class Demo(unittest.TestCase):
         self.assertNotIn("verified_only_met", [r["check"] for r in s.phone_state("A")["receipts"][before:]])
 
     def test_the_public_log_after_a_close_matchs_yes_reads_the_same_either_way(self):
-        """What /api/trust/receipts gives anyone after the yes is the same whether the close match was passed on or
+        """What the receipt log gives anyone after the yes is the same whether the close match was passed on or
         held back for verified people only, so the person who said yes can't read it there."""
         from belong.demo import DemoSession
         seen = {}

@@ -306,8 +306,8 @@ messages and the ID check with it on, and `tests/test_verify_off.py` the default
 
 **The message channel** (`belong/channel.py`) is off unless the server's environment has `BELONG_CHANNEL=on` (exactly
 "on", the same way). Off is the default: its routes (`/api/channel`, `/api/channel/...`, `/demo/channel` and the
-phone actions `channel_address`, `channel_confirm`, `channel_settings`) answer 404, no page, phone, AI tool, website or
-trust page offers it or shows an address for it (marked parts: `<!--#channel-->`, `<!--#nochannel-->`), and nothing is
+phone actions `channel_address`, `channel_confirm`, `channel_settings`) answer 404, no page, phone, AI tool or website
+offers it or shows an address for it (marked parts: `<!--#channel-->`, `<!--#nochannel-->`), and nothing is
 sent or read. It is never on for real accounts. An account's email address is still what it signs in with. The tests
 exercise the channel with it on, and `tests/test_channel_off.py` the default (TRUST.md #136).
 
@@ -434,14 +434,14 @@ the sign-in routes the website's Sign in page (belong.one/signin.html) calls, `/
 `tour.js`, and the narration in `voice/*.mp3`, generated once from `voice/script.json`), listed one by one in
 `server.TOUR_FILES`. It holds real accounts only, matched by the Matchmaker AI through the same Warden checks as the demo; each person's own agent is OpenAI's model
 when `OPENAI_API_KEY` is set (else the rules; never Claude: TRUST.md #132); it runs on real time (#131) and needs no demo
-password. **What is left of the demo** (the trust page, and the channel's inboxes when it is on) lives under `/demo`, on a
-session with no synthetic people, behind `BELONG_PASSWORD`, until it moves; the two-phone demo, its presenter panel,
-the inspector and its Take over, the landing page and the demo's admin panel are retired, and their old paths answer 404.
+password. **What is left of the demo** (the channel's inboxes when it is on) lives under `/demo`, on a session with no synthetic
+people, behind `BELONG_PASSWORD`, until it goes; the two-phone demo, its presenter panel, the inspector and its Take
+over, the landing page, the demo's admin panel and the trust page are retired, and their old paths answer 404. What
+Belong can see is said on the website (`site/_sees.md`), and the probes and attestation run from the tests.
 The connector demo is off.
 
 **On this computer:** `python3 -m belong serve` (the web app at http://localhost:8000/ once signed in, the account page at
-http://localhost:8100/account.html on the website, the trust page at
-http://localhost:8000/demo/trust), and for the sign-in and account pages `python3 tools/build_site.py --app http://localhost:8000`
+http://localhost:8100/account.html on the website), and for the sign-in and account pages `python3 tools/build_site.py --app http://localhost:8000`
 then `python3 -m http.server 8100 -d out/site` (http://localhost:8100/signin.html; the app answers that origin by default).
 Locally both parts share one name; on the VM they don't. The web app opens on one chat with the person's agent, full screen; the menu's Dashboard item opens the dashboard (wide windows get the desktop one, narrower than 1024 px the phone's layout, and its rail's last button switches light and dark) and its Chat item goes back. Settings' Tour row starts the tour of the dashboard (it runs in the browser and sends nothing, plays on the dashboard alone and pauses on a narrower window; nothing offers it by itself, and `localStorage["belong.tour"]` remembers that it was seen).
 
@@ -452,7 +452,7 @@ Locally both parts share one name; on the VM they don't. The web app opens on on
    the IP, so the demo's own name needs no DNS.
 3. `/etc/belong/env` (root only): `BELONG_HOSTS=app.belong.one,34-66-86-34.sslip.io,demo.34-66-86-34.sslip.io` (the
    first name is the one the account page shows for adding Belong to an AI), `BELONG_DEMO_HOSTS=demo.34-66-86-34.sslip.io`
-   (the trust page answers only there; with none set the hosted server has none), and for Continue with Google
+   (what is left of the demo answers only there; with none set the hosted server has none), and for Continue with Google
    `GOOGLE_CLIENT_ID=...` and `GOOGLE_CLIENT_SECRET=...`. `BELONG_SITE_ORIGIN` defaults to `https://belong.one` and
    `BELONG_RP_ID` (passkeys) to `belong.one`. Then `sudo systemctl restart belong`; it prints whether Google is on and how
    many accounts have no password and no Google (a count only).
@@ -653,7 +653,7 @@ belong/                                    [open] = published as open source
   usage.py         counting the tokens a person's agents use, for their plan   §2
   server.py        web server (loopback only unless hosted; optional password)
   actions.py       the actions a person's own phone can call (/me/do, the AI's tools, /me/badge)
-  web/             app.html and app.js (the web app), trust.html, channel.html (the channel's inboxes),
+  web/             app.html and app.js (the web app), channel.html (the channel's inboxes),
                    admin.html (Belong staff's page), badges.html (the badge dashboard), authorize.html (sign-in for your own AI), puzzle.html
                    (a new listing's compute puzzle, in the person's browser), match-card.html (the match
                    card inside a person's AI, MCP Apps), connector.html and connector-callback.html (the

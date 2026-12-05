@@ -185,6 +185,15 @@ class TheBuiltSite(unittest.TestCase):
             for ref in re.findall(r"url\(['\"]?([^'\")]+)", css.read_text(encoding="utf-8")):
                 self.assertTrue((css.parent / ref).exists(), (css.name, ref))
 
+    def test_the_city_lists_credit_is_published(self):
+        """The world city list (belong/places.tsv) is GeoNames' data under CC BY 4.0, which asks for credit: the
+        developer page, and its Markdown for agents, give it with the license."""
+        for name in ("developers.html", "developers.md"):
+            text = (OUT / name).read_text(encoding="utf-8")
+            self.assertIn("https://www.geonames.org", text, name)
+            self.assertIn("https://creativecommons.org/licenses/by/4.0/", text, name)
+            self.assertIn("CC BY 4.0", text, name)
+
     def test_nothing_loads_from_another_host(self):
         """Stylesheets, scripts, fonts, images and icons all come from the site itself: no CDN, font service or
         analytics ever learns who visited. Only plain links (the source code) point elsewhere."""

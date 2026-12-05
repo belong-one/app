@@ -1,6 +1,6 @@
 """The message channel off (belong/switches.py, belong/channel.py; TRUST.md #136). Off is the default: unset, or
 anything but BELONG_CHANNEL=on, leaves it off, and then none of its routes answers (404, as an unknown route), no phone,
-page, website or trust page offers it or shows an address for it, an address typed at sign-up is refused, and nothing
+page or website offers it or shows an address for it, an address typed at sign-up is refused, and nothing
 is sent or read. It is never on for real accounts. The rest of the suite runs with it on (tests/__init__.py); each test
 here turns it off itself, and checks the same surface with it on where that is the contrast. No network."""
 from __future__ import annotations
@@ -132,15 +132,11 @@ class Routes(unittest.TestCase):
         with mock.patch.object(server.SESSION, "channel_on", False):
             for path, body in self.ROUTES:
                 self.assertEqual(self.call(path, body)[0], 404, path)
-            trust = self.call("/demo/trust")[1]
-            self.assertNotIn("confirmed channel address", trust)
-            self.assertNotRegex(trust, r"(<!--|/\*)#/?(no)?channel")
             state = json.loads(self.call("/api/state?phone=A")[1])
             self.assertNotIn("channel", state["phones"]["A"])
         with mock.patch.object(server.SESSION, "channel_on", True):
             self.assertEqual(self.call("/demo/channel")[0], 200)
             self.assertNotEqual(self.call("/api/channel?address=" + ADDRESS)[0], 404)
-            self.assertIn("confirmed channel address", self.call("/demo/trust")[1])
 
 
 class OnThePages(unittest.TestCase):
@@ -162,7 +158,7 @@ class OnThePages(unittest.TestCase):
                 self.assertNotIn(words, text, (name, words))
         self.assertIn("Two ways to use Belong", pages["index.html"])
         self.assertIn("account.html", pages)  # the account page is the website's now, read with the rest above
-        for name in ("trust.html", "app.js", "authorize.html", "app.html"):
+        for name in ("app.js", "authorize.html", "app.html"):
             text = switches.strip_channel((WEB / name).read_text(), False)
             self.assertNotRegex(text, r"(?i)belong by email|mailbox", name)
 

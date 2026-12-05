@@ -163,8 +163,8 @@ class TwoSessions(unittest.TestCase):
         self.assertFalse(server.SESSION.real)
         self.assertIsNot(server.APP, server.SESSION)
         self.assertEqual(server.APP.personas, {})
-        # The server builds no synthetic people at all: what is left of the demo (the trust page and the message
-        # channel) runs on a session with none. Synthetic people exist only in tests and simulation runs.
+        # The server builds no synthetic people at all: what is left of the demo (the message channel) runs on
+        # a session with none. Synthetic people exist only in tests and simulation runs.
         self.assertEqual(server.SESSION.personas, {})
         self.assertFalse(hasattr(server, "PEOPLE"))
 

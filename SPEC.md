@@ -1437,7 +1437,7 @@ by sending it messages from an address (`belong/channel.py`, called by `DemoSess
 messaging apps later. **It is off unless the server runs with `BELONG_CHANNEL=on`** (`switches.channel_on`,
 `DemoSession.channel_on`; never on for real accounts; TRUST.md #136). While it is off, none of its routes answers
 (`/api/channel`, `/api/channel/...`, `/demo/channel`, and the phone actions `channel_address`, `channel_confirm` and
-`channel_settings` answer 404 as unknown routes do), no phone, page, AI tool, website or trust page offers it or shows an
+`channel_settings` answer 404 as unknown routes do), no phone, page, AI tool or website offers it or shows an
 address for it (a phone's state has no `channel`; a page's parts between `<!--#channel-->` markers are cut by
 `switches.strip_channel`), an address typed at sign-up is refused, and nothing is sent or read. An account's email
 address is the name it signs in with (§2, "Signing in"), not this channel. When it is on, in the demo it is simulated:

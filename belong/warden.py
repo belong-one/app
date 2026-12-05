@@ -1390,7 +1390,7 @@ def kyc_problems(person: Person, listing: Listing) -> list:
 def answer_receipt(passed_on: bool) -> tuple:
     """The public receipt of a close match's yes (record_decision): (check, ok), the same whatever the Warden found.
     The yes is the one moment a person who may not be verified chooses when the rule is checked, and then reads the
-    public log (/api/trust/receipts) straight after, so a pass or a fail there would tell them whether the other
+    receipt log straight after, so a pass or a fail there would tell them whether the other
     listing turned verified people only on (SPEC §5): the receipt says only that a yes was answered
     ("close_match_answered", always "pass"), and whether the match was passed on is inside its commitment, which the
     audit key confirms and nobody else can read. Still appended to the chain, every time, like every receipt."""

@@ -133,7 +133,7 @@ class OpenPaths(Flow):
             status, page = b.get("/oauth/authorize?client_id=nope")
             self.assertEqual(status, 400)
             self.assertIn("This AI can", page)
-            for path in ("/api/state", "/demo/trust"):  # what is left of the demo still asks for its password
+            for path in ("/api/state", "/demo/channel"):  # what is left of the demo still asks for its password
                 status, _ = b.get(path)
                 self.assertIn(status, (303, 401), path)
             for path in ("/demo/admin", "/demo", "/demo/inspector", "/api/demo"):  # the retired demo is gone

@@ -32,7 +32,7 @@
   match with the stand-ins: no cost.
   python3 -m belong serve  [--port 8000] [--host 127.0.0.1]   serve the account site (real accounts, matched by the
                                                   Matchmaker AI when OPENAI_API_KEY is set, and by nothing otherwise:
-                                                  demo.DemoSession), with the trust page and the message channel
+                                                  demo.DemoSession), with the message channel
   python3 -m belong staff  add|remove|list [username]   Belong staff (TRUST.md #126): marks the account with that
                                                   username as staff or not, in BELONG_DB with BELONG_ACCOUNT_KEY (both
                                                   must be set; it never makes a database), or lists staff usernames.

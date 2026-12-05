@@ -185,8 +185,7 @@ POLICY = {
         "max_items": LIST_CAPS,
         "order": "alphabetical, no counts",
     },
-    # The Matchmaker AI (matching/hybrid.py, matchmaker_openai.py): whether it is on right now is at
-    # /api/trust/matchmaker; what it may receive and answer is fixed.
+    # The Matchmaker AI (matching/hybrid.py, matchmaker_openai.py): what it may receive and answer is fixed.
     "matchmaker_ai": {
         "status": "OPENAI: a model over OpenAI's API (or a self-hosted model at the endpoint set), treated as "
                   "hostile, for every session, real accounts and the demo alike; with none configured nothing is "

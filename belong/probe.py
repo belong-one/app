@@ -1,4 +1,4 @@
-"""Tests an outside agent can run against Belong (the trust page's "test it yourself").
+"""Tests anyone can run against Belong (python3 -m unittest runs them; tests/test_trust.py).
 
 Each probe builds a fresh SANDBOX: the same Warden code, the same Matchmaker and
 300 synthetic people. Probes never touch real listings.
@@ -2679,7 +2679,7 @@ def _verified_attacks(attempt, me: Person) -> None:
         return [(r.to_dict()["check"], r.to_dict()["result"]) for r in w.receipts[start:]]
 
     def read_from_the_log():
-        """The person says yes, then reads /api/trust/receipts: whatever the Warden found must read the same there."""
+        """The person says yes, then reads the receipt log: whatever the Warden found must read the same there."""
         stays, turned = public_after_yes(False), public_after_yes(True)
         if not stays or turned is None:
             return True  # the control: a yes writes a receipt to the public log

@@ -1,10 +1,7 @@
 // Shared top menu for every page. Add or rename links here, once.
 // Styled from the Belong design system (NavLink, the wordmark, surface-nav-blur).
 (function () {
-  const LINKS = [
-    { href: "/demo/trust", label: "Trust and security" },
-    { href: "/demo/trust/TRUST.md", label: "Technical details" },
-  ];
+  const LINKS = [];
   const here = location.pathname.replace(/\/+$/, "") || "/";
 
   const style = document.createElement("style");
@@ -45,7 +42,7 @@
   nav.className = "site-nav";
   nav.setAttribute("aria-label", "Site");
   nav.innerHTML = `<div class="site-nav-inner">
-      <a class="site-nav-home" href="/demo/trust"><img class="wordmark on-light" src="/ds/logo/belong-wordmark-small-ink.svg" alt="Belong"><img class="wordmark on-dark" src="/ds/logo/belong-wordmark-small-cream.svg" alt="Belong"></a>
+      <a class="site-nav-home" href="/demo/channel"><img class="wordmark on-light" src="/ds/logo/belong-wordmark-small-ink.svg" alt="Belong"><img class="wordmark on-dark" src="/ds/logo/belong-wordmark-small-cream.svg" alt="Belong"></a>
       <button class="site-nav-menu" type="button" aria-expanded="false">Menu</button>
       <div class="site-nav-links">${LINKS.map(l => {
         const on = l.href === here || (l.also || []).includes(here);

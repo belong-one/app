@@ -1,7 +1,7 @@
 """Web server. By default loopback only (127.0.0.1 and ::1), never on a network interface.
 
 Two parts, on two sessions that share no store, key, board, Matchmaker or sign-in state (TRUST.md #127, #128): the
-account site, and what is left of the demo (the trust page and the message channel).
+account site, and what is left of the demo (the message channel).
 
 The account site (app.belong.one; route_kind "product", on APP, DemoSession(real=True): real accounts only, no
 synthetic people, matched by the Matchmaker AI through the Warden's checks, each person's own agent OpenAI's model or
@@ -32,12 +32,12 @@ allowed name but BELONG_DEMO_HOSTS.
   The session is the cookie __Host-belong_id (belong_id on http loopback): HttpOnly, Path=/, SameSite=Lax, no Domain.
 
 What is left of the demo (not the product; route_kind "demo", on SESSION: no synthetic people, its accounts in a store
-in memory), until the trust page (PR3) and the message channel (PR4) move, behind BELONG_PASSWORD, and on the hosted
+in memory), until the message channel (PR4) goes, behind BELONG_PASSWORD, and on the hosted
 server only on the names in BELONG_DEMO_HOSTS (with BELONG_HOSTS set and none named, it is off). The two-phone demo, its
 presenter's panel, the inspector and its Take over, the landing page and the demo's admin panel are gone; any other
 /demo or /api/ path (but Stripe's webhook) answers 404 as unknown ones do.
   /demo/login               the demo's password
-  /demo/trust               trust page (belong/web/trust.html), /demo/trust/TRUST.md, /demo/nav.js
+  /demo/nav.js              the channel page's menu
   /demo/channel             the message channel's inboxes (belong/web/channel.html), only while it is on
   GET  /api/state?phone=<slot>          one phone's own state for the channel page (without ?phone=, none); with kept
                                         accounts a "slot" is the browser's own label, read with its cookies through
@@ -97,13 +97,8 @@ anywhere else none of it answers):
   Cross-origin headers only for the origins in BELONG_MCP_ORIGINS (empty by default; the MCP Inspector on this
   computer).
 
-Trust API (for people and their agents; see the trust page for examples):
-  GET  /api/trust/attestation?nonce=N   measurements + policy (simulated attestation)
-  GET  /api/trust/source                list of open-source files with SHA-256
-  GET  /api/trust/source/<file>         the file itself (open-source files only)
-  GET  /api/trust/receipts?from=N       the public, hash-chained receipt log
-  POST /api/probe/canary                plant secrets, run a week, search all outputs
-  POST /api/probe/attacks               try to break in and get data out
+The trust page and its API (/api/trust/..., /api/probe/...) are gone: the probes (belong/probe.py) and the attestation
+(belong/attest.py) run from the tests and the command line.
 """
 from __future__ import annotations
 
@@ -126,7 +121,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from . import (accounts, admin_people, attest, banned, cimd, connected, connector_demo, google_signin, mcp, oauth,
-               passkeys, payments, places, plans, probe, signin, stripe_api, switches, tour_agent, usage, usernames)
+               passkeys, payments, places, plans, signin, stripe_api, switches, tour_agent, usage, usernames)
 from . import badges as badges_module
 from .accounts import AccountStore, KeyMismatch, Limits, StoreError, cookie_name, parse_cookies, resolve_phone
 from .agent_openai import OpenAIAgent
@@ -137,13 +132,10 @@ from .channel import TEST_ONLY, TOKEN_DAYS, ChannelError, address as channel_add
 ROOT = Path(__file__).resolve().parent.parent
 WEB = ROOT / "belong" / "web"
 _HTML, _JS = "text/html; charset=utf-8", "text/javascript; charset=utf-8"
-# What is left of the demo (not the product, never public), until the trust page (PR3) and the message channel (PR4)
-# move: their pages under /demo, behind the demo's password, on the demo's own host when BELONG_DEMO_HOSTS names one
+# What is left of the demo (not the product, never public), until the message channel (PR4) goes: their pages under /demo, behind the demo's password, on the demo's own host when BELONG_DEMO_HOSTS names one
 # (demo_here), on DemoSession SESSION, which has no synthetic people. Their reads and actions keep their /api/... paths
 # (DEMO_API).
 DEMO_FILES = {
-    "/demo/trust": (WEB / "trust.html", _HTML),
-    "/demo/trust/TRUST.md": (ROOT / "TRUST.md", "text/plain; charset=utf-8"),
     "/demo/channel": (WEB / "channel.html", _HTML),
     "/demo/nav.js": (WEB / "nav.js", _JS),
 }
@@ -171,11 +163,8 @@ TOUR_FILES = {"/tour/tour.json": (WEB / "tour" / "tour.json", "application/json"
 CONNECTOR_OFF = {"/connector", "/chat", "/connector/callback", "/demo/connector", "/demo/chat", "/demo/connector/callback",
                  "/api/connector/think", "/api/connector/phone"}
 MAX_BODY = 64 * 1024
-# How many sandbox probes (/api/probe/...) may run at once; more are told to try again (security review F05).
-PROBE_SLOTS = 2
-_PROBE_SLOTS = threading.BoundedSemaphore(PROBE_SLOTS)
 
-# The trust page's and the message channel's session (route_kind "demo"): no synthetic people, its accounts in memory
+# The message channel's session (route_kind "demo"): no synthetic people, its accounts in memory
 # (serve() gives it a store of its own), never real accounts. Real people never meet it (separation_problems).
 SESSION = DemoSession(people=0)
 # Real people's accounts (the account site, OAuth and /mcp for a person's own AI, Stripe): a session of their own with no
@@ -290,9 +279,6 @@ def staff_card(session: DemoSession, card: dict) -> dict:
     if session.verify_on or not isinstance(card, dict):
         return card
     return {k: v for k, v in card.items() if k not in CARD_VERIFY_KEYS}
-
-
-PROBES = {"canary": probe.canary_test, "attacks": probe.attack_suite}
 
 
 def inbox(session: DemoSession, address: str, who=None) -> dict:
@@ -716,15 +702,14 @@ def tour_preview_on() -> bool:
     return os.environ.get("BELONG_TOUR_PREVIEW", "").strip().lower() == "on" and not _env_list("BELONG_HOSTS")
 
 
-# The demo's /api/... paths still answered (route_kind "demo"): the trust page's reads and probes, and the message
-# channel's inbox, actions, phone view and username check, until those move (PR3, PR4). Any other /api/ path but Stripe's
-# webhook is unknown.
-DEMO_API = ("/api/trust/", "/api/probe/", "/api/channel")
+# The demo's /api/... paths still answered (route_kind "demo"): the message channel's inbox, actions, phone view and
+# username check, until it goes (PR4). Any other /api/ path but Stripe's webhook is unknown.
+DEMO_API = ("/api/channel",)
 DEMO_API_PATHS = {"/api/state", "/api/username/check"}
 
 
 def route_kind(path: str):
-    """What a path is: "product" (the account site, APP), "demo" (the trust page and the message channel, behind the
+    """What a path is: "product" (the account site, APP), "demo" (the message channel, behind the
     demo's password, SESSION), "static" (the design files and the icon, for both), or None (unknown: 404)."""
     if path in CONNECTOR_OFF:
         return None
@@ -1748,9 +1733,9 @@ def _too_many_failures(record: bool = False) -> bool:
 
 def _safe_next(target: str) -> str:
     """Only one of the demo's own paths (never another site, never the account site) after the demo's sign-in: the
-    trust page by default."""
+    channel's page by default."""
     ok = target.startswith(("/demo/", "/api/")) and not target.startswith("//") and "\\" not in target
-    return target if ok else "/demo/trust"
+    return target if ok else "/demo/channel"
 
 
 # -- Which addresses the server answers to, and requests from other sites ---------------------------------------------
@@ -2070,8 +2055,6 @@ class _Handler(BaseHTTPRequestHandler):
             route = PRODUCT_FILES[path]
             return self._send(200, route[0].read_bytes(), route[1])
         if not here:
-            if path == "/" and demo_here(self._host()):  # a name only the trust page and the channel answer on
-                return self._redirect("/demo/trust")
             return self.send_error(404)
         if kind == "product":
             return self._product_get(path)
@@ -2080,12 +2063,12 @@ class _Handler(BaseHTTPRequestHandler):
         return self._demo_get(path)
 
     def _demo_get(self, path: str):
-        """What is left of the demo's GETs (behind its password), on SESSION: its sign-in, the trust page and its reads,
-        and the message channel's page, inbox and one phone's view, until they move (PR3, PR4)."""
+        """What is left of the demo's GETs (behind its password), on SESSION: its sign-in, and the message channel's page,
+        inbox and one phone's view, until it goes (PR4)."""
         if path == "/demo/login":
             if _authorized(self.headers.get("Cookie", "")):  # signed in already, or no password set
-                return self._redirect(_safe_next(self._query().get("next", "/demo/trust")))
-            return self._login_page(next_path=self._query().get("next", "/demo/trust"))
+                return self._redirect(_safe_next(self._query().get("next", "/demo/channel")))
+            return self._login_page(next_path=self._query().get("next", "/demo/channel"))
         if path == "/api/state":
             # The message channel's page: one phone alone (?phone=), never more. With kept accounts, only what this
             # browser holds (view).
@@ -2109,8 +2092,6 @@ class _Handler(BaseHTTPRequestHandler):
                 if not channel_address(q.get("address")):
                     return self._json(400, {"error": "Give an address."})
                 return self._json(200, inbox(SESSION, q["address"], who))
-        if path.startswith("/api/trust/"):
-            return self._trust_get(path.removeprefix("/api/trust/"))
         route = DEMO_FILES.get(path)
         if path == "/demo/channel" and not channel_route_on(SESSION):  # off (switches.channel_on): no such page
             route = None
@@ -2139,39 +2120,6 @@ class _Handler(BaseHTTPRequestHandler):
         from urllib.parse import parse_qs, urlparse
         return {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
 
-    def _trust_get(self, what: str):
-        q = self._query()
-        if what == "attestation":
-            return self._json(200, attest.attestation(q.get("nonce", ""), SESSION.verify_on))
-        if what == "source":
-            m = attest.measurements()
-            return self._json(200, {"open_source": m["open_source_files"], "warden_measurement": m["warden"],
-                                    "matchmaker_measurement": m["matchmaker"]})
-        if what.startswith("source/"):
-            text = attest.open_source_text(what.removeprefix("source/"))
-            if text is None:
-                return self._json(404, {"error": "Not one of the published files. See /api/trust/source."})
-            return self._send(200, text.encode(), "text/plain; charset=utf-8")
-        if what == "matchmaker":
-            # Whether the Matchmaker AI runs (the trust page says so: without it nothing is matched), on which model and
-            # embeddings model. Only which models, never what they were sent or what they answered.
-            with SESSION.lock:
-                state = SESSION.matchmaker_state()
-            embed = (state.get("embedder") or {}).get("model", "") if state["ai"] else ""
-            return self._json(200, {"ai": state["ai"], "model": state.get("model", "") if state["ai"] else "",
-                                    "embeddings": embed})
-        if what == "receipts":
-            try:
-                start = max(0, int(q.get("from", 0)))
-            except ValueError:
-                start = 0
-            with SESSION.lock:
-                log = [r.to_dict() for r in SESSION.warden.receipts]
-            prev = log[start - 1]["hash"] if 0 < start <= len(log) else "0" * 64
-            return self._json(200, {"total": len(log), "from": start, "prev_hash": prev,
-                                    "receipts": log[start:start + 5000]})
-        return self.send_error(404)
-
     def do_POST(self):
         path = self.path.split("?")[0]
         if self._refuse_host():
@@ -2186,36 +2134,12 @@ class _Handler(BaseHTTPRequestHandler):
         return self._demo_post(path)
 
     def _demo_post(self, path: str):
-        """What is left of the demo's POSTs (behind its password), on SESSION: its sign-in, the trust page's probes, and
-        the message channel's actions and username check, until they move (PR3, PR4)."""
+        """What is left of the demo's POSTs (behind its password), on SESSION: its sign-in, and the message channel's
+        actions and username check, until it goes (PR4)."""
         if self._cross_site():
             return self._drop_body(403, {"error": "Refused: this request didn't come from Belong's own pages."})
         if path == "/demo/login":
             return self._login()
-        if path.startswith("/api/probe/"):
-            fn = PROBES.get(path.removeprefix("/api/probe/"))
-            if fn is None:
-                return self.send_error(404)
-            length = self._body_length()
-            if length is None:
-                return self._json(400, {"error": "Bad request: Content-Length"})
-            if length > MAX_BODY:
-                return self._json(413, {"error": "Request too large."})
-            try:
-                body = json.loads(self.rfile.read(length) or b"{}")
-                if not isinstance(body, dict):
-                    raise ValueError
-            except (ValueError, TypeError) as e:
-                return self._json(400, {"error": f"Bad request: {e}"})
-            # Each probe builds a sandbox of its own: only a few at once (security review F05).
-            if not _PROBE_SLOTS.acquire(blocking=False):
-                return self._json(503, {"error": "Busy running other tests. Try again in a minute."})
-            try:
-                return self._json(200, fn(body))
-            except (ValueError, TypeError) as e:
-                return self._json(400, {"error": f"Bad request: {e}"})
-            finally:
-                _PROBE_SLOTS.release()
         if path == "/api/username/check":
             body = self._read_json()
             if body is None:
@@ -3768,8 +3692,8 @@ def separation_problems(app: DemoSession = None, demo: DemoSession = None) -> li
 
 def serve(port: int = 8000, host: str = "127.0.0.1") -> None:
     """Listen on loopback only (IPv4 and IPv6) unless a host is given (the hosted container). Real accounts' store
-    (BELONG_DB) goes to the account site's session (APP), with Stripe and Google when their keys are set; the trust
-    page's and the message channel's session (SESSION) gets a store of its own in memory, with a key made for this
+    (BELONG_DB) goes to the account site's session (APP), with Stripe and Google when their keys are set; the message
+    channel's session (SESSION) gets a store of its own in memory, with a key made for this
     start, so nothing done there is kept."""
     global _admin_path, _bound_host, GOOGLE
     os.umask(0o077)  # every file the server makes is its own user's alone, the accounts' database first
@@ -3800,9 +3724,7 @@ def serve(port: int = 8000, host: str = "127.0.0.1") -> None:
             pass  # no IPv6 loopback on this machine
     where = f"http://localhost:{port}" if host == "127.0.0.1" else f"{host}:{port}"
     lock = "   password required" if os.environ.get("BELONG_PASSWORD") else ""
-    trust = ("on " + ", ".join(sorted(demo_hosts()))) if demo_hosts() else \
-        "off (set BELONG_DEMO_HOSTS)" if _env_list("BELONG_HOSTS") else f"at {where}/demo/trust"
-    print(f"Account site at {where}   trust page {trust}{lock}   (Ctrl+C to stop)", flush=True)
+    print(f"Account site at {where}{lock}   (Ctrl+C to stop)", flush=True)
     print(f"Sign-in page: {site_origin()}/signin.html   Continue with Google: " + ("on" if GOOGLE else "off (no "
           "GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET)") + "   real accounts: " + APP._matchmaker_label() + ", "
           + ("OpenAI's model agent" if isinstance(APP.llm, OpenAIAgent) else "the rule-based agent"),

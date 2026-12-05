@@ -3,7 +3,7 @@
 
 Off unless BELONG_CHANNEL=on (switches.channel_on; DemoSession.channel_on): while off nothing here sends, reads or
 answers anything (_send and receive do nothing), the server answers its routes as unknown ones, and no page, phone, AI
-tool, website or trust page offers it or shows an address for it.
+tool or website offers it or shows an address for it.
 
 Simulated in the demo: nothing is really sent and there is no message provider. Each address has an in-memory inbox,
 and an inbound message is a plain dict {from, to, subject, body, auth}, where auth stands for what the receiving server

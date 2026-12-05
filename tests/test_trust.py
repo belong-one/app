@@ -1,4 +1,4 @@
-"""The trust page's claims: open-source boundary, measurements, and the agent probes."""
+"""TRUST.md's claims: open-source boundary, measurements, and the agent probes."""
 from __future__ import annotations
 
 import ast
@@ -147,7 +147,7 @@ class OpenSourceBoundary(unittest.TestCase):
         self.assertIn("SIMULATED", doc["status"])
 
     def test_attestation_says_what_the_matchmaker_ai_runs_on(self):
-        """What an agent verifying Belong reads says, as the trust page does, that the Matchmaker AI runs on OpenAI's
+        """What an agent verifying Belong reads says that the Matchmaker AI runs on OpenAI's
         API for every session, is treated as hostile, what it and its embedder may be sent, and that without its
         verdict nothing is matched."""
         ai = attest.attestation("abc")["policy"]["matchmaker_ai"]

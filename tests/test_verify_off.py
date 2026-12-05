@@ -1,8 +1,8 @@
 """Text messages and the ID check off (belong/switches.py; TRUST.md #122). Off is the default: unset, or anything but
 BELONG_VERIFY=on, leaves them off, and then nothing asks for a phone number, opening an account asks for no identity document (a
 public badge's proof may still be a photo of one: #157), nothing makes or
-sends a code, nothing reaches Stripe Identity, and no phone, channel message, AI tool, match card, admin panel, presenter or trust
-page shows a Verified mark or offers verification. Accounts open with the server's compute puzzle instead, under the
+sends a code, nothing reaches Stripe Identity, and no phone, channel message, AI tool, match card, admin panel, presenter or
+website shows a Verified mark or offers verification. Accounts open with the server's compute puzzle instead, under the
 same caps on new accounts; badges are issued from accounts on Monthly; verified people only is never on; stored
 verification is kept untouched. The rest of the suite runs with the switch on (tests/__init__.py); each test here turns
 it off itself, and checks the same surface with it on where that is the contrast. No network."""
@@ -446,17 +446,12 @@ class Routes(unittest.TestCase):
                 mock.patch.object(app, "verify_on", False):
             for path, body in on_only:
                 self.assertEqual(self.call(path, body)[0], 404, path)
-            trust = self.call("/demo/trust")[1]
-            for words in ("Getting verified is optional", "verified people only", "a code by text message"):
-                self.assertNotIn(words, trust)
-            self.assertNotRegex(trust, r"(<!--|/\*)#/?(no)?verify")
             self.assertNotIn("verify it by hand", self.call("/staff")[1])  # (no such page but for staff, either way)
         with mock.patch.object(server, "APP", app), mock.patch.object(server.SESSION, "verify_on", True), \
                 mock.patch.object(app, "verify_on", True):
             for path, body in off_only:
                 self.assertEqual(self.call(path, body)[0], 404, path)
             self.assertNotEqual(self.call("/auth/sms_start", {"number": "+447700900123"})[0], 404)
-            self.assertIn("Getting verified is optional", self.call("/demo/trust")[1])
         # A phone's own ID check through Stripe (/me/plan/verify) is for an account only while they're on; signed out,
         # nothing is said either way, and the retired demo's sign-up actions are gone whatever the switch.
         for path in ("/api/signup_puzzle", "/api/sms_start", "/api/verify", "/api/get_verified", "/api/pay_gender",
@@ -506,18 +501,6 @@ class TheAttestation(unittest.TestCase):
 
 
 class Pages(unittest.TestCase):
-    def test_the_trust_page_promises_no_id_check_while_off(self):
-        page = (WEB / "trust.html").read_text()
-        off, on = switches.strip_verify(page, False), switches.strip_verify(page, True)
-        for words in ("Getting verified is optional", "A listing can ask for verified people only",
-                      "Only a Verified account", "Every match shows whether the other person is verified",
-                      "a code to a phone number", "Verified by hand"):
-            self.assertNotIn(words, off)
-            self.assertIn(words, on)
-        self.assertIn("Opening an account never asks for a phone number or an identity document", off)
-        self.assertNotIn("Opening an account never asks for a phone number or an identity document", on)
-        self.assertNotIn("Belong never asks for a phone number or an identity document", off)  # badges take an ID photo
-
     def test_the_sessions_whole_view_says_nothing_of_it_while_off(self):
         s = session()
         self.assertIs(s.room_state()["verify"], False)

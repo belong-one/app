@@ -1,4 +1,4 @@
-"""The web pages: the trust page's attack count, every page's script parses, the message channel's page (until it moves)
+"""The web pages: every page's script parses, the message channel's page (until it moves)
 and the dark theme's tokens."""
 from __future__ import annotations
 
@@ -9,15 +9,6 @@ from pathlib import Path
 from tests.helpers import born
 
 PAGE_DIR = Path(__file__).resolve().parent.parent / "belong" / "web"
-
-
-class TrustPage(unittest.TestCase):
-    def test_the_attack_count_comes_from_the_suite(self):
-        """The page states no fixed number of attacks; it shows how many the suite actually tried."""
-        trust = (PAGE_DIR / "trust.html").read_text()
-        self.assertIsNone(re.search(r"Tries \d+ attacks", trust))
-        self.assertIn('id="attack-count"', trust)
-        self.assertIn('$("attack-count").textContent = `${r.attempts} attacks`', trust)
 
 
 class Script(unittest.TestCase):

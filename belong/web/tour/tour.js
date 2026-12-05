@@ -196,6 +196,13 @@ const ACTIONS = {
     for (const [k, v] of Object.entries(b.visibility || {})) { const f = l.draft.fields.find(x => x.key === k); if (f) f.visibility = v; }
     return true;
   },
+  // Save changes / Start matching with the changes held on the profile: all of them kept, then live (as Belong's
+  // save_profile does).
+  save_profile(b) {
+    if (b.visibility) ACTIONS.visibility(b);
+    ACTIONS.save_draft(b);
+    return ACTIONS.submit(b);
+  },
   submit(b) {
     const l = L(b.listing_id); if (!l) return true;
     const was = l.listed;

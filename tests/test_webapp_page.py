@@ -60,17 +60,23 @@ class _Page:
     OPENING = ""   # what each page does first, before the test's own body
     WIDTH = 1440   # the window's width when a test names none
     def run_page(self, body: str, phone: dict, width: int | None = None, seen: bool = True, storage: str = "ok",
-                 tour: bool = True, extra: str = "", tour_json: str | None = None, hash: str = "", pathname: str = "/") -> dict:
+                 tour: bool = True, extra: str = "", tour_json: str | None = None, hash: str = "", pathname: str = "/",
+                 app_js: str | None = None) -> dict:
         node = shutil.which("node")
         if not node:
             self.skipTest("node isn't installed")
         width = width or self.WIDTH
+        app_path = str(WEB / "app.js")
+        if app_js is not None:  # a changed copy of the page (a remove-the-rule case)
+            with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False, encoding="utf-8") as f:
+                f.write(app_js)
+            app_path = f.name
         cfg = {"phone": phone, "width": width, "seen": seen, "storage": storage, "hash": hash, "pathname": pathname,
                "tourJson": tour_json or (WEB / "tour" / "tour.json").read_text(encoding="utf-8")}
         code = f"""const {{ makeEnv }} = require({json.dumps(str(DOM))});
 const env = makeEnv({json.dumps(cfg)});
 {extra}
-env.load({json.dumps(str(WEB / "app.js"))});
+env.load({json.dumps(app_path)});
 {"env.load(" + json.dumps(str(WEB / "tour" / "tour.js")) + ");" if tour else ""}
 (async () => {{
   const out = {{}};

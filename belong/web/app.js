@@ -254,7 +254,9 @@ const ui = {
   nav: "belong", selected: null, filter: "all", sort: "needs", menu: false, csOpen: false, csShut: false, page: null, editing: null, gear: false, gearConfirm: false,
   focusPane: "listings", search: "", thread: null, reactOpen: null, drafts: {}, heldMain: null, filledPrompt: null, openMatches: {}, dialog: null, focusNext: null, caretEnd: false,
   resetScroll: null, justShown: null, drafting: null, parked: null, greets: [], deciding: {}, ages: {}, cRelevant: false, cSending: null, tSending: {}, cSeen: null, seen: {}, oppSeen: {}, notesRead: notesReadLoad(), phone: { screen: "belong" },
-  concierge: { pinned: true, open: true, x: null, y: null, h: null, fw: null, fh: null }, held: [],
+  concierge: { pinned: true, open: true, x: null, y: null, h: null, fw: null, fh: null },
+  // Changes made on a listing's profile since it was last saved, held on this page until Save (heldEdits).
+  edits: {},
   // The chat's own cards: which listing cards are open in place, which one asks before it deletes, the matches said yes
   // to on this visit (their card stays to show how it goes), and an opportunity card's picks.
   chatOpen: {}, chatDel: null, chatKept: {}, oppPicks: {}, chatPicked: {},
@@ -469,6 +471,7 @@ function take(data, light, asked) {
   const keep = light && P ? { suggestion: P.suggestion, opportunities: P.opportunities } : null;
   P = data.phone; version = v;
   if (keep) Object.assign(P, keep);
+  applyEdits();
   if (ui.cSeen === null) ui.cSeen = agentLines();
   return true;
 }
@@ -497,7 +500,6 @@ function afterChange() {
   ui.lastAgentLines = agentLines();
   if (before !== undefined && ui.lastAgentLines > before) pingConcierge();
   checkDrafting();
-  flushHeld();
   forgetHandledNotes();
   render();
 }
@@ -767,8 +769,9 @@ function listingProfileHtml(l, top) {
   const hiddenRow = f => e && e.key === f.key ? editorFor(f)
     : `<div class="body-s hidden-row">${esc(f.label)}: <button class="fact${on(f.key)}" id="fact-${esc(l.id)}-${esc(f.key)}" data-act="edit" data-lid="${esc(l.id)}" data-key="${esc(f.key)}" aria-label="Change ${esc(low(f.label))}: ${esc(shownText(f.key, f.value))}">${esc(shownText(f.key, f.value))}</button></div>`;
   const entry = l.entry;
-  const ready = canSave(c, l), busy = l.agent_busy || pending > 0;
   const draft = statusOf(l) === "draft", saving = isInflight("submit", l.id);
+  const ready = canSave(c, l), busy = l.agent_busy || pending > 0, edited = hasEdits(l);
+  const discard = edited && !saving ? `<button class="btn ghost sm" id="discard-${esc(l.id)}" data-act="discard-edits" data-lid="${esc(l.id)}">Discard changes</button>` : "";
   const savingLine = text => `<span class="caption text-ai grow" role="status">${text}</span>`;
   return `<div class="profile-top${fade}">${top || ""}
       ${entry && !entry.accepted ? `<div class="notice body-s" style="background: var(--accent-error-muted); padding: var(--space-3); border-radius: var(--radius-md)">${(entry.problems || []).map(esc).join("<br>")}</div>` : ""}
@@ -780,8 +783,8 @@ function listingProfileHtml(l, top) {
         <div class="hidden-note" style="margin-top: var(--space-2)">Used for matching, never shown</div></div>` : ""}
     ${draft ? `${askFirstHtml(l)}<div class="profile-details"><div class="progress-row"><span class="caption secondary">${done === total ? "Ready to start matching" : `${done} of ${total} complete`}</span>
         <div class="progress" role="progressbar" aria-label="Profile complete" aria-valuemin="0" aria-valuemax="${total}" aria-valuenow="${done}"><span style="width:${total ? Math.round(100 * done / total) : 0}%"></span></div></div>
-      <div class="row" style="margin-top: var(--space-4)">${saving ? savingLine("Starting matching") : `<span class="grow"></span>`}<button class="btn secondary sm" data-primary id="start-${esc(l.id)}" data-act="submit" data-lid="${esc(l.id)}" ${saving ? `aria-busy="true" ` : ""}${ready && !busy && !saving ? "" : "disabled"}>Start matching</button></div></div>`
-      : l.unsaved || saving ? `<div class="profile-details"><div class="row">${saving ? savingLine("Saving your changes") : `<span class="caption secondary grow">Matching sees your changes once you save them.</span>`}<button class="btn secondary sm" data-primary id="save-${esc(l.id)}" data-act="submit" data-lid="${esc(l.id)}" ${saving ? `aria-busy="true" ` : ""}${ready && !busy && !saving ? "" : "disabled"}>Save changes</button></div></div>` : ""}`;
+      <div class="row" style="margin-top: var(--space-4)">${saving ? savingLine("Starting matching") : `<span class="grow"></span>`}${discard}<button class="btn secondary sm" data-primary id="start-${esc(l.id)}" data-act="submit" data-lid="${esc(l.id)}" ${saving ? `aria-busy="true" ` : ""}${ready && !busy && !saving ? "" : "disabled"}>Start matching</button></div></div>`
+      : l.unsaved || edited || saving ? `<div class="profile-details"><div class="row">${saving ? savingLine("Saving your changes") : `<span class="caption secondary grow">Matching sees your changes once you save them.</span>`}${discard}<button class="btn secondary sm" data-primary id="save-${esc(l.id)}" data-act="submit" data-lid="${esc(l.id)}" ${saving ? `aria-busy="true" ` : ""}${ready && !busy && !saving ? "" : "disabled"}>Save changes</button></div></div>` : ""}`;
 }
 // The suggestion a row's button was drawn for, by its key and value (never its place in the list).
 function sugOf(el) { return ((P && P.info_suggested) || []).find(y => y.key === el.dataset.key && y.value === el.dataset.value); }
@@ -2066,6 +2069,13 @@ async function sendConcierge() {
   const ctx = cContext(), before = ((P && P.main_chat) || []).length;
   ui.drafts.main = ""; ui.filledPrompt = null; ui.cSending = { text, mine: mineInConcierge(), count: mineInConcierge }; ui.focusNext = "comp-main"; ui.toBottom = true; render();
   const mine = epoch;
+  // Shown or hidden choices held on a profile go first, so the agent never works from a part shown that they hid; if
+  // one doesn't go, the message isn't sent and comes back in the box.
+  if (!await sendHeldChoices()) {
+    if (mine !== epoch) return;
+    ui.cSending = null; ui.drafts.main = joinTyped(text, ui.drafts.main); render(); return;
+  }
+  if (mine !== epoch) return;
   const out = await act("main_message", { text, context: ctx ? ctx.id : null }, { turn: true });
   if (mine !== epoch) return;
   ui.cSending = null;
@@ -2116,9 +2126,36 @@ function cancelEdit() {
   render();
   if (e && !$(ui.focusNext || "")) { const w = $(`w-${e.lid}-${e.key}`); if (w && w.focus) w.focus(); }
 }
-// A change the person makes on a listing's profile: saved on that listing's draft only (never their main profile), and
-// told to their agent (keep_change), which brings the parts that still say the old thing in line; without a model
-// agent the page offers those parts (offers). Shown or hidden goes first, as on the phone.
+// ---------- changes held on a listing's profile until Save (TRUST.md #34) ----------
+// ui.edits[lid] = { key: { value?, vis?, confirmed? } }: what the person changed on that listing's profile (a detail's
+// sheet closed, the editor done) since they last saved it, any number of parts, held on this page for this visit (a
+// reload or leaving the page asks first: beforeunload) and drawn at once as edited: everything that reads the draft
+// (canSave, the checklist, the agent's questions, the words and facts) reads it as edited (applyEdits). Save changes, or
+// Start matching for a draft, sends them all in one save (save_profile: one Warden-checked update, then the agent told
+// once); Discard changes lets them go. Shown or hidden choices held go first before a message to the agent
+// (sendHeldChoices), so it never works from a part shown that they hid.
+const serverDrafts = new WeakMap();   // each listing's draft as Belong last sent it
+const savedDraft = l => serverDrafts.has(l) ? serverDrafts.get(l) : l.draft;
+const hasEdits = l => !!(l && savedDraft(l) && Object.keys(ui.edits[l.id] || {}).length);
+function applyEdits() {
+  if (!P) return;
+  for (const id of Object.keys(ui.edits)) if (!L(id) || !Object.keys(ui.edits[id]).length) delete ui.edits[id];
+  for (const l of listings()) {
+    const base = savedDraft(l), ed = ui.edits[l.id];
+    serverDrafts.set(l, base);
+    if (!ed || !base || !Array.isArray(base.fields)) { l.draft = base; continue; }
+    const d = clone(base);
+    for (const [k, c] of Object.entries(ed)) {
+      const f = d.fields.find(x => x.key === k); if (!f) continue;
+      if (c.value !== undefined) { f.value = clone(c.value); f.enabled = true; }
+      if (c.vis) { f.visibility = c.vis; if (c.confirmed) f.confirmed = true; }
+    }
+    l.draft = d;
+  }
+}
+// A change the person makes on a listing's profile: held on this page on that listing's draft only (never their main
+// profile) until they save. Shown or hidden is asked about here, as on the phone: showing a sensitive detail needs their
+// confirmation. A part changed back to what Belong has holds nothing.
 async function doneEdit() {
   const e = ui.editing; if (!e) return;
   if (e.lid === "me") return doneInfoEdit(e);
@@ -2130,41 +2167,36 @@ async function doneEdit() {
   if (visChanged && vis === "shown" && f.sensitive && typeof window.confirm === "function"
       && !window.confirm(`Show your ${low(f.label)} to matches? Sensitive details are safest hidden: hidden, they can still improve a match.`)) return;
   const valChanged = hasValue(value) && JSON.stringify(value) !== JSON.stringify(f.value);
-  ui.editing = null; render();
-  const change = { lid: l.id, key: f.key, value: valChanged ? value : undefined, vis: visChanged ? vis : undefined, sensitive: f.sensitive };
-  if (!valChanged && !visChanged) return;
-  // Changes go one at a time, in the order made, each on the draft as the one before left it: one made while the agent
-  // is busy, or while another of this page's requests is on its way, waits its turn (ui.held, a queue).
-  if (l.agent_busy || pending || keeping || ui.held.length) {
-    ui.held.push(change);
-    if (l.agent_busy) toast("Your change goes in once your agent has finished.");
-    return;
+  ui.editing = null;
+  if (valChanged || visChanged) {
+    const base = ((savedDraft(l) || {}).fields || []).find(x => x.key === f.key) || {};
+    const ed = ui.edits[l.id] = ui.edits[l.id] || {}, c = Object.assign({}, ed[f.key]);
+    if (valChanged) { if (JSON.stringify(value) === JSON.stringify(base.value) && base.enabled) delete c.value; else c.value = value; }
+    if (visChanged) { if (vis === base.visibility) { delete c.vis; delete c.confirmed; } else { c.vis = vis; c.confirmed = vis === "shown" && !!f.sensitive; } }
+    if (Object.keys(c).length) ed[f.key] = c; else delete ed[f.key];
+    applyEdits();
   }
-  await keepChange(change);
+  ui.focusNext = `w-${l.id}-${f.key}`; render();
+  if (!$(ui.focusNext)) { const b = $(`fact-${l.id}-${f.key}`); if (b && b.focus) b.focus(); }
 }
-let keeping = false;
-async function keepChange(ch) {
-  keeping = true;
-  try { await keepOne(ch); } finally { keeping = false; }
-  flushHeld();
+function discardEdits(lid) {
+  delete ui.edits[lid]; applyEdits();
+  toast("Your changes were discarded."); render();
 }
-async function keepOne(ch) {
-  if (ch.vis) {
-    if (!await act("visibility", { listing_id: ch.lid, visibility: { [ch.key]: ch.vis }, confirmed: ch.vis === "shown" && ch.sensitive ? [ch.key] : [] })) return;
+// The shown or hidden choices held on any profile, sent before a message to the agent (TRUST.md #34): onto the drafts
+// only (nothing goes live until Save), so the agent works from what they chose. False if one didn't go.
+async function sendHeldChoices() {
+  for (const lid of Object.keys(ui.edits)) {
+    const ed = ui.edits[lid], sent = Object.entries(ed).filter(([, c]) => c.vis);
+    if (!sent.length) continue;
+    const visibility = {}, confirmed = [];
+    for (const [k, c] of sent) { visibility[k] = c.vis; if (c.confirmed) confirmed.push(k); }
+    if (!await act("visibility", { listing_id: lid, visibility, confirmed })) return false;
+    const now2 = ui.edits[lid] || {};
+    for (const [k, c] of sent) if (now2[k] === c) { const r = Object.assign({}, c); delete r.vis; delete r.confirmed; if (Object.keys(r).length) now2[k] = r; else delete now2[k]; }
+    applyEdits();
   }
-  if (ch.value !== undefined) {
-    const l = L(ch.lid); if (!l || !l.draft) return;
-    const d = clone(l.draft), f = d.fields.find(x => x.key === ch.key);
-    if (!f) return;
-    f.value = ch.value; f.enabled = true;
-    await act("save_draft", { listing_id: ch.lid, draft: draftBody(d) }, { turn: true });
-  }
-}
-function flushHeld() {
-  while (ui.held.length && !L(ui.held[0].lid)) ui.held.shift();   // (its listing gone meanwhile)
-  const h = ui.held[0]; if (!h) return;
-  if (L(h.lid).agent_busy || pending || keeping) return;
-  ui.held.shift(); keepChange(h);
+  return true;
 }
 async function doneInfoEdit(e) {
   const i = e.info, values = String(e.value).split(",").map(s => s.trim()).filter(Boolean);
@@ -2174,12 +2206,27 @@ async function doneInfoEdit(e) {
   if (JSON.stringify(values) !== JSON.stringify(i.values)) { if (!await act("info_edit", { key: i.key, visibility: i.visibility, values })) return; }
   if (vis !== i.visibility) await act("info_visibility", { key: i.key, visibility: vis });
 }
+// Start matching, or Save changes: with changes held on the profile, all of them in one save (save_profile: kept on the
+// draft, the listing as it then is to the Warden's entry check, then the agent told once); without, the listing as
+// it is (submit). Held changes come off once Belong has them; one made while the save was on its way stays held.
 async function submitListing(lid) {
   const l = L(lid); if (!l || !l.draft) return;
   const d = l.draft, wasListed = l.listed;
-  const listing = { intent_text: d.intent_text, exactness: d.exactness,
-    fields: d.fields.filter(f => f.enabled && hasValue(f.value)).map(f => ({ key: f.key, value: f.value, visibility: f.visibility, confirmed: !!f.confirmed, ...definition(f) })) };
-  const out = await act("submit", { listing_id: lid, listing });
+  let out;
+  if (hasEdits(l)) {
+    const sent = Object.assign({}, ui.edits[lid]), visibility = {}, confirmed = [];
+    for (const [k, c] of Object.entries(sent)) if (c.vis) { visibility[k] = c.vis; if (c.confirmed) confirmed.push(k); }
+    out = await act("save_profile", { listing_id: lid, draft: { ...draftBody(d), base: draftBody(savedDraft(l)) }, visibility, confirmed });
+    if (out) {
+      const now2 = ui.edits[lid] || {};
+      for (const [k, c] of Object.entries(sent)) if (now2[k] === c) delete now2[k];
+      applyEdits(); render();
+    }
+  } else {
+    const listing = { intent_text: d.intent_text, exactness: d.exactness,
+      fields: d.fields.filter(f => f.enabled && hasValue(f.value)).map(f => ({ key: f.key, value: f.value, visibility: f.visibility, confirmed: !!f.confirmed, ...definition(f) })) };
+    out = await act("submit", { listing_id: lid, listing });
+  }
   if (out) {
     const now2 = L(lid);
     if (now2 && now2.entry && !now2.entry.accepted) { toast((now2.entry.problems || []).join(" ") || "That change wasn't accepted."); return; }
@@ -2328,6 +2375,7 @@ const ACTS = {
     if (!isDesk()) ui.phone = { screen: "chat", chat: "main", back: Object.assign({}, ui.phone) };
     ui.focusNext = "comp-main"; render(); },
   "submit": el => submitListing(el.dataset.lid),
+  "discard-edits": el => discardEdits(el.dataset.lid),
   "offers": el => { const l = L(el.dataset.lid); if (!l) return; const k = el.dataset.keys;
     act("offers", { listing_id: l.id, keys: k === "*" ? (l.offers || []).map(o => o.key) : k ? [k] : [] }); },
   "skip-questions": el => act("skip_questions", { listing_id: el.dataset.lid }),
@@ -2593,6 +2641,9 @@ window.addEventListener("resize", () => {
 document.addEventListener("visibilitychange", () => { if (!document.hidden) { render(); wake(); } else schedule(); });
 window.addEventListener("focus", wake);
 window.addEventListener("pagehide", sendDeclines);
+// Changes held on a listing's profile live on this page alone (heldEdits): leaving or reloading with some asks first,
+// in the browser's own words, so none is lost without the person choosing to.
+window.addEventListener("beforeunload", e => { if (!tourOn && listings().some(hasEdits)) { e.preventDefault(); e.returnValue = ""; } });
 // Back from another page out of the browser's memory: nothing from before is kept on screen; it is read again.
 window.addEventListener("pageshow", e => { if (e.persisted && !tourOn) { P = null; version = null; render(); if (!tourOn) wake(); } });
 
@@ -2600,7 +2651,7 @@ window.addEventListener("pageshow", e => { if (e.persisted && !tourOn) { P = nul
 async function startReal(opened = true, first = null) {
   tourOn = false; transport = realTransport; newEpoch();
   // (greets too: a greeting belongs to the chat it was offered in, and the tour's sample chat isn't this account's)
-  P = null; version = null; Object.assign(ui, { deciding: {}, held: [], nav: "belong", selected: null, page: null, editing: null, drafting: null, parked: null, cSending: null, tSending: {}, drafts: {}, thread: null, seen: {}, oppSeen: {}, notesRead: notesReadLoad(), cSeen: null, greets: [], phone: { screen: "belong" }, mode: "chat", side: { pick: null, closed: false, known: {}, held: false, from: null } });
+  P = null; version = null; Object.assign(ui, { deciding: {}, edits: {}, nav: "belong", selected: null, page: null, editing: null, drafting: null, parked: null, cSending: null, tSending: {}, drafts: {}, thread: null, seen: {}, oppSeen: {}, notesRead: notesReadLoad(), cSeen: null, greets: [], phone: { screen: "belong" }, mode: "chat", side: { pick: null, closed: false, known: {}, held: false, from: null } });
   closeAll(); render();
   try { take(first || await realTransport.get(false)); lastPoll = now(); } catch (e) { toast("Belong couldn't be reached. Try again."); }
   ui.lastAgentLines = agentLines();
@@ -2654,19 +2705,19 @@ async function mount() {
 window.BelongApp = {
   ui, render, act, toast, startReal,
   get view() { return P; },
-  useTour(view, t) { tourOn = true; clearTimeout(pollTimer); transport = t; newEpoch(); ui.deciding = {}; P = view; version = null; account = null; ui.cSeen = agentLines(); ui.lastAgentLines = ui.cSeen; render(); },
-  setView(view) { P = view; afterChange(); },
+  useTour(view, t) { tourOn = true; clearTimeout(pollTimer); transport = t; newEpoch(); ui.deciding = {}; ui.edits = {}; P = view; version = null; account = null; ui.cSeen = agentLines(); ui.lastAgentLines = ui.cSeen; render(); },
+  setView(view) { P = view; applyEdits(); afterChange(); },
   get transport() { return transport; },
   isDesk, assembling,
   get busy() { return pending > 0 || !!ui.cSending || assembling() || Object.keys(ui.deciding).length > 0; },   // (a match decision still playing out counts)
-  snapshot() { return clone({ nav: ui.nav, selected: ui.selected, page: ui.page, drafting: ui.drafting && { lid: ui.drafting.lid }, thread: ui.thread, phone: ui.phone, filter: ui.filter, sort: ui.sort, seen: ui.seen, cSeen: ui.cSeen, search: ui.search, greets: ui.greets.map(g => ({ mine: g.mine, t: -1e9 })) }); },
-  restore(s, view) { if (view) P = view; closeAll(); Object.assign(ui, clone(s), { editing: null, dialog: null, cSending: null, tSending: {}, drafts: {}, held: [], parked: null, deciding: {} }); ui.lastAgentLines = agentLines(); render(); },
-  // Whether the screen is already what restore(s) would draw: the same places, and nothing restore closes left open (a
-  // menu, a sheet, a dialog, words typed but not sent, a change waiting, a profile being put together).
+  snapshot() { return clone({ nav: ui.nav, selected: ui.selected, page: ui.page, drafting: ui.drafting && { lid: ui.drafting.lid }, thread: ui.thread, phone: ui.phone, filter: ui.filter, sort: ui.sort, seen: ui.seen, cSeen: ui.cSeen, search: ui.search, greets: ui.greets.map(g => ({ mine: g.mine, t: -1e9 })), edits: ui.edits }); },
+  restore(s, view) { if (view) P = view; closeAll(); Object.assign(ui, clone(s), { editing: null, dialog: null, cSending: null, tSending: {}, drafts: {}, parked: null, deciding: {} }); if (!ui.edits) ui.edits = {}; applyEdits(); ui.lastAgentLines = agentLines(); render(); },
+  // Whether the screen is already what restore(s) would draw: the same places and changes held on a profile, and nothing
+  // restore closes left open (a menu, a sheet, a dialog, words typed but not sent, a profile being put together).
   rests(s) {
     if (JSON.stringify(this.snapshot()) !== JSON.stringify(s)) return false;
     if (ui.menu || ui.gear || ui.gearConfirm || ui.reactOpen != null || ui.editing != null || ui.dialog != null) return false;
-    if (ui.cSending || ui.held.length || ui.parked != null || Object.keys(ui.tSending).length) return false;
+    if (ui.cSending || ui.parked != null || Object.keys(ui.tSending).length) return false;
     if (Object.values(ui.drafts).some(Boolean)) return false;
     return !(ui.drafting && Object.keys(ui.drafting).some(k => k !== "lid"));
   },

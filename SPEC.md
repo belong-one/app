@@ -395,6 +395,17 @@ TRUST.md #131) and does exactly what a person's own phone can, for their own acc
   all the person's own and say something (never one- or two-letter words alone); or when matching's own reading of
   their words says it. Whether the quoted words mean the wish is the agent's judgment; code checks only that they are
   theirs.
+- **Changes on a listing's profile are held until Save** (TRUST.md #34). A detail's sheet closed or the editor done
+  holds the change on the page (`ui.edits`, any number, in any parts) and draws the profile as edited at once
+  (`applyEdits`: `canSave`, the checklist and the agent's questions read the draft as edited). Save changes, or Start
+  matching for a draft, is on as soon as something is held (subject only to `canSave`) and sends everything in one
+  `save_profile`: shown or hidden first (`set_visibility`), the rest kept as `keep_change` keeps a change (`_keep`,
+  every Save draft check, on the draft as it now is), the listing to the Warden's entry check (`submit`), then the
+  agent told once (`_tell_agent`: its one turn to bring the other parts in line, whose update waits on the draft for the
+  next save, or the phone's "Change these too?" offers). A save that fails changes nothing. A quiet ghost "Discard
+  changes" lets them go; held shown or hidden choices go on their own before a message to the agent
+  (`sendHeldChoices`); held changes live on that page only, so leaving or reloading with some asks first
+  (`beforeunload`).
 - **The tour** runs in the browser on fixed sample data (`belong/web/tour/tour.json`) and fixed narration
   (`belong/web/tour/voice/*.mp3`), saves and sends nothing, and leaves for the person's own empty dashboard.
 

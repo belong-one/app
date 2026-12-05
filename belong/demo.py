@@ -4545,6 +4545,11 @@ class DemoSession:
         phone already offered stays offered while its part is unchanged; a new change's offers build on it."""
         st = self._signed_up(slot)
         mine = st.listing(listing_id)
+        self._tell_agent(slot, st, mine, self._keep(slot, mine, body))
+
+    def _keep(self, slot: str, mine: _Listing, body: dict) -> list:
+        """The person's own change kept on their draft as Save draft keeps it (made on the draft as it now is when
+        their phone's copy is older: _rebased), and what it changed, part by part (agent.changes_made)."""
         before = copy.deepcopy(mine.draft)
         edited = {}
         if isinstance(body, dict) and isinstance(body.get("base"), dict) and mine.draft and not mine.agent_busy:
@@ -4554,6 +4559,11 @@ class DemoSession:
         for c in changes:
             if c["key"] in edited:
                 c["edited"] = edited[c["key"]]
+        return changes
+
+    def _tell_agent(self, slot: str, st: _Slot, mine: _Listing, changes: list) -> None:
+        """The person's agent told, once, of what they changed on their profile themselves (keep_change, save_profile),
+        so the parts that still say the old thing can be brought in line; without a model agent, the phone offers it."""
         mine.offers = self._live_offers(mine)
         if self.llm is None or self._paused(st):  # no model agent, or theirs is paused for today: the phone offers it
             if agent.replaced_words(changes):  # offered on top of what's offered already (_offers)
@@ -4564,6 +4574,45 @@ class DemoSession:
         mine.chat.append({"from": "change", "text": agent.change_line(changes)})
         mine.agent_busy, mine.agent_turn_start = True, None
         self._spawn(lambda: self._consistency_turn(slot, mine.id, changes))
+
+    def save_profile(self, slot: str, listing_id, body: dict):
+        """Save changes, or Start matching, with every change the person made on the listing's profile since they last
+        saved (held on their phone, any number, in any parts, until they press it: TRUST.md #34), in one save. Their
+        shown or hidden choices are made first, as set_visibility makes them (a sensitive detail shown only with their
+        confirmation), then the rest is kept as keep_change keeps a change (_keep: save_draft's every check, made on the
+        draft as it now is when their phone's copy is older); a save that fails changes nothing, their shown or hidden
+        choices included. Then the listing as the draft now has it goes to the Warden's entry check, as Start matching
+        and Save changes send it (submit), and only then is their agent told, once, of everything they changed
+        (_tell_agent: a model agent's one turn to bring the other parts in line, whose update waits on the draft for
+        their next save, or the phone's offers). Refused while their agent is replying, as submit is."""
+        st = self._signed_up(slot)
+        mine = st.listing(listing_id)
+        if mine.agent_busy:
+            raise DemoError("Your agent is still replying. Save your changes once it has.")
+        body = body if isinstance(body, dict) else {}
+        kept = copy.deepcopy((mine.draft, mine.choices, mine.provisional))
+        try:
+            if isinstance(body.get("visibility"), dict) and body["visibility"]:
+                self.set_visibility(slot, mine.id, body["visibility"], body.get("confirmed"))
+            changes = self._keep(slot, mine, body.get("draft") if isinstance(body.get("draft"), dict) else {})
+        except DemoError:
+            mine.draft, mine.choices, mine.provisional = kept
+            raise
+        try:
+            return self.submit(slot, self._listing_body(mine.draft), mine.id)
+        finally:
+            self._tell_agent(slot, st, mine, changes)
+
+    @staticmethod
+    def _listing_body(draft: dict) -> dict:
+        """The listing as Start matching and Save changes send it (the web app's submitListing): each part the draft has
+        on and with a value, with its shown or hidden."""
+        fields = [{"key": f["key"], "value": copy.deepcopy(f.get("value")), "visibility": f.get("visibility"),
+                   "confirmed": bool(f.get("confirmed"))}
+                  for f in (draft or {}).get("fields", [])
+                  if isinstance(f, dict) and f.get("enabled") and f.get("value") not in (None, "", [])]
+        return {"intent_text": (draft or {}).get("intent_text", ""), "exactness": (draft or {}).get("exactness"),
+                "fields": fields}
 
     @staticmethod
     def _body_value(body: dict, key: str):

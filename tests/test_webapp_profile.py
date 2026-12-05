@@ -134,28 +134,33 @@ class TheProfileOnTheWebApp(_Page, unittest.TestCase):
         self.assertEqual(sent["neighborhood"]["visibility"], HIDDEN)
         self.assertEqual(sent["neighborhood"]["value"], self.canary["Ada"])
 
-    def test_a_change_goes_shown_or_hidden_first_and_saves_on_the_newer_copy(self):
-        """A change made on the profile sends its shown or hidden first, then saves its value on the copy Belong
-        answered with: a shown the person (or another window) has since changed can't come back with it (TRUST.md
-        #34)."""
+    def test_a_change_is_held_with_its_shown_or_hidden_and_saves_on_the_newer_copy(self):
+        """A change made on the profile is held with its shown or hidden, drawn on the newest copy Belong sends, and
+        Save sends both together on that copy: a shown the person (or another window) has since changed can't come
+        back with it (TRUST.md #34)."""
         view = copy.deepcopy(self.ada)
         newer = copy.deepcopy(view)
         for f in self.mine(newer)["draft"]["fields"]:
-            if f["key"] in ("city", "country"):  # city: this change; country: hidden meanwhile in another window
+            if f["key"] == "country":  # hidden meanwhile in another window
                 f["visibility"] = HIDDEN
         out = self.run_page(f"""
-  env.onAct = (name, body) => name === "visibility" ? {{ body: {{ phone: {json.dumps(newer)}, version: "v2" }} }} : {{}};
+  env.onAct = () => ({{}});
   env.click("row-{self.lid}"); await env.advance(50);
   env.click("w-{self.lid}-city"); await env.advance(10);
   env.type("edit-input", "Oslo"); env.click("vis-hidden"); await env.advance(10);
   env.click("edit-done"); await env.advance(50);
-  out.sent = env.calls.filter(c => ["/me/do/visibility", "/me/do/save_draft", "/me/do/submit"].includes(c.url)).map(c => [c.url, c.body]);""", view)
-        self.assertEqual([u for u, _ in out["sent"]], ["/me/do/visibility", "/me/do/save_draft"])
-        self.assertEqual(out["sent"][0][1]["visibility"], {"city": HIDDEN})
-        saved = {f["key"]: f for f in out["sent"][1][1]["draft"]["fields"]}
+  env.view = () => ({{ phone: {json.dumps(newer)}, version: "v2" }}); env.fire("focus"); await env.advance(6000);
+  env.click("save-{self.lid}"); await env.advance(50);
+  out.sent = env.calls.filter(c => ["/me/do/visibility", "/me/do/save_draft", "/me/do/save_profile", "/me/do/submit"].includes(c.url)).map(c => [c.url, c.body]);""", view)
+        self.assertEqual([u for u, _ in out["sent"]], ["/me/do/save_profile"])
+        body = out["sent"][0][1]
+        self.assertEqual((body["visibility"], body["confirmed"]), ({"city": HIDDEN}, []))
+        saved = {f["key"]: f for f in body["draft"]["fields"]}
         self.assertEqual((saved["city"]["value"], saved["city"]["visibility"]), ("Oslo", HIDDEN))
         self.assertEqual(saved["country"]["visibility"], HIDDEN)  # never the older shown
         self.assertEqual(saved["neighborhood"]["visibility"], HIDDEN)
+        base = {f["key"]: f for f in body["draft"]["base"]["fields"]}
+        self.assertEqual((base["city"]["value"], base["country"]["visibility"]), ("Bergen", HIDDEN))  # the newer copy
 
     def test_a_dating_draft_with_no_one_wanted_cant_start_matching(self):
         """The phone won't save a dating listing with no known gender wanted (TRUST.md #33): Start matching stays

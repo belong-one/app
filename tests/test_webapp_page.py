@@ -538,7 +538,6 @@ class TheDashboard(_Page, unittest.TestCase):
         self.assertEqual((out["c0"], out["c1"], out["c2"], out["reply"]), (1, 1, 1, 1))
         self.assertEqual((out["t0"], out["t1"], out["t2"]), (1, 1, 1))
 
-
     def test_the_phone_layout_at_375(self):
         out = self.run_page("""out.html = env.app();""", self.ada, width=375)
         html = out["html"]

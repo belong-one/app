@@ -665,6 +665,37 @@ class TheChat(_Page, unittest.TestCase):
                 self.assertFalse(out["tour"])
                 self.assertNotIn(self.canary["Bea"], html)
 
+    def test_a_reply_a_poll_brings_first_frees_the_composer_for_the_next_message(self):
+        # Belong keeps the message and answers it before the send's own answer comes back (a slow request): once a read
+        # has brought the reply, the next message goes at once, the same words or others, on every layout and chat
+        # style; the first one's late answer neither holds the next one back nor puts anything back in the box.
+        for width, style, second in ((1440, "hybrid", "What changed today?"), (375, "hybrid", "Show my receipts"),
+                                     (1440, "messenger", "Show my receipts"), (375, "messenger", "What changed today?")):
+            with self.subTest(width=width, style=style, second=second):
+                out = self.run_page(f"""
+  const stored = (f) => {{ const v = JSON.parse(JSON.stringify(env.view())); f(v.phone); v.version = "v" + Math.random(); return v; }};
+  env.onAct = (what, body) => {{
+    if (what !== "main_message") return {{}};
+    const kept = stored(p => {{ p.main_chat.push({{ from: "me", text: body.text }}); p.main_busy = true; }});
+    env.view = () => kept;
+    env.ctx.setTimeout(() => {{ const done = stored(p => {{ p.main_busy = false; p.main_chat.push({{ from: "agent", text: "Answered: " + body.text }}); }}); env.view = () => done; }}, 3000);
+    return {{ delay: 20000, get body() {{ return env.view(); }} }};   // its own answer, long after the reply is kept
+  }};
+  const sent = () => env.calls.filter(c => c.url === "/me/do/main_message").map(c => c.body.text);
+  env.type("comp-main", "What changed today?"); env.click("send-main"); await env.advance(8000);
+  out.reply = env.app().includes("Answered: What changed today?");
+  out.free = !env.el("send-main").hasAttribute("disabled");
+  env.type("comp-main", {json.dumps(second)}); env.click("send-main"); await env.advance(10);
+  out.sent = sent(); out.box = env.el("comp-main").value;
+  await env.advance(40000);
+  out.after = [env.el("comp-main").value, env.el("send-main").hasAttribute("disabled"), env.app().includes("Answered: " + {json.dumps(second)})];""",
+                                    self.ada, width=width, extra=f'env.storage.setItem("belong.chatStyle", {json.dumps(style)});')
+                self.assertTrue(out["reply"])
+                self.assertTrue(out["free"])
+                self.assertEqual(out["sent"], ["What changed today?", second])
+                self.assertEqual(out["box"], "")
+                self.assertEqual(out["after"], ["", False, True])
+
     def test_on_the_chat_the_rail_has_no_tabs_and_its_own_button_opens_the_menu(self):
         out = self.run_page("""out.before = env.app(); env.click("menu-btn"); await env.advance(10);
   out.items = [...env.ctx.document.querySelectorAll(".app-rail .menu [role=menuitem]")].map(b => b.id);

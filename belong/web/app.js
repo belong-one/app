@@ -355,6 +355,10 @@ const threadOf = i => i.thread || [];
 const mineInThread = id => { const i = F(id); return i ? threadOf(i).filter(m => m.mine).length : 0; };
 const mineInConcierge = () => conciergeLog().filter(m => m.from === "me").length;
 const stillSending = p => !!p && p.mine === p.count();
+// What holds the Concierge's composer: a message of theirs only until Belong's copy of it is there; from then on
+// Belong's own word on that turn (main_busy) does. A read can bring the reply before the send's own answer comes, and
+// the person may then write the next one at once, whatever it says.
+const mainHeld = () => !!(P && P.main_busy) || stillSending(ui.cSending) || assembling();
 const unread = i => { const t = threadOf(i), seen = ui.seen[i.intro_id]; return seen === undefined ? true : t.length > seen && !t[t.length - 1].mine; };
 const foundDot = i => unread(i) && (threadOf(i).length === 0 ? ui.seen[i.intro_id] === undefined : !threadOf(i)[threadOf(i).length - 1].mine);
 // Read but not answered: the last message in the chat is theirs.
@@ -401,8 +405,8 @@ function conciergeLog() {
   return out;
 }
 const agentLines = () => conciergeLog().filter(m => m.from !== "me" && m.from !== "change").length;
-const conciergeBusy = () => !!(P && (P.main_busy || ui.cSending || listings().some(l => l.agent_busy)));
-const updating = () => listings().some(l => l.agent_busy) && !(P && P.main_busy) && !ui.cSending;
+const conciergeBusy = () => !!(P && (P.main_busy || stillSending(ui.cSending) || listings().some(l => l.agent_busy)));
+const updating = () => listings().some(l => l.agent_busy) && !(P && P.main_busy) && !stillSending(ui.cSending);
 const conciergeUnread = () => ui.cSeen === null ? 0 : Math.max(0, agentLines() - ui.cSeen);
 const conciergeVisible = () => chatFirst() ? !ui.page : isDesk() ? (ui.nav === "belong" && (!ui.page || ui.page === "profile") && ui.concierge.open) : ui.phone.screen === "chat" && ui.phone.chat === "main";
 
@@ -1139,7 +1143,7 @@ function sayFixed(text, known) {
   ui.drafts.main = text; ui.filledPrompt = text;
   ui.focusNext = "comp-main"; ui.caretEnd = true;
   // Sent at once, as if typed and entered (the owner's choice); while a reply is still coming it waits in the box.
-  if ((P && P.main_busy) || ui.cSending || assembling()) render(); else sendConcierge();
+  if (mainHeld()) render(); else sendConcierge();
 }
 // The narrower badges a refusal of a name too broad offers, as buttons on that very reply (the agent's entry's choices,
 // each let through by the Warden): secondary, never coral; a tap asks for that badge (pickBadge).
@@ -1467,7 +1471,7 @@ function conciergeHtml() {
       <button class="icon-sq" id="c-min" aria-expanded="${C.open}" aria-label="${C.open ? "Minimize the Concierge" : "Open the Concierge"}" title="${C.open ? "Minimize" : "Open"}" data-act="c-min">${C.open ? DOWN : UP}</button></div>`;
   const ctx = cContext();
   const ctxRow = C.open && ctx ? `<div class="c-context" aria-live="polite"><span class="caption tertiary">Looking at</span><span class="c-ctx-chip" id="c-ctx">${esc(ctx.label)}</span></div>` : "";
-  const body = C.open ? `<div class="chat-pane" role="log" aria-live="polite" aria-label="Concierge" data-scroll="log-main" data-log>${conciergeBubbles()}</div>${ctxRow}${composerHtml("main", placeholderFor(ctx), !!(P && P.main_busy) || !!ui.cSending || assembling())}` : "";
+  const body = C.open ? `<div class="chat-pane" role="log" aria-live="polite" aria-label="Concierge" data-scroll="log-main" data-log>${conciergeBubbles()}</div>${ctxRow}${composerHtml("main", placeholderFor(ctx), mainHeld())}` : "";
   const st = [];
   if (!C.pinned && C.x != null) st.push(`left:${C.x}px`, `top:${C.y}px`, "right:auto", "bottom:auto");
   if (C.open && C.pinned && C.h) st.push(`height:${C.h}px`);
@@ -1818,7 +1822,7 @@ function chatHtml() {
     ? `<div class="chat-col chat-page" data-scroll="chat-page"><div class="group-head"><button class="btn ghost sm" id="page-back" aria-label="Back" data-act="page-back"><span class="back-chev" aria-hidden="true"></span></button>
         <h2 class="heading-s" id="h-page" tabindex="-1">${PAGE_TITLES[ui.page] || ""}</h2></div>${pageHtml(ui.page)}</div>`
     : `<div class="chat-col"><div class="chat-pane" role="log" aria-live="polite" aria-label="Your agent" data-scroll="log-main" data-log>${conciergeBubbles()}</div>
-        ${composerHtml("main", "Message", !!(P && P.main_busy) || !!ui.cSending || assembling())}</div>${sideOn() ? sideHtml() || promptsHtml() : ""}`;
+        ${composerHtml("main", "Message", mainHeld())}</div>${sideOn() ? sideHtml() || promptsHtml() : ""}`;
   const chat = `<div class="chat-app cs-${look[0]}${look[2] ? " " + look[2] : ""}">${top}<main class="chat-main" id="chat-main">${body}</main></div>`;
   return (desk ? `<div class="desk-shell">${appRail()}${chat}</div>` : chat) + dialogHtml();
 }
@@ -1829,7 +1833,7 @@ function phoneHtml() {
       const ctx = cContext();
       const head = `<div class="thread-head"><button class="btn ghost sm back" id="back-btn" aria-label="Back" data-act="phone-back"><span class="back-chev" aria-hidden="true"></span></button>${agentAvatar(true)}
         <div class="grow"><span class="heading-s text-ai">Concierge</span>${ui.drafting ? `<span class="caption secondary">Your profile appears once the Concierge knows what you're looking for and where.</span>` : ctx ? `<span class="caption secondary">Looking at ${esc(ctx.label)}</span>` : ""}</div></div>`;
-      return `<div class="phone-app"><div class="pscreen flush" data-pane="phone"><div class="thread concierge">${head}<div class="chat-pane" role="log" aria-live="polite" aria-label="Concierge" data-scroll="log-main" data-log>${conciergeBubbles()}</div>${composerHtml("main", placeholderFor(ctx), !!(P && P.main_busy) || !!ui.cSending || assembling())}</div></div>${dialogHtml()}</div>`;
+      return `<div class="phone-app"><div class="pscreen flush" data-pane="phone"><div class="thread concierge">${head}<div class="chat-pane" role="log" aria-live="polite" aria-label="Concierge" data-scroll="log-main" data-log>${conciergeBubbles()}</div>${composerHtml("main", placeholderFor(ctx), mainHeld())}</div></div>${dialogHtml()}</div>`;
     }
     const i = F(Ph.chat);
     if (i) return `<div class="phone-app"><div class="pscreen flush" data-pane="phone">${threadHtml(i, "phone")}</div>${dialogHtml()}</div>`;
@@ -2066,20 +2070,23 @@ function openConcierge() {
 }
 async function sendConcierge() {
   const text = (ui.drafts.main || "").trim();
-  if (!text || (P && P.main_busy) || ui.cSending || assembling()) { const el = $("comp-main"); if (el && el.focus) el.focus(); return; }
+  if (!text || mainHeld()) { const el = $("comp-main"); if (el && el.focus) el.focus(); return; }
   const ctx = cContext(), before = ((P && P.main_chat) || []).length;
-  ui.drafts.main = ""; ui.filledPrompt = null; ui.cSending = { text, mine: mineInConcierge(), count: mineInConcierge }; ui.focusNext = "comp-main"; ui.toBottom = true; render();
+  // (this message's own: a later one may be on its way by the time this one's answer comes, and keeps its own)
+  const sending = { text, mine: mineInConcierge(), count: mineInConcierge };
+  ui.drafts.main = ""; ui.filledPrompt = null; ui.cSending = sending; ui.focusNext = "comp-main"; ui.toBottom = true; render();
   const mine = epoch;
   // A detail hidden on a profile and not on the draft yet goes first, so the agent never works from a part shown that
   // they hid; if one doesn't go, the message isn't sent and comes back in the box.
   if (!await sendHides()) {
     if (mine !== epoch) return;
-    ui.cSending = null; ui.drafts.main = joinTyped(text, ui.drafts.main); render(); return;
+    if (ui.cSending === sending) ui.cSending = null;
+    ui.drafts.main = joinTyped(text, ui.drafts.main); render(); return;
   }
   if (mine !== epoch) return;
   const out = await act("main_message", { text, context: ctx ? ctx.id : null }, { turn: true });
   if (mine !== epoch) return;
-  ui.cSending = null;
+  if (ui.cSending === sending) ui.cSending = null;
   // A listing with no profile yet is on screen only while it is being drafted: whenever this reply started one
   // (whatever was open, nothing included), the page follows it, unless it is already drafting another.
   if (out && !chatFirst() && !(ui.drafting && ui.drafting.lid)) {
@@ -2092,7 +2099,8 @@ async function sendConcierge() {
   }
   // Nothing typed is ever lost: a message that didn't go comes back above what was typed meanwhile, and words held aside
   // for a suggestion (fillPrompt) come back once it is sent, after anything typed meanwhile.
-  if (!out) ui.drafts.main = joinTyped(text, ui.drafts.main);
+  // (one Belong already has, which a read brought back, went: it never comes back in the box)
+  if (!out) { if (stillSending(sending)) ui.drafts.main = joinTyped(text, ui.drafts.main); }
   else if (ui.heldMain) { ui.drafts.main = joinTyped(ui.drafts.main, ui.heldMain); ui.caretEnd = true; ui.heldMain = null; }
   checkDrafting(); ui.focusNext = "comp-main"; render();
 }

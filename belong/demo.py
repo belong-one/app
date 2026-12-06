@@ -111,7 +111,7 @@ from .matching.contract import FollowUp, Proposal
 from .matching.hybrid import JudgeWaiting, LLMMatcher
 from .matching.intent import parse_intent
 from .matching.matcher import Bounds
-from .matchmaker_openai import FORMATS as JUDGE_FORMATS, JudgeUnavailable, OpenAIEmbedder, OpenAIJudge
+from .matchmaker_openai import FAILURE_STATUS, FAILURE_WORDS, FORMATS as JUDGE_FORMATS, JudgeUnavailable, OpenAIEmbedder, OpenAIJudge
 from .vector_store import CompactVectors
 from .schema import (AGE_BANDS, ASK_FIRST, AVATAR_STYLES, DOORS, SIGN_UP_DOORS, SIGN_UP_DOORS_WITHOUT_TEXTS, FIELD_REGISTRY, FOLLOWUP_MENU, GENDERS, HIDDEN, K_CROWD, MATCH_KINDS, MAX_LISTINGS_PER_OWNER,
                      INFO_ITEMS_MAX, OPPORTUNITIES_MAX, SHOWN, Field, Listing, Person, age_band_index, age_band_on, age_facts, age_span_choice, birthday_problem, canonical,
@@ -929,9 +929,9 @@ def _bare_answer(text) -> bool:
 MATCH_STOPPED = ("board not real: listings with no account here", "board not real: synthetic people on the board",
                  "board not real: a simulated person is taken over", "no listing to match", "matching off",
                  "judge resting", "embedder resting")
-# The shape of a Matchmaker AI client's error the admin panel shows: its own fixed words (matchmaker_openai._Failure),
-# lowercase words and at most a three-digit status. Anything else is shown only as ERROR_NOT_SHOWN.
-_ADMIN_ERROR = re.compile(r"[a-z][a-z ']{0,78}(?: [0-9]{3})?")
+# A Matchmaker AI client's error the admin panel shows: exactly one of its own fixed words (matchmaker_openai.FAILURE_WORDS,
+# or FAILURE_STATUS and a three-digit status). Anything else is shown only as ERROR_NOT_SHOWN.
+_ADMIN_ERROR = re.compile("|".join(map(re.escape, FAILURE_WORDS)) + "|" + re.escape(FAILURE_STATUS) + "[0-9]{3}")
 ERROR_NOT_SHOWN = "an error not shown"
 _ADMIN_TIME = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?Z?")
 _ADMIN_MODEL = re.compile(r"[A-Za-z0-9 .,:/_()-]{1,160}")

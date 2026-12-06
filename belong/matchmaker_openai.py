@@ -146,6 +146,12 @@ class JudgeUnavailable(Exception):
 
 
 RESTING = "resting after a failure"  # why a call made while the client rests gets no answer
+# Every reason a call gets no answer (_Failure.why), all fixed words: these, or "the server answered " and a three-digit
+# HTTP status. Nothing a request or an answer carried is ever one (staff's admin panel shows only these: demo.py).
+FAILURE_WORDS = (RESTING, "no answer", "refused before sending again", "refused before sending", "not a request",
+                 "the key was rejected", "the model or endpoint wasn't found", "the server refused the request",
+                 "no connection or no answer in time", "unreadable answer", "the model refused")
+FAILURE_STATUS = "the server answered "
 
 
 class _Failure(Exception):

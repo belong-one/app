@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -395,6 +396,16 @@ class AdminMatching(unittest.TestCase):
                 self.assertRegex(k, r"^[a-z_]+$")
                 self.assertIs(type(n), int)
 
+    def assertNoCanary(self, state, canaries):
+        """No canary anywhere in the JSON, keys included, in any case (a count under a lowercased name is a leak too)."""
+        blob = json.dumps(state).lower()
+        for canary in canaries:
+            self.assertNotIn(canary.lower(), blob)
+
+    def assertNoWord(self, state, word):
+        """A short canary (a name that is also part of ordinary words) as a whole word, in any case."""
+        self.assertNotRegex(json.dumps(state), r"(?i)\b" + re.escape(word) + r"\b")
+
     def test_counts_and_fixed_words_only_never_a_person(self):
         from tests.helpers import climbers
 
@@ -411,10 +422,10 @@ class AdminMatching(unittest.TestCase):
         self.assertIsNone(m["stopped"])
         self.assertIsNotNone(m["last_run_at"])
         self.assertTrue(m["decided"])
-        blob = json.dumps(s.admin_state())
-        for canary in ("Yuki", "Ren", "Osaka", "bouldering", "ramen", "jazz", "Buddhist", "ADHD",
-                       *[l.id for st in s.slots.values() for l in st.listings], *list(s.personas)[:20]):
-            self.assertNotIn(canary, blob)
+        self.assertNoCanary(s.admin_state(), ("Yuki", "Osaka", "bouldering", "ramen", "jazz", "Buddhist", "ADHD",
+                                              *[l.id for st in s.slots.values() for l in st.listings],
+                                              *list(s.personas)[:20]))
+        self.assertNoWord(s.admin_state(), "Ren")
 
     def test_a_failing_judge_shows_resting_and_its_status_and_the_server_says_so_once(self):
         import contextlib
@@ -447,15 +458,39 @@ class AdminMatching(unittest.TestCase):
         m = s.admin_state()["matching"]
         self.assertFalse(m["judge"]["resting"])
         self.assertNotEqual(m["stopped"], "judge resting")
-        for canary in ("Yuki", "Ren", "Osaka", "ramen"):
-            self.assertNotIn(canary, json.dumps(m))
+        self.assertNoCanary(m, ("Yuki", "Osaka", "ramen"))
+        self.assertNoWord(m, "Ren")
 
     def test_an_error_not_in_the_clients_own_words_is_never_shown(self):
         from belong.demo import ERROR_NOT_SHOWN, _admin_model
-        for text in ("Yuki said 'meet in Osaka'", "the server answered 503 for Yuki", "Bea@example.com"):
+        for text in ("Yuki said 'meet in Osaka'", "the server answered 503 for Yuki", "Bea@example.com", "yuki",
+                     "meet in osaka", "the server answered 50"):
             self.assertEqual(_admin_model({"model": "x", "last_error": text})["last_error"], ERROR_NOT_SHOWN)
         self.assertEqual(_admin_model({"model": "x", "last_error": "the key was rejected"})["last_error"],
                          "the key was rejected")
+
+    def test_every_reason_the_client_gives_is_one_the_panel_knows(self):
+        """Each _Failure the Matchmaker AI's client raises is a literal in FAILURE_WORDS or the status line, so the
+        panel's exact check (demo._ADMIN_ERROR) shows it, and nothing else could get through."""
+        import ast
+        import inspect
+        from belong import matchmaker_openai as mo
+        from belong.demo import _ADMIN_ERROR
+        calls = [n for n in ast.walk(ast.parse(inspect.getsource(mo))) if isinstance(n, ast.Call)
+                 and getattr(n.func, "id", None) == "_Failure"]
+        self.assertTrue(calls)
+        for call in calls:
+            why = call.args[0]
+            if isinstance(why, ast.Constant):
+                self.assertIn(why.value, mo.FAILURE_WORDS)
+            elif isinstance(why, ast.Name):
+                self.assertIn(why.id, ("RESTING", "why"))
+            else:  # the one f-string: the status line
+                self.assertIsInstance(why, ast.JoinedStr)
+                self.assertEqual(why.values[0].value, mo.FAILURE_STATUS)
+                self.assertEqual(len(why.values), 2)
+        for words in mo.FAILURE_WORDS:
+            self.assertTrue(_ADMIN_ERROR.fullmatch(words))
 
     def test_a_stopped_run_shows_why_in_fixed_words(self):
         import contextlib
@@ -476,9 +511,7 @@ class AdminMatching(unittest.TestCase):
         self.check_shape(m)
         self.assertEqual(m["stopped"], "board not real: listings with no account here")
         self.assertIsNotNone(m["stopped_at"])
-        blob = json.dumps(s.admin_state())
-        for canary in ("Odile", "chess", lid, "p990002"):
-            self.assertNotIn(canary, blob)
+        self.assertNoCanary(s.admin_state(), ("Odile", "chess", lid, "p990002"))
 
 
 class AdminServer(unittest.TestCase):

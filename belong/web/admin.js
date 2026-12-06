@@ -110,11 +110,12 @@ function render(state) {
     ? block("Kept accounts", state.stored) + paid + block("Simulated people", state.counts)
     : block("Accounts", state.counts);
   $("matchmaker").textContent = state.matchmaker || "";
-  $("matching-health").innerHTML = state.matching ? matchingRows(state.matching) : "";
+  $("matching-health").replaceChildren(...(state.matching ? matchingRows(state.matching) : []));
 }
 
 // How matching is doing (DemoSession.admin_matching): whether it is stopped and why, the last run, how pairs were
-// decided, and each model's state. The server sends only counts, model names, fixed words and times.
+// decided, and each model's state. The server sends only counts, model names, fixed words and times; every value is
+// set as text, never as markup.
 const STOPPED_LABELS = {"board not real: listings with no account here": "Stopped: listings on the board have no account here",
                         "board not real: synthetic people on the board": "Stopped: synthetic people are on the board",
                         "board not real: a simulated person is taken over": "Stopped: a simulated person is taken over",
@@ -122,22 +123,25 @@ const STOPPED_LABELS = {"board not real: listings with no account here": "Stoppe
                         "judge resting": "Waiting: the judge is resting after an error",
                         "embedder resting": "Waiting: the embedder is resting after an error"};
 const when = t => t ? new Date(t.endsWith("Z") ? t : t + "Z").toLocaleString("en-US") : "Not yet";
+const label = k => { const t = k.replace(/_/g, " "); return t.charAt(0).toUpperCase() + t.slice(1); };
 function matchingRows(m) {
-  const row = (k, v) => `<dt>${esc(k)}</dt><dd>${esc(fmt(v))}</dd>`;
-  const head = t => `<dt class="head">${esc(t)}</dt>`;
-  const counts = (title, obj) => obj && Object.keys(obj).length
-    ? head(title) + Object.entries(obj).map(([k, n]) => typeof n === "number" ? row(k.replace(/_/g, " "), n) : "").join("") : "";
-  const model = (title, c) => !c ? "" : head(title) + (c.model ? row("Model", c.model) : "") +
-    row("Requests out", c.requests_out ?? 0) + row("Refused by the Warden", c.refused ?? 0) +
-    row("Resting", c.resting ? "Yes" : "No") +
-    (c.last_error ? row("Last error", c.last_error + (c.last_status ? ` (status ${c.last_status})` : "")) : "") +
-    Object.entries(c.usage || {}).map(([k, n]) => row(k.replace(/_/g, " "), n)).join("");
+  const el = (tag, text, cls) => { const e = document.createElement(tag); e.textContent = text; if (cls) e.className = cls; return e; };
+  const row = (k, v) => [el("dt", k), el("dd", fmt(v))];
+  const head = t => [el("dt", t, "head")];
+  const counts = (title, obj) => {
+    const items = Object.entries(obj || {}).filter(([, n]) => typeof n === "number");
+    return items.length ? [...head(title), ...items.flatMap(([k, n]) => row(label(k), n))] : [];
+  };
+  const model = (title, c) => !c ? [] : [...head(title), ...(c.model ? row("Model", c.model) : []),
+    ...row("Requests out", c.requests_out ?? 0), ...row("Refused by the Warden", c.refused ?? 0),
+    ...row("Resting", c.resting ? "Yes" : "No"),
+    ...(c.last_error ? row("Last error", label(c.last_error) + (c.last_status ? ` (status ${c.last_status})` : "")) : []),
+    ...counts("Tokens and calls", c.usage).slice(1)];
   const judge = m.judge ? {...m.judge, requests_out: m.requests_out, refused: m.refused} : null;
-  return head("Status") + row("Matching", m.stopped ? (STOPPED_LABELS[m.stopped] || m.stopped) : "Running") +
-    (m.stopped_at ? row("Stopped at", when(m.stopped_at)) : "") + row("Last run", when(m.last_run_at)) +
-    counts("Last run", Object.fromEntries(Object.entries(m.last_run || {}).filter(([, n]) => typeof n === "number"))) +
-    counts("Dropped from answers", (m.last_run || {}).dropped) + counts("Pairs by how decided", m.decided) +
-    model("Judge", judge) + model("Embedder", m.embedder);
+  return [...head("Status"), ...row("Matching", m.stopped ? (STOPPED_LABELS[m.stopped] || m.stopped) : "Running"),
+    ...(m.stopped_at ? row("Stopped at", when(m.stopped_at)) : []), ...row("Last run", when(m.last_run_at)),
+    ...counts("Last run's counts", m.last_run), ...counts("Dropped from answers", (m.last_run || {}).dropped),
+    ...counts("Pairs by how decided", m.decided), ...model("Judge", judge), ...model("Embedder", m.embedder)];
 }
 
 function say(text, error) {

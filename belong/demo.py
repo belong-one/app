@@ -111,7 +111,7 @@ from .matching.contract import FollowUp, Proposal
 from .matching.hybrid import JudgeWaiting, LLMMatcher
 from .matching.intent import parse_intent
 from .matching.matcher import Bounds
-from .matchmaker_openai import JudgeUnavailable, OpenAIEmbedder, OpenAIJudge
+from .matchmaker_openai import FAILURE_STATUS, FAILURE_WORDS, FORMATS as JUDGE_FORMATS, JudgeUnavailable, OpenAIEmbedder, OpenAIJudge
 from .vector_store import CompactVectors
 from .schema import (AGE_BANDS, ASK_FIRST, AVATAR_STYLES, DOORS, SIGN_UP_DOORS, SIGN_UP_DOORS_WITHOUT_TEXTS, FIELD_REGISTRY, FOLLOWUP_MENU, GENDERS, HIDDEN, K_CROWD, MATCH_KINDS, MAX_LISTINGS_PER_OWNER,
                      INFO_ITEMS_MAX, OPPORTUNITIES_MAX, SHOWN, Field, Listing, Person, age_band_index, age_band_on, age_facts, age_span_choice, birthday_problem, canonical,
@@ -925,6 +925,46 @@ def _bare_answer(text) -> bool:
     return bool(words) and all(w in _BARE_WORDS for w in words) and agent.yes_or_no(text) is not None
 
 
+# Why matching is stopped, as staff's admin panel says it (DemoSession.admin_matching): fixed words only.
+MATCH_STOPPED = ("board not real: listings with no account here", "board not real: synthetic people on the board",
+                 "board not real: a simulated person is taken over", "no listing to match", "matching off",
+                 "judge resting", "embedder resting")
+# A Matchmaker AI client's error the admin panel shows: exactly one of its own fixed words (matchmaker_openai.FAILURE_WORDS,
+# or FAILURE_STATUS and a three-digit status). Anything else is shown only as ERROR_NOT_SHOWN.
+_ADMIN_ERROR = re.compile("|".join(map(re.escape, FAILURE_WORDS)) + "|" + re.escape(FAILURE_STATUS) + "[0-9]{3}")
+ERROR_NOT_SHOWN = "an error not shown"
+_ADMIN_TIME = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?Z?")
+_ADMIN_MODEL = re.compile(r"[A-Za-z0-9 .,:/_()-]{1,160}")
+
+
+def _admin_int(n) -> int:
+    return n if type(n) is int else 0
+
+
+def _admin_counts(d) -> dict:
+    """Only the whole-number counts of a dict, under keys that are fixed words."""
+    return {k: n for k, n in (d or {}).items() if type(k) is str and re.fullmatch(r"[a-z_]{1,40}", k) and type(n) is int}
+
+
+def _admin_time(t):
+    return t if isinstance(t, str) and _ADMIN_TIME.fullmatch(t) else None
+
+
+def _admin_model(m: dict) -> dict:
+    """A Matchmaker AI client's state for the admin panel: its model, token counts, resting, and the last error."""
+    error = m.get("last_error") or ""
+    model = m.get("model")
+    out = {"model": model if isinstance(model, str) and _ADMIN_MODEL.fullmatch(model) else "",
+           "usage": _admin_counts(m.get("usage")),
+           "resting": m.get("resting") is True,
+           "last_error": error if isinstance(error, str) and (not error or _ADMIN_ERROR.fullmatch(error))
+           else ERROR_NOT_SHOWN,
+           "last_status": _admin_int(m.get("last_status"))}
+    if m.get("format") in JUDGE_FORMATS:
+        out["format"] = m["format"]
+    return out
+
+
 class DemoSession:
     def __init__(self, seed: int = 7, agent="auto", people: int = 300, matchmaker="auto", wall=None, store=None,
                  account_key: bytes = None, verify: bool = None, real: bool = False,
@@ -1178,8 +1218,16 @@ class DemoSession:
     def _off_lock(self, fn, screen=None) -> _OffLock:
         """The judge or embedder as the demo calls it (off the session lock), behind the Warden's check (screen:
         _judge_screen for the judge, _embed_screen for the embedder)."""
+        if isinstance(fn, (OpenAIJudge, OpenAIEmbedder)) and fn.on_health is None:
+            fn.on_health = self._health_line
         return _OffLock(fn, self._judge_answered, lambda: self.run_inline, screen=screen or self._judge_screen,
                         lock=self.lock, board=self._board_now)
+
+    @staticmethod
+    def _health_line(line: str) -> None:
+        """The Matchmaker AI's judge or embedder started resting after an error, or answers again: one line on the
+        server's error output (where "Matching stopped" goes), in its client's fixed words, never a request's contents."""
+        print(line, file=sys.stderr, flush=True)
 
     def _board_now(self) -> tuple:
         """Which board a Warden refusal of a request to the Matchmaker AI was made against (_OffLock): the session's
@@ -1381,6 +1429,9 @@ class DemoSession:
         self.last_proposals = []
         self.last_proposals_at = 0  # the board change the last proposals were made on
         self.last_run = None  # demo time the Matchmaker last ran (it runs on its own when something changes)
+        # Why the last attempt at a run stopped before it began (match_begin), in fixed words (MATCH_STOPPED), and when
+        # (the session's clock); None once a run begins. Staff's admin panel shows it (admin_state's "matching").
+        self.match_stopped, self.match_stopped_at = None, None
         self.changes = 0  # goes up with every action anyone takes (the server counts them)
         # Held back by the Warden: not sent again until something changes, so a stuck pair doesn't
         # add receipts every few seconds. pair -> (versions, failed checks, when)
@@ -1586,10 +1637,42 @@ class DemoSession:
         """The admin panel (presenter only): every number in plans.NUMBERS with its range, and counts of accounts by
         door, by plan and verified or not (count_accounts: this session's, or the counts given, which the server makes),
         and what runs the matching in fixed words (_matchmaker_label: the Matchmaker AI's models, or that matching is
-        off). Counts only, never a name, an id or a person."""
+        off) with how it is doing (admin_matching). Counts only, never a name, an id or a person."""
         return {"numbers": dict(self.plan_numbers), "matchmaker": self._matchmaker_label(),
+                "matching": self.admin_matching(),
                 "ranges": {k: {"default": d, "min": lo, "max": hi} for k, (d, lo, hi) in plans.NUMBERS.items()},
                 "counts": counts if counts is not None else self.count_accounts(self.account_rows())}
+
+    def admin_matching(self) -> dict:
+        """How matching is doing, for staff's admin panel (admin_state), from matchmaker_state rebuilt key by key so
+        nothing else can come along: whether the Matchmaker AI is on; when the last run began; whether matching is
+        stopped and why, in fixed words (MATCH_STOPPED); the last run's counts and how each pair was decided, by fixed
+        word; requests out and requests the Warden's check refused; and for the judge and the embedder their model,
+        token counts, whether resting after an error, and the last error in the client's fixed words with its HTTP
+        status. Only counts, model names, fixed words and times: never a name, an id, a listing's text or a request."""
+        state = self.matchmaker_state()
+        out = {"ai": bool(state["ai"]), "last_run_at": _admin_time(self.last_run),
+               "stopped": None, "stopped_at": None,
+               "last_run": {**_admin_counts(state["last_run"]),
+                            **({"dropped": _admin_counts(state["last_run"]["dropped"])}
+                               if isinstance(state["last_run"].get("dropped"), dict) else {})},
+               "decided": _admin_counts(state["decided"]),
+               "requests_out": _admin_int(state.get("requests_out")), "refused": _admin_int(state.get("refused"))}
+        if "model" in state:
+            out["judge"] = _admin_model(state)
+        if isinstance(state.get("embedder"), dict):
+            e = state["embedder"]
+            out["embedder"] = {"requests_out": _admin_int(e.get("requests_out")), "refused": _admin_int(e.get("refused")),
+                               **(_admin_model(e) if "model" in e else {})}
+        if self.match_stopped in MATCH_STOPPED:
+            out["stopped"], out["stopped_at"] = self.match_stopped, _admin_time(self.match_stopped_at)
+        elif not out["ai"]:
+            out["stopped"] = "matching off"
+        elif out.get("judge", {}).get("resting"):
+            out["stopped"] = "judge resting"
+        elif out.get("embedder", {}).get("resting"):
+            out["stopped"] = "embedder resting"
+        return out
 
     def set_plan_numbers(self, changes) -> list:
         """The admin panel's change to the numbers (plans.validated: all of them checked, or none changed). Each
@@ -5175,18 +5258,22 @@ class DemoSession:
         try:
             self.refresh_age_bands()
             if not self._board_is_real():
+                self.match_stopped, self.match_stopped_at = self._board_not_real_why(), self.clock.now()
                 self.match_lock.release()
                 return None
             focus = self._focus_listing_ids()
             if not focus:
+                self.match_stopped, self.match_stopped_at = "no listing to match", self.clock.now()
                 raise DemoError("Neither phone has a listing yet.")
             self._advance_demo_clock(quiet)
             self.refresh_age_bands()  # a run that crosses 1 January matches in the new year
             focus = self._focus_listing_ids()  # (a listing the new year's re-check refused is off the board)
             if not focus:
+                self.match_stopped, self.match_stopped_at = "no listing to match", self.clock.now()
                 self.match_lock.release()
                 return None
             self.last_run = self.clock.now()
+            self.match_stopped, self.match_stopped_at = None, None
             matcher = self.matcher
             clients = [c for c in (getattr(matcher, "judge", None), getattr(matcher, "embedder", None)) if c is not None]
             off = bool(off_lock) and isinstance(matcher, LLMMatcher) \
@@ -5338,6 +5425,14 @@ class DemoSession:
                   flush=True)
             return False
         return True
+
+    def _board_not_real_why(self) -> str:
+        """Why _board_is_real failed, in fixed words (MATCH_STOPPED): what stopped the run, never whose listing."""
+        if getattr(self, "take_overs", {}):
+            return "board not real: a simulated person is taken over"
+        if self.personas:
+            return "board not real: synthetic people on the board"
+        return "board not real: listings with no account here"
 
     def _advance_demo_clock(self, quiet: bool) -> None:
         """The demo's simulated clock moves on with each run (ten minutes, or an hour on demand), so a short visit shows

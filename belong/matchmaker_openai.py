@@ -145,6 +145,15 @@ class JudgeUnavailable(Exception):
     for a later run."""
 
 
+RESTING = "resting after a failure"  # why a call made while the client rests gets no answer
+# Every reason a call gets no answer (_Failure.why), all fixed words: these, or "the server answered " and a three-digit
+# HTTP status. Nothing a request or an answer carried is ever one (staff's admin panel shows only these: demo.py).
+FAILURE_WORDS = (RESTING, "no answer", "refused before sending again", "refused before sending", "not a request",
+                 "the key was rejected", "the model or endpoint wasn't found", "the server refused the request",
+                 "no connection or no answer in time", "unreadable answer", "the model refused")
+FAILURE_STATUS = "the server answered "
+
+
 class _Failure(Exception):
     """Why one call got no answer. retry: another attempt may pass (wait: the server's Retry-After); rest: how long
     the judge rests if the call ends on it (0 for what concerns this request only)."""
@@ -245,6 +254,8 @@ class _Client:
     OpenAI's own host), the timeout, one HTTP call and how its failures are read (_post_once), retries with backoff (_retrying), the
     rest after a failure, and the record of every request exactly as it went out (_keep)."""
 
+    KIND = "client"  # what on_health's lines call it
+
     def _setup(self, url, url_env: str, default_url: str, api_key, timeout, retries, post, sleep, clock, screen,
                key_env: str = "BELONG_MATCHMAKER_KEY"):
         env = os.environ
@@ -269,8 +280,12 @@ class _Client:
         self._post = post if post is not None else _http_post  # read now: the tests replace it
         self._sleep, self._clock, self._screen = sleep, clock, screen
         self._resting_until = None
+        self._rested = False  # rested after a failure and hasn't answered since (what on_health is told)
+        # Told, in fixed words, when the client starts resting after a failure and when it answers again (the server
+        # puts it on its error output): never a request's contents. None: nobody is told.
+        self.on_health = None
         self.log = deque(maxlen=LOG_KEPT)
-        self.sent, self.sent_dropped, self.last_error = [], 0, ""
+        self.sent, self.sent_dropped, self.last_error, self.last_status = [], 0, "", 0
         self._kept_lock = threading.Lock()  # sent and what goes with it change together (kept)
 
     def _headers(self) -> dict:
@@ -358,7 +373,7 @@ class _Client:
         self.usage["calls"] += 1
         try:
             if self._resting_until is not None and started < self._resting_until:
-                raise _Failure("resting after a failure")
+                raise _Failure(RESTING)
             self._resting_until = None
             if type(request) is not dict:
                 raise _Failure("not a request")
@@ -378,9 +393,13 @@ class _Client:
         except _Failure as f:
             self.usage["failed"] += 1
             entry.update(why=f.why, status=f.status)
-            self.last_error = f.why
+            if f.why != RESTING:  # a call refused while resting keeps the error that started the rest on record
+                self.last_error, self.last_status = f.why, f.status
             if f.rest:
                 self._resting_until = self._clock() + f.rest
+                if not self._rested:
+                    self._rested = True
+                    self._tell(f"resting after an error: {f.why}" + (f" (status {f.status})" if f.status else ""))
             raise JudgeUnavailable(f.why) from None
         finally:
             entry["seconds"] = round(self._clock() - started, 3)
@@ -388,7 +407,18 @@ class _Client:
             self.log.append(entry)
         self.usage["answered"] += 1
         entry["outcome"] = "answered"
+        if self._rested:
+            self._rested = False
+            self._tell("answering again")
         return answer
+
+    def _tell(self, what: str) -> None:
+        """One line in fixed words for on_health (who this is, then what happened): never a request's contents."""
+        if self.on_health is not None:
+            try:
+                self.on_health(f"Matchmaker AI {self.KIND} {what}.")
+            except Exception:
+                pass
 
 
 class OpenAIJudge(_Client):
@@ -397,7 +427,10 @@ class OpenAIJudge(_Client):
 
     Records (in memory): usage (calls, answered, failed, retries, and the server's token counts), log (each call: its
     outcome, why in fixed words, attempts, response format, status, seconds and tokens; never listing text), sent
-    (every request as it went out, at most SENT_KEPT; older ones counted in sent_dropped), last_error."""
+    (every request as it went out, at most SENT_KEPT; older ones counted in sent_dropped), last_error and
+    last_status (the HTTP status of the last failure, 0 for none)."""
+
+    KIND = "judge"
 
     def __init__(self, url: str = None, api_key: str = None, model: str = None, timeout: float = None,
                  retries: int = RETRIES, post=None, sleep=time.sleep, clock=time.monotonic, screen=None):
@@ -549,7 +582,7 @@ class OpenAIJudge(_Client):
         return {"model": self.describe(), "models_used": dict(self.models_used),
                 "routes": [dict(r) for r in self._routes],
                 "format": self.response_format, "usage": dict(self.usage),
-                "last_error": self.last_error,
+                "last_error": self.last_error, "last_status": self.last_status,
                 "resting": self._resting_until is not None and self._clock() < self._resting_until}
 
 
@@ -563,6 +596,8 @@ class OpenAIEmbedder(_Client):
     judge's BELONG_MATCHMAKER_KEY. When the judge is on another server (BELONG_MATCHMAKER_URL) and no endpoint is
     named for the embedder (url, BELONG_EMBEDDINGS_URL), there is none (JudgeUnavailable): listing text never goes to
     OpenAI by default when the operator chose another server. The model is models.embedding_model."""
+
+    KIND = "embedder"
 
     def __init__(self, url: str = None, api_key: str = None, model: str = None, timeout: float = None,
                  retries: int = RETRIES, post=None, sleep=time.sleep, clock=time.monotonic, screen=None):
@@ -628,4 +663,4 @@ class OpenAIEmbedder(_Client):
     def state(self) -> dict:
         """For the presenter: which model, token usage, the last error, whether resting."""
         return {"model": self.describe(), "usage": dict(self.usage), "last_error": self.last_error,
-                "resting": self._resting_until is not None and self._clock() < self._resting_until}
+                "last_status": self.last_status, "resting": self._resting_until is not None and self._clock() < self._resting_until}

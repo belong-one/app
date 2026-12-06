@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -348,7 +349,7 @@ class AdminNumbers(unittest.TestCase):
         by_text(s, "B", name="Odile")
         s.subscribe("A")
         state = s.admin_state()
-        self.assertEqual(set(state), {"numbers", "ranges", "counts", "matchmaker"})
+        self.assertEqual(set(state), {"numbers", "ranges", "counts", "matchmaker", "matching"})
         self.assertEqual(state["matchmaker"], "Matchmaker AI: a stand-in judge (no model)")  # fixed words, no data
         c = state["counts"]
         self.assertEqual(set(c), {"accounts", "by_door", "by_plan", "verified", "not_verified"})
@@ -363,6 +364,154 @@ class AdminNumbers(unittest.TestCase):
             self.assertNotIn(who, blob)
         for v in c["by_door"].values():
             self.assertIsInstance(v, int)
+
+
+class AdminMatching(unittest.TestCase):
+    """How matching is doing, on staff's admin panel (DemoSession.admin_matching, TRUST.md #74): counts, model names,
+    fixed words and times only, never anything about a person; a judge resting after an error and a stopped run say so,
+    and the server's error output gets one line in fixed words when a judge starts resting and when it answers again."""
+
+    ALLOWED = {"ai": bool, "last_run_at": (str, type(None)), "stopped": (str, type(None)),
+               "stopped_at": (str, type(None)), "last_run": dict, "decided": dict, "requests_out": int, "refused": int,
+               "judge": dict, "embedder": dict}
+    MODEL = {"model": str, "usage": dict, "resting": bool, "last_error": str, "last_status": int, "format": str,
+             "requests_out": int, "refused": int}
+
+    def check_shape(self, m):
+        from belong.demo import MATCH_STOPPED
+        self.assertLessEqual(set(m), set(self.ALLOWED))
+        for k, v in m.items():
+            self.assertIsInstance(v, self.ALLOWED[k], k)
+        self.assertIn(m["stopped"], (None, *MATCH_STOPPED))
+        counts = [m["decided"], {k: v for k, v in m["last_run"].items() if k != "dropped"},
+                  m["last_run"].get("dropped", {})]
+        for part in ("judge", "embedder"):
+            if part in m:
+                self.assertLessEqual(set(m[part]), set(self.MODEL))
+                for k, v in m[part].items():
+                    self.assertIsInstance(v, self.MODEL[k], k)
+                counts.append(m[part].get("usage", {}))
+        for c in counts:
+            for k, n in c.items():
+                self.assertRegex(k, r"^[a-z_]+$")
+                self.assertIs(type(n), int)
+
+    def assertNoCanary(self, state, canaries):
+        """No canary anywhere in the JSON, keys included, in any case (a count under a lowercased name is a leak too)."""
+        blob = json.dumps(state).lower()
+        for canary in canaries:
+            self.assertNotIn(canary.lower(), blob)
+
+    def assertNoWord(self, state, word):
+        """A short canary (a name that is also part of ordinary words) as a whole word, in any case."""
+        self.assertNotRegex(json.dumps(state), r"(?i)\b" + re.escape(word) + r"\b")
+
+    def test_counts_and_fixed_words_only_never_a_person(self):
+        from tests.helpers import climbers
+
+        def yes(request):
+            return {"pairs": [{"candidate": c, "focus_wants": "match", "candidate_wants": "match", "fit": 0.95}
+                              for c in request["candidates"]], "hunts_one_person": []}
+        s = DemoSession(seed=7, agent=None, matchmaker=yes)
+        s.run_inline = True
+        climbers(s)  # first names Yuki and Ren, and listing text of their own
+        s.run_matchmaker()
+        m = s.admin_state()["matching"]
+        self.check_shape(m)
+        self.assertTrue(m["ai"])
+        self.assertIsNone(m["stopped"])
+        self.assertIsNotNone(m["last_run_at"])
+        self.assertTrue(m["decided"])
+        self.assertNoCanary(s.admin_state(), ("Yuki", "Osaka", "bouldering", "ramen", "jazz", "Buddhist", "ADHD",
+                                              *[l.id for st in s.slots.values() for l in st.listings],
+                                              *list(s.personas)[:20]))
+        self.assertNoWord(s.admin_state(), "Ren")
+
+    def test_a_failing_judge_shows_resting_and_its_status_and_the_server_says_so_once(self):
+        import contextlib
+        import io
+        from tests.helpers import climbers
+        from tests.test_matchmaker_openai import http_error, judge, reply
+        j, stub, clock = judge(http_error(503))
+        s = DemoSession(seed=7, agent=None, matchmaker=j)
+        s.run_inline = True
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            climbers(s)
+            s.run_matchmaker()
+            s.changes += 1
+            s.run_matchmaker()  # still resting: no second line
+        m = s.admin_state()["matching"]
+        self.check_shape(m)
+        self.assertTrue(m["judge"]["resting"])
+        self.assertEqual((m["judge"]["last_error"], m["judge"]["last_status"]), ("the server answered 503", 503))
+        self.assertEqual(m["stopped"], "judge resting")
+        self.assertEqual(err.getvalue(), "Matchmaker AI judge resting after an error: the server answered 503 "
+                                         "(status 503).\n")
+        stub.outcomes = [reply()]
+        clock.now += 10 ** 6  # the rest is over: the judge answers again, and the server says so once
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            s.changes += 1
+            s.run_matchmaker()
+        self.assertEqual(err.getvalue(), "Matchmaker AI judge answering again.\n")
+        m = s.admin_state()["matching"]
+        self.assertFalse(m["judge"]["resting"])
+        self.assertNotEqual(m["stopped"], "judge resting")
+        self.assertNoCanary(m, ("Yuki", "Osaka", "ramen"))
+        self.assertNoWord(m, "Ren")
+
+    def test_an_error_not_in_the_clients_own_words_is_never_shown(self):
+        from belong.demo import ERROR_NOT_SHOWN, _admin_model
+        for text in ("Yuki said 'meet in Osaka'", "the server answered 503 for Yuki", "Bea@example.com", "yuki",
+                     "meet in osaka", "the server answered 50"):
+            self.assertEqual(_admin_model({"model": "x", "last_error": text})["last_error"], ERROR_NOT_SHOWN)
+        self.assertEqual(_admin_model({"model": "x", "last_error": "the key was rejected"})["last_error"],
+                         "the key was rejected")
+
+    def test_every_reason_the_client_gives_is_one_the_panel_knows(self):
+        """Each _Failure the Matchmaker AI's client raises is a literal in FAILURE_WORDS or the status line, so the
+        panel's exact check (demo._ADMIN_ERROR) shows it, and nothing else could get through."""
+        import ast
+        import inspect
+        from belong import matchmaker_openai as mo
+        from belong.demo import _ADMIN_ERROR
+        calls = [n for n in ast.walk(ast.parse(inspect.getsource(mo))) if isinstance(n, ast.Call)
+                 and getattr(n.func, "id", None) == "_Failure"]
+        self.assertTrue(calls)
+        for call in calls:
+            why = call.args[0]
+            if isinstance(why, ast.Constant):
+                self.assertIn(why.value, mo.FAILURE_WORDS)
+            elif isinstance(why, ast.Name):
+                self.assertIn(why.id, ("RESTING", "why"))
+            else:  # the one f-string: the status line
+                self.assertIsInstance(why, ast.JoinedStr)
+                self.assertEqual(why.values[0].value, mo.FAILURE_STATUS)
+                self.assertEqual(len(why.values), 2)
+        for words in mo.FAILURE_WORDS:
+            self.assertTrue(_ADMIN_ERROR.fullmatch(words))
+
+    def test_a_stopped_run_shows_why_in_fixed_words(self):
+        import contextlib
+        import io
+        from dataclasses import replace
+        from belong import probe
+        s = probe._real_world(3)
+        with s.lock:
+            a = probe._real_account(s, "Odile")
+            probe._real_listing(s, a, "Odile", "a chess partner")
+            lid = s.slots[a].listings[0].id
+            mine, person = s.board.listing(lid), s.board.person(lid)
+            s.warden.admit(replace(person, id="p990002"), replace(mine, person_id="p990002-1", owner_id="p990002"),
+                           s.board)
+            with contextlib.redirect_stderr(io.StringIO()):
+                self.assertFalse(s.run_matchmaker())
+        m = s.admin_state()["matching"]
+        self.check_shape(m)
+        self.assertEqual(m["stopped"], "board not real: listings with no account here")
+        self.assertIsNotNone(m["stopped_at"])
+        self.assertNoCanary(s.admin_state(), ("Odile", "chess", lid, "p990002"))
 
 
 class AdminServer(unittest.TestCase):

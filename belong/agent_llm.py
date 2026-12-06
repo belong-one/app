@@ -2216,8 +2216,8 @@ def _summary(draft: dict) -> str:
             "doesn't mean it would find the right people: before you say matching can start, confirm your judgment "
             "that what it shows and says would pick this person out from the many who share its kind and place. "
             "Only if it would still fit almost anyone of its kind there, and they haven't skipped your questions or said "
-            "to start anyway, save again with the one to three questions that would narrow it most in ask_first, and ask "
-            "them. Either way, keep your reply brief, and don't describe how it looks." if ready(draft) else
+            "to start anyway, save again with the one to three questions that would narrow it most in ask_first. "
+            "Either way, keep your reply brief, and don't describe how it looks." if ready(draft) else
             " Matching still needs more, so unless their listing is live or an earlier save said their profile was "
             "showing, it isn't on their screen yet: ask for what's still needed, and don't tell them to look at it.")
     out += _place_line(draft)

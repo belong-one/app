@@ -1225,6 +1225,8 @@ class Applying(unittest.TestCase):
         # Without a checker at all (turned off since), the tick drops it too.
         s = opened(Checker())
         send(s)
+        later = (datetime.fromisoformat(s._real_now().rstrip("Z"))  # from this proof's own send, not the first one's
+                 + timedelta(hours=badges_module.PROOF_HOLD_HOURS)).isoformat()
         s._proof_checker_choice = None
         with mock.patch.object(s, "_real_now", lambda: later), s.lock:
             s._checks_soon()

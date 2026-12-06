@@ -367,8 +367,11 @@ TRUST.md #131) and does exactly what a person's own phone can, for their own acc
   the person also uses the Concierge (warden.AI_APP_NOTE; TRUST.md #133).
 - **The main profile** is Your info (§6.1): a new listing's profile is filled from it, only with what bears on that
   listing (the rules agent takes where they are as a whole, only when the draft has no place); editing a listing
-  changes only that listing. What a listing's chat heard them say about themselves is only suggested for Your info
-  (§6.1), never added by itself, and deleting the listing takes its suggestions with it.
+  changes only that listing. What a listing's chat heard them say about themselves goes on that listing as a shown
+  open detail about them, on every kind of listing, dating too (hidden if they asked; one tap hides it; the agent is
+  told to put a sensitive one only in its hidden built-in detail, and the fixed rule refuses a shown detail carrying a
+  word on the published sensitive list), and is only suggested for Your info (§6.1), never added there by itself;
+  deleting the listing takes its suggestions with it.
 - **Each person's own agent** is OpenAI's model when the server has `OPENAI_API_KEY` (else the rules); it is sent what
   that person is shown and their own hidden details, never another person's hidden data (TRUST.md #132).
 - **Start matching waits for what the agent still asks.** One rule decides when a draft can start, for any kind
@@ -386,7 +389,8 @@ TRUST.md #131) and does exactly what a person's own phone can, for their own acc
   anyone or anything is fine, or to start anyway; and the person can always go on themselves: the phone shows the
   questions with "Skip questions" (app.js `askFirstHtml`, in the chat too while there is no profile yet), which takes
   them off their own draft without their agent (`DemoSession.skip_questions`), so it works while their agent can't
-  answer (today's allowance used) too. A live listing's Save changes never waits for them (`agent.save_needs`, the one
+  answer (today's allowance used) too. It is the only writer of the chat's line "You skipped your agent's questions.",
+  and the tap sends the questions the phone showed: a tap on questions since replaced skips nothing and says so. A live listing's Save changes never waits for them (`agent.save_needs`, the one
   rule for that button on the phone, the main agent and the person's own AI: a live listing needs only someone to meet
   on dating). A save that leaves it out keeps the draft's own; the offline rules agent asks nothing this way. A
   built-in wish (who they'd like to meet, those people's ages) is kept only when the person said it
@@ -888,7 +892,24 @@ and places also drop every accent (`schema.plain_place`). Values are stored as w
   it. A listing's agent, and a connected AI's save in the listing's chat, says "I've suggested adding ... to Your info"
   in fixed words only when its save suggested something new (never "your profile", which in a listing's chat is that
   listing's own); the main agent is told the suggestions (its own view only) and adds or dismisses one only when asked.
-  Carry-over to a new listing, suggestions and opportunities read only Your info, never a pending suggestion; nothing
+  No reply says a suggested value was added or is on the listing: each save's result tells the model in fixed words
+  built from the draft what is only suggested and not on that listing (`agent_llm.about_me_line`, in `_summary` and
+  the main agent's `_main_for_model`), and any sentence of a reply, the listing agent's or the main agent's relay of it,
+  that names such a value (not on that listing's profile, shown or hidden) and isn't a question or the app's own fixed
+  words is taken out (cut only at real sentence ends), with fixed words saying it isn't on this listing's profile and
+  what is suggested for Your info; a value newly suggested that turn is said to be off the profile even when the reply
+  names nothing, and a value counts as on the profile only when a field that can describe the person holds all of it
+  (`agent.without_claims`, `DemoSession._held_to_save`, `_main_held`). On the listing itself (the owner's decision, 2026-12-06), a model
+  agent is told (an instruction, `agent_llm.SYSTEM_PROMPT` and `about_me`'s description, shared by the OpenAI agent)
+  that what the person says about themselves goes on that listing, on every kind including dating, as an open detail
+  about them it names itself (`schema.detail_problems`), shown unless they asked to keep it private, in the same words
+  as its about_me value, so a match sees it and the off-profile words above fire only for a value truly off it; only
+  what they said for that listing (after a separate listing starts, what they said for the other one only when it
+  bears on this one or they ask). It is told never to put a sensitive one there, only in its hidden built-in detail,
+  shown only on the person's own confirm; the fixed rule (`schema.detail_problems`) backs that only for words on the
+  published sensitive list, and the person sees and can hide every detail before matching starts. The rules
+  agent reads self-facts only in the shared list's words (`agent.listed_details`) and already puts them on the listing
+  as shown details about them on every kind; it suggests nothing for Your info. Carry-over to a new listing, suggestions and opportunities read only Your info, never a pending suggestion; nothing
   of one reaches anyone else, the presenter's log or the Matchmaker AI. Your info lives in memory like listings, so
   there is nothing kept for an account across a restart.
 - **What a person could offer** is read from their info by one fixed rule (`your_info.fit`): a word

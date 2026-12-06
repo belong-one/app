@@ -2592,6 +2592,129 @@ def _listed(words: list) -> str:
 SKIPPED_LINE = "You skipped your agent's questions."
 
 
+# What a reply may say about what the person told a listing's agent about themselves (its about_me, TRUST.md #46): that
+# is only suggested for Your info, never put on the listing by it, so the words for it are the app's fixed ones, built
+# from what really happened (DemoSession._suggested_line, off_profile_line), never a model's own.
+# The built-ins that say what the listing asks for or whom it looks for, never something about the person: what they
+# seek, its title and topics, the kind of match, how and for what pay they'd meet, and whom they'd like to meet.
+_ABOUT_THE_REQUEST = ("seeking", "headline", "topics", "kind", "format", "pay", *DATING_ONLY)
+
+
+def on_listing(value: str, fields) -> bool:
+    """Whether a value the person told about themselves is on the listing's profile: the whole of it is among the
+    values of an enabled field (shown or hidden) that can say something about them, compared as the schema compares
+    text, as a whole value or as words within one. A field about the request or about the person they look for (a
+    built-in in _ABOUT_THE_REQUEST, or a detail about "them") says nothing about them, and a field value that covers
+    only part of what they told doesn't hold all of it."""
+    want = canonical(value)
+    if not want:
+        return False
+    for f in fields or []:
+        if not isinstance(f, dict) or not f.get("value") or f.get("enabled") is False:
+            continue
+        if f.get("key") in _ABOUT_THE_REQUEST or split_key(f.get("key"))[0] == "them":
+            continue
+        values = f["value"] if isinstance(f["value"], list) else [f["value"]]
+        for v in values:
+            have = canonical(v) if isinstance(v, str) else ""
+            if have and (have == want or _names(have, want)):
+                return True
+    return False
+
+
+def _names(text: str, value: str) -> bool:
+    """Whether canonical text names a canonical value as whole words."""
+    return bool(value) and _re.search(r"(?<!\w)" + _re.escape(value) + r"(?!\w)", text) is not None
+
+
+def off_listing(told, fields) -> list:
+    """What the person told a listing's agent about themselves (told) that isn't on that listing's profile, in order,
+    each once."""
+    out = []
+    for v in told or []:
+        if isinstance(v, str) and v.strip() and not on_listing(v, fields) and v not in out:
+            out.append(v)
+    return out
+
+
+def off_profile_line(values: list) -> str:
+    """The fixed words for what a reply may not claim was put on the listing: that it isn't on its profile."""
+    if not values:
+        return ""
+    said = f"{_listed(list(values))} {'isn' if len(values) == 1 else 'aren'}'t on this listing's profile."
+    return said[:1].upper() + said[1:]
+
+
+# The app's own fixed sentences about those values, which a reply keeps as they are: each names only a list of them, so
+# it is true by how it is built (off_profile_line names only values off the profile, DemoSession._suggested_line only
+# what was suggested).
+_FIXED_ABOUT = (_re.compile(r"I've suggested adding (.+) to Your info\."),
+                _re.compile(r"(.+) (?:isn|aren)'t on this listing's profile\."))
+# Where a sentence ends: its stops, any closing quotes or brackets after them, then a space or the end of the line. A stop
+# inside a word (a decimal, a time, an address, "e.g.") ends nothing, and nothing between two ends is ever lost.
+_SENTENCE_END = _re.compile(r"[.!?]+[\"'\u201d\u2019)\]]*(?=\s|$)")
+
+
+def _sentences(line: str) -> list:
+    """A line cut into its sentences, every character of it kept (each piece stripped)."""
+    out, start = [], 0
+    for m in _SENTENCE_END.finditer(line):
+        out.append(line[start:m.end()])
+        start = m.end()
+    out.append(line[start:])
+    return [x.strip() for x in out if x.strip()]
+
+
+def said_off(text, values) -> list:
+    """Which of `values` the app's fixed off-profile sentences (off_profile_line) in a text already name."""
+    wanted = {canonical(v): v for v in values or [] if isinstance(v, str)}
+    out = []
+    for line in (text or "").split("\n") if isinstance(text, str) else []:
+        for sentence in _sentences(line):
+            m = _FIXED_ABOUT[1].fullmatch(sentence)
+            if m:
+                for x in _re.split(r", | and ", m.group(1)):
+                    v = wanted.get(canonical(x))
+                    if v is not None and v not in out:
+                        out.append(v)
+    return out
+
+
+def _fixed_about(text: str, values) -> bool:
+    """Whether a sentence is one of the app's fixed ones about these values: its list holds nothing but them."""
+    wanted = {canonical(v) for v in values}
+    for p in _FIXED_ABOUT:
+        m = p.fullmatch(text)
+        if m:
+            parts = _re.split(r", | and ", m.group(1))
+            if all(canonical(_re.sub(r" \(hidden\)$", "", x)) in wanted for x in parts):
+                return True
+    return False
+
+
+def without_claims(reply, values) -> tuple:
+    """A reply held to what a save really did with what the person told the agent about themselves: every sentence that
+    names one of `values` (told, and not on the listing's profile: off_listing) and isn't a question or one of the app's
+    own fixed sentences (_FIXED_ABOUT) is taken out, whatever it claims, since only the app's fixed words say what
+    happened to them. Returns (the reply, the values the sentences taken out named). Lines stay lines."""
+    if not isinstance(reply, str) or not values:
+        return reply, []
+    wanted = [(v, canonical(v)) for v in values if isinstance(v, str) and canonical(v)]
+    named, lines = [], []
+    for line in reply.split("\n"):
+        kept = []
+        for text in _sentences(line):
+            hits = [v for v, c in wanted if _names(canonical(text), c)]
+            if hits and not text.endswith("?") and not _fixed_about(text, values):
+                named += [v for v in hits if v not in named]
+                continue
+            kept.append(text)
+        if kept or not line.strip():
+            lines.append(" ".join(kept))
+    out = _re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
+    return out, named
+
+
 def change_line(changes: list) -> str:
     """The short line the person's chat shows when their agent is told about a change they made: which parts, never
     their values (an old hidden value never stays on screen)."""

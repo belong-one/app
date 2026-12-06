@@ -95,7 +95,7 @@ from dataclasses import replace
 from . import warden as warden_rules
 from . import (accounts, agent, badge_review, badges as badges_module, banned, main_agent, payments, persona_chat, plans,
                preferences, proof_check, proof_fetch, switches, usage, usernames, your_info)
-from .agent_llm import (ACCOUNT_KEYS, EDIT_UNSAVED_NOTE, KEPT_IDEALLY, SINGLED_OUT_NOTE, AgentUnavailable, ClaudeAgent, build_draft,
+from .agent_llm import (ACCOUNT_KEYS, about_me_line, EDIT_UNSAVED_NOTE, KEPT_IDEALLY, SINGLED_OUT_NOTE, AgentUnavailable, ClaudeAgent, build_draft,
                         description_save_problems, detail_save_problems, edit_message, edit_note, listed_name_problems,
                         read_exactness)
 from .accounts import Challenges, KeyMismatch, StoreError, TooSoon, UsernameTaken
@@ -4137,12 +4137,14 @@ class DemoSession:
                         listing.chat.append({"from": "agent", "text": f"I couldn't start another listing: {e}"})
                         continue
                     new.agent_conversation = list(conversation)
-                    new.chat = [dict(entry), {"from": "agent", "text": reply, "draft_updated": True}]
                     # What they typed for it: their messages from the one that led to this listing's last save (this
                     # one last).
                     new.said_before = said["separate"][:-1]
                     new.draft = self._account(st, new, d if knows else self._grounded(d, said["separate"]))
                     self._keep_about_me(new, d)
+                    # Its reply, held to what the save did (_held_to_save; what it suggested is said here, below).
+                    new.chat = [dict(entry), {"from": "agent", "text": self._held_to_save(st, new, reply, None),
+                                              "draft_updated": True}]
                     self._note_ideally(new, kept_ideally, len(said["separate"]))
                     moved.append(new.id)
                     continue
@@ -4174,11 +4176,12 @@ class DemoSession:
             if moved and updated:
                 st.current = listing.id  # both: the person stays on this listing, and the other is waiting
             # What this turn's saves suggested for their info, said in fixed words only when they did (_suggested_line).
-            suggested = self._suggested_line([x for x in self._info_pending(st)
-                                              if (x["key"], canonical(x["value"])) not in suggested_before])
-            # The tick on the phone comes from what actually happened, not from what the agent says.
+            made = [x for x in self._info_pending(st) if (x["key"], canonical(x["value"])) not in suggested_before]
+            suggested = self._suggested_line(made)
+            # The tick on the phone comes from what actually happened, not from what the agent says; and what the reply
+            # says about what they told it about themselves, too (_held_to_save).
             if updated or not moved:
-                listing.chat.append({"from": "agent", "text": " ".join(w for w in (reply, suggested) if w),
+                listing.chat.append({"from": "agent", "text": self._held_to_save(st, listing, reply, made),
                                      "draft_updated": updated})
                 suggested = ""
             for new_id in moved:
@@ -4891,18 +4894,22 @@ class DemoSession:
         if saved:
             self.submit(slot, self._listing_body(mine.draft), mine.id)
 
-    def skip_questions(self, slot: str, listing_id) -> None:
+    def skip_questions(self, slot: str, listing_id, seen=None) -> None:
         """The person's own tap past what their agent still asks first (schema.ASK_FIRST): its questions come off their
         draft, so they can always reach Start matching themselves, also while their agent can't answer (today's
         allowance used, _paused) and with no model at all. Only their draft changes (nothing reaches anyone else, the
         presenter's log or the Warden), and their chat says so in a short line. Refused while their agent is replying,
-        whose save would replace it."""
+        whose save would replace it. The only writer of agent.SKIPPED_LINE, so the line means the person's own tap: seen
+        is the questions their phone showed when they tapped (the app sends them), and a tap on questions since replaced
+        (their agent asked something new, which they may not have read yet) skips nothing and says so."""
         st = self._signed_up(slot)
         mine = st.listing(listing_id)
         if mine.agent_busy:
             raise DemoError("Your agent is still replying. Try again once it has.")
         if not agent.asks_first(mine.draft):
             return
+        if seen is not None and (not isinstance(seen, list) or [str(x) for x in seen] != agent.asks_first(mine.draft)):
+            raise DemoError("Your agent has asked something new. Read it, then skip if you still want to.")
         mine.draft = {k: v for k, v in mine.draft.items() if k != ASK_FIRST}
         mine.chat.append({"from": "change", "text": agent.SKIPPED_LINE})
 
@@ -6070,6 +6077,28 @@ class DemoSession:
         st.info_declined.add((found["key"], canonical(found["value"])))
         st.info_rev += 1
 
+    def _held_to_save(self, st: _Slot, mine: _Listing, reply, made) -> str:
+        """A listing agent's reply held to what its saves really did (TRUST.md #46): what the person told it about
+        themselves (its about_me) is only suggested for Your info, never put on the listing by it, so every sentence of
+        the reply that names such a value not on the listing's profile is taken out (agent.without_claims), whatever it
+        claims ("added", "on your profile"), and the fixed words say what happened instead: that it isn't on this
+        listing's profile (agent.off_profile_line), and what is suggested for Your info (_suggested_line: this turn's
+        new suggestions, `made`, and any still waiting that the reply named). made None: say no suggestions here (the
+        caller says them). A value this turn newly suggested that isn't on the listing's profile is said to be off it
+        too, whether the reply named it or not: a claim that names nothing ("added that") is still followed by what
+        really happened."""
+        off = agent.off_listing([*mine.about_me, *mine.about_me_hidden], (mine.draft or {}).get("fields"))
+        reply, named = agent.without_claims(reply, off)
+        said = ""
+        if made is not None:
+            new = {canonical(x["value"]) for x in made}
+            named += [v for v in off if canonical(v) in new and v not in named]
+            wanted = {canonical(v) for v in named}
+            made = list(made) + [x for x in self._info_pending(st) if canonical(x["value"]) in wanted and x not in made]
+            said = self._suggested_line(made)
+        named = [v for v in named if v not in agent.said_off(reply, named)]
+        return " ".join(w for w in (reply, agent.off_profile_line(named), said) if w)
+
     @staticmethod
     def _suggested_line(made: list) -> str:
         """What a listing's agent says when its save suggested something for their info: only what it really did."""
@@ -6437,6 +6466,8 @@ class DemoSession:
                         st.offered_suggestion = None
                     if reply is None:
                         reply = main_agent.reply(None, done, refused)
+                    # Relaying a listing's agent never upgrades what it suggested into something added (_main_held).
+                    reply = self._main_held(st, reply, [x for x in opened if isinstance(x, str)])
                     entry = {"from": "agent", "text": reply, "about": about,
                              "at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
                     # What the turn put on screen: listings it opened (ids), and cards (main_agent.CARD_KINDS, each a
@@ -7769,6 +7800,29 @@ class DemoSession:
                 lines = [next((m["text"] for m in reversed(mine.chat) if m.get("from") == "agent"), "")]
             return self._listing_state(mine)["title"], " ".join(" ".join(str(t).split()) for t in lines if t)
 
+    def _main_held(self, st: _Slot, reply, listed) -> str:
+        """The main chat's reply after a turn that went to listings (listed: their ids), held to what their saves really
+        did, as each listing's own reply is (_held_to_save): a sentence naming what the person told a listing's agent
+        about themselves that isn't on that listing's profile is taken out, unless it is a question or the app's own
+        fixed words, and the fixed words say what happened instead (agent.off_profile_line, and _suggested_line for
+        what is still suggested for Your info). So a relay can't turn a suggestion into an add. What the listing's own
+        reply this turn said was off its profile is said here too, whether the relay named it or not (a relay that
+        says "added that" without naming it is still followed by what happened), never twice."""
+        named = []
+        for mine in (m for m in st.listings if m.id in set(listed)):
+            off = agent.off_listing([*mine.about_me, *mine.about_me_hidden], (mine.draft or {}).get("fields"))
+            reply, more = agent.without_claims(reply, off)
+            start = max((n for n, m in enumerate(mine.chat) if m.get("from") == "main"), default=-1) + 1
+            more += agent.said_off("\n".join(str(m.get("text") or "") for m in mine.chat[start:]
+                                             if m.get("from") == "agent"), off)
+            named += [v for n, v in enumerate(more) if v not in named and v not in more[:n]]
+        if not named:
+            return reply
+        wanted = {canonical(v) for v in named}
+        made = [x for x in self._info_pending(st) if canonical(x["value"]) in wanted]
+        named = [v for v in named if v not in agent.said_off(reply, named)]
+        return " ".join(w for w in (reply, agent.off_profile_line(named), self._suggested_line(made)) if w)
+
     def _main_for_model(self, slot: str, generation: int, listing_id: str, said: str) -> str:
         """What a model's tool call is told back about a listing: whether it is live, and to say its agent's reply as
         its own words. An instruction for the model only: the rule-based agent's reply never carries it."""
@@ -7776,7 +7830,9 @@ class DemoSession:
             st = self._main_check(slot, generation)
             mine = self._main_listing(st, listing_id)
             live = "live" if mine.id in self.board else "a draft, not live yet (it goes live when they start matching)"
-        return f"It is {live}. Say next, as your own words: {said}"
+            off = agent.off_listing([*mine.about_me, *mine.about_me_hidden], (mine.draft or {}).get("fields"))
+        # What they told its agent about themselves and isn't on its profile, said plainly (agent_llm.about_me_line).
+        return f"It is {live}.{about_me_line(off)} Say next, as your own words: {said}"
 
     def _main_create(self, slot: str, generation: int, request: str, typed: str) -> tuple:
         """A new listing (new_listing), and the request sent to that listing's own agent (agent_message, which takes

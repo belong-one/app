@@ -34,7 +34,12 @@ ACTIONS = {
     # agent is told what changed so the rest of the profile can say the same (its turn runs off the lock), or the
     # phone offers that change in the other parts.
     "save_draft": lambda s, b: s.keep_change(b.get("slot"), b.get("draft") or {}, b.get("listing_id")),
-    "offers": lambda s, b: s.answer_offers(b.get("slot"), b.get("listing_id"), b.get("keys")),
+    # Save changes / Start matching with the changes held on the profile since the last save: all of them in one save,
+    # then the Warden's entry check, then the person's agent told once (DemoSession.save_profile, TRUST.md #34).
+    "save_profile": lambda s, b: s.save_profile(b.get("slot"), b.get("listing_id"), b),
+    # (live: their own tap on the web app, which right after a save puts what they take live with it; their connected
+    # AI's answer never sends it, so it stays on the draft)
+    "offers": lambda s, b: s.answer_offers(b.get("slot"), b.get("listing_id"), b.get("keys"), tapped=b.get("live") is True),
     # Their own tap past what their agent still asks before Start matching (schema.ASK_FIRST): its questions come off.
     "skip_questions": lambda s, b: s.skip_questions(b.get("slot"), b.get("listing_id")),
     "submit": lambda s, b: s.submit(b.get("slot"), b.get("listing") or {}, b.get("listing_id")),
@@ -88,7 +93,7 @@ UNLOCKED = {ACTIONS["agent"], ACTIONS["info_message"], ACTIONS["main_message"]}
 # /me/plan/...), never the name or username (the account page's), and never a private badge's steps (/me/badge/...).
 APP_PHONE_ACTIONS = frozenset({
     "new_listing", "open_listing", "delete_listing", "set_active", "set_prefs", "settings", "prefill", "agent",
-    "save_draft", "offers", "skip_questions", "visibility", "confirm_shown", "submit", "answer", "decide", "message", "react",
+    "save_draft", "save_profile", "offers", "skip_questions", "visibility", "confirm_shown", "submit", "answer", "decide", "message", "react",
     "tab_settings", "info_message", "info_edit", "info_visibility", "info_remove", "info_accept", "info_dismiss", "main_message",
     "dismiss_suggestion", "start_suggested", "suggest_ask", "dismiss_opportunity", "app_opened", "take_opportunity", "opportunity_ask",
     "set_birthday", "set_avatar", "badge_public_leave", "badge_public_place", "badge_public_active"})

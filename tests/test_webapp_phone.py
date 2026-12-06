@@ -2,10 +2,10 @@
 the web app the promises the retired demo phone's tests proved on its page (once test_settings, test_opportunities,
 test_kept_changes, test_main_agent, test_your_agent, test_said_wishes and test_understood's OnThePhone): close matches
 and questions off until turned on, one switch for both (TRUST.md #24); a listing's delete asks first; opportunities
-not on screen until the person says yes (#47, #52); a change on the profile kept and told to the agent, one at a time
-(#34); the main agent's chat (#50, #51); display preferences change only this person's layout (#54); their own
+not on screen until the person says yes (#47, #52); changes on the profile held until Save, then kept in one save
+and told to the agent once (#34); the main agent's chat (#50, #51); display preferences change only this person's layout (#54); their own
 opportunity limits in Your info (#53); a wish kept as ideally reads as ideally (limit 28); and a shown or hidden
-choice goes to Belong as soon as it is made (#34); a new kind of match keeps open details (#34); and with text
+choice held on the profile goes to Belong with Save, or before a message to the agent (#34); a new kind of match keeps open details (#34); and with text
 messages, the ID check and the message channel off, nothing shows a Verified mark or offers the channel (#122, #136).
 Run with node on the web app's stand-in browser
 (tests/webapp_dom.js), fed real views from GET /me/phone's exit check. No network."""
@@ -292,61 +292,175 @@ class OpportunitiesOnTheWebApp(_World, _Page, unittest.TestCase):
 
 
 class KeptChangesOnTheWebApp(_World, _Page, unittest.TestCase):
-    """test_kept_changes OnThePhone on app.js (TRUST.md #34): a change on the profile is kept on the draft (only what
-    they changed), the agent's work shows as "Updating your profile" (announced), a change made meanwhile waits and goes
-    next on top of the agent's draft, Start matching and Save changes wait for the agent, the change line is in the
-    agent's color, and the offers take one tap each or all, never coral."""
+    """test_kept_changes SavedOnce on app.js (TRUST.md #34): changes made on the profile are held on the page and shown
+    at once as edited, any number of them, with Save changes (or Start matching) active at once; pressing it sends them
+    all in one save (save_profile, only the parts they changed, on the draft as Belong has it), after which the agent's
+    work shows as "Updating your profile"; Discard changes lets them go and sends nothing; Save changes and Start
+    matching wait for the agent; the change line is in the agent's color, and the offers take one tap each or all,
+    never coral."""
 
-    def edit_city(self, then: str, view=None, answer: str = "({})"):
-        return self.run_page(f"""env.onAct = (what, body) => {answer};
+    BTN = """const btn = id => { const h = env.app(), i = h.indexOf('id="' + id + '"'); return i < 0 ? null : h.slice(h.lastIndexOf("<button", i), h.indexOf(">", i) + 1); };"""
+    POSTS = 'out.posts = env.calls.filter(c => c.method === "POST" && !/app_opened/.test(c.url)).map(c => [c.url, c.body]);'
+
+    @staticmethod
+    def edit(lid: str, key: str, text: str) -> str:
+        return (f'env.click("w-{lid}-{key}"); await env.advance(10); env.type("edit-input", {json.dumps(text)}); '
+                'env.click("edit-done"); await env.advance(50);')
+
+    def edits(self, then: str, view=None, answer: str = "({})", app_js: str | None = None):
+        return self.run_page(f"""{self.BTN} env.onAct = (what, body) => {answer};
   env.click("row-{self.lid}"); await env.advance(50);
-  env.click("w-{self.lid}-city"); await env.advance(10);
   {then}
-  out.posts = env.calls.filter(c => c.method === "POST" && !/app_opened/.test(c.url)).map(c => [c.url, c.body]);""",
-                             view or self.ada)
+  {self.POSTS}""", view or self.ada, app_js=app_js)
 
-    def test_closing_the_editor_with_a_change_keeps_only_that_change(self):
-        out = self.edit_city('env.type("edit-input", "Oslo"); env.click("edit-done"); await env.advance(50);')
-        self.assertEqual([u for u, _ in out["posts"]], ["/me/do/save_draft"])
-        sent = {f["key"]: f["value"] for f in out["posts"][0][1]["draft"]["fields"]}
-        before = {f["key"]: f["value"] for f in self.mine(self.ada)["draft"]["fields"]}
-        self.assertEqual(sent["city"], "Oslo")
-        self.assertEqual({k: v for k, v in sent.items() if k != "city"}, {k: v for k, v in before.items() if k != "city"})
+    def several_then_save(self, app_js: str | None = None, view=None, button: str = "save"):
+        return self.edits(f"""{self.edit(self.lid, "city", "Oslo")}
+  out.afterOne = btn("{button}-{self.lid}"); out.early = env.calls.filter(c => c.method === "POST" && !/app_opened/.test(c.url)).length;
+  {self.edit(self.lid, "seeking", "a sculling partner")}
+  out.html = env.app();
+  if (env.el("{button}-{self.lid}")) env.click("{button}-{self.lid}"); await env.advance(50);""", view=view, app_js=app_js)
 
-    def test_closing_the_editor_without_a_change_sends_nothing(self):
-        out = self.edit_city('env.click("edit-done"); await env.advance(50); env.click("w-' + self.lid
-                             + '-city"); await env.advance(10); env.click("edit-cancel"); await env.advance(50);')
+    def assert_one_save(self, out, view=None):
+        self.assertEqual(out["early"], 0)  # held: nothing goes before Save
+        self.assertIsNotNone(out["afterOne"])
+        self.assertNotIn("disabled", out["afterOne"])  # active right after the first change
+        self.assertIn("Oslo", out["html"])  # shown at once as edited
+        self.assertIn("a sculling partner", out["html"])
+        self.assertEqual([u for u, _ in out["posts"]], ["/me/do/save_profile"])
+        body = out["posts"][0][1]
+        sent = {f["key"]: f["value"] for f in body["draft"]["fields"]}
+        before = {f["key"]: f["value"] for f in self.mine(view or self.ada)["draft"]["fields"]}
+        self.assertEqual((sent["city"], sent["seeking"]), ("Oslo", "a sculling partner"))
+        self.assertEqual({k: v for k, v in sent.items() if k not in ("city", "seeking")},
+                         {k: v for k, v in before.items() if k not in ("city", "seeking")})  # only what they changed
+        self.assertEqual({f["key"]: f["value"] for f in body["draft"]["base"]["fields"]}, before)
+        self.assertEqual((body["visibility"], body["confirmed"]), ({}, []))
+
+    def test_several_changes_then_save_send_one_save_with_all_of_them(self):
+        self.assert_one_save(self.several_then_save())
+
+    def test_a_draft_starts_matching_with_all_of_them_in_one_save(self):
+        view = self.view(listed=False, active=False)
+        self.assert_one_save(self.several_then_save(view=view, button="start"), view)
+
+    def test_without_holding_or_without_the_one_save_it_fails(self):
+        """The rule taken out two ways: each change sent as it is made (as the page used to), or no change held at all,
+        so Save sends the listing without them."""
+        src = web_text("app.js")
+        at_once = src.replace("    applyEdits();\n  }\n  ui.focusNext = `w-${l.id}-${f.key}`;",
+                              "    applyEdits(); submitListing(l.id);\n  }\n  ui.focusNext = `w-${l.id}-${f.key}`;")
+        unheld = src.replace("const hasEdits = l => !!(", "const hasEdits = l => false && !!(")
+        for broken in (at_once, unheld):
+            self.assertNotEqual(broken, src)
+            with self.assertRaises(AssertionError):
+                self.assert_one_save(self.several_then_save(app_js=broken))
+
+    def test_closing_the_editor_without_a_change_holds_nothing(self):
+        out = self.edits(f"""env.click("w-{self.lid}-city"); await env.advance(10); env.click("edit-done"); await env.advance(50);
+  env.click("w-{self.lid}-city"); await env.advance(10); env.click("edit-cancel"); await env.advance(50);
+  out.save = btn("save-{self.lid}");""")
         self.assertEqual(out["posts"], [])
+        self.assertIsNone(out["save"])
 
-    def test_while_the_agent_updates_the_profile_it_says_so_and_a_change_waits_then_goes_on_its_draft(self):
+    def test_a_change_made_back_holds_nothing(self):
+        out = self.edits(f"""{self.edit(self.lid, "city", "Oslo")} {self.edit(self.lid, "city", "Bergen")}
+  out.save = btn("save-{self.lid}");""")
+        self.assertEqual(out["posts"], [])
+        self.assertIsNone(out["save"])
+
+    def test_discard_changes_restores_and_sends_nothing_and_is_never_coral(self):
+        out = self.edits(f"""{self.edit(self.lid, "city", "Oslo")}
+  out.discard = btn("discard-{self.lid}"); out.html = env.app();
+  env.click("discard-{self.lid}"); await env.advance(50); out.after = env.app();""")
+        self.assertEqual(out["posts"], [])
+        self.assertIn('class="btn ghost sm"', out["discard"])
+        self.assertIn("Discard changes", out["html"])
+        self.assertLessEqual(len(PRIMARY.findall(out["html"])), 1)
+        self.assertIn(">Bergen<", out["after"])
+        self.assertNotIn("Oslo", out["after"])
+        self.assertNotIn(f'id="save-{self.lid}"', out["after"])
+        self.assertNotIn(f'id="discard-{self.lid}"', out["after"])
+
+    def test_discard_changes_leaves_the_keyboard_on_the_profile(self):
+        out = self.edits(f"""{self.edit(self.lid, "city", "Oslo")}
+  env.el("discard-{self.lid}").focus(); env.click("discard-{self.lid}"); await env.advance(50);
+  out.focus = env.ctx.document.activeElement.id;""")
+        self.assertEqual(out["focus"], f"w-{self.lid}-city")
+
+    def test_a_change_made_back_while_the_save_is_on_its_way_stays_held(self):
+        """The person changes a part back while their save is on its way: it is compared with what the save will leave,
+        so it stays held and Save changes stays, never lost to the save that lands after it."""
+        saved = self.view()
+        for f in self.mine(saved)["draft"]["fields"]:
+            if f["key"] == "city":
+                f["value"] = "Oslo"
+        out = self.edits(f"""{self.edit(self.lid, "city", "Oslo")}
+  env.click("save-{self.lid}"); await env.advance(50);
+  {self.edit(self.lid, "city", "Bergen")}
+  await env.advance(1000); out.save = btn("save-{self.lid}"); out.html = env.app();""",
+                         answer=f'(what === "save_profile" ? {{ delay: 500, body: {{ phone: {json.dumps(saved)}, version: "v2" }} }} : {{}})')
+        self.assertEqual([u for u, _ in out["posts"]], ["/me/do/save_profile"])
+        self.assertIsNotNone(out["save"])  # Bergen, held, to save
+        self.assertIn(">Bergen<", out["html"])
+
+    def test_a_hide_goes_onto_the_draft_at_once_and_a_show_waits_for_save(self):
+        """A detail hidden on the profile goes onto the draft the moment it's hidden (anything else that reads or makes
+        live the draft has it hidden); a detail shown waits for Save, and Discard changes lets it go unsent."""
+        out = self.edits(f"""env.click("w-{self.lid}-city"); await env.advance(10); env.click("vis-hidden"); env.click("edit-done"); await env.advance(50);
+  out.first = env.calls.filter(c => c.method === "POST" && !/app_opened/.test(c.url)).map(c => [c.url, c.body]);""")
+        self.assertEqual([u for u, _ in out["first"]], ["/me/do/visibility"])
+        self.assertEqual(out["first"][0][1]["visibility"], {"city": HIDDEN})
+        hidden = self.view()
+        for f in self.mine(hidden)["draft"]["fields"]:
+            if f["key"] == "city":
+                f["visibility"] = HIDDEN
+        out = self.edits(f"""env.click("fact-{self.lid}-city"); await env.advance(10); env.click("vis-shown"); env.click("edit-done"); await env.advance(50);
+  out.held = btn("discard-{self.lid}");
+  env.click("discard-{self.lid}"); await env.advance(50);""", view=hidden)
+        self.assertEqual(out["posts"], [])
+        self.assertIsNotNone(out["held"])
+
+    def test_while_the_agent_brings_the_profile_in_line_the_save_says_it_is_saving(self):
+        saving = self.view(agent_busy=True, saving=True, unsaved=True)
+        out = self.edits(f"""{self.edit(self.lid, "city", "Oslo")}
+  env.onAct = () => ({{ body: {{ phone: {json.dumps(saving)}, version: "v2" }} }});
+  env.click("save-{self.lid}"); await env.advance(50); out.save = btn("save-{self.lid}"); out.html = env.app();""")
+        self.assertIn('role="status">Saving your changes<', out["html"])
+        self.assertIn("disabled", out["save"])
+        self.assertNotIn(f'id="discard-{self.lid}"', out["html"])
+
+    def test_while_the_agent_works_a_change_is_held_on_its_draft_and_saves_once_it_is_done(self):
         busy = self.view(agent_busy=True)
         done = self.view(agent_busy=False)
         for f in self.mine(done)["draft"]["fields"]:
             if f["key"] == "seeking":
                 f["value"] = "a sculling partner"  # the agent's own update
-        out = self.edit_city(f"""out.peek = env.app();
-  env.type("edit-input", "Oslo"); env.click("edit-done"); await env.advance(50);
-  out.waiting = env.calls.filter(c => c.url === "/me/do/save_draft").length; out.toast = env.el("toast").textContent;
-  env.view = () => ({{ phone: {json.dumps(done)}, version: "v2" }}); env.fire("focus"); await env.advance(6000);""", busy)
+        out = self.edits(f"""out.peek = env.app();
+  {self.edit(self.lid, "city", "Oslo")}
+  out.waiting = btn("save-{self.lid}");
+  env.view = () => ({{ phone: {json.dumps(done)}, version: "v2" }}); env.fire("focus"); await env.advance(6000);
+  out.ready = btn("save-{self.lid}"); out.html = env.app();
+  env.click("save-{self.lid}"); await env.advance(50);""", busy)
         self.assertIn('<div class="bubble agent working" role="status">', out["peek"])
         self.assertIn("Updating your profile", out["peek"])
-        self.assertEqual(out["waiting"], 0)
-        self.assertIn("once your agent has finished", out["toast"])
-        saves = [b for u, b in out["posts"] if u == "/me/do/save_draft"]
-        self.assertEqual(len(saves), 1)  # once the agent is done, the change that waited goes
+        self.assertIn("disabled", out["waiting"])  # Save waits for the agent
+        self.assertNotIn("disabled", out["ready"])
+        self.assertIn("Oslo", out["html"])  # theirs, still held, on top of the agent's draft
+        saves = [b for u, b in out["posts"] if u == "/me/do/save_profile"]
+        self.assertEqual(len(saves), 1)
         sent = {f["key"]: f["value"] for f in saves[0]["draft"]["fields"]}
-        self.assertEqual(sent["city"], "Oslo")  # theirs, on top of the agent's draft
+        self.assertEqual(sent["city"], "Oslo")
         self.assertEqual(sent["seeking"], "a sculling partner")  # the agent's update stays
 
-    def test_once_kept_it_says_the_agent_is_updating_the_profile(self):
+    def test_after_the_save_it_says_the_agent_is_updating_the_profile(self):
         busy = self.view(agent_busy=True)
-        out = self.edit_city(f"""out.before = env.app();
+        out = self.edits(f"""{self.edit(self.lid, "city", "Oslo")} out.before = env.app();
   env.onAct = () => ({{ body: {{ phone: {json.dumps(busy)}, version: "v2" }} }});
-  env.type("edit-input", "Oslo"); env.click("edit-done"); await env.advance(50); out.after = env.app();""")
+  env.click("save-{self.lid}"); await env.advance(50); out.after = env.app();""")
         self.assertNotIn("Updating your profile", out["before"])
         self.assertIn('<div class="bubble agent working" role="status">', out["after"])
         self.assertIn("Updating your profile", out["after"])
-        self.assertIn(f'id="w-{self.lid}-city"', out["after"])  # the profile stays in front of them, to keep editing
+        self.assertIn(f'id="w-{self.lid}-city"', out["after"])  # the profile stays in front of them
 
     def test_start_matching_and_save_changes_wait_for_the_agent(self):
         btn = """const btn = id => { const h = env.app(), i = h.indexOf('id="' + id + '"'); return i < 0 ? null : h.slice(h.lastIndexOf("<button", i), h.indexOf(">", i) + 1); };"""
@@ -393,7 +507,9 @@ class KeptChangesOnTheWebApp(_World, _Page, unittest.TestCase):
   tap('[data-act="offers"][data-keys="seeking"]'); await env.advance(10);
   tap('[data-act="offers"][data-keys="*"]'); await env.advance(10);
   tap('[data-act="offers"][data-keys=""]'); await env.advance(10);
-  out.sent = env.calls.filter(c => c.url === "/me/do/offers").map(c => c.body.keys);""", self.view(offers=offers))
+  out.sent = env.calls.filter(c => c.url === "/me/do/offers").map(c => c.body.keys);
+  out.live = env.calls.filter(c => c.url === "/me/do/offers").map(c => c.body.live);""", self.view(offers=offers))
+        self.assertEqual(out["live"], [True, True, True])  # their own taps (after a save, what they take goes live)
         self.assertIn("Change these too?", out["band"])
         self.assertIn("a sculling partner", out["band"])
         self.assertIn("Change all", out["band"])
@@ -520,11 +636,12 @@ class MainAgentOnTheWebApp(_World, _Page, unittest.TestCase):
 
 
 class ShownOrHiddenOnTheWebApp(_World, _Page, unittest.TestCase):
-    """test_understood's pushVisibility rules on app.js (TRUST.md #34): a shown or hidden choice goes to Belong as soon
-    as it is made (the editor's Done), first and on its own, with a sensitive detail's confirmation, before anything
-    the person then says to their agent."""
+    """test_understood's pushVisibility rules on app.js (TRUST.md #34): a shown or hidden choice is made on the editor's
+    Done; a hide goes onto the draft at once (and before anything the person then says to their agent, if it hadn't
+    yet), a show is held with the profile's other changes and goes to Belong with Save, with a sensitive detail's
+    confirmation."""
 
-    def test_a_shown_or_hidden_choice_goes_at_once_and_before_a_message(self):
+    def test_a_shown_or_hidden_choice_goes_before_a_message(self):
         out = self.run_page(f"""
   env.click("row-{self.lid}"); await env.advance(50);
   env.click("w-{self.lid}-city"); await env.advance(10); env.click("vis-hidden"); await env.advance(10);
@@ -543,9 +660,12 @@ class ShownOrHiddenOnTheWebApp(_World, _Page, unittest.TestCase):
         out = self.run_page(f"""env.ctx.window.confirm = () => true;
   env.click("row-{self.lid}"); await env.advance(50);
   env.click("fact-{self.lid}-religion"); await env.advance(10); env.click("vis-shown"); await env.advance(10);
-  env.click("edit-done"); await env.advance(50);
-  out.sent = env.calls.filter(c => c.url === "/me/do/visibility").map(c => c.body);""", view)
-        self.assertEqual(out["sent"], [{"listing_id": self.lid, "visibility": {"religion": SHOWN}, "confirmed": ["religion"]}])
+  env.click("edit-done"); await env.advance(50); out.early = env.calls.filter(c => c.method === "POST" && !/app_opened/.test(c.url)).length;
+  env.click("save-{self.lid}"); await env.advance(50);
+  out.sent = env.calls.filter(c => c.url === "/me/do/save_profile").map(c => c.body);""", view)
+        self.assertEqual(out["early"], 0)
+        self.assertEqual([(b["listing_id"], b["visibility"], b["confirmed"]) for b in out["sent"]],
+                         [(self.lid, {"religion": SHOWN}, ["religion"])])
 
 
 
@@ -567,9 +687,11 @@ class KindChangeOnTheWebApp(_World, _Page, unittest.TestCase):
   env.click("row-{self.lid}"); await env.advance(50);
   env.click("fact-{self.lid}-kind"); await env.advance(10);
   env.el("edit-input").value = "other"; env.change("edit-input", false); await env.advance(10);
-  env.click("edit-done"); await env.advance(50);
+  env.click("edit-done"); await env.advance(50); env.click("save-{self.lid}"); await env.advance(50);
   out.posts = env.calls.filter(c => c.method === "POST" && !/app_opened/.test(c.url)).map(c => [c.url, c.body]);""", view)
-        self.assertEqual([u for u, _ in out["posts"]], ["/me/do/save_draft"])
+        # A change of kind is kept on its own, at once, so the new kind's details are on screen before Save (which
+        # then sends the listing as Belong has it).
+        self.assertEqual([u for u, _ in out["posts"]], ["/me/do/save_draft", "/me/do/submit"])
         sent = {f["key"]: f for f in out["posts"][0][1]["draft"]["fields"]}
         self.assertEqual(sent["kind"]["value"], "other")
         open_detail = sent["me:free time"]

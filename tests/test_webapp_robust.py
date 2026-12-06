@@ -127,48 +127,40 @@ class OutOfOrder(_Page, unittest.TestCase):
     # ---- changes on a profile ----
     DASH = 'env.click("menu-btn"); await env.advance(10); env.click("mi-dashboard"); await env.advance(10);'
 
-    def test_two_quick_changes_on_a_profile_go_one_after_the_other_and_keep_both(self):
+    def test_two_quick_changes_on_a_profile_are_both_held_and_saved_together(self):
+        """Changes on a profile are held on the page, however quickly they come, and Save sends them in one save
+        (TRUST.md #34)."""
         lid = self.ada["listings"][0]["id"]
         out = self.run_page(f"""{self.DASH}
   out.words = ["city", "seeking"].map(k => !!env.el("w-{lid}-" + k));
-  env.onAct = (name, body) => {{
-    if (name !== "save_draft") return {{}};
-    const v = JSON.parse(JSON.stringify(env.view())), l = v.phone.listings.find(x => x.id === body.listing_id);
-    l.draft.fields = body.draft.fields.map(f => Object.assign({{}}, l.draft.fields.find(g => g.key === f.key) || {{}}, f));
-    v.version = "v" + Math.random(); env.view = () => v;
-    return {{ delay: 1000, body: v }};
-  }};
-  // (Enter: Done itself waits while a change of this page's is on its way)
+  env.onAct = () => ({{}});
   const change = async (key, value) => {{ env.click("w-{lid}-" + key); await env.advance(10); env.type("edit-input", value); env.key("edit-input", "Enter"); await env.advance(10); }};
   await change("city", "Oslo"); await change("seeking", "a sailing partner");
-  out.waiting = env.calls.filter(c => c.url === "/me/do/save_draft").length;
-  await env.advance(3000);
-  const saves = env.calls.filter(c => c.url === "/me/do/save_draft").map(c => Object.fromEntries(c.body.draft.fields.map(f => [f.key, f.value])));
+  out.waiting = env.calls.filter(c => c.method === "POST" && !/app_opened/.test(c.url)).length;
+  env.click("save-{lid}"); await env.advance(100);
+  const saves = env.calls.filter(c => c.url === "/me/do/save_profile").map(c => Object.fromEntries(c.body.draft.fields.map(f => [f.key, f.value])));
   out.saves = saves.map(f => [f.city, f.seeking]);""", self.ada)
         self.assertEqual(out["words"], [True, True])
-        self.assertEqual(out["waiting"], 1)   # the second waits for the first
-        self.assertEqual(out["saves"], [["Oslo", "a rowing partner"], ["Oslo", "a sailing partner"]])
+        self.assertEqual(out["waiting"], 0)   # held until Save
+        self.assertEqual(out["saves"], [["Oslo", "a sailing partner"]])
 
-    def test_changes_made_while_the_agent_is_busy_all_wait_and_go_in_order(self):
+    def test_changes_made_while_the_agent_is_busy_are_held_and_saved_together_once_it_is_done(self):
         view = json.loads(json.dumps(self.ada))
         lid = view["listings"][0]["id"]
         view["listings"][0]["agent_busy"] = True
         out = self.run_page(f"""{self.DASH}
-  env.onAct = (name, body) => {{
-    if (name !== "save_draft") return {{}};
-    const v = JSON.parse(JSON.stringify(env.view())), l = v.phone.listings.find(x => x.id === body.listing_id);
-    l.draft.fields = body.draft.fields.map(f => Object.assign({{}}, l.draft.fields.find(g => g.key === f.key) || {{}}, f));
-    v.version = "v" + Math.random(); env.view = () => v;
-    return {{ body: v }};
-  }};
+  env.onAct = () => ({{}});
   const change = async (key, value) => {{ env.click("w-{lid}-" + key); await env.advance(10); env.type("edit-input", value); env.key("edit-input", "Enter"); await env.advance(10); }};
   await change("city", "Oslo"); await change("seeking", "a sailing partner");
-  out.waiting = env.calls.filter(c => c.url === "/me/do/save_draft").length;
+  out.waiting = env.calls.filter(c => c.method === "POST" && !/app_opened/.test(c.url)).length;
+  out.disabled = env.el("save-{lid}").disabled;
   const free = JSON.parse(JSON.stringify(env.view())); free.phone.listings[0].agent_busy = false; free.version = "free"; env.view = () => free;
   await env.advance(6000);
-  out.saves = env.calls.filter(c => c.url === "/me/do/save_draft").map(c => Object.fromEntries(c.body.draft.fields.map(f => [f.key, f.value]))).map(f => [f.city, f.seeking]);""", view)
+  env.click("save-{lid}"); await env.advance(100);
+  out.saves = env.calls.filter(c => c.url === "/me/do/save_profile").map(c => Object.fromEntries(c.body.draft.fields.map(f => [f.key, f.value]))).map(f => [f.city, f.seeking]);""", view)
         self.assertEqual(out["waiting"], 0)
-        self.assertEqual(out["saves"], [["Oslo", "a rowing partner"], ["Oslo", "a sailing partner"]])
+        self.assertTrue(out["disabled"])  # Save waits for the agent
+        self.assertEqual(out["saves"], [["Oslo", "a sailing partner"]])
 
     # ---- a tab left alone ----
     def test_after_half_an_hour_idle_a_tap_reads_again_and_polling_goes_on(self):

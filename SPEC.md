@@ -893,7 +893,9 @@ and places also drop every accent (`schema.plain_place`). Values are stored as w
   built from the draft what is only suggested and not on that listing (`agent_llm.about_me_line`, in `_summary` and
   the main agent's `_main_for_model`), and any sentence of a reply, the listing agent's or the main agent's relay of it,
   that names such a value (not on that listing's profile, shown or hidden) and isn't a question or the app's own fixed
-  words is taken out, with fixed words saying it isn't on this listing's profile and what is suggested for Your info
+  words is taken out (cut only at real sentence ends), with fixed words saying it isn't on this listing's profile and
+  what is suggested for Your info; a value newly suggested that turn is said to be off the profile even when the reply
+  names nothing, and a value counts as on the profile only when a field that can describe the person holds all of it
   (`agent.without_claims`, `DemoSession._held_to_save`, `_main_held`). Whether such a value also goes on the listing,
   as a detail about them, stays the agent's judgment. Carry-over to a new listing, suggestions and opportunities read only Your info, never a pending suggestion; nothing
   of one reaches anyone else, the presenter's log or the Matchmaker AI. Your info lives in memory like listings, so

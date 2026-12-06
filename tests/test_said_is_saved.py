@@ -104,7 +104,9 @@ class TheReplySaysOnlyWhatHappened(unittest.TestCase):
         s.agent_message("A", "I want a used telescope in Ghent. I keep bees and fold paper.")
         said = last_said(s)
         self.assertIn(words, said)
-        self.assertNotIn("isn't on this listing's profile", said)
+        self.assertNotIn("Beekeeping isn't", said)
+        self.assertNotIn("Beekeeping and", said)
+        self.assertIn("Origami isn't on this listing's profile.", said)  # newly suggested, and not on it
 
     def test_without_claims_keeps_lines_and_the_fixed_sentences(self):
         out, named = agent.without_claims("Saved.\n\n- Origami: added\n- Ready to start", ["origami"])
@@ -113,6 +115,45 @@ class TheReplySaysOnlyWhatHappened(unittest.TestCase):
         self.assertEqual(agent.without_claims(fixed, ["origami"]), (fixed, []))
         mixed = "Origami is on your profile and beekeeping isn't on this listing's profile."
         self.assertEqual(agent.without_claims(mixed, ABOUT)[0], "")
+
+
+    def test_sentences_end_only_where_a_sentence_ends(self):
+        for words in ("The meetup starts at 7.45 by the harbor. Bring what you like.",
+                      "Details are at example.org/club, i.e. the club page. Ready?",
+                      "I kept your note (any weekday evening.) Shall I start?",
+                      "You wrote 'no rush!' and that's fine. Next step?"):
+            self.assertEqual(agent.without_claims(words, ["origami"]), (words, []))
+        out, named = agent.without_claims("It costs 3.50 a week. Origami is now in your listing. More at x.io/y.",
+                                          ["origami"])
+        self.assertEqual((out, named), ("It costs 3.50 a week. More at x.io/y.", ["origami"]))
+
+    def test_a_claim_naming_nothing_is_still_followed_by_what_happened(self):
+        s = session(reply(tool(telescope(about_me=ABOUT), "t1")), reply(text("Done, I've put that in.")))
+        s.agent_message("A", "I want a used telescope in Ghent. I keep bees and fold paper.")
+        said = last_said(s)
+        self.assertIn("Beekeeping and origami aren't on this listing's profile.", said)
+        self.assertEqual(said.count("on this listing's profile"), 1)
+        self.assertIn("I've suggested adding beekeeping and origami to Your info.", said)
+
+    def test_remove_the_rule_and_a_claim_naming_nothing_stands_alone(self):
+        real = DemoSession._held_to_save
+
+        def named_only(self, st, mine, r, made):  # the earlier rule: only what the reply named
+            return real(self, st, mine, r, None) if made is not None else real(self, st, mine, r, made)
+        with mock.patch.object(DemoSession, "_held_to_save", named_only):
+            s = session(reply(tool(telescope(about_me=ABOUT), "t1")), reply(text("Done, I've put that in.")))
+            s.agent_message("A", "I want a used telescope in Ghent. I keep bees and fold paper.")
+        self.assertNotIn("on this listing's profile", last_said(s))
+
+    def test_on_the_profile_means_all_of_it_in_a_field_about_them(self):
+        fields = [{"key": "them:craft", "value": ["origami"], "enabled": True},
+                  {"key": "me:craft", "value": ["candle making"], "enabled": True},
+                  {"key": "both:languages", "value": ["Estonian"], "enabled": True}]
+        self.assertFalse(agent.on_listing("origami", fields))  # a wish about whom they look for
+        self.assertFalse(agent.on_listing("candle making workshops", fields))  # only part of what they told
+        self.assertTrue(agent.on_listing("candle making", fields))
+        self.assertTrue(agent.on_listing("Estonian", fields))
+        self.assertEqual(agent.off_listing(["origami", "candle making"], fields), ["origami"])
 
 
 class TheMainAgentRelaysOnlyWhatHappened(unittest.TestCase):
@@ -148,6 +189,20 @@ class TheMainAgentRelaysOnlyWhatHappened(unittest.TestCase):
         self.assertIn("I've suggested adding beekeeping and origami to Your info.", said)
         told = stub.results[0][1]
         self.assertIn("only suggested for their Your info", told)
+
+    def test_a_relay_naming_nothing_is_still_followed_by_what_happened(self):
+        stub = self.Stub(words="All set, I've handled that for you.")
+        s = DemoSession(seed=7, agent=None, people=30)
+        s.run_inline = True
+        s.verify("A", "Aino", born(36), "woman")
+        s.llm = stub
+        lid = s.new_listing("A")
+        s.agent_message("A", "A partner in Tallinn", lid)
+        stub.calls = [("message_listing", {"listing_id": lid, "text": "I keep bees and fold paper."})]
+        s.main_message("A", "I keep bees and fold paper.", context=lid)
+        said = s.phone_state("A")["main_chat"][-1]["text"]
+        self.assertIn("Beekeeping and origami aren't on this listing's profile.", said)
+        self.assertEqual(said.count("on this listing's profile"), 1)
 
     def test_remove_the_rule_and_the_relay_claims_it(self):
         with mock.patch.object(DemoSession, "_main_held", lambda self, st, r, listed: r):

@@ -6084,14 +6084,19 @@ class DemoSession:
         claims ("added", "on your profile"), and the fixed words say what happened instead: that it isn't on this
         listing's profile (agent.off_profile_line), and what is suggested for Your info (_suggested_line: this turn's
         new suggestions, `made`, and any still waiting that the reply named). made None: say no suggestions here (the
-        caller says them)."""
+        caller says them). A value this turn newly suggested that isn't on the listing's profile is said to be off it
+        too, whether the reply named it or not: a claim that names nothing ("added that") is still followed by what
+        really happened."""
         off = agent.off_listing([*mine.about_me, *mine.about_me_hidden], (mine.draft or {}).get("fields"))
         reply, named = agent.without_claims(reply, off)
         said = ""
         if made is not None:
+            new = {canonical(x["value"]) for x in made}
+            named += [v for v in off if canonical(v) in new and v not in named]
             wanted = {canonical(v) for v in named}
             made = list(made) + [x for x in self._info_pending(st) if canonical(x["value"]) in wanted and x not in made]
             said = self._suggested_line(made)
+        named = [v for v in named if v not in agent.said_off(reply, named)]
         return " ".join(w for w in (reply, agent.off_profile_line(named), said) if w)
 
     @staticmethod
@@ -7800,16 +7805,22 @@ class DemoSession:
         did, as each listing's own reply is (_held_to_save): a sentence naming what the person told a listing's agent
         about themselves that isn't on that listing's profile is taken out, unless it is a question or the app's own
         fixed words, and the fixed words say what happened instead (agent.off_profile_line, and _suggested_line for
-        what is still suggested for Your info). So a relay can't turn a suggestion into an add."""
+        what is still suggested for Your info). So a relay can't turn a suggestion into an add. What the listing's own
+        reply this turn said was off its profile is said here too, whether the relay named it or not (a relay that
+        says "added that" without naming it is still followed by what happened), never twice."""
         named = []
         for mine in (m for m in st.listings if m.id in set(listed)):
             off = agent.off_listing([*mine.about_me, *mine.about_me_hidden], (mine.draft or {}).get("fields"))
             reply, more = agent.without_claims(reply, off)
-            named += [v for v in more if v not in named]
+            start = max((n for n, m in enumerate(mine.chat) if m.get("from") == "main"), default=-1) + 1
+            more += agent.said_off("\n".join(str(m.get("text") or "") for m in mine.chat[start:]
+                                             if m.get("from") == "agent"), off)
+            named += [v for n, v in enumerate(more) if v not in named and v not in more[:n]]
         if not named:
             return reply
         wanted = {canonical(v) for v in named}
         made = [x for x in self._info_pending(st) if canonical(x["value"]) in wanted]
+        named = [v for v in named if v not in agent.said_off(reply, named)]
         return " ".join(w for w in (reply, agent.off_profile_line(named), self._suggested_line(made)) if w)
 
     def _main_for_model(self, slot: str, generation: int, listing_id: str, said: str) -> str:

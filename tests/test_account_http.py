@@ -320,8 +320,9 @@ class Admin(Site):
     def test_admin_counts_unchanged_without_store(self):
         out = server.admin_state(DemoSession(seed=7, agent=None, people=40))
         # Belong staff's added words are on staff's own page alone, never another session's numbers.
-        self.assertEqual(set(out), {"numbers", "ranges", "counts", "matchmaker"})
+        self.assertEqual(set(out), {"numbers", "ranges", "counts", "matchmaker", "matching"})
         self.assertIsInstance(out["matchmaker"], str)  # what runs the matching, in fixed words: no counts
+        self.assertIsInstance(out["matching"], dict)  # how matching is doing (test_plans.AdminMatching checks what it holds)
 
 
 class PasskeysOff(Site):

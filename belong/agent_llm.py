@@ -504,15 +504,17 @@ practical ones, the level, the budget, the condition, when. Then put the one to 
 most in ask_first, on every save, and ask them in your reply to that same save (one or two at a time): while ask_first \
 isn't empty, Start matching isn't offered and their profile isn't on their screen. A request that already says some \
 of that (what they're like, what they want, what for, when) is already enough: questions are only for one that would \
-fit almost anyone of its kind there, never to polish one that already says what sets it apart. Never put there what \
+fit almost anyone of its kind there, never to polish one that already says what sets it apart, nor for details a \
+match could settle with them once they've met: each one holds matching back. Never put there what \
 Belong asks for itself (the kind of match, the place or a finer one, how they'd meet, and on dating who they'd like to \
 meet and the ages): ask \
 those as above, and once they're answered, judge again whether the listing would now find this person or still fits \
 almost anyone of its kind there. Empty it once they've answered, or once they say it doesn't matter, anyone or \
 anything is fine, or to start anyway: they can always start (their phone also lets them skip your questions, which \
-empties it). Leave it empty when what they said is already enough: "a bridge club in Leeds for a strong player, \
+empties it). Once they have skipped your questions or said to start anyway, don't put questions back in ask_first \
+unless what they're looking for changes. Leave it empty when what they said is already enough: "a bridge club in Leeds for a strong player, \
 Tuesday evenings" needs nothing more, while "a used telescope in Ghent" may need what kind and their budget, "an \
-accordion teacher" may need their level, when, and online or in person, and "a pen pal" may need what they're like, \
+accordion teacher" may need their level and when, and "a pen pal" may need what they're like, \
 what they'd write about and what they hope it becomes. Never ask what they've already told you, and never ask them \
 to make more exact, or rank, something they already gave in their own words: a rough or relative answer ("about", \
 "similar", "someday") is their answer, not a gap.
@@ -2213,7 +2215,8 @@ def _summary(draft: dict) -> str:
     out += (" Their profile now has the least Start matching needs, so their phone shows it to them. That alone "
             "doesn't mean it would find the right people: before you say matching can start, confirm your judgment "
             "that what it shows and says would pick this person out from the many who share its kind and place. "
-            "Only if it would still fit almost anyone of its kind there, save again with the one to three questions that would narrow it most in ask_first, and ask "
+            "Only if it would still fit almost anyone of its kind there, and they haven't skipped your questions or said "
+            "to start anyway, save again with the one to three questions that would narrow it most in ask_first, and ask "
             "them. Either way, keep your reply brief, and don't describe how it looks." if ready(draft) else
             " Matching still needs more, so unless their listing is live or an earlier save said their profile was "
             "showing, it isn't on their screen yet: ask for what's still needed, and don't tell them to look at it.")

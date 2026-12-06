@@ -125,6 +125,9 @@ class AsksFirstHoldsStartMatching(unittest.TestCase):
         self.assertIn("That is the least a listing needs, not all it takes to find the right people", prompt)
         self.assertIn("Never put there what Belong asks for itself", prompt)
         self.assertNotIn("Ask only for what they gave nothing about", prompt)
+        # The person stays in charge: a skip or "start anyway" is never undone by the re-judging on each save.
+        self.assertIn("and they haven't skipped your questions or said to start anyway", told)
+        self.assertIn("don't put questions back in ask_first unless what they're looking for changes", prompt)
 
     def test_remove_the_rule_and_the_broad_save_starts(self):
         draft, _, _ = build_draft(telescope(QUESTIONS), "Lotte", "30-34")

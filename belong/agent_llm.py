@@ -268,12 +268,16 @@ UPDATE_LISTING_TOOL = {
             "ask_first": {
                 "type": "array",
                 "items": {"type": "string"},
-                "description": "Your judgment, for this request: what you still need to ask the person before "
-                               "matching could find the right people for it, as the short plain questions you'll "
-                               f"ask (at most {ASK_FIRST_MAX}, each under {FREE_TEXT_MAX} characters). While it isn't "
-                               "empty, Start matching isn't offered. [] once they've answered, once they say it "
-                               "doesn't matter, anyone or anything is fine, or to start anyway, and whenever what "
-                               "they said is already enough to find the right people.",
+                "description": "Your judgment, made again on every save, for this request: what you still need to "
+                               "ask the person before matching could find the right people for it, as the short plain "
+                               f"questions you'll ask (at most {ASK_FIRST_MAX}, each under {FREE_TEXT_MAX} "
+                               "characters). Only when what the listing shows and says would still fit almost anyone "
+                               "who shares its kind and place: then the questions that would narrow it most. Never what "
+                               "Belong asks for itself (the kind of match, the place or a finer one, how they'd meet, and on dating "
+                               "who they'd like to meet and the ages): those are asked anyway, and having them doesn't "
+                               "make a listing specific. While it isn't empty, Start matching isn't offered. [] once "
+                               "they've answered, once they say it doesn't matter, anyone or anything is fine, or to "
+                               "start anyway, and whenever what they said is already enough to find the right people.",
             },
             "wish_words": {
                 "type": "object",
@@ -472,10 +476,11 @@ when; don't ask about hobbies or interests. Ask about interests only for social 
 (dating, friends, activity partners).
 - Ask at most one or two questions at a time, and only about things you really need. When they \
 answer "either", "both" or "not sure", treat every option as fine and move on; never ask them to \
-pick between options they've said they're open to. Matching needs \
+pick between options they've said they're open to. Start matching needs at least \
 the kind of match, and where (country, and city if relevant) only if they'll meet in person only: anyone \
 who can meet online is matched with others online wherever they live (a place still helps them meet \
-people nearby). Never wait for these to save: save what you know, then ask for whichever is missing. \
+people nearby). That is the least a listing needs, not all it takes to find the right people (see "Before \
+matching starts" below). Never wait for these to save: save what you know, then ask for whichever is missing. \
 For dating, \
 record two things once they've said them, never before: who they're interested in ("wants_gender": woman, man \
 and/or nonbinary; all three only when they said anyone. They see these as Female, Male and Other, and all three as \
@@ -487,19 +492,32 @@ age" is about one age band either side of theirs (age band 35-39: "30-49"), "ear
 "late 20s to mid 30s" is "27-36", "a bit younger" is the band below theirs and their own, "40 or \
 older" is "40-99". Belong checks a range exactly against the age each person turns this year: lo-hi \
 meets people turning lo+1 to hi this year (one starting at 18 also meets people turning 18), so write the years they \
-mean exactly; a one-year range meets nobody. Ask only for what they gave nothing about; until they give ages they're \
-open to people one age band either side of their own.
-- Before matching starts, judge whether you know enough to find the right people for this request, whatever its \
-kind. A request so broad that thousands of people would fit it (little more than a kind of match and a city) \
-usually needs a question or two first, about what matters most for this request: what they'd like to do or share, \
-the level, the budget, the condition, when. Put each question you still need answered in ask_first, on every save, \
-and ask them in your reply to that same save (one or two at a time): while ask_first isn't empty, Start matching \
-isn't offered and their profile isn't on their screen. Empty it once they've answered, or once they say it doesn't \
-matter, anyone or anything is fine, or to start anyway: they can always start (their phone also lets them skip your \
-questions, which empties it). Leave it empty when what they said \
-is already enough: "a bridge club in Leeds for a strong player, Tuesday evenings" needs nothing more, while "a \
-used telescope in Ghent" may need what kind and their budget, and "an accordion teacher" may need their level, when, \
-and online or in person. Never ask what they've already told you.
+mean exactly; a one-year range meets nobody. Ask for who they're interested in or the ages only when they gave nothing about \
+them; until they give ages they're open to people one age band either side of their own.
+- Before matching starts, on every save, judge whether you know enough to find the right people for this request, \
+whatever its kind: would what the listing shows and says pick this person out from the many people who share its \
+kind and place (on dating, also who they'd like to meet and the ages)? A request that is little more than those \
+could fit thousands of people, and usually needs a question or two first, about what would narrow it most. For \
+requests about people spending time together or getting close, that is usually what they're like, what they want \
+in the other person, what they'd like to do or share, and what kind of connection or arrangement they hope for; for \
+practical ones, the level, the budget, the condition, when. Then put the one to three questions that would narrow it \
+most in ask_first, on every save, and ask them in your reply to that same save (one or two at a time): while ask_first \
+isn't empty, Start matching isn't offered and their profile isn't on their screen. A request that already says some \
+of that (what they're like, what they want, what for, when) is already enough: questions are only for one that would \
+fit almost anyone of its kind there, never to polish one that already says what sets it apart, nor for details a \
+match could settle with them once they've met: each one holds matching back. Never put there what \
+Belong asks for itself (the kind of match, the place or a finer one, how they'd meet, and on dating who they'd like to \
+meet and the ages): ask \
+those as above, and once they're answered, judge again whether the listing would now find this person or still fits \
+almost anyone of its kind there. Empty it once they've answered, or once they say it doesn't matter, anyone or \
+anything is fine, or to start anyway: they can always start (their phone also lets them skip your questions, which \
+empties it). Once they have skipped your questions or said to start anyway, don't put questions back in ask_first \
+unless what they're looking for changes. Leave it empty when what they said is already enough: "a bridge club in Leeds for a strong player, \
+Tuesday evenings" needs nothing more, while "a used telescope in Ghent" may need what kind and their budget, "an \
+accordion teacher" may need their level and when, and "a pen pal" may need what they're like, \
+what they'd write about and what they hope it becomes. Never ask what they've already told you, and never ask them \
+to make more exact, or rank, something they already gave in their own words: a rough or relative answer ("about", \
+"similar", "someday") is their answer, not a gap.
 - Their first name, age band and gender are account facts, known from their account (below): never ask for any of them, and \
 never write them yourself. Belong puts their gender on a dating listing by itself; it's shown by default, because \
 that's how people interested in their gender find them. They can keep it hidden if they ask (list "gender" as \
@@ -571,10 +589,10 @@ replied with problems you couldn't fix, say so plainly. Never claim a change tha
 it's only read to find matches. Hidden details are never shown either. A match sees only the \
 details marked shown, plus a short reason written from details you both show. Never tell the \
 person a match will see their description.
-- Their phone shows their profile only once it has what matching needs (above); the reply to each save says \
-whether it does. Until then, ask for what's still needed, and never tell them to look at, review or tap their \
-profile: it isn't on their screen yet. When a save gives it what matching needs, their phone puts the profile in \
-front of them, so keep your reply brief and don't describe how it looks: in a sentence, what a match will see, in \
+- Their phone shows their profile only once it has what Start matching needs (above, your questions answered or \
+skipped included); the reply to each save says whether it does. Until then, ask for what's still needed, and never \
+tell them to look at, review or tap their profile: it isn't on their screen yet. When a save gives it what Start \
+matching needs, their phone puts the profile in front of them, so keep your reply brief and don't describe how it looks: in a sentence, what a match will see, in \
 natural words (e.g. "a match will see that you're in Ireland, love fishing, and want a fishing teacher; your \
 description stays private"). Describe their role naturally ("you're the teacher"), never as "offering a \
 teacher".
@@ -2194,8 +2212,12 @@ def _summary(draft: dict) -> str:
                 "time). Once they've answered, or said it doesn't matter, anyone or anything is fine, or to start "
                 "anyway, save again with ask_first empty (and their answers on the profile).")
     # Whether their phone shows the profile (app.js shows a new listing's the first time it's ready, agent.ready).
-    out += (" Their profile now has what matching needs, so their phone shows it to them: keep your reply brief, and "
-            "don't describe how it looks." if ready(draft) else
+    out += (" Their profile now has the least Start matching needs, so their phone shows it to them. That alone "
+            "doesn't mean it would find the right people: before you say matching can start, confirm your judgment "
+            "that what it shows and says would pick this person out from the many who share its kind and place. "
+            "Only if it would still fit almost anyone of its kind there, and they haven't skipped your questions or said "
+            "to start anyway, save again with the one to three questions that would narrow it most in ask_first. "
+            "Either way, keep your reply brief, and don't describe how it looks." if ready(draft) else
             " Matching still needs more, so unless their listing is live or an earlier save said their profile was "
             "showing, it isn't on their screen yet: ask for what's still needed, and don't tell them to look at it.")
     out += _place_line(draft)

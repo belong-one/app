@@ -106,6 +106,29 @@ class AsksFirstHoldsStartMatching(unittest.TestCase):
         self.assertIn("ask_first", connected._listing_schema["required"])
         self.assertIn("ask_first", connected.START_RULE)
 
+    def test_a_ready_save_never_tells_the_agent_the_listing_has_everything(self):
+        """Having what Start matching needs (agent.ready) is the least a listing needs, not proof it would find the
+        right people: the ready save's result asks the agent to confirm that judgment before it says matching can
+        start, and to put its questions in ask_first if the listing would still fit many people of its kind there.
+        Both providers read this one text (_summary), and the tool and the instructions say the same."""
+        ready, _, _ = build_draft(telescope([]), "Lotte", "30-34")
+        self.assertTrue(agent.ready(ready))
+        told = " ".join(_summary(ready).split())
+        self.assertNotIn("has what matching needs", told)
+        self.assertIn("the least Start matching needs", told)
+        self.assertIn("before you say matching can start, confirm your judgment", told)
+        self.assertIn("in ask_first", told)
+        tool = agent_llm.UPDATE_LISTING_TOOL["input_schema"]["properties"]["ask_first"]["description"]
+        self.assertIn("made again on every save", tool)
+        self.assertIn("Never what Belong asks for itself", tool)
+        prompt = " ".join(agent_llm.SYSTEM_PROMPT.split())
+        self.assertIn("That is the least a listing needs, not all it takes to find the right people", prompt)
+        self.assertIn("Never put there what Belong asks for itself", prompt)
+        self.assertNotIn("Ask only for what they gave nothing about", prompt)
+        # The person stays in charge: a skip or "start anyway" is never undone by the re-judging on each save.
+        self.assertIn("and they haven't skipped your questions or said to start anyway", told)
+        self.assertIn("don't put questions back in ask_first unless what they're looking for changes", prompt)
+
     def test_remove_the_rule_and_the_broad_save_starts(self):
         draft, _, _ = build_draft(telescope(QUESTIONS), "Lotte", "30-34")
         with mock.patch.object(agent, "asks_first", lambda d: []):

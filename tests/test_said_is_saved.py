@@ -155,6 +155,24 @@ class TheReplySaysOnlyWhatHappened(unittest.TestCase):
         self.assertTrue(agent.on_listing("Estonian", fields))
         self.assertEqual(agent.off_listing(["origami", "candle making"], fields), ["origami"])
 
+    def test_what_the_request_asks_for_is_never_about_them(self):
+        # What they seek, the listing's title and topics say what the listing asks for, never something about them.
+        fields = [{"key": "seeking", "value": ["a fencing coach"], "enabled": True},
+                  {"key": "headline", "value": ["Fencing lessons in Lyon"], "enabled": True},
+                  {"key": "topics", "value": ["fencing"], "enabled": True},
+                  {"key": "offering", "value": ["fencing lessons for kids"], "enabled": True}]
+        self.assertFalse(agent.on_listing("fencing", fields[:3]))
+        self.assertEqual(agent.off_listing(["fencing"], fields[:3]), ["fencing"])
+        self.assertEqual(agent.without_claims("I added fencing to your profile.", agent.off_listing(["fencing"],
+                                                                                                    fields[:3]))[1],
+                         ["fencing"])
+        self.assertTrue(agent.on_listing("fencing", fields))  # what they offer does describe them
+
+    def test_remove_the_rule_and_what_they_seek_counts_as_about_them(self):
+        fields = [{"key": "seeking", "value": ["a fencing coach"], "enabled": True}]
+        with mock.patch.object(agent, "_ABOUT_THE_REQUEST", ()):
+            self.assertTrue(agent.on_listing("fencing", fields))
+
 
 class TheMainAgentRelaysOnlyWhatHappened(unittest.TestCase):
     """The main agent's model rewords its listing agent's reply: it can't turn a suggestion into an add."""

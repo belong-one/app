@@ -438,8 +438,10 @@ means the same) and give their words in its plainest common form. It is shown un
 hidden (they can also hide it with one tap on their profile). Never what they want in someone else or want to learn, \
 and never something sensitive: that goes only in its hidden built-in detail (below), never shown unless they confirm \
 it on their profile themselves. Put each one in about_me too (about_me_hidden if they asked to keep it private), in \
-the same words as the detail's value, so it is also suggested for their Your info. When they ask for something \
-about themselves to be on this listing, it always goes on as a detail about "me", hidden if they asked.
+the same words as the detail's value, so it is also suggested for their Your info. Only what they told you for this \
+listing: once a separate listing has started (separate_listing), what they said earlier for the other one stays with \
+that one, and goes on this one only when it bears on what this one is for, or they ask for it here. When they ask for \
+something about themselves to be on this listing, it always goes on as a detail about "me", hidden if they asked.
 - Location: Belong works anywhere in the world. Set "country" (in English, e.g. "Ireland") and, \
 if they have one, "city" (e.g. "Galway"). If they're happy anywhere in a country or region, set \
 only the country. Never list example cities or suggest they're limited to certain places. Save a \

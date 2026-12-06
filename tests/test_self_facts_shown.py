@@ -94,6 +94,12 @@ class ThePromptSaysItForEveryKind(unittest.TestCase):
         without = SYSTEM_PROMPT[:at] + SYSTEM_PROMPT[SYSTEM_PROMPT.find("\n- ", at + 1) + 1:]
         self.assertFalse(tells_every_kind(without))
 
+    def test_only_what_was_said_for_this_listing(self):
+        at = SYSTEM_PROMPT.find(EVERY_KIND)
+        bullet = SYSTEM_PROMPT[at:SYSTEM_PROMPT.find("\n- ", at + 1)]
+        self.assertIn("Only what they told you for this listing", bullet)
+        self.assertIn("what they said earlier for the other one stays with that one", bullet)
+
     def test_about_me_says_it_also_goes_on_the_listing(self):
         said = UPDATE_LISTING_TOOL["input_schema"]["properties"]["about_me"]["description"]
         self.assertIn("goes on this listing only as its open detail about me", said)

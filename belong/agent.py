@@ -2595,18 +2595,24 @@ SKIPPED_LINE = "You skipped your agent's questions."
 # What a reply may say about what the person told a listing's agent about themselves (its about_me, TRUST.md #46): that
 # is only suggested for Your info, never put on the listing by it, so the words for it are the app's fixed ones, built
 # from what really happened (DemoSession._suggested_line, off_profile_line), never a model's own.
+# The built-ins that say what the listing asks for or whom it looks for, never something about the person: what they
+# seek, its title and topics, the kind of match, how and for what pay they'd meet, and whom they'd like to meet.
+_ABOUT_THE_REQUEST = ("seeking", "headline", "topics", "kind", "format", "pay", *DATING_ONLY)
+
+
 def on_listing(value: str, fields) -> bool:
     """Whether a value the person told about themselves is on the listing's profile: the whole of it is among the
     values of an enabled field (shown or hidden) that can say something about them, compared as the schema compares
-    text, as a whole value or as words within one. A detail about the person they look for (about "them") says nothing
-    about them, and a field value that covers only part of what they told doesn't hold all of it."""
+    text, as a whole value or as words within one. A field about the request or about the person they look for (a
+    built-in in _ABOUT_THE_REQUEST, or a detail about "them") says nothing about them, and a field value that covers
+    only part of what they told doesn't hold all of it."""
     want = canonical(value)
     if not want:
         return False
     for f in fields or []:
         if not isinstance(f, dict) or not f.get("value") or f.get("enabled") is False:
             continue
-        if split_key(f.get("key"))[0] == "them":
+        if f.get("key") in _ABOUT_THE_REQUEST or split_key(f.get("key"))[0] == "them":
             continue
         values = f["value"] if isinstance(f["value"], list) else [f["value"]]
         for v in values:

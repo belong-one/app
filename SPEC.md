@@ -368,8 +368,9 @@ TRUST.md #131) and does exactly what a person's own phone can, for their own acc
 - **The main profile** is Your info (§6.1): a new listing's profile is filled from it, only with what bears on that
   listing (the rules agent takes where they are as a whole, only when the draft has no place); editing a listing
   changes only that listing. What a listing's chat heard them say about themselves goes on that listing as a shown
-  open detail about them, on every kind of listing, dating too (hidden if they asked; one tap hides it; a sensitive one
-  only in its hidden built-in detail), and is only suggested for Your info (§6.1), never added there by itself;
+  open detail about them, on every kind of listing, dating too (hidden if they asked; one tap hides it; the agent is
+  told to put a sensitive one only in its hidden built-in detail, and the fixed rule refuses a shown detail carrying a
+  word on the published sensitive list), and is only suggested for Your info (§6.1), never added there by itself;
   deleting the listing takes its suggestions with it.
 - **Each person's own agent** is OpenAI's model when the server has `OPENAI_API_KEY` (else the rules); it is sent what
   that person is shown and their own hidden details, never another person's hidden data (TRUST.md #132).
@@ -902,8 +903,11 @@ and places also drop every accent (`schema.plain_place`). Values are stored as w
   agent is told (an instruction, `agent_llm.SYSTEM_PROMPT` and `about_me`'s description, shared by the OpenAI agent)
   that what the person says about themselves goes on that listing, on every kind including dating, as an open detail
   about them it names itself (`schema.detail_problems`), shown unless they asked to keep it private, in the same words
-  as its about_me value, so a match sees it and the off-profile words above fire only for a value truly off it; never a
-  sensitive one, which goes only in its hidden built-in detail and is shown only on the person's own confirm. The rules
+  as its about_me value, so a match sees it and the off-profile words above fire only for a value truly off it; only
+  what they said for that listing (after a separate listing starts, what they said for the other one only when it
+  bears on this one or they ask). It is told never to put a sensitive one there, only in its hidden built-in detail,
+  shown only on the person's own confirm; the fixed rule (`schema.detail_problems`) backs that only for words on the
+  published sensitive list, and the person sees and can hide every detail before matching starts. The rules
   agent reads self-facts only in the shared list's words (`agent.listed_details`) and already puts them on the listing
   as shown details about them on every kind; it suggests nothing for Your info. Carry-over to a new listing, suggestions and opportunities read only Your info, never a pending suggestion; nothing
   of one reaches anyone else, the presenter's log or the Matchmaker AI. Your info lives in memory like listings, so

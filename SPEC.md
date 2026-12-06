@@ -386,7 +386,8 @@ TRUST.md #131) and does exactly what a person's own phone can, for their own acc
   anyone or anything is fine, or to start anyway; and the person can always go on themselves: the phone shows the
   questions with "Skip questions" (app.js `askFirstHtml`, in the chat too while there is no profile yet), which takes
   them off their own draft without their agent (`DemoSession.skip_questions`), so it works while their agent can't
-  answer (today's allowance used) too. A live listing's Save changes never waits for them (`agent.save_needs`, the one
+  answer (today's allowance used) too. It is the only writer of the chat's line "You skipped your agent's questions.",
+  and the tap sends the questions the phone showed: a tap on questions since replaced skips nothing and says so. A live listing's Save changes never waits for them (`agent.save_needs`, the one
   rule for that button on the phone, the main agent and the person's own AI: a live listing needs only someone to meet
   on dating). A save that leaves it out keeps the draft's own; the offline rules agent asks nothing this way. A
   built-in wish (who they'd like to meet, those people's ages) is kept only when the person said it
@@ -888,7 +889,13 @@ and places also drop every accent (`schema.plain_place`). Values are stored as w
   it. A listing's agent, and a connected AI's save in the listing's chat, says "I've suggested adding ... to Your info"
   in fixed words only when its save suggested something new (never "your profile", which in a listing's chat is that
   listing's own); the main agent is told the suggestions (its own view only) and adds or dismisses one only when asked.
-  Carry-over to a new listing, suggestions and opportunities read only Your info, never a pending suggestion; nothing
+  No reply says a suggested value was added or is on the listing: each save's result tells the model in fixed words
+  built from the draft what is only suggested and not on that listing (`agent_llm.about_me_line`, in `_summary` and
+  the main agent's `_main_for_model`), and any sentence of a reply, the listing agent's or the main agent's relay of it,
+  that names such a value (not on that listing's profile, shown or hidden) and isn't a question or the app's own fixed
+  words is taken out, with fixed words saying it isn't on this listing's profile and what is suggested for Your info
+  (`agent.without_claims`, `DemoSession._held_to_save`, `_main_held`). Whether such a value also goes on the listing,
+  as a detail about them, stays the agent's judgment. Carry-over to a new listing, suggestions and opportunities read only Your info, never a pending suggestion; nothing
   of one reaches anyone else, the presenter's log or the Matchmaker AI. Your info lives in memory like listings, so
   there is nothing kept for an account across a restart.
 - **What a person could offer** is read from their info by one fixed rule (`your_info.fit`): a word

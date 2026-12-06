@@ -2456,7 +2456,8 @@ const ACTS = {
   "discard-edits": el => discardEdits(el.dataset.lid),
   "offers": el => { const l = L(el.dataset.lid); if (!l) return; const k = el.dataset.keys;
     act("offers", { listing_id: l.id, keys: k === "*" ? (l.offers || []).map(o => o.key) : k ? [k] : [], live: true }); },
-  "skip-questions": el => act("skip_questions", { listing_id: el.dataset.lid }),
+  "skip-questions": el => { const l = L(el.dataset.lid); if (!l) return; // the questions they saw, so a tap on ones since replaced skips nothing
+    act("skip_questions", { listing_id: l.id, seen: asksFirst(l.draft) }); },
   "confirm-shown": el => act("confirm_shown", { listing_id: el.dataset.lid, key: el.dataset.key, yes: el.dataset.yes === "1" }),
   "send": el => el.dataset.id === "main" ? sendConcierge() : sendThread(el.dataset.id),
   "react-open": el => { const k = el.dataset.key; ui.reactOpen = ui.reactOpen === k ? null : k; const [cid, n] = k.split(":"); ui.focusNext = ui.reactOpen ? `rp-${cid}-${n}-0` : `rb-${cid}-${n}`; render(); },

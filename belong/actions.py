@@ -41,7 +41,7 @@ ACTIONS = {
     # AI's answer never sends it, so it stays on the draft)
     "offers": lambda s, b: s.answer_offers(b.get("slot"), b.get("listing_id"), b.get("keys"), tapped=b.get("live") is True),
     # Their own tap past what their agent still asks before Start matching (schema.ASK_FIRST): its questions come off.
-    "skip_questions": lambda s, b: s.skip_questions(b.get("slot"), b.get("listing_id")),
+    "skip_questions": lambda s, b: s.skip_questions(b.get("slot"), b.get("listing_id"), b.get("seen")),
     "submit": lambda s, b: s.submit(b.get("slot"), b.get("listing") or {}, b.get("listing_id")),
     "answer": lambda s, b: s.answer_followup(b.get("slot"), b.get("question_id"), b.get("answer") or {},
                                              b.get("listing_id")),

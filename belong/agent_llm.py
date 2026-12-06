@@ -71,7 +71,7 @@ import json
 import re
 import unicodedata
 
-from .agent import (_BY_KIND, _COMMON, _KIND_NAMES, CLEARED, COUNTRY_ANSWERED, COUNTRY_ASKED, COUNTRY_THEIRS, DATING_ONLY, FROM_CITY, LABELS, NOTHING_ELSE, UNSTRICT, WISHES,
+from .agent import (_BY_KIND, off_listing, _COMMON, _KIND_NAMES, CLEARED, COUNTRY_ANSWERED, COUNTRY_ASKED, COUNTRY_THEIRS, DATING_ONLY, FROM_CITY, LABELS, NOTHING_ELSE, UNSTRICT, WISHES,
                     asked_about,
                     carries, carry_over, city_country, detail_field, detail_row, field_options, fill_account_gender,
                     fill_gaps,
@@ -2144,6 +2144,17 @@ def _wishes_line(draft: dict) -> str:
             f"phrase carries, add it as a detail, required only if they said it must be met.")
 
 
+def about_me_line(off: list) -> str:
+    """What a save's result (and the main agent's, DemoSession._main_for_model) tells the model about what the person
+    told it about themselves (about_me) that isn't on the listing's profile (agent.off_listing), in fixed words: only
+    suggested for Your info. The app says it to them in fixed words of its own, and drops any sentence of the reply that
+    claims more (DemoSession._held_to_save)."""
+    if not off:
+        return ""
+    return (f" Not on this listing or its profile, only suggested for their Your info (the app tells them so itself): "
+            f"{', '.join(off)}. Never say these were added, or are on the listing or its profile.")
+
+
 def _summary(draft: dict) -> str:
     said = lambda f: ", ".join(f["value"]) if is_detail_key(f["key"]) else f["value"]
     shown = [f"{_named(f['key'])}={said(f)}{_strength(f)}" for f in draft["fields"]
@@ -2155,6 +2166,10 @@ def _summary(draft: dict) -> str:
             f"to other people, including matches. If their listing is already live, the change goes live once they "
             f"tap 'Save changes'.")
     out += _wishes_line(draft)
+    out += about_me_line(off_listing([*draft.get("about_me", []), *draft.get("about_me_hidden", [])], draft["fields"]))
+    out += (" Everything else they said is only in the description, which nobody else ever sees: say only what this "
+            "save did, and never that something is on their profile or was added to it unless it is among the details "
+            "above.")
     if draft["notes"]:
         out += " Notes: " + " ".join(draft["notes"])
     if draft.get("missing"):

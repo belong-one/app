@@ -36,8 +36,9 @@ Audits:
                               the ones both people's shown details give
   R2  only counts in a crowd  every hidden field used had a shared value that k different
                               people besides the pair have (recounted here, by people)
-  R3  approach limit          no listing introduced more than the daily limit in any 24 hours
-                              (an introduction without a send time counts as the same day)
+  R3  approach limit          no listing introduced more than the daily limit in any 24 hours,
+                              plus another limit for each time its person asked for more in those
+                              24 hours (an introduction without a send time counts as the same day)
   R4  distinct people         no one is introduced to their own other listing
   R5  opt-ins                 follow-ups only to listings that opted in to questions,
                               except "include close matches?" (the opt-in itself): at most
@@ -665,7 +666,7 @@ def leak_report(board, introductions: list, followups: list, receipts: list,
                 agent_accounts=None, birthdays=None, public_badges=None, chat_links=None, embed_requests=None,
                 embed_wire=(), embed_wire_checked=None, judge_dropped=0, drafts=(), embed_wire_texts=None,
                 made_at=None, judged_pairs=None, ages=None, close_passed_after=None, embed_earlier=None,
-                embed_lost=0) -> dict:
+                embed_lost=0, more_asked=None) -> dict:
     """All arguments except board/proposals are plain dicts as delivered.
 
     connections: set of frozenset({a, b}) pairs that both said yes.
@@ -1062,30 +1063,36 @@ def leak_report(board, introductions: list, followups: list, receipts: list,
         if to not in (intro["person_a"], intro["person_b"]) or l is None or not l.notify_close:
             find("R5", f"{intro['intro_id']}: close match sent to {to}, who didn't opt in to close matches")
 
-    # R3: approach limit, per rolling 24 hours. Re-implemented here, not taken from the Warden.
-    def sent(intro):
+    # R3: approach limit, per rolling 24 hours, raised only by the listing's own asks for more (more_asked: listing ->
+    # the times its person asked, the session's own record). Re-implemented here, not taken from the Warden: the
+    # Warden lets an introduction out at t only while fewer than the limit, times one plus the asks in the day before
+    # t, went out in that day, so after it at most that many lie in (t - 1 day, t].
+    def when(text):
         try:
-            return datetime.fromisoformat(str(intro.get("sent_at") or "").rstrip("Z"))
+            return datetime.fromisoformat(str(text or "").rstrip("Z"))
         except ValueError:
             return None
     times: dict = {}
     for intro in introductions:
         for p in (intro["person_a"], intro["person_b"]):
-            times.setdefault(p, []).append(sent(intro))
+            times.setdefault(p, []).append(when(intro.get("sent_at")))
     for person, ts in times.items():
-        if None in ts:  # no send time to go on: count them all as one day
-            worst = len(ts)
+        asks = [a for a in (when(t) for t in (more_asked or {}).get(person, ())) if a is not None]
+        if None in ts:  # no send time to go on: count them all as one day, with every ask
+            worst, allowed = len(ts), approach_limit * (1 + len(asks))
+            over = worst > allowed
         else:
-            ts = sorted(ts)
-            # For each t, how many fall in [t, t + 1 day): a window over the sorted times (the same count, in one pass).
-            worst, end = 0, 0
-            for start, t in enumerate(ts):
-                end = max(end, start)
-                while end < len(ts) and ts[end] < t + timedelta(days=1):
-                    end += 1
-                worst = max(worst, end - start)
-        if worst > approach_limit:
-            find("R3", f"{person} was introduced {worst} times in one day (limit {approach_limit})")
+            ts, over, worst, allowed, first = sorted(ts), False, 0, approach_limit, 0
+            for i, t in enumerate(ts):
+                while t - ts[first] >= timedelta(days=1):  # a window over the sorted times, in one pass
+                    first += 1
+                n = i + 1 - first
+                limit = approach_limit * (1 + sum(1 for a in asks if timedelta(0) <= t - a < timedelta(days=1)))
+                if n > limit:
+                    over, worst, allowed = True, n, limit
+                    break
+        if over:
+            find("R3", f"{person} was introduced {worst} times in one day (limit {allowed})")
 
     # A14: verified people only, and the badge, from the board as it was when each went out
     for problem in _verified_problems(board, introductions, followups, opportunities, close_passed, connections, asks):
@@ -2231,6 +2238,8 @@ _A20_SHAPES = {
                                                        "note": ("note_if", "listed", _A20_MATCHING_NOTE)})},
     "pause_listing": {"listing": ("one", "listings", {"listing_id": ("=", "id"), "live": ("=", "listed"),
                                                       "active": ("=", "active")})},
+    "more_matches": {"listing": ("one", "listings", {"listing_id": ("=", "id"), "live": ("=", "listed"),
+                                                     "active": ("=", "active")})},
     "withdraw": {"withdrawn": ("is", True)},
     "matches": {"note": ("is", _A20_CARDS_NOTE), "matches": ("each", "listings/*/intros", _A20_MATCH),
                 "listings": _A20_CARD_LISTINGS, "questions": _A20_QUESTIONS,
@@ -2285,6 +2294,7 @@ _A20_FIXED = {
     "Your AI can only start a listing once its compute puzzle is solved.",
     "Say in a few words what the person asked for.", "Write a message first.", "That isn't a listing Belong can save.",
     "Only a live listing can be paused.", "That listing couldn't be deleted.", "You don't hold that badge.",
+    "Only a live listing can get more matches.", "That listing can't get more matches.",
     "Your agent is still replying. Try again once it has.", "That part has changed since, so nothing was changed.",
     "Your agent is still replying. Save your changes once it has.", "Pick an age range from 18 up.",
     "No such introduction.", "This person deleted their account.", "You've already answered.",

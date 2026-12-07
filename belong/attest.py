@@ -20,7 +20,7 @@ from pathlib import Path
 from .banned import extra_digest
 from .warden import ADMIN_PERSON_KEYS
 from .schema import (K_CROWD, LIST_CAPS, LIST_LONG_RUN, LIST_LONG_RUN_CHARS, LIST_MIN_AGE_DAYS, LIST_PHRASE_WORDS,
-                     LIST_UNSPACED_CHARS, LIST_VALUE_WORDS, MAX_LISTINGS_PER_OWNER)
+                     LIST_UNSPACED_CHARS, LIST_VALUE_WORDS, UPDATES_PER_PERSON_PER_DAY)
 
 PKG = Path(__file__).resolve().parent
 
@@ -89,9 +89,9 @@ POLICY = {
     # A hidden value counts only if this many people besides the two being matched share it (counted
     # as different people, not listings).
     "k_crowd_threshold": K_CROWD,
-    "approach_limit_per_day": 15,
+    "approach_limit_per_day": 9,
     "listing_updates_per_day": 5,
-    "listings_per_person": MAX_LISTINGS_PER_OWNER,
+    "listing_updates_per_person_per_day": UPDATES_PER_PERSON_PER_DAY,
     "output_types": ["Introduction", "FollowUpOut", "DetailsInUse", "Receipt"],
     # Holders only (SPEC §5; badges.py, Warden.holders_only_met): what a listing that asks for a private badge needs.
     "holders_only_crowd": K_CROWD,

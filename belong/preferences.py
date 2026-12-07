@@ -194,7 +194,7 @@ VIEW_DEFAULT = {"order": "listings_first", "sort_matches": "default", "sort_oppo
                 "compact": False}
 _VIEW_WORDS = {
     "order": {"listings_first": "your listings first", "opportunities_first": "opportunities first"},
-    "sort_matches": {"default": "matches in the order they came", "newest": "newest matches first",
+    "sort_matches": {"default": "best matches first", "newest": "newest matches first",
                      "waiting_on_you": "matches waiting on you first", "age_youngest": "matches youngest first",
                      "age_oldest": "matches oldest first", "distance": "nearest matches first",
                      "most_in_common": "matches with most in common first"},
@@ -256,10 +256,11 @@ def _age(fields: dict, oldest: bool):
     return (1, 0) if i is None else (0, -i if oldest else i)
 
 
-def sort_intros(intros: list, how: str, my_place=(None, None), in_common=None) -> list:
+def sort_intros(intros: list, how: str, my_place=(None, None), in_common=None, fit=None) -> list:
     """A listing's matches in the person's chosen order (stable: the order they came breaks ties). Reads only what the
-    match's view shows (its shown age band, its shown place) and, for most in common, the number of reasons the Warden
-    wrote from fields both show (in_common: intro id -> that number)."""
+    match's view shows (its shown age band, its shown place), for most in common the number of reasons the Warden
+    wrote from fields both show (in_common: intro id -> that number), and for the default, best matches first, the
+    Matchmaker's fit read from shown fields alone (fit: intro id -> a number, higher first)."""
     order = list(enumerate(intros))
     if how == "newest":
         return [i for _, i in reversed(order)]
@@ -274,6 +275,8 @@ def sort_intros(intros: list, how: str, my_place=(None, None), in_common=None) -
             return (km is None, km or 0, x[0])
     elif how == "most_in_common":
         key = lambda x: (-(in_common or {}).get(x[1].get("intro_id"), 0), x[0])
+    elif how == "default":
+        key = lambda x: (-(fit or {}).get(x[1].get("intro_id"), 0.0), x[0])
     else:
         return list(intros)
     return [i for _, i in sorted(order, key=key)]

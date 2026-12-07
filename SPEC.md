@@ -1365,7 +1365,7 @@ name, kinds and a fixed severity; an answers request kept is always a finding; `
   saves, never the kind or an account fact, and only on a listing that exists; the reply's `removed` lists the keys of
   every detail the save took off, held by `Warden.exit_ai_reply` (`ai_removed_problems`) to keys the listing carried
   in the account's own view before the save and doesn't after, and audited again by A20 with its own copy; Belong's
-  own agents' `update_listing` still replaces the draft each save), `set_visibility`, `offers`, `set_listing_options`, `start_matching`, `pause_listing`, `withdraw`;
+  own agents' `update_listing` still replaces the draft each save), `set_visibility`, `offers`, `set_listing_options`, `start_matching`, `pause_listing`, `more_matches`, `withdraw`;
   `matches`, `match`, `answer`, `match_card_refresh` (for the match card), `questions`,
   `answer_question`, `connections`; `thread`, `send_message`, `react_to_message`; `settings`. Each runs the phone's own
   action (`server.ACTIONS`, slot from the token) or one of the few methods only an AI needs (`ai_save_listing`,
@@ -1528,7 +1528,7 @@ Entry:
 - Intent, shown free text and open details pass the specific-person check; nothing shown, a first name
   included, claims what the ID check or Belong vouches for ("verified", "KYC", "ID checked"), so nothing
   passes for the badge.
-- At most 5 live listings per person.
+- No cap on a person's live listings; each new one counts against their listing updates for the day.
 - Rate limits on listing updates (per listing, and per person across their listings). An update to a live
   listing that only turns something off (questions, close matches, or matching itself, by pausing it) and
   changes nothing else is never refused by them, nor counted; it is checked and receipted like any update.
@@ -1560,7 +1560,8 @@ Exit:
   and never accepted again once its listing is deleted, so a reissue reads only the listing the
   introduction was sent to.
 - Follow-up questions come from the fixed menu only.
-- Approach limits per listing per day (15 in the prototype).
+- Approach limits per listing per day (9, best fit first); each ask for more by the listing's own person adds
+  another 9 for the next 24 hours, for that listing only.
 - The shared list of details in use (§6) is built here, once a day, with a receipt.
 - With the Matchmaker AI on (§3, §8.3), each request to it is checked just before it goes, against the board
   as it is then: only what each listing in it shows now and its own description, under labels the Matchmaker

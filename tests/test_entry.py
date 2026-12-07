@@ -6,7 +6,7 @@ import unittest
 from dataclasses import replace
 
 from belong.matching.marketboard import Marketboard
-from belong.schema import DOORS, HIDDEN, ID_CHECK, K_CROWD, MAX_LISTINGS_PER_OWNER, SHOWN, Field
+from belong.schema import DOORS, HIDDEN, ID_CHECK, K_CROWD, SHOWN, UPDATES_PER_PERSON_PER_DAY, Field
 from belong.synth import draft_listing, generate
 from belong.warden import ENTRY_CHECKS, detail_person_problems, specific_person_problems, unchanged
 from tests.helpers import detail, fld, listing, person, warden
@@ -249,27 +249,24 @@ class Entry(unittest.TestCase):
         self.assertTrue(w2.admit(person(), paused, board2).accepted)  # 1 of 1
         self.assertFalse(w2.admit(person(), replace(paused, version=2, exactness=0.9), board2).accepted)
 
-    def test_one_person_has_at_most_five_live_listings(self):
-        """The crowd rules count people; this keeps one person from filling the board."""
+    def test_one_person_may_have_any_number_of_live_listings(self):
+        """No cap on listings: the crowd rules count people, so more listings never make a bigger crowd."""
         w, board = warden(), Marketboard()
         own = lambda i: replace(listing(f"p1-{i}"), owner_id="p1")
-        results = [w.admit(person(), own(i), board).accepted for i in range(MAX_LISTINGS_PER_OWNER + 1)]
-        self.assertEqual(results, [True] * MAX_LISTINGS_PER_OWNER + [False])
-        self.assertEqual(w.receipts[-2].check, "listing_cap")
-        self.assertTrue(w.admit(person(), replace(own(0), version=2), board).accepted)  # an update isn't another
-        w.withdraw(person(), "p1-1", board)
-        self.assertTrue(w.admit(person(), own(MAX_LISTINGS_PER_OWNER), board).accepted)  # a deleted one frees a place
+        self.assertTrue(all(w.admit(person(), own(i), board).accepted for i in range(12)))
+        self.assertNotIn("listing_cap", {r.check for r in w.receipts})
 
     def test_updates_are_also_limited_per_person(self):
-        """Five listings with five updates a day each: twenty-five a day for the person, and no more."""
+        """Five updates a day per listing, and UPDATES_PER_PERSON_PER_DAY a day for the person across all of them,
+        however many listings they have."""
         w, board = warden(updates_per_day=5), Marketboard()
         results = []
-        for i in range(MAX_LISTINGS_PER_OWNER):
+        for i in range(UPDATES_PER_PERSON_PER_DAY // 5):
             for v in range(5):
                 results.append(w.admit(person(), replace(listing(f"p1-{i}"), owner_id="p1", version=v + 1), board).accepted)
         self.assertTrue(all(results))
         w.withdraw(person(), "p1-0", board)
-        self.assertFalse(w.admit(person(), replace(listing("p1-5"), owner_id="p1"), board).accepted)
+        self.assertFalse(w.admit(person(), replace(listing("p1-new"), owner_id="p1"), board).accepted)
         self.assertEqual(w.receipts[-1].check, "update_rate_limit")
 
 

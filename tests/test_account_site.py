@@ -360,6 +360,11 @@ class Routes(Site):
         self.assertNotIn("Back to Belong", page)
 
 
+# Anything of the other account (Bea's name, address or username), never letters inside a random id: an id is hex, so
+# "bea" can turn up inside one by chance, where no word boundary stands around it.
+BEA = r"(?i)\bbea\b|bea@example\.org|bea_q7"
+
+
 class ThePage(Site):
     def test_exactly_its_own_account(self):
         b, *_ = self.sign_up()
@@ -370,7 +375,7 @@ class ThePage(Site):
         self.assertEqual(set(page), set(ACCOUNT_PAGE_KEYS))
         self.assertEqual((page["login_email"], page["first_name"], page["password_set"]), ("ada@example.org", "Ada", True))
         blob = json.dumps(out)
-        self.assertNotIn("bea", blob.lower())
+        self.assertNotRegex(blob, BEA)
         self.assertNotRegex(blob, r"[0-9a-f]{32}|scrypt\$")
         self.assertTrue(self.app._leak_report()["ok"], self.app._leak_report()["findings"])
 
@@ -627,7 +632,7 @@ class IssuingBadges(Site):
         status, got = them.post("/me/badge/preview", {"code": code})
         self.assertEqual(status, 200, got)
         self.assertEqual(got["badge"]["name"], "Oakwood Member")
-        self.assertNotIn("bea", json.dumps(me.get("/me/badges")[1]).lower())
+        self.assertNotRegex(json.dumps(me.get("/me/badges")[1]), BEA)
 
 
 if __name__ == "__main__":

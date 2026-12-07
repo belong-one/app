@@ -41,23 +41,111 @@
   @media (max-width: 760px) { .hidden-grid { grid-template-columns: 1fr; gap: var(--space-10); } }
   .hidden-grid p { color: var(--text-secondary); max-width: 44ch; margin: 0 0 var(--space-4); font: var(--text-body-l); }
   @media (max-width: 640px) { .hidden-grid p { font: var(--text-body-m); } }
-  /* The ways to use Belong, one story twice on a loop. First the Belong app on a phone, drawn in the app's own
-     look: the person tells their AI what they're looking for; their profile appears, the hidden age in its red band
-     with the Hidden badge; matching starts; their matches come in, they pass on one and say yes to another, and both
-     say yes. Then it swipes to an AI chat window, dark and in the code font, any assistant and no one's brand, using
-     Belong through its connector; then back to the phone. A picture, so it's one image to screen readers. With reduced motion it rests on the phone's profile. */
+  /* The ways to use Belong, one story twice on a loop. First the Belong app on a laptop, drawn in the web app's own
+     look: a narrow rail, the chat in a framed window (who speaks in a narrow mono column, what they say in the body
+     font) and a framed panel beside it. The person tells their agent what they're looking for, keeping their age for
+     matching only; the suggestions beside the chat give way to their listing's profile, the age in its red band with
+     the Hidden badge; matching starts; their matches come into the chat in dashed cards, they pass on one and say yes
+     to another, and both say yes. Then it swipes to an AI chat window, dark and in the code font, any assistant and no
+     one's brand, using Belong through its connector; then back to the laptop. A picture, so it's one image to screen
+     readers. With reduced motion it rests on the listing's profile beside the chat. */
   .ways { position: relative; justify-self: stretch; height: 700px; margin: 0; overflow: hidden; }
   .ways .slide { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
     gap: 14px; padding: var(--space-6) var(--space-2); }
   /* Each way's name above its picture, swiping with it. */
   .ways .way { margin: 0; font: var(--text-body-l); line-height: 1; color: var(--text-accent); }  /* the size it had, without the paragraph's margin */
-  .ways .s-ai { transform: translateX(115%); }
+  .ways .s-app, .ways .s-ai { transform: translateX(115%); }
+  @media (max-width: 640px) { .ways { height: 660px; } }
   /* Each example casts a hard shadow, offset down and right; it fades out as the example swipes away. */
   .ways { --cast: 10px 10px 0 color-mix(in srgb, var(--text-primary) 7%, transparent); --none: 0 0 0 transparent; }
-  .ways .phone, .ways .window { box-shadow: var(--cast); }
+  .ways .lid, .ways .window { box-shadow: var(--cast); }
   .ways .slide { padding-right: calc(var(--space-2) + 10px); }
-  .phone { width: 300px; max-width: 100%; margin: 0; border: 9px solid var(--surface-inverse);
-    border-radius: 44px; overflow: hidden; background: var(--surface-card); }
+  /* The laptop: a dark lid round the screen, a thin base wider than it with a notch to open it by. The app is drawn at
+     a desktop window's size (720 by 460) and scaled to fit the screen (--k, set by the script below from its width). */
+  .laptop { width: 100%; max-width: 560px; margin: 0; }
+  .laptop .lid { border: 8px solid var(--surface-inverse); border-bottom-width: 10px; border-radius: 16px 16px 4px 4px;
+    background: var(--surface-app); overflow: hidden; }
+  .laptop .base { position: relative; height: 12px; margin: 0 -7%; border-radius: 2px 2px 12px 12px;
+    background: color-mix(in srgb, var(--surface-inverse) 80%, var(--surface-app)); }
+  .laptop .base::before { content: ""; position: absolute; left: 50%; top: 0; width: 18%; height: 5px; transform: translateX(-50%);
+    border-radius: 0 0 6px 6px; background: color-mix(in srgb, var(--surface-inverse) 60%, var(--surface-app)); }
+  .laptop .screen { position: relative; aspect-ratio: 720 / 460; overflow: hidden; }
+  .desk { position: absolute; top: 0; left: 0; width: 720px; height: 460px; transform-origin: 0 0; transform: scale(var(--k, 0.72));
+    display: flex; background: var(--surface-app); color: var(--text-primary); --lead: 58px; }
+  .desk .rail { width: 38px; flex-shrink: 0; display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 8px 0;
+    background: var(--surface-sidebar); border-right: 1px solid var(--border-subtle); }
+  .desk .rail .mark { width: 22px; height: 22px; border-radius: 5px; }
+  .desk .rail svg { width: 14px; height: 14px; color: var(--text-secondary); }
+  .desk .rail .end { margin-top: auto; display: flex; flex-direction: column; align-items: center; gap: 10px; }
+  .desk .rail .me { width: 20px; height: 20px; border-radius: 5px; display: grid; place-items: center; font: 600 10px/1 var(--font-body);
+    background: var(--accent-default); color: var(--text-on-accent); }
+  .desk .main { flex: 1; min-width: 0; display: flex; gap: 14px; padding: 14px; }
+  .desk .frame { border: 1px solid var(--border-default); border-radius: var(--radius-md); background: var(--surface-app); overflow: hidden; }
+  .desk .chat { flex: 1 1 380px; min-width: 0; display: flex; flex-direction: column; }
+  /* The conversation pushed up from the bottom as it grows, older lines leaving over the top. */
+  .ways .pane { flex: 1; min-height: 0; display: flex; flex-direction: column; justify-content: flex-end; padding: 0 14px 10px; overflow: hidden; }
+  .ways .msg { max-width: 85%; margin: 0; padding: var(--space-2) var(--space-3); border-radius: 18px; font: var(--text-body-s); }
+  .ways .msg.me { align-self: flex-end; background: var(--surface-raised); border-bottom-right-radius: var(--radius-sm); }
+  .ways .grow { display: grid; grid-template-rows: 1fr; }
+  .ways .grow > div { overflow: hidden; min-height: 0; }
+  .ways .ln { display: grid; grid-template-columns: var(--lead) 1fr; padding-top: 10px; }
+  .ways .ln .who { font: 10.5px/1.9 var(--font-mono); color: var(--text-ai); }
+  .ways .ln.you .who { color: var(--text-secondary); }
+  .ways .ln p { margin: 0; font: var(--text-body-s); line-height: 1.5; }
+  .ways .ln .making { color: var(--text-ai); }
+  .ways .dots { display: inline-flex; gap: 3px; padding-top: 7px; }
+  .ways .dots i { width: 5px; height: 5px; border-radius: 50%; background: var(--accent-ai); }
+  .ways .composer { display: flex; align-items: center; gap: 8px; padding: 9px 14px; border-top: 1px solid var(--border-subtle);
+    font: 12px/1 var(--font-mono); color: var(--text-tertiary); }
+  .ways .composer b { font-weight: 400; color: var(--text-accent); }
+  .ways .composer span:last-child { margin-left: auto; color: var(--text-secondary); font-family: var(--font-body); font-weight: 600; font-size: 11px; }
+  /* A match in the chat: a dashed card under the line it came with; said yes to, a green outline; both yes, a mint wash. */
+  .ways .mcard { position: relative; margin: 8px 0 0 var(--lead); padding: 10px 12px; display: grid; gap: 4px;
+    border: 1px dashed var(--border-default); border-radius: var(--radius-sm); }
+  .ways .mcard .nm { font: 600 13px/1.3 var(--font-display); }
+  .ways .mcard .lf, .ways .mcard .why { margin: 0; font: var(--text-caption); color: var(--text-secondary); }
+  .ways .tags { display: flex; gap: 4px; flex-wrap: wrap; }
+  .ways .tag { font: var(--text-caption); font-size: 10.5px; padding: 1px 7px; border: 1px solid var(--border-default); border-radius: var(--radius-pill); }
+  .ways .mcard .end { display: grid; margin-top: 4px; min-height: 26px; }
+  .ways .mcard .end > * { grid-area: 1 / 1; align-self: center; }
+  .ways .btns { display: flex; gap: 6px; }
+  .ways .btns .btn { position: relative; height: 26px; padding: 0 12px; font-size: 11.5px; }
+  .ways .btns .btn:first-child { flex: 1; justify-content: center; }
+  .ways .note { margin: 0; font: var(--text-caption); }
+  .ways .ring { position: absolute; inset: -3px; border: 2px solid var(--border-accent); border-radius: inherit; opacity: 0; }
+  .ways .ok, .ways .mint { position: absolute; inset: -1px; border-radius: inherit; pointer-events: none; }
+  .ways .ok { border: 1px solid var(--text-success); box-shadow: inset 0 0 0 1px var(--text-success); }
+  .ways .mint { background: var(--accent-success-muted); }
+  /* Beside the chat: the suggestions while nothing is open, then the listing's profile in a framed panel. */
+  .desk .aside { flex: 0 0 250px; position: relative; }
+  .desk .sugg { position: absolute; inset: 0 0 auto; padding-top: 6px; }
+  .desk .sugg .label { display: block; margin-bottom: 6px; font: 11px/1 var(--font-body); color: var(--text-secondary); }
+  .desk .chips { display: flex; flex-wrap: wrap; gap: 4px; }
+  .desk .chips span { font: 10.5px/1 var(--font-body); padding: 4px 8px; border: 1px solid var(--border-default); border-radius: var(--radius-pill); color: var(--text-secondary); }
+  .desk .side { position: absolute; inset: 0; display: flex; flex-direction: column; }
+  .desk .side-head { display: flex; align-items: center; gap: 8px; padding: 9px 12px; border-bottom: 1px solid var(--border-subtle);
+    font: 600 12.5px/1.2 var(--font-display); }
+  .desk .side-head .badge { margin-left: auto; }
+  .ways .hello { padding: 12px; }
+  .ways .hello-head { display: flex; align-items: center; gap: 8px; }
+  .ways .mono { width: 30px; height: 30px; border-radius: var(--radius-md); background: var(--part-bg); color: var(--text-secondary);
+    display: inline-flex; align-items: center; justify-content: center; font: 700 14px/1 var(--font-display); }
+  .ways .name { margin: 0; font: 600 17px/1.15 var(--font-display); }
+  .ways .words { margin: 8px 0 0; font: 500 12.5px/1.75 var(--font-display); }
+  .ways .word { background: var(--part-bg); border-bottom: 2px solid var(--border-strong); border-radius: var(--radius-sm); padding: 1px 3px;
+    -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+  .ways .facts { padding: 4px 12px 10px; display: grid; gap: 4px; }
+  .ways .fact { display: grid; grid-template-columns: 70px 1fr; gap: var(--space-2); font: var(--text-caption); }
+  .ways .fact .label { color: var(--text-tertiary); }
+  .ways .hidden-band { padding: 10px 12px; font: var(--text-caption);
+    background: linear-gradient(var(--accent-error-muted), var(--accent-error-muted)), var(--surface-card); }
+  .ways .hidden-band .head { display: flex; justify-content: space-between; align-items: center; }
+  .ways .hidden-band .val { margin-top: 3px; }
+  .ways .hidden-note { display: block; margin-top: 3px; }
+  /* The phone: the Belong app in its chat, full screen under the wordmark and the menu, the same look as the web app's
+     chat; the listing's profile comes into the chat as a card of its own. */
+  .phone { width: 300px; max-width: 100%; margin: 0; border: 9px solid var(--surface-inverse); border-radius: 44px; overflow: hidden;
+    background: var(--surface-app); --lead: 48px; }
   .phone .bar { display: flex; align-items: center; justify-content: space-between; padding: 10px var(--space-5) 0;
     font: var(--text-caption); font-weight: 600; }
   .phone .bar .notch { width: 84px; height: 22px; border-radius: var(--radius-pill); background: var(--surface-inverse); }
@@ -65,66 +153,24 @@
     border-bottom: 1px solid var(--border-subtle); }
   .phone .top img { height: 17px; width: auto; margin-right: auto; }
   .phone .top svg { width: 18px; height: 18px; color: var(--text-primary); }
-  .phone .screen { position: relative; height: 500px; overflow: hidden; }
-  .phone .chat, .phone .profile { position: absolute; left: 0; right: 0; }
-  .phone .chat { inset: 0; padding: var(--space-4); display: flex; flex-direction: column; gap: var(--space-2); }
-  .phone .chat .eyebrow { margin-bottom: var(--space-2); color: var(--text-tertiary); }
-  .ways .msg { max-width: 85%; margin: 0; padding: var(--space-2) var(--space-3); border-radius: 18px; font: var(--text-body-s); }
-  .ways .msg.me { align-self: flex-end; background: var(--surface-raised); border-bottom-right-radius: var(--radius-sm); }
-  .ways .msg.ai { align-self: flex-start; background: var(--accent-ai-muted); border-bottom-left-radius: var(--radius-sm); }
-  .phone .turn { display: grid; justify-items: start; }
-  .phone .turn > * { grid-area: 1 / 1; align-self: start; }
-  .ways .typing { display: inline-flex; gap: 4px; padding: var(--space-3); }
-  .ways .typing i { width: 6px; height: 6px; border-radius: 50%; background: var(--accent-ai); }
-  .phone .making { align-self: flex-start; font: var(--text-caption); color: var(--text-ai); }
-  .phone .profile { inset: 0; background: var(--phone-bg); }
-  .phone .hello { background: var(--surface-card); padding: var(--space-4); }
-  .phone .hello-head { display: flex; align-items: center; gap: var(--space-3); }
-  .phone .mono { width: 40px; height: 40px; border-radius: var(--radius-md); background: var(--part-bg); color: var(--text-secondary);
-    display: inline-flex; align-items: center; justify-content: center; font-family: var(--font-display); font-weight: 700; font-size: 18px; }
-  .phone .name { margin: 0; font-family: var(--font-display); font-weight: 600; font-size: 21px; line-height: 1.15; }
-  .phone .words { margin: var(--space-3) 0 0; font-family: var(--font-display); font-weight: 500; font-size: 15px; line-height: 1.7; }
-  .phone .word { background: var(--part-bg); border-bottom: 2px solid var(--border-strong); border-radius: var(--radius-sm); padding: 1px 4px;
-    -webkit-box-decoration-break: clone; box-decoration-break: clone; }
-  .ways .facts { padding: var(--space-3) var(--space-4); display: grid; gap: var(--space-2); }
-  .ways .fact { display: grid; grid-template-columns: 76px 1fr; gap: var(--space-2); font: var(--text-body-s); }
-  .ways .fact .label { color: var(--text-tertiary); }
-  .phone .hidden-band { padding: var(--space-3) var(--space-4);
-    background: linear-gradient(var(--accent-error-muted), var(--accent-error-muted)), var(--surface-card); }
-  .phone .hidden-band .head { display: flex; justify-content: space-between; align-items: center; }
-  .phone .hidden-band .body-s { margin-top: var(--space-1); }
-  .phone .hidden-note { display: block; margin-top: var(--space-1); }
-  .phone .live { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-3) var(--space-4); font: var(--text-caption);
-    color: var(--text-secondary); }
-  .phone .peek { position: absolute; left: 0; right: 0; bottom: 0; background: var(--surface-card); border-top: 1px solid var(--border-default);
-    border-radius: var(--radius-lg) var(--radius-lg) 0 0; padding: var(--space-3) var(--space-4) var(--space-5); }
-  .phone .peek .handle { display: block; width: 32px; height: 4px; margin: 0 auto var(--space-3); border-radius: var(--radius-pill);
-    background: var(--border-strong); }
-  .phone .peek .slot { display: grid; }
-  .phone .peek .msg { grid-area: 1 / 1; max-width: none; }
-  /* The app's matches: a screen that slides in over the profile, with the phone's tab bar. */
-  .phone .matches { position: absolute; inset: 0; display: flex; flex-direction: column; background: var(--phone-bg);
-    transform: translateX(100%); }
-  .phone .list { flex: 1; min-height: 0; overflow: hidden; padding: var(--space-3) var(--space-4); }
-  .phone .list .eyebrow { color: var(--text-tertiary); margin-bottom: var(--space-1); }
-  .ways .grow { display: grid; grid-template-rows: 1fr; }
-  .ways .grow > div { overflow: hidden; min-height: 0; }
-  .phone .mcard { margin-top: var(--space-2); padding: var(--space-3); background: var(--surface-card); border: 1px solid var(--border-default);
-    border-radius: var(--radius-md); display: grid; gap: var(--space-1); }
-  .phone .mcard .fact { grid-template-columns: 70px 1fr; font: var(--text-caption); }
-  .phone .mcard .why { margin: 2px 0 0; font: var(--text-caption); color: var(--text-secondary); }
-  .phone .mcard .end { display: grid; margin-top: var(--space-2); min-height: 30px; }
-  .phone .mcard .end > * { grid-area: 1 / 1; align-self: center; }
-  .phone .mcard .btns { display: flex; gap: var(--space-2); }
-  .phone .mcard .btns .btn { flex: 1; justify-content: center; }
-  .phone .mcard .note { margin: 0; font: var(--text-caption); }
-  .phone .btn { position: relative; }
-  .phone .ring { position: absolute; inset: -3px; border: 2px solid var(--border-accent); border-radius: inherit; opacity: 0; }
-  .phone .tabbar { display: grid; grid-template-columns: 1fr 1fr; border-top: 1px solid var(--border-subtle); background: var(--phone-bg); }
-  .phone .tabbar span { padding: var(--space-3) 0 var(--space-4); text-align: center; font-family: var(--font-display); font-weight: 700;
-    font-size: 15px; color: var(--text-tertiary); }
-  .phone .tabbar span + span { border-left: 1px solid var(--border-subtle); }
-  .phone .tabbar .on { color: var(--text-primary); background: linear-gradient(var(--accent-muted), transparent 70%); box-shadow: inset 0 2px var(--border-accent); }
+  .phone .screen { height: 500px; display: flex; flex-direction: column; }
+  .phone .pane { padding: 0 12px 10px; }
+  .phone .composer { padding: 10px 20px 22px; }
+  /* Once both say yes, their chat opens in the chat: its own dashed card, the note, a message each in bubbles. */
+  .phone .tcard { margin: 8px 0 0 var(--lead); padding: 8px 10px 10px; border: 1px dashed var(--border-default); border-radius: var(--radius-sm); }
+  .phone .tcard .cap { display: block; font: var(--text-caption); color: var(--text-secondary); }
+  .phone .tcard .tnote { margin: 2px 0 0; font: var(--text-caption); font-size: 10.5px; color: var(--text-tertiary); }
+  .phone .tcard .grow > div { display: flex; flex-direction: column; padding-top: 6px; }
+  .phone .bub { max-width: 85%; margin: 0; padding: 6px 10px; border-radius: 18px; font: var(--text-caption); font-size: 12px; }
+  .phone .bub.them { align-self: flex-start; background: var(--surface-sunken); border-bottom-left-radius: 5px; }
+  .phone .bub.me { align-self: flex-end; background: var(--surface-raised); border-bottom-right-radius: 5px; }
+  .phone .pcard { margin: 8px 0 0 var(--lead); border: 1px dashed var(--border-default); border-radius: var(--radius-sm); overflow: hidden; }
+  .phone .pcard .hello { padding: 10px; }
+  .phone .pcard .name { font-size: 15px; }
+  .phone .pcard .words { font-size: 12px; }
+  .phone .pcard .facts { padding: 0 10px 8px; }
+  .phone .pcard .fact { grid-template-columns: 62px 1fr; }
+  .phone .pcard .hidden-band { padding: 8px 10px; }
   /* The windows: a desktop app's frame, its title in the middle; the conversation pushed up from the bottom as it grows. */
   .ways .window { width: 100%; max-width: 440px; height: 520px; display: flex; flex-direction: column; overflow: hidden;
     background: var(--surface-card); border: 1px solid var(--border-default); border-radius: var(--radius-lg); }
@@ -158,70 +204,121 @@
   .ways .dark .box { border-color: color-mix(in srgb, var(--text-inverse) 22%, transparent); color: color-mix(in srgb, var(--text-inverse) 55%, transparent); }
   .ways .box { margin: var(--space-2) var(--space-4) var(--space-4); padding: var(--space-2) var(--space-4); border: 1px solid var(--border-default);
     border-radius: var(--radius-pill); font: var(--text-body-s); color: var(--text-tertiary); }
-  /* At rest (and with reduced motion): the phone's profile and its AI's latest message; the rest away. */
-  .ways .pk1 { opacity: 0; }
+  /* At rest (and with reduced motion): the listing's profile beside the chat, up to the agent saying it's live; the
+     typing, the suggestions, the matches and what follows them away. */
+  .ways .t1, .ways .mk, .ways .b3, .ways .mA, .ways .mB, .ways .mC, .ways .thr { grid-template-rows: 0fr; opacity: 0; }
+  .ways .sugg, .ways .sentA, .ways .bothA, .ways .okA, .ways .mintA { opacity: 0; }
   @media (prefers-reduced-motion: no-preference) {
-    @keyframes s-phone { 0.0% { transform: none; opacity: 1; } 60.97% { transform: none; opacity: 1; } 63.42% { transform: translateX(-115%); opacity: 1; } 63.66% { transform: translateX(-115%); opacity: 0; } 97.32% { transform: translateX(115%); opacity: 0; } 97.56% { transform: translateX(115%); opacity: 1; } 100.0% { transform: none; opacity: 1; } }
-    .ways .s-phone { animation: s-phone 41s cubic-bezier(0.33, 1, 0.68, 1) infinite; }
-    @keyframes s-ai { 0.0% { transform: translateX(115%); } 60.97% { transform: translateX(115%); } 63.42% { transform: none; } 97.56% { transform: none; } 99.99% { transform: translateX(-115%); } }
-    .ways .s-ai { animation: s-ai 41s cubic-bezier(0.33, 1, 0.68, 1) infinite; }
-    @keyframes say1 { 0.0% { opacity: 0; transform: translateY(6px); } 1.22% { opacity: 0; transform: translateY(6px); } 2.2% { opacity: 1; transform: none; } 80.49% { opacity: 1; transform: none; } 81.46% { opacity: 0; transform: none; } 100.0% { opacity: 0; transform: none; } }
-    .ways .say1 { animation: say1 41s var(--ease-standard) infinite; }
-    @keyframes typing1 { 0.0% { opacity: 0; transform: translateY(6px); } 4.38% { opacity: 0; transform: translateY(6px); } 5.37% { opacity: 1; transform: none; } 8.54% { opacity: 1; transform: none; } 9.51% { opacity: 0; transform: none; } 100.0% { opacity: 0; transform: none; } }
-    .ways .typing1 { animation: typing1 41s var(--ease-standard) infinite; }
-    @keyframes ask { 0.0% { opacity: 0; transform: translateY(6px); } 8.78% { opacity: 0; transform: translateY(6px); } 9.75% { opacity: 1; transform: none; } 80.49% { opacity: 1; transform: none; } 81.46% { opacity: 0; transform: none; } 100.0% { opacity: 0; transform: none; } }
-    .ways .ask { animation: ask 41s var(--ease-standard) infinite; }
-    @keyframes say2 { 0.0% { opacity: 0; transform: translateY(6px); } 14.15% { opacity: 0; transform: translateY(6px); } 15.12% { opacity: 1; transform: none; } 80.49% { opacity: 1; transform: none; } 81.46% { opacity: 0; transform: none; } 100.0% { opacity: 0; transform: none; } }
-    .ways .say2 { animation: say2 41s var(--ease-standard) infinite; }
-    @keyframes making { 0.0% { opacity: 0; transform: translateY(6px); } 17.32% { opacity: 0; transform: translateY(6px); } 18.29% { opacity: 1; transform: none; } 22.44% { opacity: 1; transform: none; } 23.41% { opacity: 0; transform: none; } 100.0% { opacity: 0; transform: none; } }
-    .ways .making { animation: making 41s var(--ease-standard) infinite; }
-    @keyframes profile { 0.0% { transform: translateY(100%); } 22.93% { transform: translateY(100%); } 24.87% { transform: none; } 80.49% { transform: none; } 81.71% { transform: translateY(100%); } 100.0% { transform: translateY(100%); } }
-    .ways .profile { animation: profile 41s var(--ease-standard) infinite; }
-    @keyframes pk1 { 0.0% { opacity: 0; transform: translateY(6px); } 25.86% { opacity: 0; transform: translateY(6px); } 26.83% { opacity: 1; transform: none; } 31.7% { opacity: 1; transform: none; } 32.68% { opacity: 0; transform: none; } 100.0% { opacity: 0; transform: none; } }
-    .ways .pk1 { animation: pk1 41s var(--ease-standard) infinite; }
-    @keyframes pk2 { 0.0% { opacity: 0; transform: translateY(6px); } 31.7% { opacity: 0; transform: translateY(6px); } 32.68% { opacity: 1; transform: none; } 80.49% { opacity: 1; transform: none; } 81.46% { opacity: 0; transform: none; } 100.0% { opacity: 0; transform: none; } }
-    .ways .pk2 { animation: pk2 41s var(--ease-standard) infinite; }
-    @keyframes matches { 0.0% { transform: translateX(100%); } 35.61% { transform: translateX(100%); } 37.56% { transform: none; } 80.49% { transform: none; } 81.71% { transform: translateX(100%); } 100.0% { transform: translateX(100%); } }
-    .ways .matches { animation: matches 41s var(--ease-standard) infinite; }
-    @keyframes mA { 0.0% { grid-template-rows: 0fr; opacity: 0; } 37.81% { grid-template-rows: 0fr; opacity: 0; } 39.02% { grid-template-rows: 1fr; opacity: 1; } 100.0% { grid-template-rows: 1fr; opacity: 1; } }
-    .ways .mA { animation: mA 41s var(--ease-standard) infinite; }
-    @keyframes mB { 0.0% { grid-template-rows: 0fr; opacity: 0; } 39.76% { grid-template-rows: 0fr; opacity: 0; } 40.98% { grid-template-rows: 1fr; opacity: 1; } 47.07% { grid-template-rows: 1fr; opacity: 1; } 48.3% { grid-template-rows: 0fr; opacity: 0; } 100.0% { grid-template-rows: 0fr; opacity: 0; } }
-    .ways .mB { animation: mB 41s var(--ease-standard) infinite; }
-    @keyframes mC { 0.0% { grid-template-rows: 0fr; opacity: 0; } 41.71% { grid-template-rows: 0fr; opacity: 0; } 42.93% { grid-template-rows: 1fr; opacity: 1; } 100.0% { grid-template-rows: 1fr; opacity: 1; } }
-    .ways .mC { animation: mC 41s var(--ease-standard) infinite; }
-    @keyframes noB { 0.0% { opacity: 0; transform: translateY(6px); } 44.39% { opacity: 0; transform: translateY(6px); } 45.36% { opacity: 1; transform: none; } 47.07% { opacity: 1; transform: none; } 48.05% { opacity: 0; transform: none; } 100.0% { opacity: 0; transform: none; } }
-    .ways .noB { animation: noB 41s var(--ease-standard) infinite; }
-    @keyframes yesA { 0.0% { opacity: 0; transform: translateY(6px); } 48.3% { opacity: 0; transform: translateY(6px); } 49.27% { opacity: 1; transform: none; } 50.97% { opacity: 1; transform: none; } 51.96% { opacity: 0; transform: none; } 100.0% { opacity: 0; transform: none; } }
-    .ways .yesA { animation: yesA 41s var(--ease-standard) infinite; }
-    @keyframes sentA { 0.0% { opacity: 0; transform: translateY(6px); } 50.48% { opacity: 0; transform: translateY(6px); } 51.47% { opacity: 1; transform: none; } 55.13% { opacity: 1; transform: none; } 56.1% { opacity: 0; transform: none; } 100.0% { opacity: 0; transform: none; } }
-    .ways .sentA { animation: sentA 41s var(--ease-standard) infinite; }
-    @keyframes bothA { 0.0% { opacity: 0; transform: translateY(6px); } 55.13% { opacity: 0; transform: translateY(6px); } 56.1% { opacity: 1; transform: none; } 80.49% { opacity: 1; transform: none; } 81.46% { opacity: 0; transform: none; } 100.0% { opacity: 0; transform: none; } }
-    .ways .bothA { animation: bothA 41s var(--ease-standard) infinite; }
-    @keyframes btnsA { 0.0% { opacity: 0; transform: translateY(6px); } 38.05% { opacity: 0; transform: translateY(6px); } 39.02% { opacity: 1; transform: none; } 50.25% { opacity: 1; transform: none; } 51.22% { opacity: 0; transform: none; } 100.0% { opacity: 0; transform: none; } }
-    .ways .btnsA { animation: btnsA 41s var(--ease-standard) infinite; }
-    @keyframes btnsC { 0.0% { opacity: 0; transform: translateY(6px); } 41.95% { opacity: 0; transform: translateY(6px); } 42.93% { opacity: 1; transform: none; } 80.49% { opacity: 1; transform: none; } 81.46% { opacity: 0; transform: none; } 100.0% { opacity: 0; transform: none; } }
-    .ways .btnsC { animation: btnsC 41s var(--ease-standard) infinite; }
-    @keyframes a1 { 0.0% { grid-template-rows: 0fr; opacity: 0; } 64.63% { grid-template-rows: 0fr; opacity: 0; } 65.85% { grid-template-rows: 1fr; opacity: 1; } 100.0% { grid-template-rows: 1fr; opacity: 1; } }
-    .ways .a1 { animation: a1 41s var(--ease-standard) infinite; }
-    @keyframes a2 { 0.0% { grid-template-rows: 0fr; opacity: 0; } 67.56% { grid-template-rows: 0fr; opacity: 0; } 68.78% { grid-template-rows: 1fr; opacity: 1; } 71.71% { grid-template-rows: 1fr; opacity: 1; } 72.92% { grid-template-rows: 0fr; opacity: 0; } 100.0% { grid-template-rows: 0fr; opacity: 0; } }
-    .ways .a2 { animation: a2 41s var(--ease-standard) infinite; }
-    @keyframes a3 { 0.0% { grid-template-rows: 0fr; opacity: 0; } 70.97% { grid-template-rows: 0fr; opacity: 0; } 72.2% { grid-template-rows: 1fr; opacity: 1; } 100.0% { grid-template-rows: 1fr; opacity: 1; } }
-    .ways .a3 { animation: a3 41s var(--ease-standard) infinite; }
-    @keyframes a4 { 0.0% { grid-template-rows: 0fr; opacity: 0; } 77.8% { grid-template-rows: 0fr; opacity: 0; } 79.03% { grid-template-rows: 1fr; opacity: 1; } 100.0% { grid-template-rows: 1fr; opacity: 1; } }
-    .ways .a4 { animation: a4 41s var(--ease-standard) infinite; }
-    @keyframes a5 { 0.0% { grid-template-rows: 0fr; opacity: 0; } 80.74% { grid-template-rows: 0fr; opacity: 0; } 81.95% { grid-template-rows: 1fr; opacity: 1; } 100.0% { grid-template-rows: 1fr; opacity: 1; } }
-    .ways .a5 { animation: a5 41s var(--ease-standard) infinite; }
-    @keyframes a6 { 0.0% { grid-template-rows: 0fr; opacity: 0; } 86.58% { grid-template-rows: 0fr; opacity: 0; } 87.81% { grid-template-rows: 1fr; opacity: 1; } 100.0% { grid-template-rows: 1fr; opacity: 1; } }
-    .ways .a6 { animation: a6 41s var(--ease-standard) infinite; }
-    @keyframes a7 { 0.0% { grid-template-rows: 0fr; opacity: 0; } 89.52% { grid-template-rows: 0fr; opacity: 0; } 90.73% { grid-template-rows: 1fr; opacity: 1; } 100.0% { grid-template-rows: 1fr; opacity: 1; } }
-    .ways .a7 { animation: a7 41s var(--ease-standard) infinite; }
-    @keyframes cast-phone { 0.0% { box-shadow: var(--cast); } 60.97% { box-shadow: var(--cast); } 62.43% { box-shadow: var(--none); } 98.54% { box-shadow: var(--none); } 100.0% { box-shadow: var(--cast); } }
-    .ways .s-phone .phone { animation: cast-phone 41s var(--ease-standard) infinite; }
-    @keyframes cast-ai { 0.0% { box-shadow: var(--none); } 61.96% { box-shadow: var(--none); } 63.42% { box-shadow: var(--cast); } 97.56% { box-shadow: var(--cast); } 99.02% { box-shadow: var(--none); } 100.0% { box-shadow: var(--none); } }
-    .ways .s-ai .window { animation: cast-ai 41s var(--ease-standard) infinite; }
+    @keyframes s-phone { 0.0% { transform: none; opacity: 1; } 40.85% { transform: none; opacity: 1; } 42.25% { transform: translateX(-115%); opacity: 1; } 42.39% { transform: translateX(-115%); opacity: 0; } 98.45% { transform: translateX(115%); opacity: 0; } 98.59% { transform: translateX(115%); opacity: 1; } 100.0% { transform: none; opacity: 1; } }
+    .ways .s-phone { animation: s-phone 71s cubic-bezier(0.33, 1, 0.68, 1) infinite; }
+    @keyframes s-app { 0.0% { transform: translateX(115%); } 40.85% { transform: translateX(115%); } 42.25% { transform: none; } 76.06% { transform: none; } 77.46% { transform: translateX(-115%); } 100.0% { transform: translateX(-115%); } }
+    .ways .s-app { animation: s-app 71s cubic-bezier(0.33, 1, 0.68, 1) infinite; }
+    @keyframes s-ai { 0.0% { transform: translateX(115%); } 76.06% { transform: translateX(115%); } 77.46% { transform: none; } 98.59% { transform: none; } 100.00% { transform: translateX(-115%); } 100.0% { transform: translateX(-115%); } }
+    .ways .s-ai { animation: s-ai 71s cubic-bezier(0.33, 1, 0.68, 1) infinite; }
+    @keyframes p-y1 { 0.0% { grid-template-rows: 0fr; opacity: 0; } 0.85% { grid-template-rows: 0fr; opacity: 0; } 1.55% { grid-template-rows: 1fr; opacity: 1; } 63.38% { grid-template-rows: 1fr; opacity: 1; } 64.08% { grid-template-rows: 0fr; opacity: 0; } 100.0% { grid-template-rows: 0fr; opacity: 0; } }
+    .ways .s-phone .y1 { animation: p-y1 71s var(--ease-standard) infinite; }
+    @keyframes p-t1 { 0.0% { grid-template-rows: 0fr; opacity: 0; } 2.54% { grid-template-rows: 0fr; opacity: 0; } 3.24% { grid-template-rows: 1fr; opacity: 1; } 5.07% { grid-template-rows: 1fr; opacity: 1; } 5.77% { grid-template-rows: 0fr; opacity: 0; } 100.0% { grid-template-rows: 0fr; opacity: 0; } }
+    .ways .s-phone .t1 { animation: p-t1 71s var(--ease-standard) infinite; }
+    @keyframes p-b1 { 0.0% { grid-template-rows: 0fr; opacity: 0; } 5.49% { grid-template-rows: 0fr; opacity: 0; } 6.20% { grid-template-rows: 1fr; opacity: 1; } 63.38% { grid-template-rows: 1fr; opacity: 1; } 64.08% { grid-template-rows: 0fr; opacity: 0; } 100.0% { grid-template-rows: 0fr; opacity: 0; } }
+    .ways .s-phone .b1 { animation: p-b1 71s var(--ease-standard) infinite; }
+    @keyframes p-y2 { 0.0% { grid-template-rows: 0fr; opacity: 0; } 8.17% { grid-template-rows: 0fr; opacity: 0; } 8.87% { grid-template-rows: 1fr; opacity: 1; } 63.38% { grid-template-rows: 1fr; opacity: 1; } 64.08% { grid-template-rows: 0fr; opacity: 0; } 100.0% { grid-template-rows: 0fr; opacity: 0; } }
+    .ways .s-phone .y2 { animation: p-y2 71s var(--ease-standard) infinite; }
+    @keyframes p-mk { 0.0% { grid-template-rows: 0fr; opacity: 0; } 9.86% { grid-template-rows: 0fr; opacity: 0; } 10.56% { grid-template-rows: 1fr; opacity: 1; } 13.24% { grid-template-rows: 1fr; opacity: 1; } 13.94% { grid-template-rows: 0fr; opacity: 0; } 100.0% { grid-template-rows: 0fr; opacity: 0; } }
+    .ways .s-phone .mk { animation: p-mk 71s var(--ease-standard) infinite; }
+    @keyframes p-prof { 0.0% { grid-template-rows: 0fr; opacity: 0; } 13.24% { grid-template-rows: 0fr; opacity: 0; } 13.94% { grid-template-rows: 1fr; opacity: 1; } 63.38% { grid-template-rows: 1fr; opacity: 1; } 64.08% { grid-template-rows: 0fr; opacity: 0; } 100.0% { grid-template-rows: 0fr; opacity: 0; } }
+    .ways .s-phone .prof { animation: p-prof 71s var(--ease-standard) infinite; }
+    @keyframes p-b2 { 0.0% { grid-template-rows: 0fr; opacity: 0; } 14.65% { grid-template-rows: 0fr; opacity: 0; } 15.35% { grid-template-rows: 1fr; opacity: 1; } 63.38% { grid-template-rows: 1fr; opacity: 1; } 64.08% { grid-template-rows: 0fr; opacity: 0; } 100.0% { grid-template-rows: 0fr; opacity: 0; } }
+    .ways .s-phone .b2 { animation: p-b2 71s var(--ease-standard) infinite; }
+    @keyframes p-b3 { 0.0% { grid-template-rows: 0fr; opacity: 0; } 18.87% { grid-template-rows: 0fr; opacity: 0; } 19.58% { grid-template-rows: 1fr; opacity: 1; } 63.38% { grid-template-rows: 1fr; opacity: 1; } 64.08% { grid-template-rows: 0fr; opacity: 0; } 100.0% { grid-template-rows: 0fr; opacity: 0; } }
+    .ways .s-phone .b3 { animation: p-b3 71s var(--ease-standard) infinite; }
+    @keyframes p-mA { 0.0% { grid-template-rows: 0fr; opacity: 0; } 20.00% { grid-template-rows: 0fr; opacity: 0; } 20.70% { grid-template-rows: 1fr; opacity: 1; } 63.38% { grid-template-rows: 1fr; opacity: 1; } 64.08% { grid-template-rows: 0fr; opacity: 0; } 100.0% { grid-template-rows: 0fr; opacity: 0; } }
+    .ways .s-phone .mA { animation: p-mA 71s var(--ease-standard) infinite; }
+    @keyframes p-mB { 0.0% { grid-template-rows: 0fr; opacity: 0; } 20.85% { grid-template-rows: 0fr; opacity: 0; } 21.55% { grid-template-rows: 1fr; opacity: 1; } 26.20% { grid-template-rows: 1fr; opacity: 1; } 26.90% { grid-template-rows: 0fr; opacity: 0; } 100.0% { grid-template-rows: 0fr; opacity: 0; } }
+    .ways .s-phone .mB { animation: p-mB 71s var(--ease-standard) infinite; }
+    @keyframes p-mC { 0.0% { grid-template-rows: 0fr; opacity: 0; } 21.69% { grid-template-rows: 0fr; opacity: 0; } 22.39% { grid-template-rows: 1fr; opacity: 1; } 63.38% { grid-template-rows: 1fr; opacity: 1; } 64.08% { grid-template-rows: 0fr; opacity: 0; } 100.0% { grid-template-rows: 0fr; opacity: 0; } }
+    .ways .s-phone .mC { animation: p-mC 71s var(--ease-standard) infinite; }
+    @keyframes p-noB { 0.0% { opacity: 0; } 24.23% { opacity: 0; } 24.79% { opacity: 1; } 25.35% { opacity: 1; } 25.92% { opacity: 0; } 100.0% { opacity: 0; } }
+    .ways .s-phone .noB { animation: p-noB 71s var(--ease-standard) infinite; }
+    @keyframes p-yesA { 0.0% { opacity: 0; } 27.32% { opacity: 0; } 27.89% { opacity: 1; } 28.45% { opacity: 1; } 29.01% { opacity: 0; } 100.0% { opacity: 0; } }
+    .ways .s-phone .yesA { animation: p-yesA 71s var(--ease-standard) infinite; }
+    @keyframes p-btnsA { 0.0% { opacity: 1; } 28.59% { opacity: 1; } 29.15% { opacity: 0; } 63.38% { opacity: 0; } 63.94% { opacity: 1; } 100.0% { opacity: 1; } }
+    .ways .s-phone .btnsA { animation: p-btnsA 71s var(--ease-standard) infinite; }
+    @keyframes p-sentA { 0.0% { opacity: 0; transform: translateY(4px); } 28.87% { opacity: 0; transform: translateY(4px); } 29.44% { opacity: 1; transform: none; } 31.83% { opacity: 1; transform: none; } 32.39% { opacity: 0; } 100.0% { opacity: 0; } }
+    .ways .s-phone .sentA { animation: p-sentA 71s var(--ease-standard) infinite; }
+    @keyframes p-okA { 0.0% { opacity: 0; } 28.59% { opacity: 0; } 29.15% { opacity: 1; } 63.38% { opacity: 1; } 63.94% { opacity: 0; } 100.0% { opacity: 0; } }
+    .ways .s-phone .okA { animation: p-okA 71s var(--ease-standard) infinite; }
+    @keyframes p-bothA { 0.0% { opacity: 0; transform: translateY(4px); } 32.11% { opacity: 0; transform: translateY(4px); } 32.68% { opacity: 1; transform: none; } 63.38% { opacity: 1; transform: none; } 63.94% { opacity: 0; } 100.0% { opacity: 0; } }
+    .ways .s-phone .bothA { animation: p-bothA 71s var(--ease-standard) infinite; }
+    @keyframes p-mintA { 0.0% { opacity: 0; } 32.11% { opacity: 0; } 32.68% { opacity: 1; } 63.38% { opacity: 1; } 63.94% { opacity: 0; } 100.0% { opacity: 0; } }
+    .ways .s-phone .mintA { animation: p-mintA 71s var(--ease-standard) infinite; }
+    @keyframes p-thr { 0.0% { grid-template-rows: 0fr; opacity: 0; } 33.24% { grid-template-rows: 0fr; opacity: 0; } 33.94% { grid-template-rows: 1fr; opacity: 1; } 63.38% { grid-template-rows: 1fr; opacity: 1; } 64.08% { grid-template-rows: 0fr; opacity: 0; } 100.0% { grid-template-rows: 0fr; opacity: 0; } }
+    .ways .s-phone .thr { animation: p-thr 71s var(--ease-standard) infinite; }
+    @keyframes p-c1 { 0.0% { grid-template-rows: 0fr; opacity: 0; } 34.65% { grid-template-rows: 0fr; opacity: 0; } 35.35% { grid-template-rows: 1fr; opacity: 1; } 63.38% { grid-template-rows: 1fr; opacity: 1; } 64.08% { grid-template-rows: 0fr; opacity: 0; } 100.0% { grid-template-rows: 0fr; opacity: 0; } }
+    .ways .s-phone .c1 { animation: p-c1 71s var(--ease-standard) infinite; }
+    @keyframes p-c2 { 0.0% { grid-template-rows: 0fr; opacity: 0; } 36.90% { grid-template-rows: 0fr; opacity: 0; } 37.61% { grid-template-rows: 1fr; opacity: 1; } 63.38% { grid-template-rows: 1fr; opacity: 1; } 64.08% { grid-template-rows: 0fr; opacity: 0; } 100.0% { grid-template-rows: 0fr; opacity: 0; } }
+    .ways .s-phone .c2 { animation: p-c2 71s var(--ease-standard) infinite; }
+    @keyframes l-y1 { 0.0% { grid-template-rows: 0fr; opacity: 0; } 43.10% { grid-template-rows: 0fr; opacity: 0; } 43.80% { grid-template-rows: 1fr; opacity: 1; } 88.73% { grid-template-rows: 1fr; opacity: 1; } 89.44% { grid-template-rows: 0fr; opacity: 0; } 100.0% { grid-template-rows: 0fr; opacity: 0; } }
+    .ways .s-app .y1 { animation: l-y1 71s var(--ease-standard) infinite; }
+    @keyframes l-t1 { 0.0% { grid-template-rows: 0fr; opacity: 0; } 44.79% { grid-template-rows: 0fr; opacity: 0; } 45.49% { grid-template-rows: 1fr; opacity: 1; } 47.32% { grid-template-rows: 1fr; opacity: 1; } 48.03% { grid-template-rows: 0fr; opacity: 0; } 100.0% { grid-template-rows: 0fr; opacity: 0; } }
+    .ways .s-app .t1 { animation: l-t1 71s var(--ease-standard) infinite; }
+    @keyframes l-b1 { 0.0% { grid-template-rows: 0fr; opacity: 0; } 47.75% { grid-template-rows: 0fr; opacity: 0; } 48.45% { grid-template-rows: 1fr; opacity: 1; } 88.73% { grid-template-rows: 1fr; opacity: 1; } 89.44% { grid-template-rows: 0fr; opacity: 0; } 100.0% { grid-template-rows: 0fr; opacity: 0; } }
+    .ways .s-app .b1 { animation: l-b1 71s var(--ease-standard) infinite; }
+    @keyframes l-y2 { 0.0% { grid-template-rows: 0fr; opacity: 0; } 50.42% { grid-template-rows: 0fr; opacity: 0; } 51.13% { grid-template-rows: 1fr; opacity: 1; } 88.73% { grid-template-rows: 1fr; opacity: 1; } 89.44% { grid-template-rows: 0fr; opacity: 0; } 100.0% { grid-template-rows: 0fr; opacity: 0; } }
+    .ways .s-app .y2 { animation: l-y2 71s var(--ease-standard) infinite; }
+    @keyframes l-mk { 0.0% { grid-template-rows: 0fr; opacity: 0; } 52.11% { grid-template-rows: 0fr; opacity: 0; } 52.82% { grid-template-rows: 1fr; opacity: 1; } 55.49% { grid-template-rows: 1fr; opacity: 1; } 56.20% { grid-template-rows: 0fr; opacity: 0; } 100.0% { grid-template-rows: 0fr; opacity: 0; } }
+    .ways .s-app .mk { animation: l-mk 71s var(--ease-standard) infinite; }
+    @keyframes l-sugg { 0.0% { opacity: 1; } 55.21% { opacity: 1; } 55.77% { opacity: 0; } 88.73% { opacity: 0; } 89.30% { opacity: 1; } 100.0% { opacity: 1; } }
+    .ways .s-app .sugg { animation: l-sugg 71s var(--ease-standard) infinite; }
+    @keyframes l-side { 0.0% { opacity: 0; transform: translateX(24px); } 55.49% { opacity: 0; transform: translateX(24px); } 56.62% { opacity: 1; transform: none; } 88.73% { opacity: 1; transform: none; } 89.30% { opacity: 0; } 100.0% { opacity: 0; } }
+    .ways .s-app .side { animation: l-side 71s var(--ease-standard) infinite; }
+    @keyframes l-b2 { 0.0% { grid-template-rows: 0fr; opacity: 0; } 56.90% { grid-template-rows: 0fr; opacity: 0; } 57.61% { grid-template-rows: 1fr; opacity: 1; } 88.73% { grid-template-rows: 1fr; opacity: 1; } 89.44% { grid-template-rows: 0fr; opacity: 0; } 100.0% { grid-template-rows: 0fr; opacity: 0; } }
+    .ways .s-app .b2 { animation: l-b2 71s var(--ease-standard) infinite; }
+    @keyframes l-b3 { 0.0% { grid-template-rows: 0fr; opacity: 0; } 61.13% { grid-template-rows: 0fr; opacity: 0; } 61.83% { grid-template-rows: 1fr; opacity: 1; } 88.73% { grid-template-rows: 1fr; opacity: 1; } 89.44% { grid-template-rows: 0fr; opacity: 0; } 100.0% { grid-template-rows: 0fr; opacity: 0; } }
+    .ways .s-app .b3 { animation: l-b3 71s var(--ease-standard) infinite; }
+    @keyframes l-mA { 0.0% { grid-template-rows: 0fr; opacity: 0; } 62.25% { grid-template-rows: 0fr; opacity: 0; } 62.96% { grid-template-rows: 1fr; opacity: 1; } 88.73% { grid-template-rows: 1fr; opacity: 1; } 89.44% { grid-template-rows: 0fr; opacity: 0; } 100.0% { grid-template-rows: 0fr; opacity: 0; } }
+    .ways .s-app .mA { animation: l-mA 71s var(--ease-standard) infinite; }
+    @keyframes l-mB { 0.0% { grid-template-rows: 0fr; opacity: 0; } 63.10% { grid-template-rows: 0fr; opacity: 0; } 63.80% { grid-template-rows: 1fr; opacity: 1; } 68.45% { grid-template-rows: 1fr; opacity: 1; } 69.15% { grid-template-rows: 0fr; opacity: 0; } 100.0% { grid-template-rows: 0fr; opacity: 0; } }
+    .ways .s-app .mB { animation: l-mB 71s var(--ease-standard) infinite; }
+    @keyframes l-mC { 0.0% { grid-template-rows: 0fr; opacity: 0; } 63.94% { grid-template-rows: 0fr; opacity: 0; } 64.65% { grid-template-rows: 1fr; opacity: 1; } 88.73% { grid-template-rows: 1fr; opacity: 1; } 89.44% { grid-template-rows: 0fr; opacity: 0; } 100.0% { grid-template-rows: 0fr; opacity: 0; } }
+    .ways .s-app .mC { animation: l-mC 71s var(--ease-standard) infinite; }
+    @keyframes l-noB { 0.0% { opacity: 0; } 66.48% { opacity: 0; } 67.04% { opacity: 1; } 67.61% { opacity: 1; } 68.17% { opacity: 0; } 100.0% { opacity: 0; } }
+    .ways .s-app .noB { animation: l-noB 71s var(--ease-standard) infinite; }
+    @keyframes l-yesA { 0.0% { opacity: 0; } 69.58% { opacity: 0; } 70.14% { opacity: 1; } 70.70% { opacity: 1; } 71.27% { opacity: 0; } 100.0% { opacity: 0; } }
+    .ways .s-app .yesA { animation: l-yesA 71s var(--ease-standard) infinite; }
+    @keyframes l-btnsA { 0.0% { opacity: 1; } 70.85% { opacity: 1; } 71.41% { opacity: 0; } 88.73% { opacity: 0; } 89.30% { opacity: 1; } 100.0% { opacity: 1; } }
+    .ways .s-app .btnsA { animation: l-btnsA 71s var(--ease-standard) infinite; }
+    @keyframes l-sentA { 0.0% { opacity: 0; transform: translateY(4px); } 71.13% { opacity: 0; transform: translateY(4px); } 71.69% { opacity: 1; transform: none; } 74.08% { opacity: 1; transform: none; } 74.65% { opacity: 0; } 100.0% { opacity: 0; } }
+    .ways .s-app .sentA { animation: l-sentA 71s var(--ease-standard) infinite; }
+    @keyframes l-okA { 0.0% { opacity: 0; } 70.85% { opacity: 0; } 71.41% { opacity: 1; } 88.73% { opacity: 1; } 89.30% { opacity: 0; } 100.0% { opacity: 0; } }
+    .ways .s-app .okA { animation: l-okA 71s var(--ease-standard) infinite; }
+    @keyframes l-bothA { 0.0% { opacity: 0; transform: translateY(4px); } 74.37% { opacity: 0; transform: translateY(4px); } 74.93% { opacity: 1; transform: none; } 88.73% { opacity: 1; transform: none; } 89.30% { opacity: 0; } 100.0% { opacity: 0; } }
+    .ways .s-app .bothA { animation: l-bothA 71s var(--ease-standard) infinite; }
+    @keyframes l-mintA { 0.0% { opacity: 0; } 74.37% { opacity: 0; } 74.93% { opacity: 1; } 88.73% { opacity: 1; } 89.30% { opacity: 0; } 100.0% { opacity: 0; } }
+    .ways .s-app .mintA { animation: l-mintA 71s var(--ease-standard) infinite; }
+    @keyframes a1 { 0.0% { grid-template-rows: 0fr; opacity: 0; } 78.17% { grid-template-rows: 0fr; opacity: 0; } 78.87% { grid-template-rows: 1fr; opacity: 1; } 100.0% { grid-template-rows: 1fr; opacity: 1; } }
+    .ways .a1 { animation: a1 71s var(--ease-standard) infinite; }
+    @keyframes a2 { 0.0% { grid-template-rows: 0fr; opacity: 0; } 79.86% { grid-template-rows: 0fr; opacity: 0; } 80.56% { grid-template-rows: 1fr; opacity: 1; } 82.25% { grid-template-rows: 1fr; opacity: 1; } 82.96% { grid-template-rows: 0fr; opacity: 0; } 100.0% { grid-template-rows: 0fr; opacity: 0; } }
+    .ways .a2 { animation: a2 71s var(--ease-standard) infinite; }
+    @keyframes a3 { 0.0% { grid-template-rows: 0fr; opacity: 0; } 81.83% { grid-template-rows: 0fr; opacity: 0; } 82.54% { grid-template-rows: 1fr; opacity: 1; } 100.0% { grid-template-rows: 1fr; opacity: 1; } }
+    .ways .a3 { animation: a3 71s var(--ease-standard) infinite; }
+    @keyframes a4 { 0.0% { grid-template-rows: 0fr; opacity: 0; } 85.77% { grid-template-rows: 0fr; opacity: 0; } 86.48% { grid-template-rows: 1fr; opacity: 1; } 100.0% { grid-template-rows: 1fr; opacity: 1; } }
+    .ways .a4 { animation: a4 71s var(--ease-standard) infinite; }
+    @keyframes a5 { 0.0% { grid-template-rows: 0fr; opacity: 0; } 87.46% { grid-template-rows: 0fr; opacity: 0; } 88.17% { grid-template-rows: 1fr; opacity: 1; } 100.0% { grid-template-rows: 1fr; opacity: 1; } }
+    .ways .a5 { animation: a5 71s var(--ease-standard) infinite; }
+    @keyframes a6 { 0.0% { grid-template-rows: 0fr; opacity: 0; } 90.85% { grid-template-rows: 0fr; opacity: 0; } 91.55% { grid-template-rows: 1fr; opacity: 1; } 100.0% { grid-template-rows: 1fr; opacity: 1; } }
+    .ways .a6 { animation: a6 71s var(--ease-standard) infinite; }
+    @keyframes a7 { 0.0% { grid-template-rows: 0fr; opacity: 0; } 92.54% { grid-template-rows: 0fr; opacity: 0; } 93.24% { grid-template-rows: 1fr; opacity: 1; } 100.0% { grid-template-rows: 1fr; opacity: 1; } }
+    .ways .a7 { animation: a7 71s var(--ease-standard) infinite; }
+    @keyframes cast-phone { 0.0% { box-shadow: var(--cast); } 40.85% { box-shadow: var(--cast); } 41.69% { box-shadow: var(--none); } 99.15% { box-shadow: var(--none); } 100.0% { box-shadow: var(--cast); } }
+    .ways .s-phone .phone { animation: cast-phone 71s var(--ease-standard) infinite; }
+    @keyframes cast-app { 0.0% { box-shadow: var(--none); } 41.41% { box-shadow: var(--none); } 42.25% { box-shadow: var(--cast); } 76.06% { box-shadow: var(--cast); } 76.90% { box-shadow: var(--none); } 100.0% { box-shadow: var(--none); } }
+    .ways .s-app .lid { animation: cast-app 71s var(--ease-standard) infinite; }
+    @keyframes cast-ai { 0.0% { box-shadow: var(--none); } 76.62% { box-shadow: var(--none); } 77.46% { box-shadow: var(--cast); } 98.59% { box-shadow: var(--cast); } 99.44% { box-shadow: var(--none); } 100.0% { box-shadow: var(--none); } }
+    .ways .s-ai .window { animation: cast-ai 71s var(--ease-standard) infinite; }
     @keyframes blink { 0%, 100% { opacity: .3; } 50% { opacity: 1; } }
-    .ways .typing i, .ways .busy { animation: blink 1s ease-in-out infinite; }
-    .ways .typing i:nth-child(2) { animation-delay: .2s; } .ways .typing i:nth-child(3) { animation-delay: .4s; }
+    .ways .dots i, .ways .busy { animation: blink 1s ease-in-out infinite; }
+    .ways .dots i:nth-child(2) { animation-delay: .2s; } .ways .dots i:nth-child(3) { animation-delay: .4s; }
+    .ways .making { animation: blink 1.6s ease-in-out infinite; }
   }
 
 
@@ -236,8 +333,8 @@
   .ways-nav { display: flex; justify-content: center; gap: var(--space-2); margin-top: calc(-1 * var(--space-4)); }
   /* With reduced motion nothing plays: the arrows show each example still, as it ends. */
   @media (prefers-reduced-motion: reduce) {
-    .ways[data-way="1"] .s-phone { transform: translateX(-115%); }
-    .ways[data-way="1"] .s-ai { transform: none; }
+    .ways[data-way="1"] .s-phone, .ways[data-way="2"] .s-phone, .ways[data-way="2"] .s-app { transform: translateX(-115%); }
+    .ways[data-way="1"] .s-app, .ways[data-way="2"] .s-ai { transform: none; }
   }
 </style>
 <meta name="belong-app" content="{{app}}">
@@ -384,66 +481,137 @@
         <div class="actions"><a class="btn lg secondary" href="use.html">Ways to Belong</a></div>
       </div>
       <div class="ways-stage">
-      <figure class="ways" role="img" aria-label="Two ways to use Belong, on a loop. Belong App: on a phone, a person tells their AI they're looking for a technical co-founder for a health-tech company in Berlin and keeps their age for matching only; their profile appears with the age hidden, used for matching and never shown; three matches come in; they pass on one and say yes to another; once both say yes they're introduced. Then Belong through LLM: in a chat with their own LLM, it uses Belong to file the same listing with the age hidden, finds the matches and says yes for them.">
+      <figure class="ways" role="img" aria-label="Three ways to use Belong, on a loop. Belong App: in the chat on a phone, a person tells their agent they're looking for a technical co-founder for a health-tech company in Berlin and keeps their age for matching only; their profile comes into the chat with the age hidden, used for matching and never shown; three matches come in; they pass on one and say yes to another; once both say yes they're introduced and say hello in the chat. Belong Web App: the same on a laptop, the profile beside the chat. Then Belong through LLM: in a chat with their own LLM, it uses Belong to file the same listing with the age hidden, finds the matches and says yes for them.">
         <div class="slide s-phone" aria-hidden="true"><p class="eyebrow way">Belong App</p><div class="phone">
-        <div class="bar"><span>9:41</span><span class="notch"></span><span>100%</span></div>
-        <div class="top">
-          <img src="ds/logo/belong-wordmark-small-ink.svg" alt="" class="on-light" width="59" height="17"><img src="ds/logo/belong-wordmark-small-cream.svg" alt="" class="on-dark" width="59" height="17">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 7h14M5 12h14M5 17h14"/></svg>
-        </div>
-        <div class="screen">
-          <div class="chat">
-            <p class="eyebrow">New listing</p>
-            <p class="msg me say1">I'm looking for a technical co-founder for a health-tech company, in person in Berlin.</p>
-            <div class="turn"><p class="msg ai typing typing1"><i></i><i></i><i></i></p>
-              <p class="msg ai ask">Got it. Should your age be shown, or used only for matching?</p></div>
-            <p class="msg me say2">Only for matching.</p>
-            <p class="making">Putting your profile together</p>
+          <div class="bar"><span>9:41</span><span class="notch"></span><span>100%</span></div>
+          <div class="top">
+            <img src="ds/logo/belong-wordmark-small-ink.svg" alt="" class="on-light" width="59" height="17"><img src="ds/logo/belong-wordmark-small-cream.svg" alt="" class="on-dark" width="59" height="17">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 7h14M5 12h14M5 17h14"/></svg>
           </div>
-          <div class="profile">
-            <div class="hello">
-              <div class="hello-head"><span class="mono">J</span><p class="name">Hi, I'm <span class="drop-coral">Jo</span>.</p></div>
-              <p class="words">I'm looking for <span class="word">a technical co-founder</span> for <span class="word">a health-tech company</span>, <span class="word">in person</span> in <span class="word">Berlin</span>.</p>
-            </div>
-            <div class="facts">
-              <div class="fact"><span class="label">Looking for</span><span>Co-founder</span></div>
-              <div class="fact"><span class="label">Where</span><span>Berlin, in person</span></div>
-            </div>
-            <div class="hidden-band">
-              <div class="head"><span class="label">Only you can see this</span><span class="badge ai">Hidden</span></div>
-              <div class="body-s">Age: 50 to 54</div>
-              <span class="hidden-note">Used for matching, never shown</span>
-            </div>
-            <div class="live"><span class="badge olive">Matching</span> Live now</div>
-            <div class="peek"><span class="handle"></span>
-              <div class="slot"><p class="msg ai pk1">You're live. I'll tell you when someone fits.</p>
-                <p class="msg ai pk2">Three people match so far. Have a look when you're ready.</p></div></div>
-          </div>
-          <div class="matches">
-            <div class="list">
-              <p class="eyebrow">Your matches</p>
+          <div class="screen">
+            <div class="pane">
+              <div class="ln"><span class="who">belong</span><p>Hi Jo. What are you looking for? Tell me in your own words and I'll start your first listing.</p></div>
+              <div class="grow y1"><div><div class="ln you"><span class="who">you</span><p>I'm looking for a technical co-founder for a health-tech company, in person in Berlin.</p></div></div></div>
+              <div class="grow t1"><div><div class="ln"><span class="who">belong</span><span class="dots"><i></i><i></i><i></i></span></div></div></div>
+              <div class="grow b1"><div><div class="ln"><span class="who">belong</span><p>Got it. Should your age be shown, or used only for matching?</p></div></div></div>
+              <div class="grow y2"><div><div class="ln you"><span class="who">you</span><p>Only for matching.</p></div></div></div>
+              <div class="grow mk"><div><div class="ln"><span class="who">belong</span><p class="making">Putting your profile together</p></div></div></div>
+              <div class="grow prof"><div><div class="pcard">
+                <div class="hello">
+                  <div class="hello-head"><span class="mono">J</span><p class="name">Hi, I'm <span class="drop-coral">Jo</span>.</p></div>
+                  <p class="words">I'm looking for <span class="word">a technical co-founder</span> for <span class="word">a health-tech company</span>, <span class="word">in person</span> in <span class="word">Berlin</span>.</p>
+                </div>
+                <div class="facts">
+                  <div class="fact"><span class="label">Looking for</span><span>Co-founder</span></div>
+                  <div class="fact"><span class="label">Where</span><span>Berlin, in person</span></div>
+                </div>
+                <div class="hidden-band">
+                  <div class="head"><span class="label">Other people never see this</span><span class="badge ai">Hidden</span></div>
+                  <div class="val">Age: 50 to 54</div>
+                  <span class="hidden-note">Used for matching, never shown</span>
+                </div>
+              </div></div></div>
+              <div class="grow b2"><div><div class="ln"><span class="who">belong</span><p>You're live. Your age is hidden: used for matching, never shown.</p></div></div></div>
+              <div class="grow b3"><div><div class="ln"><span class="who">belong</span><p>Three people match so far.</p></div></div></div>
               <div class="grow mA"><div><div class="mcard">
-                <div class="fact"><span class="label">Looking for</span><span>A co-founder to start a health app</span></div>
-                <div class="fact"><span class="label">Where</span><span>Berlin, in person</span></div>
+                <span class="nm">Dana</span>
+                <p class="lf">Looking for a co-founder to start a health app</p>
+                <div class="tags"><span class="tag">Berlin</span><span class="tag">In person</span></div>
                 <p class="why">You both want to start a health-tech company in Berlin.</p>
-                <div class="end"><div class="btns btnsA"><span class="btn secondary sm">Not now</span><span class="btn sm">Yes<i class="ring yesA"></i></span></div>
+                <div class="end"><div class="btns btnsA"><span class="btn secondary sm">Say yes<i class="ring yesA"></i></span><span class="btn secondary sm">Not now</span></div>
                   <p class="note sentA">You said yes. Waiting for them.</p>
-                  <p class="note bothA"><span class="badge ai">Introduced</span> You both said yes.</p></div></div></div></div>
+                  <p class="note bothA"><span class="badge ai">Introduced</span> You both said yes.</p></div>
+                <i class="ok okA"></i><i class="mint mintA"></i></div></div></div>
               <div class="grow mB"><div><div class="mcard">
-                <div class="fact"><span class="label">Looking for</span><span>A designer for a fitness app</span></div>
-                <div class="fact"><span class="label">Where</span><span>Berlin, remote</span></div>
+                <span class="nm">Kofi</span>
+                <p class="lf">Looking for a designer for a fitness app</p>
+                <div class="tags"><span class="tag">Berlin</span><span class="tag">Remote</span></div>
                 <p class="why">You're both building in health, in Berlin.</p>
-                <div class="end"><div class="btns"><span class="btn secondary sm">Not now<i class="ring noB"></i></span><span class="btn sm">Yes</span></div></div></div></div></div>
+                <div class="end"><div class="btns"><span class="btn secondary sm">Say yes</span><span class="btn secondary sm">Not now<i class="ring noB"></i></span></div></div></div></div></div>
               <div class="grow mC"><div><div class="mcard">
-                <div class="fact"><span class="label">Looking for</span><span>A technical partner for a clinic tool</span></div>
-                <div class="fact"><span class="label">Where</span><span>Berlin, in person</span></div>
+                <span class="nm">Lior</span>
+                <p class="lf">Looking for a technical partner for a clinic tool</p>
+                <div class="tags"><span class="tag">Berlin</span><span class="tag">In person</span></div>
                 <p class="why">You both want a technical co-founder in Berlin.</p>
-                <div class="end"><div class="btns btnsC"><span class="btn secondary sm">Not now</span><span class="btn sm">Yes</span></div></div></div></div></div>
+                <div class="end"><div class="btns"><span class="btn secondary sm">Say yes</span><span class="btn secondary sm">Not now</span></div></div></div></div></div>
+              <div class="grow thr"><div><div class="tcard">
+                <span class="cap">Chat with Dana</span>
+                <p class="tnote">You both said yes. Only the two of you can see this conversation.</p>
+                <div class="grow c1"><div><p class="bub them">Hi Jo! Coffee this week to talk it through?</p></div></div>
+                <div class="grow c2"><div><p class="bub me">Yes! Thursday morning works for me.</p></div></div>
+              </div></div></div>
             </div>
-            <div class="tabbar"><span class="on">Belong.</span><span>Found.</span></div>
+            <div class="composer"><b>&gt;</b><span>Message</span><span>Send</span></div>
           </div>
-        </div>
+        </div></div>
+        <div class="slide s-app" aria-hidden="true"><p class="eyebrow way">Belong Web App</p><div class="laptop">
+        <div class="lid"><div class="screen"><div class="desk">
+          <div class="rail">
+            <img class="mark" src="ds/logo/belong-icon.svg" alt="" width="22" height="22">
+            <div class="end">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/></svg>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg>
+              <span class="me">J</span>
+            </div>
+          </div>
+          <div class="main">
+            <div class="chat frame">
+              <div class="pane">
+                <div class="ln"><span class="who">belong</span><p>Hi Jo. What are you looking for? Tell me in your own words and I'll start your first listing.</p></div>
+                <div class="grow y1"><div><div class="ln you"><span class="who">you</span><p>I'm looking for a technical co-founder for a health-tech company, in person in Berlin.</p></div></div></div>
+                <div class="grow t1"><div><div class="ln"><span class="who">belong</span><span class="dots"><i></i><i></i><i></i></span></div></div></div>
+                <div class="grow b1"><div><div class="ln"><span class="who">belong</span><p>Got it. Should your age be shown, or used only for matching?</p></div></div></div>
+                <div class="grow y2"><div><div class="ln you"><span class="who">you</span><p>Only for matching.</p></div></div></div>
+                <div class="grow mk"><div><div class="ln"><span class="who">belong</span><p class="making">Putting your profile together</p></div></div></div>
+                <div class="grow b2"><div><div class="ln"><span class="who">belong</span><p>Your profile is ready and you're live. Your age is hidden: used for matching, never shown.</p></div></div></div>
+                <div class="grow b3"><div><div class="ln"><span class="who">belong</span><p>Three people match so far. Have a look when you're ready.</p></div></div></div>
+                <div class="grow mA"><div><div class="mcard">
+                  <span class="nm">Dana</span>
+                  <p class="lf">Looking for a co-founder to start a health app</p>
+                  <div class="tags"><span class="tag">Berlin</span><span class="tag">In person</span></div>
+                  <p class="why">You both want to start a health-tech company in Berlin.</p>
+                  <div class="end"><div class="btns btnsA"><span class="btn secondary sm">Say yes<i class="ring yesA"></i></span><span class="btn secondary sm">Not now</span></div>
+                    <p class="note sentA">You said yes. Waiting for them.</p>
+                    <p class="note bothA"><span class="badge ai">Introduced</span> You both said yes.</p></div>
+                  <i class="ok okA"></i><i class="mint mintA"></i></div></div></div>
+                <div class="grow mB"><div><div class="mcard">
+                  <span class="nm">Kofi</span>
+                  <p class="lf">Looking for a designer for a fitness app</p>
+                  <div class="tags"><span class="tag">Berlin</span><span class="tag">Remote</span></div>
+                  <p class="why">You're both building in health, in Berlin.</p>
+                  <div class="end"><div class="btns"><span class="btn secondary sm">Say yes</span><span class="btn secondary sm">Not now<i class="ring noB"></i></span></div></div></div></div></div>
+                <div class="grow mC"><div><div class="mcard">
+                  <span class="nm">Lior</span>
+                  <p class="lf">Looking for a technical partner for a clinic tool</p>
+                  <div class="tags"><span class="tag">Berlin</span><span class="tag">In person</span></div>
+                  <p class="why">You both want a technical co-founder in Berlin.</p>
+                  <div class="end"><div class="btns"><span class="btn secondary sm">Say yes</span><span class="btn secondary sm">Not now</span></div></div></div></div></div>
+              </div>
+              <div class="composer"><b>&gt;</b><span>Message</span><span>Send</span></div>
+            </div>
+            <div class="aside">
+              <div class="sugg"><span class="label">Suggestions</span>
+                <div class="chips"><span>Make a new listing</span><span>Show my profile</span><span>Update my profile</span><span>Show my settings</span><span>Show my receipts</span></div></div>
+              <div class="side frame">
+                <div class="side-head">Co-founder in Berlin<span class="badge olive">Matching</span></div>
+                <div class="hello">
+                  <div class="hello-head"><span class="mono">J</span><p class="name">Hi, I'm <span class="drop-coral">Jo</span>.</p></div>
+                  <p class="words">I'm looking for <span class="word">a technical co-founder</span> for <span class="word">a health-tech company</span>, <span class="word">in person</span> in <span class="word">Berlin</span>.</p>
+                </div>
+                <div class="facts">
+                  <div class="fact"><span class="label">Looking for</span><span>Co-founder</span></div>
+                  <div class="fact"><span class="label">Where</span><span>Berlin, in person</span></div>
+                </div>
+                <div class="hidden-band">
+                  <div class="head"><span class="label">Other people never see this</span><span class="badge ai">Hidden</span></div>
+                  <div class="val">Age: 50 to 54</div>
+                  <span class="hidden-note">Used for matching, never shown</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div></div></div>
+        <div class="base"></div>
         </div></div>
         <div class="slide s-ai" aria-hidden="true"><p class="eyebrow way">Belong through LLM</p><div class="window dark">
           <div class="chrome"><span class="lights"><i></i><i></i><i></i></span><span class="spark"></span> Your LLM</div>
@@ -476,12 +644,20 @@
 </footer>
 <!--#include _glide.html-->
 <script>
+  /* The laptop's screen: the app is drawn at 720 px wide and scaled to the screen's width. */
+  (() => {
+    const screen = document.querySelector(".laptop .screen"), desk = screen && screen.querySelector(".desk");
+    if (!desk || !window.ResizeObserver) return;
+    new ResizeObserver(() => desk.style.setProperty("--k", screen.clientWidth / 720)).observe(screen);
+  })();
+</script>
+<script>
   /* The arrows under the examples. While the loop plays, next moves it to the swipe into the following example; back
      moves it to the start of the one before and swipes that in from the left, the way it went. Either way the loop
      carries on from there. With reduced motion they show each example still. */
   (() => {
-    const ways = document.querySelector(".ways"), T = 41;
-    const SWIPES = [40, 25], STARTS = [0, 26];  // seconds: the swipe into each example, and when it's fully in
+    const ways = document.querySelector(".ways"), T = 71, N = 3;
+    const SWIPES = [70, 29, 54], STARTS = [0, 30, 55];  // seconds: the swipe into each example, and when it's fully in
     const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
     const playing = () => [ways, ...ways.querySelectorAll("*")].flatMap(el => el.getAnimations())
       .filter(a => a.animationName && a.animationName !== "blink");  // the loop's own, not a swipe made here
@@ -489,14 +665,14 @@
     document.querySelectorAll(".ways-step").forEach(button => button.addEventListener("click", () => {
       const step = Number(button.dataset.step);
       if (still) {
-        shown = (shown + step + 2) % 2;
+        shown = (shown + step + N) % N;
         ways.dataset.way = shown;
         return;
       }
       const all = playing();
       if (!all.length) return;
-      const now = (all[0].currentTime / 1000) % T, at = now < 25 ? 0 : now < 40 ? 1 : 0;
-      const next = (at + step + 2) % 2, to = step > 0 ? SWIPES[next] : STARTS[next], base = all[0].currentTime - now * 1000;
+      const now = (all[0].currentTime / 1000) % T, at = now < 29 ? 0 : now < 54 ? 1 : now < 70 ? 2 : 0;
+      const next = (at + step + N) % N, to = step > 0 ? SWIPES[next] : STARTS[next], base = all[0].currentTime - now * 1000;
       for (const a of all) a.currentTime = base + to * 1000;
       if (step < 0) {  // back: the one on screen leaves to the right, the one before comes in from the left
         const slides = ways.querySelectorAll(".slide"), timing = { duration: 1000, easing: "cubic-bezier(0.33, 1, 0.68, 1)" };

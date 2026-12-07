@@ -215,6 +215,8 @@ TABLE = [
           meta=_CARD),
     _tool("pause_listing", "listings:write", "Pause or resume a live listing." + PROFILE_NOW + ASK,
           {"listing_id": _ID, "active": {"type": "boolean"}}, ("listing_id", "active"), _OWN, meta=_CARD),
+    _tool("more_matches", "listings:write", "Ask Belong for more matches on a live listing than its 9 a day: "
+          "another 9 over the next 24 hours." + ASK, {"listing_id": _ID}, ("listing_id",), _OWN),
     _tool("withdraw", "listings:write", "Delete a listing: off the board for good." + PROFILE_NOW + ASK,
           {"listing_id": _ID}, ("listing_id",),
           {"readOnlyHint": False, "destructiveHint": True, "openWorldHint": False}, meta=_CARD),
@@ -528,7 +530,7 @@ def project(tool: str, view: dict, args: dict) -> dict:
         if listing.get("listed") is True:  # matches come later, and only when asked (AI_MATCHING_NOTE)
             out["note"] = AI_MATCHING_NOTE
         return {"listing": out}
-    if tool == "pause_listing":
+    if tool in ("pause_listing", "more_matches"):
         return {"listing": _pick(_listing(view, args["listing_id"]),
                                  {"listing_id": "id", "live": "listed", "active": "active"})}
     if tool == "withdraw":
@@ -580,8 +582,8 @@ RESOURCES = [{"uri": AI_CARD_URI, "name": "match-card", "title": "Belong", "mime
 # The phone's own actions the tools call, and no others: whatever table of actions it is handed, a Tools keeps only
 # these, so no tool can reach one that isn't here (paying, a plan, the ID check, sign-up, log-out or delete among them;
 # TRUST.md #108).
-TOOL_ACTIONS = frozenset({"answer", "decide", "delete_listing", "message", "offers", "react", "set_active",
-                          "set_prefs", "settings", "submit"})
+TOOL_ACTIONS = frozenset({"answer", "decide", "delete_listing", "message", "more_matches", "offers", "react",
+                          "set_active", "set_prefs", "settings", "submit"})
 
 
 class Tools:
@@ -772,6 +774,8 @@ class Tools:
                                      args)
         elif tool == "pause_listing":
             act["set_active"](s, {**body, "listing_id": args["listing_id"], "active": args["active"]})
+        elif tool == "more_matches":
+            act["more_matches"](s, {**body, "listing_id": args["listing_id"]})
         elif tool == "withdraw":
             act["delete_listing"](s, {**body, "listing_id": args["listing_id"]})
         elif tool == "answer":

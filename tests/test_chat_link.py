@@ -239,3 +239,49 @@ class OverHttp(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class OpenChatWindow(unittest.TestCase):
+    """talk.js on a tiny stand-in for the browser (node): Open chat opens the chat in a small window of its own, opened
+    in the click itself; where the browser won't open one it goes on in the same tab; a refused link opens nothing."""
+
+    def run_page(self, popup: bool, ok: bool = True) -> dict:
+        import os
+        import shutil
+        import subprocess
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node isn't installed")
+        js = os.path.join(os.path.dirname(server.__file__), "web", "talk.js")
+        harness = r"""
+const fs = require("fs"); const out = { opened: [], popTo: null, tabTo: null, closed: false, url: null };
+const els = {}; const el = id => els[id] || (els[id] = { id, hidden: true, disabled: false, value: "", textContent: "",
+  listeners: {}, addEventListener(t, f) { this.listeners[t] = f; }, focus() {}, appendChild() {}, requestSubmit() {} });
+const pop = { closed: false, location: { replace: u => { out.popTo = u; } }, close() { out.closed = true; pop.closed = true; } };
+global.document = { getElementById: el, title: "" };
+global.location = { pathname: "/talk/" + "s".repeat(43), replace: u => { out.tabTo = u; } };
+global.history = { replaceState: (a, b, u) => { out.url = u; } };
+global.window = { open: (u, n, f) => { out.opened.push([u, n, f]); return POPUP ? pop : null; } };
+global.fetch = async () => ({ ok: OK, status: OK ? 200 : 410, json: async () => ({ window: "W".repeat(16) }) });
+eval(fs.readFileSync(process.argv[process.argv.length - 1], "utf8"));
+(async () => { await els.open.listeners.click(); await new Promise(r => setTimeout(r, 0));
+  out.openingHidden = els.opening.hidden; console.log(JSON.stringify(out)); })();
+""".replace("POPUP", "true" if popup else "false").replace("OK", "true" if ok else "false")
+        res = subprocess.run([node, "-e", harness, js], capture_output=True, text=True, timeout=30)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        return json.loads(res.stdout.strip().splitlines()[-1])
+
+    def test_open_chat_opens_a_small_window_of_its_own(self):
+        out = self.run_page(popup=True)
+        self.assertEqual(out["opened"], [["", "belong-chat", "popup,width=420,height=720"]])
+        self.assertEqual((out["popTo"], out["tabTo"]), ("/talk/w/" + "W" * 16, None))
+        self.assertTrue(out["openingHidden"])
+        self.assertEqual(out["url"], "/talk")  # the secret leaves this tab's address bar too
+
+    def test_without_a_window_it_goes_on_in_the_same_tab(self):
+        out = self.run_page(popup=False)
+        self.assertEqual((out["popTo"], out["tabTo"]), (None, "/talk/w/" + "W" * 16))
+
+    def test_a_link_that_has_ended_opens_nothing(self):
+        out = self.run_page(popup=True, ok=False)
+        self.assertEqual((out["popTo"], out["tabTo"], out["closed"]), (None, None, True))

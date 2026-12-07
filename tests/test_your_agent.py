@@ -526,7 +526,8 @@ class DisplayPreferences(unittest.TestCase):
                                                                                "country": "Portugal"}}},
                   {"intro_id": "i3", "status": "pending", "view": {"fields": {}}}]
         ids = lambda how, **kw: [i["intro_id"] for i in preferences.sort_intros(intros, how, **kw)]
-        self.assertEqual(ids("default"), ["i1", "i2", "i3"])
+        self.assertEqual(ids("default"), ["i1", "i2", "i3"])  # no fit known: the order they came
+        self.assertEqual(ids("default", fit={"i2": 0.9, "i3": 0.4, "i1": 0.4}), ["i2", "i1", "i3"])  # best first
         self.assertEqual(ids("newest"), ["i3", "i2", "i1"])
         self.assertEqual(ids("waiting_on_you"), ["i2", "i3", "i1"])
         self.assertEqual(ids("age_youngest"), ["i2", "i1", "i3"])  # nothing shown: last

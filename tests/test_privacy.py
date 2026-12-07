@@ -162,7 +162,7 @@ class WardenExitBlocksLeaks(unittest.TestCase):
 
     def test_the_approach_limit_is_per_day(self):
         w, board = roommates_board()
-        self.assertEqual(w.approach_limit, 15)  # the default: 15 introductions per listing per day
+        self.assertEqual(w.approach_limit, 9)  # the default: 9 introductions per listing per day
         w.approach_limit = 2
         self.assertIsNotNone(w.exit_introduction(proposal(), board, board.changes))
         w.clock.advance(hours=23)
@@ -174,6 +174,23 @@ class WardenExitBlocksLeaks(unittest.TestCase):
         w.clock.advance(days=2)
         self.assertFalse(w.at_approach_limit("pa"))
         self.assertNotIn("pa", w._approaches)
+
+    def test_asking_for_more_raises_only_that_listings_day(self):
+        """Each ask by a listing's own person adds another day's limit to that listing, for 24 hours; the other side of
+        a pair keeps its own limit, and nobody else can ask for it."""
+        w, board = roommates_board()
+        w.approach_limit = 1
+        self.assertIsNotNone(w.exit_introduction(proposal(), board, board.changes))
+        self.assertIsNone(w.exit_introduction(proposal(), board, board.changes))  # both at 1
+        owner_a, owner_b = board.person("pa"), board.person("pb")
+        self.assertFalse(w.more_introductions(owner_b, "pa", board))  # not theirs to ask
+        self.assertTrue(w.more_introductions(owner_a, "pa", board))
+        self.assertEqual((w.day_limit("pa"), w.day_limit("pb")), (2, 1))
+        self.assertIsNone(w.exit_introduction(proposal(), board, board.changes))  # pb is still at its own limit
+        self.assertTrue(w.more_introductions(owner_b, "pb", board))
+        self.assertIsNotNone(w.exit_introduction(proposal(), board, board.changes))
+        w.clock.advance(days=1)
+        self.assertEqual(w.day_limit("pa"), 1)  # an ask lasts a day
 
     def test_an_introduction_carries_when_it_was_sent(self):
         w, board = roommates_board()
@@ -217,6 +234,14 @@ class LeakReportCatchesPlantedLeaks(unittest.TestCase):
         self.assertEqual(len(r3([at(1), at(0), at(0), at(0)])), 2)  # in any order: 4 within the hour
         no_time = {k: v for k, v in d.items() if k != "sent_at"}
         self.assertEqual(len(r3([no_time] * 2 + [at(0), at(48)])), 2)  # no send time: counted as one day
+        # An ask for more by a listing's own person raises its day, from the ask on, and only its own.
+        four = [at(20), at(25), at(30), at(40)]
+        asked = lambda more: [f for f in leak_report(board, four, [], [], [], set(), 20, 3, more_asked=more)["findings"]
+                              if f["audit"] == "R3"]
+        self.assertEqual(len(asked({"pa": ["2026-10-12T21:00:00Z"]})), 1)  # pa may, pb still may not
+        self.assertEqual(asked({"pa": ["2026-10-12T21:00:00Z"], "pb": ["2026-10-13T16:00:00Z"]}), [])
+        self.assertEqual(len(asked({"pa": ["2026-10-13T17:00:00Z"], "pb": ["2026-10-13T17:00:00Z"]})), 2)  # too late
+        self.assertEqual(len(asked({"pa": ["2026-10-11T19:00:00Z"], "pb": ["2026-10-11T19:00:00Z"]})), 2)  # too early
 
     def test_hidden_field_in_view_is_caught(self):
         w, board = roommates_board()

@@ -251,11 +251,12 @@ class SkippedOnlyByTheirOwnTap(unittest.TestCase):
         s.skip_questions("A", mine.id)
         self.assertEqual(mine.draft.get(ASK_FIRST), None)
 
-    def test_the_app_sends_what_it_showed(self):
+    def test_the_action_passes_what_was_shown(self):
+        # The phone no longer has a skip control (Finish later and Cancel listing instead); the action keeps "seen".
         from belong import actions
         root = pathlib.Path(actions.__file__).parent
         self.assertIn('b.get("seen")', (root / "actions.py").read_text())
-        self.assertIn("seen: asksFirst(l.draft)", (root / "web" / "app.js").read_text())
+        self.assertNotIn("skip_questions", (root / "web" / "app.js").read_text())
 
     def test_only_skip_questions_writes_the_line(self):
         root = pathlib.Path(agent.__file__).parent

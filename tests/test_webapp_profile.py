@@ -270,8 +270,9 @@ class ANewListingOnTheWebApp(_Page, unittest.TestCase):
   see({json.dumps(self.reset)}, 4); env.fire("focus"); await env.advance(6000);
   out.after = env.app();""")
         self.assertTrue(out["before"])
-        self.assertNotIn(f'id="row-{self.lid}"', out["after"])
+        # A begun draft stays on their listings, as a draft (onList), but never with a profile or Start matching.
         self.assertNotIn(f'id="start-{self.lid}"', out["after"])
+        self.assertNotIn('class="profile', out["after"])
         self.assertNotIn("Putting your profile together", out["after"])
 
     def test_reduced_motion_stops_the_pulse_and_the_drop_in(self):

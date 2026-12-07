@@ -228,7 +228,7 @@ the person.
 | `conflict` | 409 | A stale `version`. |
 | `gone` | 410 | Your own withdrawn object. |
 | `rate_limited` | 429 | Wait `retry_after`. |
-| `schema`, `specific_person`, `identifier`, `sensitive_needs_confirm`, `listing_cap`, `address` | 400 | The listing or answer can't go as it is. |
+| `schema`, `specific_person`, `identifier`, `sensitive_needs_confirm`, `address` | 400 | The listing or answer can't go as it is. |
 
 <!--#include _guarantees.md-->
 

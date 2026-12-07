@@ -158,7 +158,7 @@ function checklist(c, l) {
     : [looking, where];
   // What the draft's agent still asks before matching could find the right people (schema.ASK_FIRST, agent.asks_first),
   // only while it has some and the listing isn't live yet (a live listing's Save changes never waits for it:
-  // agent.save_needs): answering them, saying they don't matter, or skipping them (askFirstHtml) is what's left to do,
+  // agent.save_needs): answering them, or telling their agent they don't matter or to go ahead, is what's left to do,
   // and Start matching waits for it (agent.still_needs' NEED_ANSWERS; canSave). A change here is made there too. Last,
   // so the essentials keep their places.
   if (d && Array.isArray(d.ask_first) && d.ask_first.some(q => typeof q === "string" && q.trim()) && !(l && l.listed))
@@ -313,6 +313,10 @@ const listings = () => (P && P.listings) || [];
 const L = id => listings().find(l => l.id === id);
 const statusOf = l => l.listed ? (l.active ? "live" : "paused") : "draft";
 const hasProfile = l => !!(l && (l.listed || l.has_profile));
+// A draft they have begun (said something about) with no profile yet: among their listings like any other, opening its
+// chat to carry on, so leaving its chat (Finish later, another tab, an emptied question list) never loses it.
+const begunDraft = l => !!l && !hasProfile(l) && (l.chat || []).some(m => m.from === "me" || m.from === "main");
+const onList = l => hasProfile(l) || begunDraft(l);
 const titleOf = l => cap(l.title || "New listing");
 const hide = () => ((P && P.view && P.view.hide) || []);
 const shownIntros = l => hide().includes("close_matches") ? l.intros.filter(i => !i.close) : l.intros;
@@ -335,8 +339,9 @@ function lastAt(l) {
   return t + l.n;  // newer listings first, then their latest chat
 }
 function visibleListings() {
-  // A listing being drafted in the Concierge joins the column once its profile has been put together (revealDraft).
-  let ls = listings().filter(l => hasProfile(l) && !(ui.drafting && ui.drafting.lid === l.id));
+  // A listing being drafted in the Concierge is in its chat, not the column, until its profile has been put together
+  // (revealDraft) or they leave its chat (onList).
+  let ls = listings().filter(l => onList(l) && !(ui.drafting && ui.drafting.lid === l.id));
   if (ui.filter !== "all") ls = ls.filter(l => statusOf(l) === ui.filter);
   const by = {
     needs: (a, b) => (pendingOf(b) + questionsOf(b).length) - (pendingOf(a) + questionsOf(a).length) || b.n - a.n,
@@ -675,7 +680,8 @@ function matchesHtml(l, ctx) {
   const intros = shownIntros(l), qs = questionsOf(l);
   return `${statusOf(l) === "paused" ? `<p class="body-s secondary paused-note">Paused, not matched.</p>` : ""}
     ${qs.length ? `<div class="stack" style="margin-bottom: var(--space-4)">${qs.map(q => questionCard(l, q)).join("")}</div>` : ""}
-    ${intros.length ? `<div class="stack">${intros.map(i => introCard(l, i, ctx)).join("")}</div>` : statusOf(l) === "live" ? broadenHtml(l) : ""}`;
+    ${intros.length ? `<div class="stack">${intros.map(i => introCard(l, i, ctx)).join("")}</div>` : statusOf(l) === "live" ? broadenHtml(l) : ""}
+    ${l.more_matches ? `<button class="btn ghost sm" style="margin-top: var(--space-3)" id="more-${esc(l.id)}" data-act="more-matches" data-lid="${esc(l.id)}">More matches</button>` : ""}`;
 }
 
 // ---------- a profile: the listing's own, or the person's main profile (Your info) ----------
@@ -740,13 +746,15 @@ function showRequestsHtml(l) {
       <button class="btn secondary sm" data-act="confirm-shown" data-lid="${esc(l.id)}" data-key="${esc(r.key)}" data-yes="1">Show it</button>
       <button class="btn ghost sm" data-act="confirm-shown" data-lid="${esc(l.id)}" data-key="${esc(r.key)}" data-yes="0">Not now</button></div></div>`).join("")}</div>`;
 }
-// What the draft's agent still asks before Start matching (its checklist item): the questions, in the agent's color, and
-// the person's own way past them (skip_questions), which works with or without their agent. Never coral.
+// What the draft's agent still asks before Start matching (its checklist item): the questions, in the agent's color, with
+// Finish later (the draft kept, back to their listings) and Cancel listing (deleted, the same path as Delete listing).
+// Going on without answering is said to their agent in the chat. Never coral.
 function askFirstHtml(l) {
   const asks = asksFirst(l.draft);
   if (!asks.length || l.listed) return "";
-  return `<div class="offers-band"><div class="offers" role="group" aria-label="Your agent's questions"><div class="offer" style="border:0"><div class="grow body-s text-ai">${asks.map(esc).join("<br>")}</div>
-      <button class="btn ghost sm" data-act="skip-questions" data-lid="${esc(l.id)}">Skip questions</button></div></div></div>`;
+  return `<div class="offers-band"><div class="offers" role="group" aria-label="Your agent's questions"><div class="offer" style="border:0"><div class="grow body-s text-ai">${asks.map(esc).join("<br>")}</div></div>
+      <div class="row"><button class="btn secondary sm" id="later-${esc(l.id)}" data-act="finish-later" data-lid="${esc(l.id)}">Finish later</button>
+      <button class="btn ghost sm" id="cancel-${esc(l.id)}" data-act="del-go" data-lid="${esc(l.id)}">Cancel listing</button></div></div></div>`;
 }
 function listingProfileHtml(l, top) {
   const c = { draft: l.draft };
@@ -1395,7 +1403,7 @@ function paneListings() {
     <div class="pane-body" data-scroll="listings-body">${ls.length ? `<ul class="rows" data-list aria-label="Your listings">${ls.map(l => `<li><button class="lrow${statusOf(l) === "paused" ? " paused" : ""}" data-item id="row-${esc(l.id)}" aria-current="${ui.selected === l.id && !ui.page && !ui.drafting}" data-act="select" data-id="${esc(l.id)}">
         <span class="lrow-top"><span class="lrow-title">${esc(titleOf(l))}</span>${needsYou(l) ? '<span class="unread-dot" aria-label="needs you"></span>' : ""}</span>
         <span class="lrow-meta"><span class="status-text">${statusText(l)}</span> · ${esc(summary(l))}</span></button></li>`).join("")}</ul>`
-      : `<p class="empty-line">${listings().some(hasProfile) ? "No listings here" : "No listings yet"}</p>`}
+      : `<p class="empty-line">${listings().some(onList) ? "No listings here" : "No listings yet"}</p>`}
       ${suggestionLine("suggest-line")}</div>
     ${userChip()}</section>`;
 }
@@ -1847,7 +1855,7 @@ function phoneHtml() {
     <span style="position: relative"><button class="menu-btn" id="menu-btn" aria-expanded="${ui.menu}" aria-haspopup="menu" aria-label="Menu" data-act="menu-toggle"><span></span><span></span><span></span></button>${menuHtml(false)}</span></div>`;
   let body = "";
   if (scr === "belong") {
-    const ls = listings().filter(l => hasProfile(l) && !(ui.drafting && ui.drafting.lid === l.id)).sort((a, b) => b.n - a.n);
+    const ls = listings().filter(l => onList(l) && !(ui.drafting && ui.drafting.lid === l.id)).sort((a, b) => b.n - a.n);
     body = `<div class="list-head"><h2 class="heading-m grow" id="h-phone" tabindex="-1">Your listings</h2><button class="btn secondary sm" data-primary id="p-new" data-act="new-listing">New listing</button></div>
       <div class="stack">${ls.map(phoneCard).join("") || `<p class="empty-line">No listings yet</p>`}</div>${suggestionLine("")}`;
   } else if (scr === "found") {
@@ -1876,7 +1884,7 @@ function phoneHtml() {
 function phoneCard(l) {
   const n = shownIntros(l).length, open = ui.openMatches[l.id] !== undefined ? ui.openMatches[l.id] : pendingOf(l) > 0;
   return `<div class="card md listing-card${statusOf(l) === "paused" ? " paused" : ""}">
-    <button class="listing-open" id="lc-${esc(l.id)}" data-act="phone-go" data-screen="listing" data-lid="${esc(l.id)}" aria-label="Open ${esc(l.title)}">
+    <button class="listing-open" id="lc-${esc(l.id)}" ${hasProfile(l) ? `data-act="phone-go" data-screen="listing"` : `data-act="continue-draft"`} data-lid="${esc(l.id)}" aria-label="Open ${esc(titleOf(l))}">
       <span class="row"><span class="heading-m grow">${esc(titleOf(l))}</span>${statusBadge(l)}</span>
       <span class="row" style="margin-top: var(--space-1)"><span class="caption secondary grow">${esc(summary(l))}</span><span class="caption text-accent">Edit</span></span></button>
     ${statusOf(l) !== "draft" && n ? `<details class="matches" ${open ? "open" : ""} data-lid="${esc(l.id)}"><summary id="ms-${esc(l.id)}">Matches (${n})</summary>
@@ -1910,7 +1918,7 @@ function render() {
   if (fid && (ae.tagName === "INPUT" || ae.tagName === "TEXTAREA")) { try { sel = [ae.selectionStart, ae.selectionEnd]; } catch (e) { sel = null; } }
   const scrolls = {};
   if (app.querySelectorAll) app.querySelectorAll("[data-scroll]").forEach(el => { scrolls[el.dataset.scroll] = { top: el.scrollTop, bottom: el.scrollHeight - el.scrollTop - el.clientHeight < 24 }; });
-  if (!ui.drafting && (!ui.selected || !L(ui.selected) || !hasProfile(L(ui.selected)))) { const v = visibleListings(); ui.selected = v.length ? v[0].id : null; }
+  if (!ui.drafting && (!ui.selected || !L(ui.selected) || !hasProfile(L(ui.selected)))) { const v = visibleListings().filter(hasProfile); ui.selected = v.length ? v[0].id : null; }
   if (conciergeVisible()) ui.cSeen = agentLines();
   // A chat is read only while it is on screen: never while the tab is hidden (back on it, the redraw marks it read).
   const away = typeof document.hidden === "boolean" && document.hidden;
@@ -1988,7 +1996,7 @@ function applyWidths() {
 
 // ---------- actions ----------
 function closeAll() { ui.menu = false; ui.gear = false; ui.gearConfirm = false; ui.reactOpen = null; ui.chatDel = null; }
-function select(id) { ui.selected = id; ui.page = null; ui.editing = null; ui.drafting = null; ui.parked = null; closeAll(); ui.resetScroll = "listing-body"; render(); }
+function select(id) { if (begunDraft(L(id))) return continueDraft(id); ui.selected = id; ui.page = null; ui.editing = null; ui.drafting = null; ui.parked = null; closeAll(); ui.resetScroll = "listing-body"; render(); }
 // Say yes: green at once, and the choice goes straight away. Not now: the card blinks red and fades, and only then does the
 // choice go (and the card leave). Pressing again while that plays does nothing.
 const DECLINE_MS = 1000, YES_MS = 900;
@@ -2353,6 +2361,26 @@ function goMode(m, lid) {
   else if (!isDesk()) ui.phone = { screen: "belong" };
   render();
 }
+// A begun draft with no profile opens its chat again, as it was when they left it (begunDraft).
+function continueDraft(lid) {
+  if (!begunDraft(L(lid))) return;
+  closeAll(); ui.page = null; ui.editing = null; ui.parked = null; ui.selected = null; ui.nav = "belong"; ui.mode = "dashboard";
+  ui.drafting = { lid }; ui.concierge.open = true;
+  if (isDesk()) { ui.focusPane = "concierge"; ui.focusNext = "comp-main"; } else ui.phone = { screen: "chat", chat: "main", back: { screen: "belong" } };
+  act("open_listing", { listing_id: lid });
+  checkDrafting(); render();
+}
+// Finish later: the draft stays as it is, its chat closes, and they're on their listings, where it is a draft they can
+// open again (onList, continueDraft).
+function finishLater(lid) {
+  if (!L(lid)) return;
+  if (ui.drafting && ui.drafting.lid === lid) ui.drafting = null;
+  if (ui.parked && ui.parked.lid === lid) ui.parked = null;
+  closeAll(); ui.page = null; ui.editing = null; ui.mode = "dashboard"; ui.nav = "belong"; ui.filter = "all";
+  if (isDesk()) { ui.concierge.open = false; saveLayout(); ui.selected = hasProfile(L(lid)) ? lid : null; ui.focusNext = "h-listings"; ui.focusPane = "listings"; }
+  else { ui.phone = { screen: "belong" }; ui.focusNext = "h-phone"; }
+  render();
+}
 function phoneGo(to) {
   closeAll(); ui.editing = null;
   if (to.screen !== "chat") park();
@@ -2464,8 +2492,10 @@ const ACTS = {
   "discard-edits": el => discardEdits(el.dataset.lid),
   "offers": el => { const l = L(el.dataset.lid); if (!l) return; const k = el.dataset.keys;
     act("offers", { listing_id: l.id, keys: k === "*" ? (l.offers || []).map(o => o.key) : k ? [k] : [], live: true }); },
-  "skip-questions": el => { const l = L(el.dataset.lid); if (!l) return; // the questions they saw, so a tap on ones since replaced skips nothing
-    act("skip_questions", { listing_id: l.id, seen: asksFirst(l.draft) }); },
+  "finish-later": el => finishLater(el.dataset.lid),
+  "continue-draft": el => continueDraft(el.dataset.lid),
+  // Another day's matches for a live listing, offered only once it shows a day's worth (the listing's more_matches).
+  "more-matches": async el => { if (await act("more_matches", { listing_id: el.dataset.lid })) toast("Asked for more matches"); },
   "confirm-shown": el => act("confirm_shown", { listing_id: el.dataset.lid, key: el.dataset.key, yes: el.dataset.yes === "1" }),
   "send": el => el.dataset.id === "main" ? sendConcierge() : sendThread(el.dataset.id),
   "react-open": el => { const k = el.dataset.key; ui.reactOpen = ui.reactOpen === k ? null : k; const [cid, n] = k.split(":"); ui.focusNext = ui.reactOpen ? `rp-${cid}-${n}-0` : `rb-${cid}-${n}`; render(); },

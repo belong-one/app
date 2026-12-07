@@ -55,9 +55,9 @@ PRIVATE_VALUE_MAX = 60
 # Only counts in a crowd (SPEC §6): a hidden value counts only if at least K_CROWD *other* people share
 # it, and nothing goes on the shared list of details in use until K_CROWD different people use it.
 K_CROWD = 20
-# Live listings one person may have. The crowd rules count people, and this keeps one person from
-# filling the board.
-MAX_LISTINGS_PER_OWNER = 5
+# Listing updates one person may make in any 24 hours, across all their listings, however many they have
+# (Warden._within_update_limit): more listings never buy more updates. Each listing has its own five a day as well.
+UPDATES_PER_PERSON_PER_DAY = 25
 # The shared list of details in use (Warden.details_in_use, SPEC §6): only from listings unchanged for
 # at least LIST_MIN_AGE_DAYS (so a new entry can't be tied to someone who just joined), only short plain
 # text, at most LIST_CAPS items per section. Agents get it as data, after the fixed line LIST_PREFIX.

@@ -432,7 +432,7 @@ class LoadingFast(unittest.TestCase):
         self.assertEqual(calls, [])  # no whole-board read per listing
         checks = [r.check for r in s.warden.receipts[before:]]
         for check in ("account", "listing_schema", "listing_id_owner", "sensitive_defaults", "specific_person",
-                      "listing_cap", "update_rate_limit"):
+                      "update_rate_limit"):
             self.assertEqual(checks.count(check), len(people), check)
         s.store.close()
 

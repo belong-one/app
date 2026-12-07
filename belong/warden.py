@@ -57,7 +57,7 @@ from .schema import (ASK_ANY, AGE_BANDS, AVATAR_STYLES, AGE_MAX, AGE_MIN, BADGE,
                      FREE_TEXT_FIELDS, FREE_TEXT_MAX, GENDERS, HIDDEN, K_CROWD, LIST_CAPS, LIST_MIN_AGE_DAYS,
                      LIST_LONG_RUN, LIST_LONG_RUN_CHARS, LIST_PHRASE_KEYS, LIST_PHRASE_WORDS, LIST_TEXT_MAX,
                      LIST_UNSPACED_CHARS, LIST_UNSPACED_SCRIPTS, LIST_VALUE_WORDS, MATCH_KINDS, DEMAND_CAP,
-                     MAX_LISTINGS_PER_OWNER, MAX_TRAVEL_KM, OPPORTUNITIES_PER_DAY, OPPORTUNITY_ASKS_PER_DAY, PRIVATE_FIELDS, PRIVATE_VALUE_MAX, SHOWN, STRICT_EXACTNESS,
+                     MAX_TRAVEL_KM, OPPORTUNITIES_PER_DAY, OPPORTUNITY_ASKS_PER_DAY, PRIVATE_FIELDS, PRIVATE_VALUE_MAX, SHOWN, STRICT_EXACTNESS, UPDATES_PER_PERSON_PER_DAY,
                      START_NEEDS, TRAVEL, DOORS, ID_CHECK, HELD_MAX, HELD_TOKEN, Field, Listing, Person, age_span, ages_meet, band_ages, canonical, detail_key, display_form, detail_problems, detail_reasons,
                      field_to_json, is_detail_key, is_reason_ref, km_apart, meeting_format, meets, mentions_sensitive, SENSITIVE_FIELD_NAMES,
                      comparable, name_problems, own, plain_place, satisfies, says_nothing, shown_claim_problems, split_key,
@@ -275,7 +275,7 @@ def verify_chain(receipts: list, prev: str = GENESIS) -> tuple[bool, int]:
 
 
 ENTRY_CHECKS = ("account", "listing_schema", "listing_id_owner", "sensitive_defaults", "specific_person",
-                "listing_cap", "update_rate_limit")
+                "update_rate_limit")
 EXIT_CHECKS = ("proposal_mutual", "proposal_known_people", "proposal_current", "proposal_distinct_people", "reason_fields_shown",
                "reason_details_true", "hidden_crowd", "approach_limit", "introduction_schema",
                "fields_shown", "reason_refs_only_reason_fields", "no_hidden_values",
@@ -3253,6 +3253,8 @@ AI_REPLY_SHAPES = {
                                                     "note": _NoteIf("listed", AI_MATCHING_NOTE)})},
     "pause_listing": {"listing": _One("listings", {"listing_id": _V("id"), "live": _V("listed"),
                                                    "active": _V("active")})},
+    "more_matches": {"listing": _One("listings", {"listing_id": _V("id"), "live": _V("listed"),
+                                                  "active": _V("active")})},
     "withdraw": {"withdrawn": _Const(True)},
     "matches": {"note": _Fixed(), "matches": _Each("listings.*.intros", _AI_MATCH), "listings": _AI_CARD_LISTINGS,
                 "questions": _AI_QUESTIONS,
@@ -3470,6 +3472,7 @@ AI_ERROR_FIXED = frozenset({
     "Your AI can only start a listing once its compute puzzle is solved.",
     "Say in a few words what the person asked for.", "Write a message first.", "That isn't a listing Belong can save.",
     "Only a live listing can be paused.", "That listing couldn't be deleted.", "You don't hold that badge.",
+    "Only a live listing can get more matches.", "That listing can't get more matches.",
     "Your agent is still replying. Try again once it has.", "That part has changed since, so nothing was changed.",
     "Your agent is still replying. Save your changes once it has.", "Pick an age range from 18 up.",
     "No such introduction.", "This person deleted their account.", "You've already answered.",
@@ -3719,7 +3722,7 @@ def ai_text_problems(text, view, recently_shown) -> list:
 
 
 class Warden:
-    def __init__(self, clock: Clock, key: bytes, approach_limit_per_day: int = 15,
+    def __init__(self, clock: Clock, key: bytes, approach_limit_per_day: int = 9,
                  updates_per_day: int = 5, max_intent_chars: int = 500, k_crowd: int = K_CROWD):
         self.clock = clock
         self._key = key
@@ -3737,6 +3740,9 @@ class Warden:
         # person id -> keyed hashes of the first names their account holds (account_first_name), never the names
         self._account_names: dict[str, set] = {}
         self._approaches: dict[str, list[str]] = {}
+        # listing id -> when its own person asked for more introductions (more_introductions): each ask in the last
+        # 24 hours adds another approach_limit to that listing's day, and only that listing's.
+        self._more: dict[str, list[str]] = {}
         # Each person's opportunity cards: listing id -> when it was first shown to them (exit_opportunity), so one
         # person sees at most OPPORTUNITIES_PER_DAY different listings a day, and each counts once against that
         # listing's daily introduction limit.
@@ -4228,11 +4234,6 @@ class Warden:
         said += [f"{_in_details(names, read_with)} could identify one person ({problem})"
                  for names, read_with, problem in detail_person_findings(listing.fields, listing.intent_text)]
         check("specific_person", not said, "; ".join(said))
-        # The crowd rules count people, so one person can't fill the board: a few live listings each
-        # (an update to one of them isn't another).
-        others = [l for l in board.listings_of(person.id) if l.person_id != listing.person_id]
-        check("listing_cap", len(others) < MAX_LISTINGS_PER_OWNER,
-              f"at most {MAX_LISTINGS_PER_OWNER} listings per person")
         # Turning something off is never held back by the limit (consent first: an opt-in can always be withdrawn),
         # and isn't counted against it; it is checked and receipted like any update. Anything else is limited.
         # Only an accepted update is counted (_count_update, below): a refused try changes nothing, so it never uses
@@ -4322,10 +4323,11 @@ class Warden:
         return out
 
     def _within_update_limit(self, listing_id: str, owner: str) -> bool:
-        """Can one more update go in, within the last 24 hours, per listing and per person (as many as all their
-        listings may have)? It only reads: an update is counted once it's accepted (_count_update)."""
+        """Can one more update go in, within the last 24 hours, per listing and per person (UPDATES_PER_PERSON_PER_DAY
+        across all their listings, however many they have)? It only reads: an update is counted once it's accepted
+        (_count_update)."""
         return len(self._recent(self._updates, listing_id)) < self.updates_per_day \
-            and len(self._recent(self._owner_updates, owner)) < MAX_LISTINGS_PER_OWNER * self.updates_per_day
+            and len(self._recent(self._owner_updates, owner)) < UPDATES_PER_PERSON_PER_DAY
 
     def _recent(self, log: dict, key: str) -> list:
         now = _parse(self.clock.now())
@@ -4476,7 +4478,7 @@ class Warden:
         if not self._receipt("hidden_crowd", crowded, subject):
             return None
 
-        under_limit = all(self._approaches_today(p) < self.approach_limit for p in (a_id, b_id))
+        under_limit = all(self._approaches_today(p) < self.day_limit(p) for p in (a_id, b_id))
         if not self._receipt("approach_limit", under_limit, subject):
             return None
 
@@ -4616,6 +4618,27 @@ class Warden:
             self._kept_places.pop(listing_id, None)
         return ok
 
+    def more_introductions(self, person, listing_id: str, board: Marketboard) -> bool:
+        """The owner asks for more introductions to one of their live listings today: another approach_limit for that
+        listing, for 24 hours from the ask. Only the owner may ask, only for a listing on the board; it raises that
+        listing's own limit and no one else's (the other side of every pair still has its own). Receipted, with no
+        content but the listing."""
+        ok = listing_id in board and board.listing(listing_id).owner == person.id
+        if self._receipt("more_introductions", ok, {"listing": listing_id}):
+            self._more.setdefault(listing_id, []).append(self.clock.now())
+        return ok
+
+    def day_limit(self, person_id: str) -> int:
+        """This listing's introductions allowed in any 24 hours: approach_limit, and another approach_limit for each
+        time its person asked for more in the last 24 hours (more_introductions). Older asks are let go as read."""
+        now = _parse(self.clock.now())
+        asks = [t for t in self._more.get(person_id, []) if now - _parse(t) < timedelta(days=1)]
+        if asks:
+            self._more[person_id] = asks
+        else:
+            self._more.pop(person_id, None)
+        return self.approach_limit * (1 + len(asks))
+
     def _opportunities_today(self, person_id: str) -> dict:
         """The listings shown to this person as opportunity cards in the last 24 hours (listing id -> when)."""
         now = _parse(self.clock.now())
@@ -4628,7 +4651,7 @@ class Warden:
         """Whether this listing has had its day's approaches (the approach_limit check): a fact about that listing
         alone, whoever else is on the board, and a read-only query, so the demo waits only on the side that is full. It
         makes nothing and decides nothing."""
-        return self._approaches_today(person_id) >= self.approach_limit
+        return self._approaches_today(person_id) >= self.day_limit(person_id)
 
     def _approaches_today(self, person_id: str) -> int:
         """Introductions to this listing in the last 24 hours (and opportunity cards showing it, exit_opportunity). Only
@@ -5000,7 +5023,7 @@ class Warden:
         again = other_id in seen  # shown to them already today: counted then
         if not self._receipt("opportunity_daily_cap", again or len(seen) < OPPORTUNITIES_PER_DAY, subject):
             return None
-        if not self._receipt("approach_limit", again or self._approaches_today(other_id) < self.approach_limit,
+        if not self._receipt("approach_limit", again or self._approaches_today(other_id) < self.day_limit(other_id),
                              subject):
             return None
         views = self._checked_views(candidate, other, reasons, subject, (other_person, person))

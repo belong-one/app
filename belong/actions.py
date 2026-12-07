@@ -14,6 +14,8 @@ ACTIONS = {
     "set_birthday": lambda s, b: s.set_birthday(b.get("slot"), b.get("birthday")),
     "delete_listing": lambda s, b: s.delete_listing(b.get("slot"), b.get("listing_id")),
     "set_active": lambda s, b: s.set_active(b.get("slot"), b.get("listing_id"), b.get("active")),
+    # Another day's introductions for a live listing, from its own "More matches" (DemoSession.more_matches).
+    "more_matches": lambda s, b: s.more_matches(b.get("slot"), b.get("listing_id")),
     # "close": the app's one switch, close matches and questions together; "prefs": each flag (a connected AI's tool).
     "set_prefs": lambda s, b: s.set_prefs(b.get("slot"), b.get("listing_id"),
                                           {"notify_close": b["close"] is True, "notify_questions": b["close"] is True}
@@ -92,7 +94,7 @@ UNLOCKED = {ACTIONS["agent"], ACTIONS["info_message"], ACTIONS["main_message"]}
 # account (TRUST.md #134). Never signing up, verifying, paying or a plan (the account page's, through /auth/... and
 # /me/plan/...), never the name or username (the account page's), and never a private badge's steps (/me/badge/...).
 APP_PHONE_ACTIONS = frozenset({
-    "new_listing", "open_listing", "delete_listing", "set_active", "set_prefs", "settings", "prefill", "agent",
+    "new_listing", "open_listing", "delete_listing", "set_active", "more_matches", "set_prefs", "settings", "prefill", "agent",
     "save_draft", "save_profile", "offers", "skip_questions", "visibility", "confirm_shown", "submit", "answer", "decide", "message", "react",
     "tab_settings", "info_message", "info_edit", "info_visibility", "info_remove", "info_accept", "info_dismiss", "main_message",
     "dismiss_suggestion", "start_suggested", "suggest_ask", "dismiss_opportunity", "app_opened", "take_opportunity", "opportunity_ask",

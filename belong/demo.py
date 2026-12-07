@@ -81,6 +81,7 @@ import hmac
 import inspect
 import os
 import json
+import math
 import random
 import re
 import secrets
@@ -113,7 +114,7 @@ from .matching.intent import parse_intent
 from .matching.matcher import Bounds
 from .matchmaker_openai import FAILURE_STATUS, FAILURE_WORDS, FORMATS as JUDGE_FORMATS, JudgeUnavailable, OpenAIEmbedder, OpenAIJudge
 from .vector_store import CompactVectors
-from .schema import (AGE_BANDS, ASK_FIRST, AVATAR_STYLES, DOORS, SIGN_UP_DOORS, SIGN_UP_DOORS_WITHOUT_TEXTS, FIELD_REGISTRY, FOLLOWUP_MENU, GENDERS, HIDDEN, K_CROWD, MATCH_KINDS, MAX_LISTINGS_PER_OWNER,
+from .schema import (AGE_BANDS, ASK_FIRST, AVATAR_STYLES, DOORS, SIGN_UP_DOORS, SIGN_UP_DOORS_WITHOUT_TEXTS, FIELD_REGISTRY, FOLLOWUP_MENU, GENDERS, HIDDEN, K_CROWD, MATCH_KINDS,
                      INFO_ITEMS_MAX, OPPORTUNITIES_MAX, SHOWN, Field, Listing, Person, age_band_index, age_band_on, age_facts, age_span_choice, birthday_problem, canonical,
                      ID_CHECK, OLDEST, YOUNGEST, age_on, calendar_date, display_form, field_to_json, is_detail_key, detail_key,
                      name_problems, split_key, value_to_json,
@@ -129,11 +130,10 @@ SMS_NOTE = "Demo only: no text message is sent"
 VERIFY_OFF = "That isn't something Belong can do."
 SLOTS = ("A", "B")  # the two demo phones; a synthetic person taken over gets a phone too (take_over)
 SLOT_ID = re.compile(r"[A-Za-z0-9]{1,16}")  # a taken-over phone's id: their person id, safe in URLs and HTML
-APPROACH_LIMIT = 15  # introductions per listing per day (the Warden's limit)
+APPROACH_LIMIT = 9  # introductions per listing per day (the Warden's limit)
 GUESSED_PLACES = {"city", "country"}  # see _Listing.provisional
 PER_RUN = 3  # at most this many new introductions per listing in one Matchmaker run, so nobody gets them all at once
 LOOK_PAST = 1000  # how far down each listing's ranking the Matchmaker looks, past people already introduced
-MAX_LISTINGS = MAX_LISTINGS_PER_OWNER  # the Warden's own cap on live listings per person
 CHOICES_MAX = 100  # shown or hidden choices remembered per listing (built-ins, plus open details not drafted yet)
 MESSAGE_MAX = 1000  # characters in one message to a match
 # A chat link (TRUST.md #166): how long one may wait to be opened, and how long its window may go without checking in
@@ -1417,6 +1417,9 @@ class DemoSession:
         self.intros = {}  # intro_id -> Introduction
         self.declined = set()  # (listing_id, about): said no to "Would that work for you?" about that listing
         self.intro_reasons = {}  # intro_id -> the reason fields it was made with
+        # intro_id -> the Matchmaker AI's fit for the pair, read from shown fields alone (Proposal.shown_score; the rules' own score without one), only to
+        # list a person's matches best first (preferences.sort_intros); never sent to a phone.
+        self.intro_fit = {}
         self.threads = {}  # intro_id -> [{"from": listing_id, "text"}]: messages between two connected people
         self.persona_typing = set()  # intro_ids where a simulated person is writing a reply
         self.persona_replies = {}  # intro_id -> how many times the simulated person has replied
@@ -1442,6 +1445,7 @@ class DemoSession:
         # outputs["followups"], "made_at", "listings"}].
         self.intro_made, self.followup_made = {}, []
         self.at_limit = {}  # listing -> when a pair with it hit the daily introduction limit
+        self.more_asked = {}  # listing -> when its person asked for more matches (more_matches), for the audit (R3)
         # The doors accounts are opened through and the simulated ID check (doors.py), with a key of their own that
         # nothing else holds: what they keep (spent compute puzzles, the hashes of numbers and documents) goes with
         # the accounts on a reset.
@@ -3100,7 +3104,6 @@ class DemoSession:
             if f.get("key") in kept and f.get("sensitive") and was.get(f["key"]) == SHOWN:
                 f["visibility"] = SHOWN
         if mine is None:
-            self._under_listing_cap(st)  # before the puzzle and the day's allowance are spent on a save it refuses
             if pay is not None:
                 pay()  # a new listing from an AI Belong doesn't know: its compute puzzle (connected.py), only now
             mine = st.listing(self.new_listing(slot))
@@ -3377,17 +3380,11 @@ class DemoSession:
                     f"Suggestions {'on' if st.tab['suggestions'] else 'off'}, opportunities "
                     f"{'on' if st.tab['opportunities'] else 'off'}.", slots=[slot])
 
-    def _under_listing_cap(self, st) -> None:
-        """DemoError when the person already has MAX_LISTINGS listings and none of them is an untouched draft."""
-        if len(st.listings) >= MAX_LISTINGS and not any(self._untouched(l) for l in st.listings):
-            raise DemoError(f"You can have up to {MAX_LISTINGS} listings.")
-
     def new_listing(self, slot: str) -> str:
         """Start another listing, alongside the person's others, of any kind. It gets its own chat.
         Questions start as the person's settings say (off unless they chose always); close matches start off, and
         Belong offers them once if no match turns up (or, if their settings say always, turns them on then)."""
         st = self._signed_up(slot)
-        self._under_listing_cap(st)
         # An untouched draft is reused rather than piling up empty listings.
         empty = next((l for l in st.listings if self._untouched(l)), None)
         if empty is not None:
@@ -3436,6 +3433,25 @@ class DemoSession:
         if not result.accepted:
             raise DemoError(f"That listing couldn't be {'resumed' if updated.active else 'paused'}: "
                             + self._refusal(result))
+
+    def more_matches(self, slot: str, listing_id: str) -> None:
+        """The person asks for more matches on one of their live listings: the Warden lets that listing have another
+        APPROACH_LIMIT introductions over the next 24 hours (Warden.more_introductions), best fit first as always. Pairs
+        held back at its limit are tried again at the next run."""
+        st = self._signed_up(slot)
+        mine = st.listing(listing_id)
+        if mine.id not in self.board:
+            raise DemoError("Only a live listing can get more matches.")
+        start = len(self.warden.receipts)
+        if not self.warden.more_introductions(st.person, mine.id, self.board):
+            raise DemoError("That listing can't get more matches.")
+        self.more_asked.setdefault(mine.id, []).append(self.clock.now())
+        self.at_limit.pop(mine.id, None)
+        for pair, held in list(self.held_back.items()):
+            if mine.id in pair and "approach_limit" in held[1]:
+                del self.held_back[pair]
+        self._event("in", f"{st.name} asked for more matches", "", receipts=self._receipts_since(start, slot),
+                    slots=[slot])
 
     def delete_listing(self, slot: str, listing_id: str) -> None:
         """Delete a listing: off the board (the Warden withdraws it) and gone from the person's list. What only its own
@@ -5196,6 +5212,8 @@ class DemoSession:
         # The board it was made from and the one it first went out at, for the audit (leaks A34).
         self.intro_made[intro.intro_id] = {"made_at": made_at, "sent": intro.board_change}
         self.intro_reasons[intro.intro_id] = list(p.reason_fields)
+        fit = p.shown_score
+        self.intro_fit[intro.intro_id] = float(fit) if type(fit) in (int, float) and math.isfinite(fit) else 0.0
         for _, listing in owners:
             listing.intro_ids.append(intro.intro_id)
             # A one-way close match is only news to its recipient; the other person isn't told, so nothing on
@@ -6677,7 +6695,7 @@ class DemoSession:
         return main_agent.greeted_reply(added)
 
     _MAIN_WHAT = {"create_listing": "start that listing", "message_listing": "pass that on",
-                  "set_listing_active": "change that listing", "delete_listing": "delete that listing",
+                  "set_listing_active": "change that listing", "more_matches": "ask for more matches", "delete_listing": "delete that listing",
                   "update_info": "change your info", "set_settings": "change your settings",
                   "start_suggestion": "start that listing",
                   "answer_match": "answer that match", "take_opportunity": "take that opportunity",
@@ -7990,6 +8008,17 @@ class DemoSession:
         done.append(f"I {'resumed' if args['active'] else 'paused'} {title or 'that listing'}.")
         return "Resumed." if args["active"] else "Paused."
 
+    def _main_more_matches(self, slot, generation, args, done, refused, opened, typed) -> str:
+        """More matches for one of their live listings, as they asked their agent: the very method its "More matches"
+        calls (more_matches), so the Warden's check applies unchanged."""
+        with self.lock:
+            st = self._main_check(slot, generation)
+            mine = self._main_listing(st, args.get("listing_id"))
+            self.more_matches(slot, mine.id)
+            title = self._listing_state(mine)["title"]
+        done.append(f"I asked for more matches for {title or 'that listing'}.")
+        return f"Asked: up to {APPROACH_LIMIT} more over the next 24 hours, best fit first."
+
     def _main_delete_listing(self, slot, generation, args, done, refused, opened, typed) -> str:
         with self.lock:
             st = self._main_check(slot, generation)
@@ -8905,6 +8934,10 @@ class DemoSession:
                 # Save changes pressed while their agent brings the profile in line: it goes live once that ends.
                 "saving": bool(mine.save_after),
                 "intros": intros, "hidden_keys": hidden_keys, "prefs": mine.prefs,
+                # "More matches" (more_matches): offered on a live listing once it shows a day's worth of matches,
+                # counted from what this phone already shows, never from the Warden's count (which also has close
+                # matches sent one way about this listing, that its person is never told of).
+                "more_matches": listed and len(intros) >= APPROACH_LIMIT,
                 # Holders only (SPEC §5): the number of the one of their own badges it requires, or None, and whether
                 # they no longer hold it (then it matches no one). Outside "prefs", which are switches.
                 "holders_only": mine.badge, "holders_only_lost": self._badge_lost(mine),
@@ -9079,6 +9112,8 @@ class DemoSession:
         for l in listings:  # in their own chosen order (preferences.sort_intros: shown fields only)
             l["intros"] = preferences.sort_intros(l["intros"], st.view["sort_matches"], self._my_place(l["id"]),
                                                   {i["intro_id"]: len(self.intro_reasons.get(i["intro_id"]) or ())
+                                                   for i in l["intros"]},
+                                                  {i["intro_id"]: self.intro_fit.get(i["intro_id"], 0.0)
                                                    for i in l["intros"]})
         badges_phone = self._badge_phone(st, slot)
         current = next((l for l in listings if l["id"] == st.current), None) or \
@@ -9301,6 +9336,7 @@ class DemoSession:
                   followups=list(self.outputs["followups"]),
                   receipts=[r.to_dict() for r in self.warden.receipts[self._seed_receipts:]],
                   connections=set(self.connections), k_crowd=K_CROWD, approach_limit=APPROACH_LIMIT,
+                  more_asked={k: list(v) for k, v in self.more_asked.items()},
                   details_lists=list(self.outputs["details_in_use"]),
                   judge_requests=judge_requests, wire_requests=list(wire),
                   wire_checked=None if checked is None else (list(checked[0]), set(checked[1])),

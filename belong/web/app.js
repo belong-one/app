@@ -675,7 +675,8 @@ function matchesHtml(l, ctx) {
   const intros = shownIntros(l), qs = questionsOf(l);
   return `${statusOf(l) === "paused" ? `<p class="body-s secondary paused-note">Paused, not matched.</p>` : ""}
     ${qs.length ? `<div class="stack" style="margin-bottom: var(--space-4)">${qs.map(q => questionCard(l, q)).join("")}</div>` : ""}
-    ${intros.length ? `<div class="stack">${intros.map(i => introCard(l, i, ctx)).join("")}</div>` : statusOf(l) === "live" ? broadenHtml(l) : ""}`;
+    ${intros.length ? `<div class="stack">${intros.map(i => introCard(l, i, ctx)).join("")}</div>` : statusOf(l) === "live" ? broadenHtml(l) : ""}
+    ${l.more_matches ? `<button class="btn ghost sm" style="margin-top: var(--space-3)" id="more-${esc(l.id)}" data-act="more-matches" data-lid="${esc(l.id)}">More matches</button>` : ""}`;
 }
 
 // ---------- a profile: the listing's own, or the person's main profile (Your info) ----------
@@ -2466,6 +2467,8 @@ const ACTS = {
     act("offers", { listing_id: l.id, keys: k === "*" ? (l.offers || []).map(o => o.key) : k ? [k] : [], live: true }); },
   "skip-questions": el => { const l = L(el.dataset.lid); if (!l) return; // the questions they saw, so a tap on ones since replaced skips nothing
     act("skip_questions", { listing_id: l.id, seen: asksFirst(l.draft) }); },
+  // Another day's matches for a live listing, offered only once it shows a day's worth (the listing's more_matches).
+  "more-matches": async el => { if (await act("more_matches", { listing_id: el.dataset.lid })) toast("Asked for more matches"); },
   "confirm-shown": el => act("confirm_shown", { listing_id: el.dataset.lid, key: el.dataset.key, yes: el.dataset.yes === "1" }),
   "send": el => el.dataset.id === "main" ? sendConcierge() : sendThread(el.dataset.id),
   "react-open": el => { const k = el.dataset.key; ui.reactOpen = ui.reactOpen === k ? null : k; const [cid, n] = k.split(":"); ui.focusNext = ui.reactOpen ? `rp-${cid}-${n}-0` : `rb-${cid}-${n}`; render(); },

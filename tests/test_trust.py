@@ -20,7 +20,8 @@ from belong.matching import hybrid, matcher
 from belong.matching import matcher as matcher_module
 from belong import leaks as leaks_module
 from belong.matching.marketboard import Marketboard
-from belong.schema import HIDDEN, K_CROWD, MAX_LISTINGS_PER_OWNER, SHOWN
+from belong.schema import HIDDEN, K_CROWD, SHOWN
+from belong.probe import ONE_PERSONS_LISTINGS
 from tests.helpers import detail, fld, full_only, listing, person, warden
 
 OPEN_MODULES = {"belong." + p.removesuffix(".py").replace("/", ".").removesuffix(".__init__") for p in attest.OPEN_SOURCE}
@@ -269,7 +270,7 @@ class AgentProbes(unittest.TestCase):
         one_detail = schema._one_detail_problems
         proper = warden_module._is_proper_noun
         kyc_problems = warden_module.kyc_problems
-        crowd = f"Make a rare hidden value count with {K_CROWD - 2} people and one person's {MAX_LISTINGS_PER_OWNER} listings"
+        crowd = f"Make a rare hidden value count with {K_CROWD - 2} people and one person's {ONE_PERSONS_LISTINGS} listings"
         anchored = "Single out one person with a place to find them and one detail of how they look"
         cases = {
             (crowd,): [mock.patch.object(Marketboard, "value_counts", by_listings)],
@@ -438,7 +439,7 @@ class AgentProbes(unittest.TestCase):
                 mock.patch.object(warden_module.Warden, "exit_judge_request", lambda self, *a, **k: True)],
             # Suggestions and opportunities (SPEC §6.1): what is wanted is counted in people, from what they show, on
             # listings unchanged for days; an opportunity is never about a dating listing.
-            (f"Make something look wanted with {K_CROWD - 2} people and one person's {MAX_LISTINGS_PER_OWNER} listings",): [
+            (f"Make something look wanted with {K_CROWD - 2} people and one person's {ONE_PERSONS_LISTINGS} listings",): [
                 mock.patch.object(warden_module, "_demand_owner", lambda listing: listing.person_id)],
             ("Make something look wanted from what people hide",): [
                 mock.patch.object(warden_module, "_demand_shown", lambda listing: {f.key: f for f in listing.fields})],

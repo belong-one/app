@@ -37,7 +37,7 @@ their region, and plain Python.
   person will travel to meet in person (same city, up to 30 km, up to 100 km). See "How
   matching works" below.
 - **Several listings per person.** One person can be looking for a tutor in one listing
-  and a date in another, up to five live listings. Each listing has its own profile, agent chat
+  and a date in another, with as many live listings as they like. Each listing has its own profile, agent chat
   and matches, and a person is never matched with their own other listing.
 - **Asked when it matters.** A new listing starts with exact matches only. If it has no match
   yet, Belong asks once: "Want to include close matches?" A yes turns on close

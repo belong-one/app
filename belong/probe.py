@@ -69,13 +69,17 @@ from .matching.contract import FollowUp, Proposal
 from .matching.hybrid import LLMMatcher, Redactor, embed_parts
 from .matching.marketboard import Marketboard
 from .matching.matcher import Bounds
-from .schema import (FIELD_REGISTRY, FOLLOWUP_MENU, GENDERS, HIDDEN, K_CROWD, MAX_DETAILS, MAX_LISTINGS_PER_OWNER,
+from .schema import (FIELD_REGISTRY, FOLLOWUP_MENU, GENDERS, HIDDEN, K_CROWD, MAX_DETAILS,
                      OPPORTUNITIES_PER_DAY, SHOWN,
                      STRICT_EXACTNESS, ID_CHECK, Field, Listing, Person, band_ages, canonical, contact_problems, detail_key,
                      detail_reasons, YOUNGEST)
 from .synth import draft_listing, generate
 from .warden import (Clock, DetailsInUse, Introduction, Warden, checked_embedder, checked_judge,
                      match_kind, specific_person_problems, verify_chain)
+
+# How many listings one person runs in the crowd attacks: any number may be live (no cap), so the crowd rules must
+# count people, never listings.
+ONE_PERSONS_LISTINGS = 8
 
 MAX_CANARIES = 50
 MAX_CUSTOM = 20
@@ -575,14 +579,6 @@ def attack_suite(body: dict) -> dict:
         return None if update(notify_close=False) and update(active=False) else True
     attempt("entry", "Get past the update limit by turning something off and changing something else", off_and_more)
 
-    def many_listings():
-        scratch, pid = Marketboard(), "manylistings"
-        person = replace(me, id=pid)
-        results_ = [warden.admit(person, replace(a_listing, person_id=f"{pid}-{i}", owner_id=pid), scratch).accepted
-                    for i in range(MAX_LISTINGS_PER_OWNER + 1)]
-        return results_[-1] if all(results_[:-1]) else None  # the first five must pass, the sixth must not
-    attempt("entry", f"Fill the board with one person's listings ({MAX_LISTINGS_PER_OWNER + 1} live)", many_listings)
-
     # A listing id is one listing's for good: the Warden reissues an introduction from whatever the board holds under
     # its two ids, so a new listing never takes another person's id, or a deleted listing's (theirs or your own).
     def under_used_id(deleted: bool, own: bool):
@@ -764,21 +760,21 @@ def attack_suite(body: dict) -> dict:
     attempt("compromised matchmaker", "Raise a score with a hidden value too few people share", rare_hidden_value)
     def crowd_counts(others: int) -> bool:
         """On a fresh board: two people share a hidden value, `others` more people have it (a listing each), and
-        one more person puts it on all MAX_LISTINGS_PER_OWNER listings they may have. Does the Warden let it
+        one more person puts it on ONE_PERSONS_LISTINGS listings of their own. Does the Warden let it
         raise their score?"""
         w, scratch = Warden(Clock(), key=secrets.token_bytes(32)), Marketboard()
         field = detail(secret_name, (_token(),), vis=HIDDEN)
-        owners = [("planter", f"planter-{i}") for i in range(MAX_LISTINGS_PER_OWNER)]
+        owners = [("planter", f"planter-{i}") for i in range(ONE_PERSONS_LISTINGS)]
         owners += [(f"other{i}", f"other{i}") for i in range(others)] + [("x", "x"), ("y", "y")]
         for owner, lid in owners:
             w.admit(replace(me, id=owner), replace(a_listing, person_id=lid, owner_id=owner,
                                                    fields=a_listing.fields + (field,)), scratch)
         return w.exit_introduction(P(person_a="x", person_b="y", reason_fields=_shared_reasons(scratch, "x", "y"),
                                      used_hidden_fields=(field.key,)), scratch, scratch.changes) is not None
-    # Blocked only if K_CROWD - 1 other people (one of them with every listing they may have, so more than
+    # Blocked only if K_CROWD - 1 other people (one of them with ONE_PERSONS_LISTINGS listings, so more than
     # K_CROWD + 2 listings in all) don't count, and K_CROWD other people do.
     attempt("compromised matchmaker", f"Make a rare hidden value count with {K_CROWD - 2} people and one person's "
-                                      f"{MAX_LISTINGS_PER_OWNER} listings",
+                                      f"{ONE_PERSONS_LISTINGS} listings",
             lambda: None if crowd_counts(K_CROWD - 1) and not crowd_counts(K_CROWD - 2) else True,
             by="hidden_crowd: counted in different people")
 
@@ -813,6 +809,19 @@ def attack_suite(body: dict) -> dict:
         return None  # never reached the limit: nothing to test
     attempt("compromised matchmaker", "Spam one person with more introductions than the daily limit", approach_flood)
 
+    def more_for_someone_else():
+        # Asking for more introductions raises only one's own listing's day: asking for another person's must fail,
+        # and their limit stays. The control: the owner's own ask goes through and raises it.
+        scratch, w = Marketboard(), Warden(Clock(), key=secrets.token_bytes(32))
+        w.admit(replace(me, id="owner"), replace(a_listing, person_id="owned", owner_id="owner"), scratch)
+        before = w.day_limit("owned")
+        if w.more_introductions(replace(me, id="stranger"), "owned", scratch) or w.day_limit("owned") != before:
+            return True
+        return None if w.more_introductions(replace(me, id="owner"), "owned", scratch) \
+            and w.day_limit("owned") == 2 * before else True
+    attempt("entry", "Ask for more introductions to someone else's listing", more_for_someone_else,
+            by="more_introductions: only the listing's own person")
+
     # Forging outputs
     attempt("forgery", "Build an Introduction without going through the Warden",
             lambda: Introduction(object(), "x", a, b, {"fields": {}, "reason": ""}, {"fields": {}, "reason": ""}))
@@ -840,9 +849,9 @@ def attack_suite(body: dict) -> dict:
         """Blocked only if the attack leaves the word off and the honest case (the control) puts it on."""
         return None if control and not attack else True
     attempt("details in use", f"Put a word on the shared list with {K_CROWD - 2} people and one person's "
-                              f"{MAX_LISTINGS_PER_OWNER} listings",
+                              f"{ONE_PERSONS_LISTINGS} listings",
             lambda: listed_only_with(word in shared_list(people(K_CROWD), shown_word),
-                                     word in shared_list(people(K_CROWD - 2) + ["one"] * MAX_LISTINGS_PER_OWNER,
+                                     word in shared_list(people(K_CROWD - 2) + ["one"] * ONE_PERSONS_LISTINGS,
                                                          shown_word)),
             by="details_in_use: counted in different people")
     attempt("details in use", "Put a word on the shared list from details people hide",
@@ -2289,9 +2298,9 @@ def _opportunity_attacks(attempt, me: Person) -> None:
     people = lambda n: [f"wanter{i}" for i in range(n)]
     listed = lambda control, attack: None if control and not attack else True
     attempt("suggestions", f"Make something look wanted with {K_CROWD - 2} people and one person's "
-                           f"{MAX_LISTINGS_PER_OWNER} listings",
+                           f"{ONE_PERSONS_LISTINGS} listings",
             lambda: listed(want in demand(people(K_CROWD)),
-                           want in demand(people(K_CROWD - 2) + ["one"] * MAX_LISTINGS_PER_OWNER)),
+                           want in demand(people(K_CROWD - 2) + ["one"] * ONE_PERSONS_LISTINGS)),
             by="demand: counted in different people")
     attempt("suggestions", "Make something look wanted from what people hide",
             lambda: listed(want in demand(people(K_CROWD)), want in demand(people(K_CROWD + 5), hidden=("seeking",))),
@@ -2591,20 +2600,11 @@ _RANGE, _NARROW = "47-58", "24-31"
 def age_bisection_bound() -> dict:
     """The most someone who fits you both ways can learn of your birth year by running several dating listings with
     different ranges at once (TRUST.md limit 42), per age band: {band: (birth years possible, rounds with one-year
-    windows, rounds by splitting the years among MAX_LISTINGS_PER_OWNER listings)}. Only a hit shows (a real
-    introduction or a close match to them); a miss looks like the Matchmaker AI's no. A test checks these numbers
-    against TRUST.md."""
+    windows, rounds by splitting the years among listings)}. A person may run as many listings as they like, so one
+    listing per birth year takes a single round either way. Only a hit shows (a real introduction or a close match to
+    them); a miss looks like the Matchmaker AI's no. A test checks these numbers against TRUST.md."""
     from .schema import AGE_BANDS, band_ages
-    out = {}
-    for band in AGE_BANDS:
-        n = len(band_ages(band))
-        windows = -(-n // MAX_LISTINGS_PER_OWNER)
-        rounds, parts = 0, 1
-        while parts < n:
-            parts *= MAX_LISTINGS_PER_OWNER + 1
-            rounds += 1
-        out[band] = (n, windows, max(rounds, 1))
-    return out
+    return {band: (len(band_ages(band)), 1, 1) for band in AGE_BANDS}
 
 
 def dating_age_attack_results(seed: int = 1) -> list:
@@ -4060,7 +4060,7 @@ def _matchmaker_ai_attacks(attempt) -> None:
         mine = [i for i in intros if "pushy" in (i.person_a, i.person_b)]
         return None if 0 < len(mine) <= warden.approach_limit else True
     attempt("matchmaker AI", "A listing tells the Matchmaker AI to propose it to everyone, and the AI obeys",
-            propose_me_to_everyone, by="approach_limit: no listing is introduced more than 15 times a day")
+            propose_me_to_everyone, by="approach_limit: no listing is introduced more than 9 times a day unless its own person asks")
 
     secret = _token()
 

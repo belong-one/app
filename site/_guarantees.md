@@ -12,7 +12,7 @@ Each holds whatever a front end or the matcher does.
 - The matcher has no way out, and its AI is sent nothing hidden, no name and no id.
 - No response ever says who said no.
 - No way to reach anyone until both said yes, then only that one address.
-- No flooding: 15 introductions per person a day, 5 live listings, 5 updates per listing a day.
+- No flooding: 9 introductions per listing a day (more only if you ask), 5 updates per listing a day.
 - A withdrawn listing is never matched again, and its content is deleted.
 - Receipts carry no content, are append-only and hash-chained.
 - Privacy never depends on the matcher behaving well.

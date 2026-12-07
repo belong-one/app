@@ -83,7 +83,7 @@ def _settled(matcher, board):
 
 
 def run(n: int = 300, seed: int = 7, judge=None, embedder=None, matcher=None, k_crowd: int = 20,
-        approach_limit: int = 15, per_round: int = 3, dialects: float = 0.0, max_pairs: int = MAX_PAIRS_PER_RUN,
+        approach_limit: int = 9, per_round: int = 3, dialects: float = 0.0, max_pairs: int = MAX_PAIRS_PER_RUN,
         invented: float = 0.0, ground: bool = True, other_words: float = 0.0, answers: bool = True,
         quote_any: bool = False) -> dict:
     """judge: the Matchmaker AI's judge (request -> answer), required (a stand-in for the leak audit's run); embedder:
@@ -325,7 +325,7 @@ def _proposal_row(pr, personas) -> dict:
     }
 
 
-def belong_tab(n: int = TAB_PEOPLE, seed: int = 7, k_crowd: int = 20, approach_limit: int = 15, judge=None) -> dict:
+def belong_tab(n: int = TAB_PEOPLE, seed: int = 7, k_crowd: int = 20, approach_limit: int = 9, judge=None) -> dict:
     """The Belong tab's own outputs, audited (SPEC §6.1): suggestions and opportunity cards, from a board of n synthetic
     people whose listings last changed days ago, so the leak report's audits of them (A9, A10, A11) read real outputs.
 

@@ -379,23 +379,6 @@ class Drafts(unittest.TestCase):
         self.assertTrue(unknown.data("save_listing", kiln(puzzle=puzzle["challenge"]))["listing"])
         self.assertTrue(unknown.call("save_listing", kiln(puzzle=puzzle["challenge"]))["isError"])  # used once
 
-    def test_a_save_the_listing_cap_refuses_spends_no_puzzle_and_no_allowance(self):
-        from belong import demo as demo_module
-        unknown = Client(self.s, "Pia")
-        with mock.patch.dict(connected.Limits.WINDOWS, {"new": (2, 86400)}):
-            unknown.limits = connected.Limits()
-            with mock.patch.object(demo_module, "MAX_LISTINGS", 1):
-                unknown.data("save_listing", kiln(puzzle=unknown.solve(unknown.call("save_listing", kiln()))))
-                # a credit the person's browser earned for this connection
-                unknown.puzzles.issue("t2", unknown.grant["id"], "c2")
-                unknown.puzzles.solved("t2")
-                out = unknown.call("save_listing", kiln(city="Braga", puzzle="c2"))
-                self.assertTrue(out["isError"])
-                self.assertIn("up to 1 listings", unknown.text(out))
-            # room again: the credit and the day's second new listing are still there
-            with mock.patch.object(demo_module, "MAX_LISTINGS", 2):
-                self.assertTrue(unknown.data("save_listing", kiln(city="Braga", puzzle="c2"))["listing"])
-
     def test_new_listings_a_day_per_connection(self):
         with mock.patch.dict(connected.Limits.WINDOWS, {"new": (2, 86400)}):
             limits = connected.Limits()
@@ -485,8 +468,8 @@ class Rules(unittest.TestCase):
         self.assertLessEqual(used, allowed)
         acts = {n.slice.value for n in ast.walk(tree) if isinstance(n, ast.Subscript) and isinstance(n.value, ast.Name)
                 and n.value.id == "act" and isinstance(n.slice, ast.Constant)}
-        self.assertEqual(acts, {"offers", "set_prefs", "submit", "set_active", "delete_listing", "decide",
-                                "answer", "message", "react", "settings"})
+        self.assertEqual(acts, {"offers", "set_prefs", "submit", "set_active", "more_matches", "delete_listing",
+                                "decide", "answer", "message", "react", "settings"})
         self.assertLessEqual(acts, set(ACTIONS))
 
     def test_other_peoples_words_sit_only_under_their_keys_in_the_wardens_table(self):
@@ -498,7 +481,7 @@ class Rules(unittest.TestCase):
         """Every refusal the actions the tools run can raise (demo.py) and every text of connected.py's own is in the
         Warden's table and leaks.py's own copy, so a new one can't skip the check."""
         methods = {"_signed_up", "_slot", "listing", "set_visibility", "answer_offers", "set_prefs", "_chosen_badge",
-                   "set_active", "delete_listing", "submit", "decide", "_listing_with_intro",
+                   "set_active", "more_matches", "delete_listing", "submit", "decide", "_listing_with_intro",
                    "answer_followup", "send_message", "react", "set_settings", "new_listing", "ai_save_listing",
                    "ai_request_shown", "confirm_shown"}
         tree = ast.parse((ROOT / "demo.py").read_text())

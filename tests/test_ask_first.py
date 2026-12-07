@@ -197,6 +197,7 @@ class TheyCanAlwaysGoOn(unittest.TestCase):
         # method and puts the button on screen, never a refusal first.
         from tests.test_main_agent import turn
         s, mine = self.asked()
+        s.shown_on_screen("A")  # their screen shows the listing with its questions
         stub = turn(s, [("start_matching", {"listing_id": mine.id})], text="Nothing to add, go ahead", context=mine.id)
         self.assertTrue(stub.results[0][0], stub.results)
         item = s.phone_state("A")["listings"][0]
@@ -204,6 +205,20 @@ class TheyCanAlwaysGoOn(unittest.TestCase):
         self.assertEqual(agent.asks_first(mine.draft), [])
         self.assertIn({"from": "change", "text": agent.SKIPPED_LINE}, mine.chat)
         self.assertNotIn("couldn't", s.phone_state("A")["main_chat"][-1]["text"])
+
+    def test_questions_never_put_before_them_are_not_skipped(self):
+        # Asked while nothing showed them (their phone hasn't fetched them, the main chat never passed them on): a
+        # go-ahead skips nothing, as a tap on questions since replaced skips nothing.
+        from tests.test_main_agent import turn
+        s, mine = self.asked()
+        stub = turn(s, [("start_matching", {"listing_id": mine.id})], text="Go ahead", context=mine.id)
+        self.assertFalse(stub.results[0][0], stub.results)
+        self.assertEqual(agent.asks_first(mine.draft), QUESTIONS)
+        s.shown_on_screen("A")
+        mine.draft = {**mine.draft, "ask_first": ["Which kind?"]}  # changed after their screen showed them
+        stub = turn(s, [("start_matching", {"listing_id": mine.id})], text="Go ahead", context=mine.id)
+        self.assertFalse(stub.results[0][0], stub.results)
+        self.assertEqual(agent.asks_first(mine.draft), ["Which kind?"])
 
     def test_questions_asked_this_same_turn_are_not_skipped(self):
         from tests.test_main_agent import turn

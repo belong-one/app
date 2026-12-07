@@ -303,6 +303,7 @@ class Browser:
         if phone.kind == "anonymous":
             return {**self.session.blank_phone(phone.label), "signin": signin}
         out = {**self.session.phone_state(phone.slot), "slot": phone.label}
+        self.session.shown_on_screen(phone.slot)
         if phone.kind == "account":
             # The account's username, for its own phone alone (never in phone_state, which other replies carry): and
             # whether it still needs one, and the first day it may change again.
@@ -1977,6 +1978,8 @@ class _Handler(BaseHTTPRequestHandler):
         (exit_app_view), or None. light: read without effects (a hidden tab's poll), so nothing is worked out or spent
         because it was read; "holder" is left out. Kept for the audit (leaks A26). Lock held."""
         raw = session.phone_state(phone.slot, effects=not light)
+        if not light:
+            session.shown_on_screen(phone.slot)
         view = {k: v for k, v in raw.items() if k not in ("holder", "taken_over")}
         out = session.warden.exit_app_view(view, phone.slot, phone.account, session.account_of.get)
         if out is None:

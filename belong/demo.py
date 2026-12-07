@@ -1416,6 +1416,10 @@ class DemoSession:
         self.handed_back = {}  # slot -> _Slot: taken over, then handed back (simulated again until taken over again)
         self.intros = {}  # intro_id -> Introduction
         self.declined = set()  # (listing_id, about): said no to "Would that work for you?" about that listing
+        # listing id -> the questions its agent held Start matching with when they were last put before the person: the
+        # main chat passing its reply on (_main_said), or their screen being handed it as the listing open there
+        # (shown_on_screen). The only ones a go-ahead in the main chat may skip (_main_start_matching).
+        self._asks_seen = {}
         self.intro_reasons = {}  # intro_id -> the reason fields it was made with
         self.threads = {}  # intro_id -> [{"from": listing_id, "text"}]: messages between two connected people
         self.persona_typing = set()  # intro_ids where a simulated person is writing a reply
@@ -7892,6 +7896,7 @@ class DemoSession:
             mine = self._main_listing(st, listing_id)
             start = max((n for n, m in enumerate(mine.chat) if m.get("from") == "main"), default=-1) + 1
             lines = [m["text"] for m in mine.chat[start:] if m.get("from") == "agent"]
+            self._asks_seen[mine.id] = agent.asks_first(mine.draft)
             if not lines:  # nothing new since: its last reply, as before
                 lines = [next((m["text"] for m in reversed(mine.chat) if m.get("from") == "agent"), "")]
             return self._listing_state(mine)["title"], " ".join(" ".join(str(t).split()) for t in lines if t)
@@ -8126,14 +8131,18 @@ class DemoSession:
         Warden's entry check. Called only when they say to start (or to go ahead, with nothing to add): when its agent's
         questions are all that holds it, that is their own way past them, so they come off first through the very
         method their tap on skip calls (skip_questions), and the button is put on screen in the same step. Never questions
-        its agent asked this same turn (a message passed on to it: in opened), which they haven't seen yet."""
+        its agent asked this same turn (a message passed on to it: in opened), which they haven't seen yet, nor any but
+        those last put before them (_asks_seen)."""
         with self.lock:
             st = self._main_check(slot, generation)
             mine = self._main_listing(st, args.get("listing_id"))
             state = self._listing_state(mine)
             if not state["listed"] and mine.id not in opened and \
                     agent.save_needs(state["needs"], False) == [NEED_ANSWERS]:
-                self.skip_questions(slot, mine.id)
+                # Only the questions last put before them (_asks_seen), as a tap skips only those its phone showed:
+                # questions asked since, which they may not have read, stay.
+                with contextlib.suppress(DemoError):
+                    self.skip_questions(slot, mine.id, seen=list(self._asks_seen.get(mine.id) or []))
                 state = self._listing_state(mine)
         title = state["title"] or "your draft"
         if state["listed"] and not state["unsaved"]:
@@ -8978,6 +8987,15 @@ class DemoSession:
         out = self._phone_view(st, slot)
         self.keep_received(st, out, f"phone {slot}")
         return out
+
+    def shown_on_screen(self, slot: str) -> None:
+        """The person's own screen (a visible web app tab or phone, server.py) was just handed their view: the questions
+        of the listing open on it are now before them (_asks_seen). Never called for a read no one sees (a hidden tab's
+        poll, their main agent's own look at their phone, a connected AI's)."""
+        st = self.slots.get(slot)
+        mine = next((l for l in st.listings if l.id == st.current), None) if st is not None else None
+        if mine is not None:
+            self._asks_seen[mine.id] = agent.asks_first(mine.draft)
 
     def keep_received(self, st: _Slot, view, where: str, **more) -> None:
         """Keep what a person was handed for the leak audit (leaks A26: nothing hidden of anyone else in it): a copy as

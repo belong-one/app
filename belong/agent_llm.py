@@ -518,7 +518,9 @@ and don't ask them in your replies either, unless what they're looking for chang
 Tuesday evenings" needs nothing more, while "a used telescope in Ghent" may need what kind and their budget, "an \
 accordion teacher" may need their level and when, and "a pen pal" may need what they're like, \
 what they'd write about and what they hope it becomes. Never ask for anything they've already said anywhere in this \
-conversation (their first request included), and never ask them \
+conversation (their first request included), in any words: before you ask a question, check it against what's on the \
+profile, and leave it out if what's there would already answer it. An answer that only points back at what they \
+already said is their answer: empty that question. Never ask them \
 to make more exact, or rank, something they already gave in their own words: a rough or relative answer ("about", \
 "similar", "someday") is their answer, not a gap.
 - Their first name, age band and gender are account facts, known from their account (below): never ask for any of them, and \
@@ -617,7 +619,10 @@ compare and the same steps.
 never the activity (the phrases say that) and never a word for whose it is (my, native, wanted): \
 "about" says that.
 - about: "me" for a fact about the person; "them" for what they'd like the other person's own value to be, \
-only when they said it matters; "both" for something about the request itself that both people must share \
+only when they said it matters, in words about the other person. A wish never just repeats their own details: \
+what they share already shows from both people's own details, while a wish makes anyone without it a close match \
+at most. An answer that points back at what they told you about themselves ("any of those", "the same as me") or \
+only says what they'd do together is no wish about them; "both" for something about the request itself that both people must share \
 (the night a quiz team plays). A detail about the person alone requires nothing of anyone.
 - compare: "same" when two values agree by sharing one (several values are fine), or "steps" for an ordered \
 scale: write the whole scale, lowest first, two to seven short steps ("quiet", "moderate", "lively"). About \
@@ -1070,6 +1075,13 @@ WISH_IDEALLY = ("'{name}' was saved as ideally, not as a must: none of its value
                 "as it is, and ask them whether it must be met. If they say it must, save it as a must with "
                 "their_words copied from their answer. If they say it needn't be, keep it as ideally and don't ask "
                 "again.")
+# A wish about them whose every value is already among the person's own detail of that name (mirror_wishes): it
+# adds nothing to what matching sees on both sides, and a match who doesn't share it is read as close at most, so the
+# agent keeps it only if the person said the other person should have it too (the judgment stays the agent's).
+WISH_MIRRORS = ("'{name}' about them only repeats their own '{name}'. Shared ground already shows from both "
+                "people's own details, and this wish makes anyone who doesn't share it a close match at most. Keep it "
+                "only if they said the other person should have it too, in words about the other person; otherwise "
+                "save again without it, and don't ask them about it.")
 # At exactness STRICT_EXACTNESS or more every wish must be met, "ideally" ones too, so a save that exact with a wish
 # that stays a must by none of the rules is made less exact (agent.ground_exactness), with this note (never a refusal).
 EXACTNESS_LOWERED = ("Exactness was saved as {exactness}, not {asked}: from {strict} every wish must be met, ideally "
@@ -1501,6 +1513,7 @@ def build_draft(args: dict, first_name: str, age_band: str, current=None, in_use
                 notes.append(note.format(exactness=draft["exactness"], asked=asked, strict=STRICT_EXACTNESS,
                                          names=", ".join(f"'{_named(key)}'" for key in keys)))
         ideally = [key for key in dict.fromkeys(ideally + loose) if key not in asked_already]
+        notes += [WISH_MIRRORS.format(name=name) for name in mirror_wishes(details)]
     by = {f["key"]: f for f in draft["fields"]}
     if kind != "dating":
         # Matching needs both phrases to find the other person, so on a listing that isn't dating they're
@@ -2032,6 +2045,24 @@ def builds_on(args: dict, saved: list, current):
     if not mine:
         return current
     return {**mine[-1], "choices": (current or {}).get("choices") or {}}
+
+
+def mirror_wishes(rows) -> list:
+    """The names of the wishes about them (open details' rows) whose every value is already among the person's own
+    detail of the same name, about me: a wish that only repeats who they are. Values compared canonically; a wish that
+    says nothing (no values) is never one."""
+    own, out = {}, []
+    as_set = lambda v: {canonical(str(x)) for x in (v if isinstance(v, list) else [v]) if str(x).strip()}
+    for row in rows or ():
+        about, name = split_key(row.get("key", ""))
+        if about == "me":
+            own[name] = as_set(row.get("value"))
+    for row in rows or ():
+        about, name = split_key(row.get("key", ""))
+        values = as_set(row.get("value"))
+        if about == "them" and values and own.get(name) and values <= own[name]:
+            out.append(name)
+    return out
 
 
 def _detail_line(f: dict) -> str:

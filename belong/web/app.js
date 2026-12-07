@@ -623,7 +623,7 @@ function chatStylePicker() {
 }
 const myMonogram = () => `<span class="monogram av-${myAvatar()}" aria-hidden="true">${esc(firstName().charAt(0).toUpperCase())}</span>`;
 
-function introCard(l, i, ctx) {
+function introCard(l, i, ctx, away) {
   const f = (i.view && i.view.fields) || {};
   const m = matchFacts(f, (f.kind || l.kind) === "dating"), { facts, wishes } = m;
   // Under the name, what they're looking for: who they'd like to meet (dating), else what they show they're seeking.
@@ -645,7 +645,9 @@ function introCard(l, i, ctx) {
   const said = i.status === "waiting" || i.status === "connected";
   const cls = (said ? " said-yes" : "") + (i.status === "connected" ? " both-yes" : "") + (d ? (d.yes ? " yes-now" : " deciding-no") : "");
   const delay = d ? ` style="animation-delay: -${Math.round(now() - d.at)}ms"` : "";
-  return `<div class="card sm intro${cls}" data-intro="${esc(i.intro_id)}"${delay}>${i.close ? `<p class="caption text-ai" style="margin:0 0 var(--space-2)">Close match</p>` : ""}
+  // Away from its listing (the chat, notifications), the card says which listing the match is for.
+  const forWhat = away ? `<p class="caption tertiary chat-card-title" style="margin:0 0 var(--space-2)">${esc(titleOf(l))}</p>` : "";
+  return `<div class="card sm intro${cls}" data-intro="${esc(i.intro_id)}"${delay}>${forWhat}${i.close ? `<p class="caption text-ai" style="margin:0 0 var(--space-2)">Close match</p>` : ""}
     <div class="row"><h3 class="heading-l grow">${esc(nameOf(i))}</h3>${status}</div>
     ${wants ? `<p class="body-s secondary" style="margin: var(--space-2) 0 0">${m.wants ? "Interested in: " : "Looking for "}${esc(wants)}</p>` : ""}
     <div style="margin-top: var(--space-3)">${facts.map(x => `<span class="tag">${esc(x.text)}</span>`).join("")}</div>
@@ -982,7 +984,7 @@ const PROMPTS = [
   ["pause-listing", "Pause a listing", hasLive],
   ["remove-listing", "Remove a listing", () => listings().length > 0],
   ["all-matches", "Show my matches", () => listings().length > 0],
-  ["close-matches", "Show close matches", hasLive],
+  ["close-matches", "Show close matches", () => listings().some(l => (l.intros || []).some(i => i.close))],
   ["connections", "Show my connections", () => listings().some(l => (l.intros || []).some(i => i.status === "connected"))],
   ["opportunities", "Any opportunities?", () => !!(P && P.tab && P.tab.opportunities)],
   ["show-profile", "Show my profile", () => true],
@@ -1534,7 +1536,7 @@ function chatItems(carded, asked, inOverview) {
         // connection) shows in any state; a paused listing's draws without its buttons (introCard).
         const wanted = asked("match", i.intro_id) || (asked("matches", l.id) && shownIntros(l).includes(i)) || (i.status === "connected" && asked("connections"));
         const live = statusOf(l) !== "paused" && shownIntros(l).includes(i) && (i.status === "pending" || ui.deciding[i.intro_id] || ui.chatKept[i.intro_id]);
-        if (live || wanted) out.push({ key: "intro:" + i.intro_id, label: `${nameOf(i)}'s match`, html: () => introCard(l, i, "c"),
+        if (live || wanted) out.push({ key: "intro:" + i.intro_id, label: `${nameOf(i)}'s match`, html: () => introCard(l, i, "c", true),
           of: m => of(m) || refers(m, "match", i.intro_id) || refers(m, "matches", l.id) || (i.status === "connected" && refers(m, "connections")) });
       }
       for (const q of l.followups || []) out.push({ key: `q:${l.id}:${q.question_id}`, label: "questions", of: m => of(m) || refers(m, "questions", l.id), html: () => q.question_id === "broaden" ? broadenHtml(l) : questionCard(l, q) });

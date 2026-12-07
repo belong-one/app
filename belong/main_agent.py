@@ -141,6 +141,9 @@ MAIN_SYSTEM = (
     "once, and showing a detail that isn't sensitive too; a sensitive one waits for their own tap on Show it, which the "
     "tool puts on screen. On a live listing, matching sees such a change once they tap Save changes. "
     "set_listing_options turns a listing's close matches (and its questions with them) on or off, only when they ask. "
+    "Close matches are people who almost fit a listing, shown among its matches (each marked a close match) while its "
+    "close matches are on: asked to see them, show the matches card, or when no listing has them on (its options, "
+    "below), say so and that you can turn them on for a listing. They are never Belong's questions.\n"
     "answer_question answers one of Belong's questions on a listing with the answer they gave (yes or no, or an age "
     "range), never on your own.\n"
     "set_settings changes their account settings: null keeps a setting as it is.\n"
@@ -990,7 +993,8 @@ _LEAD = frozenset({"ok", "okay", "so", "please", "pls", "can", "could", "would",
                    "me", "us", "now", "just", "then", "and", "hey", "hi", "yes", "yeah", "again", "want", "wanna", "to",
                    "like", "d"})
 _SEE = frozenset({"show", "see", "view", "open", "display", "where"})
-_BETWEEN = frozenset({"me", "my", "the", "all", "of", "your", "is", "are", "s", "us", "again"})
+# "close" too: close matches are among the matches card's (each marked as one).
+_BETWEEN = frozenset({"me", "my", "the", "all", "of", "your", "is", "are", "s", "us", "again", "close"})
 _SEE_WHAT = {"profile": "profile", "info": "profile", "listing": "listing", "listings": "listings",
              "match": "matches", "matches": "matches", "question": "questions", "questions": "questions",
              "connection": "connections", "connections": "connections", "opportunity": "opportunities",

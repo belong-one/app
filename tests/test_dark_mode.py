@@ -315,7 +315,7 @@ class TheWordmarkHasATwin(unittest.TestCase):
                 self.assertRegex(twin.group(1), r'class="[^"]*\bon-dark\b', path.name)
                 strip = lambda tag: re.sub(r'\s(?:src|class)="[^"]*"', "", tag)  # noqa: E731
                 self.assertEqual(strip(ink), strip(twin.group(1)), path.name)  # the same size, alt and the rest
-        self.assertGreaterEqual(count, 14)  # (the trust page's and the shared menu's went with them)
+        self.assertGreaterEqual(count, 13)  # (the trust page's, the shared menu's and the landing page's phone went with them)
 
     def test_belong_css_shows_each_on_its_own_theme(self):
         css = " ".join(BELONG_CSS.read_text(encoding="utf-8").split())

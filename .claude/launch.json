@@ -1,9 +1,179 @@
 {
   "version": "0.0.1",
   "configurations": [
-    { "name": "inspector", "runtimeExecutable": "python3", "runtimeArgs": ["-m", "belong", "serve", "--port", "8000"], "port": 8000 },
-    { "name": "offline-test", "runtimeExecutable": "env", "runtimeArgs": ["BELONG_AGENT=rules", "BELONG_MATCHMAKER=rules", "BELONG_PASSWORD=", "python3", "-m", "belong", "serve", "--port", "8001"], "port": 8001 },
-    { "name": "model-test", "runtimeExecutable": "env", "runtimeArgs": ["BELONG_PASSWORD=", "python3", "-m", "belong", "serve", "--port", "8002"], "port": 8002 },
-    { "name": "site", "runtimeExecutable": "sh", "runtimeArgs": ["-c", "python3 tools/build_site.py && python3 -m http.server 8100 -d out/site"], "port": 8100 }
+    {
+      "name": "inspector",
+      "runtimeExecutable": "python3",
+      "runtimeArgs": [
+        "-m",
+        "belong",
+        "serve",
+        "--port",
+        "8000"
+      ],
+      "port": 8000
+    },
+    {
+      "name": "offline-test",
+      "runtimeExecutable": "env",
+      "runtimeArgs": [
+        "BELONG_AGENT=rules",
+        "BELONG_MATCHMAKER=rules",
+        "BELONG_PASSWORD=",
+        "python3",
+        "-m",
+        "belong",
+        "serve",
+        "--port",
+        "8001"
+      ],
+      "port": 8001
+    },
+    {
+      "name": "model-test",
+      "runtimeExecutable": "env",
+      "runtimeArgs": [
+        "BELONG_PASSWORD=",
+        "python3",
+        "-m",
+        "belong",
+        "serve",
+        "--port",
+        "8002"
+      ],
+      "port": 8002
+    },
+    {
+      "name": "site",
+      "runtimeExecutable": "sh",
+      "runtimeArgs": [
+        "-c",
+        "cd /Users/kkt/Documents/Claude/belong && python3 tools/build_site.py && (cp drafts/*.html out/site/ 2>/dev/null; true) && python3 -m http.server 8100 -d out/site"
+      ],
+      "port": 8100
+    },
+    {
+      "name": "main-agent",
+      "runtimeExecutable": "sh",
+      "runtimeArgs": [
+        "-c",
+        "cd /Users/kkt/Documents/Claude/belong/.claude/worktrees/main-agent && python3 -u -m belong serve --port 8000"
+      ],
+      "port": 8000
+    },
+    {
+      "name": "mock-ai",
+      "runtimeExecutable": "sh",
+      "runtimeArgs": [
+        "-c",
+        "cd .claude/worktrees/main-agent && env OPENAI_API_KEY= BELONG_MATCHMAKER_KEY= BELONG_AGENT=rules BELONG_MATCHMAKER=ai BELONG_MATCHMAKER_URL=http://127.0.0.1:8091/v1/chat/completions BELONG_PASSWORD= python3 -u -m belong serve --port 8010"
+      ],
+      "port": 8010
+    },
+    {
+      "name": "webapp-preview",
+      "runtimeExecutable": "sh",
+      "runtimeArgs": [
+        "-c",
+        "cd /Users/kkt/Documents/Claude/belong/.claude/worktrees/webapp && python3 tools/build_site.py --app http://localhost:8020 --out /private/tmp/claude-501/-Users-kkt-Documents-Claude-belong/6dd9583d-145b-4aa8-a499-0b948ff9d427/scratchpad/site-webapp >/dev/null && (python3 -m http.server 8110 -d /private/tmp/claude-501/-Users-kkt-Documents-Claude-belong/6dd9583d-145b-4aa8-a499-0b948ff9d427/scratchpad/site-webapp >/dev/null 2>&1 &) && env BELONG_SITE_ORIGIN=http://localhost:8110 BELONG_PASSWORD= BELONG_AGENT=rules BELONG_MATCHMAKER=rules python3 -u -m belong serve --port 8020"
+      ],
+      "port": 8020
+    },
+    {
+      "name": "mockup",
+      "runtimeExecutable": "sh",
+      "runtimeArgs": [
+        "-c",
+        "cd /private/tmp/claude-501/-Users-kkt-Documents-Claude-belong/6dd9583d-145b-4aa8-a499-0b948ff9d427/scratchpad/mockprev && python3 -m http.server 8791"
+      ],
+      "port": 8791
+    },
+    {
+      "name": "account-site-web",
+      "runtimeExecutable": "sh",
+      "runtimeArgs": [
+        "-c",
+        "cd /Users/kkt/Documents/Claude/belong/.claude/worktrees/main-agent && python3 tools/build_site.py --app http://localhost:8000 --out /private/tmp/claude-501/-Users-kkt-Documents-Claude-belong/6dd9583d-145b-4aa8-a499-0b948ff9d427/scratchpad/site-local && python3 -m http.server 8100 -d /private/tmp/claude-501/-Users-kkt-Documents-Claude-belong/6dd9583d-145b-4aa8-a499-0b948ff9d427/scratchpad/site-local"
+      ],
+      "port": 8100
+    },
+    {
+      "name": "webapp",
+      "runtimeExecutable": "sh",
+      "runtimeArgs": [
+        "-c",
+        "cd /Users/kkt/Documents/Claude/belong/.claude/worktrees/webapp && BELONG_TOUR_PREVIEW=on python3 -u -m belong serve --port 8000"
+      ],
+      "port": 8000
+    },
+    {
+      "name": "webapp-site",
+      "runtimeExecutable": "sh",
+      "runtimeArgs": [
+        "-c",
+        "cd /Users/kkt/Documents/Claude/belong/.claude/worktrees/webapp && python3 tools/build_site.py --app http://localhost:8000 --out /private/tmp/claude-501/-Users-kkt-Documents-Claude-belong/6dd9583d-145b-4aa8-a499-0b948ff9d427/scratchpad/site-webapp8000 && python3 -m http.server 8100 -d /private/tmp/claude-501/-Users-kkt-Documents-Claude-belong/6dd9583d-145b-4aa8-a499-0b948ff9d427/scratchpad/site-webapp8000"
+      ],
+      "port": 8100
+    },
+    {
+      "name": "site-check",
+      "runtimeExecutable": "python3",
+      "runtimeArgs": [
+        "-m",
+        "http.server",
+        "8101",
+        "-d",
+        "/private/tmp/claude-501/-Users-kkt-Documents-Claude-belong/6dd9583d-145b-4aa8-a499-0b948ff9d427/scratchpad/site"
+      ],
+      "port": 8101
+    },
+    {
+      "name": "tour",
+      "runtimeExecutable": "sh",
+      "runtimeArgs": [
+        "-c",
+        "cd /Users/kkt/Documents/Claude/belong/.claude/worktrees/webapp && BELONG_TOUR_PREVIEW=on python3 -m belong serve --port 8000"
+      ],
+      "port": 8000
+    },
+    {
+      "name": "landing-check",
+      "runtimeExecutable": "python3",
+      "runtimeArgs": [
+        "-m",
+        "http.server",
+        "8102",
+        "-d",
+        "/Users/kkt/Documents/Claude/belong/out/site"
+      ],
+      "port": 8102
+    },
+    {
+      "name": "ai-card",
+      "runtimeExecutable": "sh",
+      "runtimeArgs": [
+        "-c",
+        "cd /Users/kkt/Documents/Claude/belong/.claude/worktrees/ai-card && python3 -u -m belong serve --port 8000"
+      ],
+      "port": 8000
+    },
+    {
+      "name": "ai-card-sf",
+      "runtimeExecutable": "sh",
+      "runtimeArgs": [
+        "-c",
+        "cd /Users/kkt/Documents/Claude/belong/.claude/worktrees/ai-card && BELONG_TEST_PEOPLE= python3 -u -m belong serve --port 8000"
+      ],
+      "port": 8000
+    },
+    {
+      "name": "your-info-opps",
+      "runtimeExecutable": "sh",
+      "runtimeArgs": [
+        "-c",
+        "cd /Users/kkt/Documents/Claude/belong/.claude/worktrees/your-info-opps && BELONG_TEST_PEOPLE= python3 -u -m belong serve --port 8000"
+      ],
+      "port": 8000
+    }
   ]
 }

@@ -390,7 +390,10 @@ TRUST.md #131) and does exactly what a person's own phone can, for their own acc
   too while there is no profile yet) with "Finish later", which keeps the draft as it is and takes the person back to
   their listings, where a begun draft with no profile yet is listed like any other and opens its chat again (app.js
   `begunDraft`, `finishLater`, `continueDraft`), and "Cancel listing", which deletes it (`DemoSession.delete_listing`);
-  going on without answering is said to their agent in the chat. `DemoSession.skip_questions` stays an action of its
+  going on without answering is said to their agent in the chat, or to the main agent: telling it to go ahead
+  or start, when the questions are all a draft still needs, makes its `start_matching` call `DemoSession.skip_questions`
+  before putting the button on screen, only for questions put before the person, in the main chat or on their screen,
+  never ones asked that same turn (`DemoSession._main_start_matching`, `shown_on_screen`). `DemoSession.skip_questions` stays an action of its
   own (the only writer of the chat's line "You skipped your agent's questions."; a call naming questions since
   replaced skips nothing and says so), which the phone no longer calls. A live listing's Save changes never waits for them (`agent.save_needs`, the one
   rule for that button on the phone, the main agent and the person's own AI: a live listing needs only someone to meet

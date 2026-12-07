@@ -127,9 +127,15 @@ class AsksFirstHoldsStartMatching(unittest.TestCase):
         self.assertNotIn("Ask only for what they gave nothing about", prompt)
         # The person stays in charge: a skip or "start anyway" is never undone by the re-judging on each save.
         self.assertIn("and they haven't skipped your questions or said to start anyway", told)
-        self.assertIn("don't put questions back in ask_first and don't ask them in your replies either, unless what "
+        self.assertIn("don't put questions back in ask_first or ask them in your replies, unless what "
                       "they're looking for changes", prompt)
-        self.assertIn("when they answer only part of it, that is their answer: let the rest go", prompt)  # never re-asked
+        self.assertIn("What they said, in part or in a word, is their answer.", prompt)  # never re-asked
+        # One round: their reply ends the questions, and anything beyond kind and place already sets a request apart.
+        self.assertIn("Their next reply ends it: empty ask_first, whatever and however briefly they answered, and never "
+                      "add a new question after it.", prompt)
+        self.assertIn("the default is none", prompt)
+        self.assertIn("you haven't asked them your own questions on this listing yet", told)
+        self.assertIn("One round only", tool)
         self.assertIn("Never ask for anything they've already said anywhere in this conversation", prompt)
 
     def test_remove_the_rule_and_the_broad_save_starts(self):

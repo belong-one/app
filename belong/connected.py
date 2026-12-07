@@ -125,8 +125,9 @@ START_RULE = (" To start matching, a listing needs, shown: seeking (who they're 
               "are to that person, from that person's side), and a city or country unless its format says it can meet "
               "online; a dating listing needs who they'd like to meet (wants_gender) instead of the two phrases. And "
               "ask_first must be empty: put there what you still need to ask the person before matching could find "
-              "the right people for this request (your judgment), ask them, and save it empty once they've answered "
-              "or said it doesn't matter, anyone or anything is fine, or to start anyway. A built-in wish "
+              "the right people for this request (your judgment; none when it says anything beyond its kind and "
+              "place), ask them in one round, and save it empty once they've replied, however briefly, or said it "
+              "doesn't matter, anyone or anything is fine, or to start anyway. A built-in wish "
               "(wants_gender, wants_age) is kept only when the person said it: quote their words for it in "
               "wish_words. still_needed in the reply names what is missing.")
 # What the listing tools' descriptions say about the card (the replies say it too, in AI_PROFILE_SHOWN's fixed words).

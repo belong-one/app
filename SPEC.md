@@ -738,6 +738,12 @@ and places also drop every accent (`schema.plain_place`). Values are stored as w
      never stands in for that draft (`agent_llm.turn_start`), so a must put back as it was after a save
      that left it out stays.
 
+  A wish about them whose every value is already among the person's own detail of that name only repeats
+  who they are: what two people share already shows from both their own details, and an unmet wish makes a
+  pair close at most. Code never takes one off; each save with one tells the agent to keep it only if the
+  person said the other should have it too (`agent_llm.mirror_wishes`, `WISH_MIRRORS`), and before asking a
+  question the agent checks the profile doesn't already answer it.
+
   Otherwise it is kept as "ideally": only made not required, never taken off, reworded, or made shown
   or hidden. At exactness 0.8 or more (`schema.STRICT_EXACTNESS`) every wish shuts out who doesn't show
   it, "ideally" ones too, so there every wish is held to the same three rules (a draft as exact counts

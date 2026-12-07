@@ -42,6 +42,7 @@ AIs.
 <!--#verify-->| `set_listing_options` | `listings:write` | A listing's own choices: close matches, questions, verified people only. |<!--#/verify--><!--#noverify-->| `set_listing_options` | `listings:write` | A listing's own choices: close matches, questions. |<!--#/noverify-->
 | `start_matching` | `listings:write` | Starts matching a listing, or saves changes to a live one. The Warden's entry check decides. |
 | `pause_listing` | `listings:write` | Pauses or resumes a live listing. |
+| `more_matches` | `listings:write` | Asks for more matches on a live listing than its 9 a day. |
 | `withdraw` | `listings:write` | Deletes a listing for good. |
 <!--#verify-->| `matches` | `matches:read` | Your matches: what each other person shows, the reason, verified or not, where each stands. |<!--#/verify--><!--#noverify-->| `matches` | `matches:read` | Your matches: what each other person shows, the reason, where each stands. |<!--#/noverify-->
 | `match` | `matches:read` | One match. |

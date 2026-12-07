@@ -4,7 +4,7 @@ It is opened from the chat icon in the phone's top bar. It is connected to the l
 a new listing is started with DemoSession.new_listing and the request goes to that listing's own agent
 (DemoSession.agent_message), and a change to a listing is passed to its agent the same way, so every listing is still
 written by its own agent and held to build_draft. Everything else goes through the methods the person's own taps call
-(set_active, delete_listing, set_settings, set_tab, set_prefs, answer_followup, dismiss_opportunity, ai_request_shown, and
+(set_active, more_matches, delete_listing, set_settings, set_tab, set_prefs, answer_followup, dismiss_opportunity, ai_request_shown, and
 Your info's own save, edit and remove rules), so every Warden check applies unchanged. It never reaches anything the
 person's own phone doesn't show them. It puts any card in its chat on request (show_cards: a fixed kind and an id of
 their own, drawn by their phone; TRUST.md #139), and what would reach another person (REACHES_OTHERS) it only puts
@@ -227,6 +227,10 @@ MAIN_TOOLS = [
     {"name": "set_listing_active", "description": "Pause (active false) or resume (active true) a live listing.",
      "input_schema": {"type": "object", "additionalProperties": False, "required": ["listing_id", "active"],
                       "properties": {"listing_id": _ID, "active": {"type": "boolean"}}}},
+    {"name": "more_matches", "description": "Ask for more matches on a live listing than its 9 a day: another 9 over "
+                                           "the next 24 hours. Only when they asked for more.",
+     "input_schema": {"type": "object", "additionalProperties": False, "required": ["listing_id"],
+                      "properties": {"listing_id": _ID}}},
     {"name": "delete_listing", "description": "Delete one of their listings. Only when they asked for it.",
      "input_schema": {"type": "object", "additionalProperties": False, "required": ["listing_id"],
                       "properties": {"listing_id": _ID}}},

@@ -2102,7 +2102,7 @@ class TheSuggestions(_Page, unittest.TestCase):
         # cover (new matches and editing their listings, when the one listing has its own), none cut.
         self.assertTrue(self.ada["listings"][0]["own_title"])  # the server says its title is its own
         for listed, ids in ((None, ["pr-new", "pr-show-profile", "pr-profile", "pr-settings", "pr-badge-new", "pr-receipts"]),
-                            (True, ["pr-new", "pr-matches", "pr-questions", "pr-listings", "pr-edit-listings", "pr-pause-listing", "pr-remove-listing", "pr-all-matches", "pr-close-matches", "pr-show-profile", "pr-profile", "pr-settings", "pr-badge-new", "pr-receipts"]),
+                            (True, ["pr-new", "pr-matches", "pr-questions", "pr-listings", "pr-edit-listings", "pr-pause-listing", "pr-remove-listing", "pr-all-matches", "pr-show-profile", "pr-profile", "pr-settings", "pr-badge-new", "pr-receipts"]),
                             (False, [f"pr-l-{lid}-start", "pr-new", "pr-listings", "pr-remove-listing", "pr-all-matches", "pr-show-profile", "pr-profile", "pr-settings", "pr-badge-new", "pr-receipts"])):
             with self.subTest(listed=listed):
                 out = self.run_page(f"""{self.LOOK} out.a = look();
@@ -2115,6 +2115,19 @@ class TheSuggestions(_Page, unittest.TestCase):
         self.assertEqual(out["words"], [f"Start matching for {title[0].lower() + title[1:]}", "Make a new listing", "Show my listings",
                                         "Remove a listing", "Show my matches", "Show my profile", "Update my profile",
                                         "Show my settings", "Create a badge", "Show my receipts"])
+
+    def test_show_close_matches_is_offered_only_once_they_have_one(self):
+        """A prompt about something only once they have it: close matches once a listing has a close match."""
+        for close in (False, True):
+            with self.subTest(close=close):
+                v = self.view(True)
+                theirs = copy.deepcopy(self.ada["listings"][0]["intros"][:1]) or [{"intro_id": "i1", "status": "closed",
+                                                                                  "view": {"fields": {}}}]
+                for i in theirs:  # one that waits on nothing, so the suggestions, not its card, sit beside the chat
+                    i.update(close=close, status="closed")
+                v["listings"][0]["intros"] = theirs
+                out = self.run_page(f"""{self.LOOK} out.a = look();""", v)
+                self.assertEqual("pr-close-matches" in out["a"]["ids"], close)
 
     def mine(self, listings, info=(), current=None):
         """Ada's view with these listings ((id, title, status) each, made from her own) and info rows. A title of None is

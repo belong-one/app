@@ -129,7 +129,8 @@ class AsksFirstHoldsStartMatching(unittest.TestCase):
         self.assertIn("and they haven't skipped your questions or said to start anyway", told)
         self.assertIn("don't put questions back in ask_first and don't ask them in your replies either, unless what "
                       "they're looking for changes", prompt)
-        self.assertIn("never repeat the rest word for word", prompt)  # a question they half answered isn't parroted
+        self.assertIn("when they answer only part of it, that is their answer: let the rest go", prompt)  # never re-asked
+        self.assertIn("Never ask for anything they've already said anywhere in this conversation", prompt)
 
     def test_remove_the_rule_and_the_broad_save_starts(self):
         draft, _, _ = build_draft(telescope(QUESTIONS), "Lotte", "30-34")
@@ -190,6 +191,38 @@ class TheyCanAlwaysGoOn(unittest.TestCase):
         self.assertTrue(item["ready"])
         self.assertEqual(mine.chat[-1], {"from": "change", "text": agent.SKIPPED_LINE})
         self.assertIn("skip_questions", __import__("belong.actions", fromlist=["x"]).APP_PHONE_ACTIONS)
+
+    def test_go_ahead_to_the_main_agent_skips_the_questions_and_brings_start_matching_at_once(self):
+        # "Go ahead" with only its agent's questions left: one call to start_matching skips them through the tap's own
+        # method and puts the button on screen, never a refusal first.
+        from tests.test_main_agent import turn
+        s, mine = self.asked()
+        stub = turn(s, [("start_matching", {"listing_id": mine.id})], text="Nothing to add, go ahead", context=mine.id)
+        self.assertTrue(stub.results[0][0], stub.results)
+        item = s.phone_state("A")["listings"][0]
+        self.assertEqual((item["needs"], item["ready"]), ([], True))
+        self.assertEqual(agent.asks_first(mine.draft), [])
+        self.assertIn({"from": "change", "text": agent.SKIPPED_LINE}, mine.chat)
+        self.assertNotIn("couldn't", s.phone_state("A")["main_chat"][-1]["text"])
+
+    def test_questions_asked_this_same_turn_are_not_skipped(self):
+        from tests.test_main_agent import turn
+        s, mine = self.asked()
+        stub = turn(s, [("message_listing", {"listing_id": mine.id, "text": "Any size"}),
+                        ("start_matching", {"listing_id": mine.id})], context=mine.id)
+        self.assertFalse(stub.results[1][0], stub.results)
+        self.assertEqual(agent.asks_first(mine.draft), QUESTIONS)
+
+    def test_a_refusal_to_start_is_short_and_speaks_to_them(self):
+        from tests.test_main_agent import turn
+        s, mine = self.asked()
+        mine.draft = {**mine.draft, "fields": [f for f in mine.draft["fields"] if f["key"] not in ("city", "country")]}
+        turn(s, [("start_matching", {"listing_id": mine.id})], context=mine.id)
+        said = s.phone_state("A")["main_chat"][-1]["text"]
+        self.assertIn("I couldn't start matching. It still needs where you are or that it can meet online, answers to "
+                      "your agent's questions.", said)
+        self.assertNotIn("their agent", said)
+        self.assertEqual(agent.asks_first(mine.draft), QUESTIONS)  # not all it needs: the questions stay
 
     def test_a_live_listing_saves_changes_with_questions_left(self):
         from tests.test_main_agent import matched, turn

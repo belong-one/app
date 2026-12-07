@@ -113,7 +113,7 @@ from .matching.intent import parse_intent
 from .matching.matcher import Bounds
 from .matchmaker_openai import FAILURE_STATUS, FAILURE_WORDS, FORMATS as JUDGE_FORMATS, JudgeUnavailable, OpenAIEmbedder, OpenAIJudge
 from .vector_store import CompactVectors
-from .schema import (AGE_BANDS, ASK_FIRST, AVATAR_STYLES, DOORS, SIGN_UP_DOORS, SIGN_UP_DOORS_WITHOUT_TEXTS, FIELD_REGISTRY, FOLLOWUP_MENU, GENDERS, HIDDEN, K_CROWD, MATCH_KINDS, MAX_LISTINGS_PER_OWNER,
+from .schema import (AGE_BANDS, ASK_FIRST, NEED_ANSWERS, AVATAR_STYLES, DOORS, SIGN_UP_DOORS, SIGN_UP_DOORS_WITHOUT_TEXTS, FIELD_REGISTRY, FOLLOWUP_MENU, GENDERS, HIDDEN, K_CROWD, MATCH_KINDS, MAX_LISTINGS_PER_OWNER,
                      INFO_ITEMS_MAX, OPPORTUNITIES_MAX, SHOWN, Field, Listing, Person, age_band_index, age_band_on, age_facts, age_span_choice, birthday_problem, canonical,
                      ID_CHECK, OLDEST, YOUNGEST, age_on, calendar_date, display_form, field_to_json, is_detail_key, detail_key,
                      name_problems, split_key, value_to_json,
@@ -4982,7 +4982,8 @@ class DemoSession:
         draft, so they can always reach Start matching themselves, also while their agent can't answer (today's
         allowance used, _paused) and with no model at all. Only their draft changes (nothing reaches anyone else, the
         presenter's log or the Warden), and their chat says so in a short line. Refused while their agent is replying,
-        whose save would replace it. The only writer of agent.SKIPPED_LINE, so the line means the person's own tap: seen
+        whose save would replace it. The only writer of agent.SKIPPED_LINE, so the line means the person's own tap (or
+        their own words to their main agent to start, _main_start_matching, which passes no seen): seen
         is the questions their phone showed when they tapped (the app sends them), and a tap on questions since replaced
         (their agent asked something new, which they may not have read yet) skips nothing and says so."""
         st = self._signed_up(slot)
@@ -6683,7 +6684,7 @@ class DemoSession:
                   "answer_match": "answer that match", "take_opportunity": "take that opportunity",
                   "answer_opportunity_question": "answer that", "set_opportunity_scope": "change which opportunities "
                   "you get", "set_view": "change your layout", "show_cards": "show that",
-                  "start_matching": "bring up that listing", "set_visibility": "change what that listing shows",
+                  "start_matching": "start matching", "set_visibility": "change what that listing shows",
                   "set_listing_options": "change that listing's close matches", "answer_question": "answer that "
                   "question", "dismiss_opportunity": "let that opportunity go", "set_info_visibility": "change what "
                   "your info shows", "edit_info": "change your info",
@@ -8122,11 +8123,18 @@ class DemoSession:
     def _main_start_matching(self, slot, generation, args, done, refused, opened, typed) -> str:
         """One of their listings put in the chat with its own Start matching (or Save changes) button
         (main_agent.REACHES_OTHERS): it submits nothing. Only their own tap (submit) puts it on the board, through the
-        Warden's entry check."""
+        Warden's entry check. Called only when they say to start (or to go ahead, with nothing to add): when its agent's
+        questions are all that holds it, that is their own way past them, so they come off first through the very
+        method their tap on skip calls (skip_questions), and the button is put on screen in the same step. Never questions
+        its agent asked this same turn (a message passed on to it: in opened), which they haven't seen yet."""
         with self.lock:
             st = self._main_check(slot, generation)
             mine = self._main_listing(st, args.get("listing_id"))
             state = self._listing_state(mine)
+            if not state["listed"] and mine.id not in opened and \
+                    agent.save_needs(state["needs"], False) == [NEED_ANSWERS]:
+                self.skip_questions(slot, mine.id)
+                state = self._listing_state(mine)
         title = state["title"] or "your draft"
         if state["listed"] and not state["unsaved"]:
             raise DemoError(f"{title} is already matching.")
@@ -8134,7 +8142,7 @@ class DemoSession:
         # only someone to meet on dating.
         held = agent.save_needs(state["needs"], state["listed"])
         if held or not (state["ready"] or state["listed"]):
-            raise DemoError("It isn't ready yet: it still needs " + ", ".join(map(str, held or ["more"])) + ".")
+            raise DemoError(f"It still needs {agent.needs_for_you(held)}." if held else "It isn't ready yet.")
         button = "Save changes" if state["listed"] else "Start matching"
         opened.append({"kind": "listing", "id": mine.id})
         done.append(f"Here's {title}: tap {button} when you're ready.")

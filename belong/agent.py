@@ -1701,6 +1701,18 @@ def save_needs(needs, listed: bool) -> list:
     return [n for n in needs if n == NEED_WHO_TO_MEET] if listed else needs
 
 
+# still_needs' phrases as said to the person themselves (the main agent's refusal, DemoSession._main_start_matching):
+# schema.START_NEEDS speaks of "they" for the person's own AI; their own chat says "you".
+_NEEDS_FOR_YOU = {NEED_WHO_TO_MEET: "who you'd like to meet", NEED_SEEKING: "who you're looking for",
+                  NEED_OFFERING: "what you are to them", NEED_PLACE: "where you are or that it can meet online",
+                  NEED_ANSWERS: "answers to your agent's questions"}
+
+
+def needs_for_you(needs) -> str:
+    """What a draft still needs, in short words to the person themselves, joined (one fixed phrase each)."""
+    return ", ".join(_NEEDS_FOR_YOU.get(n, "more") for n in needs) or "more"
+
+
 def empty_draft(first_name: str, age_band: str) -> dict:
     """A blank work-in-progress profile, shown before the agent has drafted anything."""
     fields = []

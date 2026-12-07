@@ -386,13 +386,16 @@ TRUST.md #131) and does exactly what a person's own phone can, for their own acc
   Start matching isn't offered and a new listing's profile doesn't appear; each save tells the agent so and to ask its
   questions in the same reply (`agent_llm._summary`; a turn that ends without words asks them itself,
   `agent_llm.quiet_reply`'s `SAVED_ASKS`). It empties the list once the person answered, or said it doesn't matter,
-  anyone or anything is fine, or to start anyway; and the person can always go on themselves: the phone shows the
-  questions with "Skip questions" (app.js `askFirstHtml`, in the chat too while there is no profile yet), which takes
-  them off their own draft without their agent (`DemoSession.skip_questions`), so it works while their agent can't
-  answer (today's allowance used) too. Telling the main agent to go ahead or start does the same in one step: when the
-  questions are all a draft still needs, its `start_matching` calls that very method before putting the button on
-  screen (never for questions asked that same turn; `DemoSession._main_start_matching`). It is the only writer of the
-  chat's line "You skipped your agent's questions.", and the tap sends the questions the phone showed: a tap on questions since replaced skips nothing and says so. A live listing's Save changes never waits for them (`agent.save_needs`, the one
+  anyone or anything is fine, or to start anyway. The phone shows the questions (app.js `askFirstHtml`, in the chat
+  too while there is no profile yet) with "Finish later", which keeps the draft as it is and takes the person back to
+  their listings, where a begun draft with no profile yet is listed like any other and opens its chat again (app.js
+  `begunDraft`, `finishLater`, `continueDraft`), and "Cancel listing", which deletes it (`DemoSession.delete_listing`);
+  going on without answering is said to their agent in the chat, or to the main agent: telling it to go ahead
+  or start, when the questions are all a draft still needs, makes its `start_matching` call `DemoSession.skip_questions`
+  before putting the button on screen, only for questions put before the person, in the main chat or on their screen,
+  never ones asked that same turn (`DemoSession._main_start_matching`, `shown_on_screen`). `DemoSession.skip_questions` stays an action of its
+  own (the only writer of the chat's line "You skipped your agent's questions."; a call naming questions since
+  replaced skips nothing and says so), which the phone no longer calls. A live listing's Save changes never waits for them (`agent.save_needs`, the one
   rule for that button on the phone, the main agent and the person's own AI: a live listing needs only someone to meet
   on dating). A save that leaves it out keeps the draft's own; the offline rules agent asks nothing this way. A
   built-in wish (who they'd like to meet, those people's ages) is kept only when the person said it

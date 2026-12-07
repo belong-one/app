@@ -828,6 +828,63 @@ class TheChat(_Page, unittest.TestCase):
         self.assertTrue(out["inEnd"])
         self.assertTrue(out["last"])
 
+    def begun_draft(self, asks):
+        """Ada's view with a second listing begun in the chat and no profile yet (no place said), its agent's questions
+        on it (asks) or none."""
+        view = json.loads(json.dumps(self.ada))
+        l = json.loads(json.dumps(view["listings"][0]))
+        lid = l["id"] + "d"
+        draft = l["draft"]
+        draft["fields"] = [f for f in draft["fields"] if f["key"] not in ("city", "country")]
+        if asks:
+            draft["ask_first"] = asks
+        l.update(id=lid, n=l["n"] + 1, title="", listed=False, active=False, has_profile=False, intros=[], followups=[],
+                 offers=[], show_requests=[], chat=[{"from": "main", "text": "A sailing crew"}], draft=draft)
+        view["listings"].append(l)
+        view["chat_seq"]["listings"][lid] = [1]
+        view["main_chat"].append({"from": "agent", "text": "Started.", "listings": [lid]})
+        view["chat_seq"]["main"].append(max(view["chat_seq"]["main"] or [0]) + 1)
+        return view, lid
+
+    def test_finish_later_keeps_the_draft_on_their_listings_and_it_opens_its_chat_again(self):
+        # The agent's questions on a draft with no profile come with Finish later and Cancel listing (no skip on the
+        # phone). Finish later lands on their listings with the draft there, and it opens its chat again; Cancel listing
+        # deletes it through the same path as Delete listing. Neither is coral.
+        view, lid = self.begun_draft(["Which days suit you?"])
+        for width, opener in ((1100, f"row-{lid}"), (375, f"lc-{lid}")):
+            with self.subTest(width=width):
+                out = self.run_page(f"""
+  const h = env.app(); out.asks = h.includes("Which days suit you?"); out.skip = h.includes("Skip questions");
+  out.later = !!env.el("later-{lid}") && !!env.el("cancel-{lid}");
+  out.primary = [env.el("later-{lid}"), env.el("cancel-{lid}")].map(b => b.getAttribute("class"));
+  env.click("later-{lid}"); await env.advance(10);
+  out.chat = !!env.el("chat-main"); out.row = !!env.el("{opener}");
+  env.click("{opener}"); await env.advance(10);
+  out.drafting = !!env.el("comp-main");
+  out.opened = env.calls.filter(c => c.url === "/me/do/open_listing").map(c => c.body);""", view, width=width)
+                self.assertTrue(out["asks"])
+                self.assertFalse(out["skip"])
+                self.assertTrue(out["later"])
+                self.assertTrue(all(re.search(r"\b(secondary|ghost)\b", c) for c in out["primary"]), out["primary"])
+                self.assertFalse(out["chat"])
+                self.assertTrue(out["row"])
+                self.assertTrue(out["drafting"])
+                self.assertEqual(out["opened"], [{"listing_id": lid}])
+        out = self.run_page(f"""env.click("cancel-{lid}"); await env.advance(10);
+  out.posts = env.calls.filter(c => c.url === "/me/do/delete_listing").map(c => c.body);""", view)
+        self.assertEqual(out["posts"], [{"listing_id": lid}])
+
+    def test_a_begun_draft_whose_questions_went_is_still_on_their_listings(self):
+        # The vanished draft: once its questions are gone (answered, said to go ahead) and it still has no profile, the
+        # chat holds no item of it, and the listings must still show it, never only while its chat is open.
+        view, lid = self.begun_draft(None)
+        for width, opener in ((1100, f"row-{lid}"), (375, f"lc-{lid}")):
+            with self.subTest(width=width):
+                out = self.run_page(f"""env.click("menu-btn"); await env.advance(10); env.click("mi-dashboard"); await env.advance(10);
+  if (env.el("tab-belong")) {{ env.click("tab-belong"); await env.advance(10); }}
+  out.row = !!env.el("{opener}");""", view, width=width)
+                self.assertTrue(out["row"])
+
     def test_question_cards_post_answer_in_the_wardens_words(self):
         view = json.loads(json.dumps(self.ada))
         l = view["listings"][0]

@@ -1861,7 +1861,7 @@ class AccountStore:
         row = self.get(account_id)
         if row is None:
             return False
-        return self._signs_in(account_id) or \
+        return self.signs_in(account_id) or \
             self.live_sessions(account_id, now, days, max_days) > 0 or self.live_grants(account_id, now, hosts) > 0
 
     def _unreachable_sql(self, now, days: int, max_days: int, hosts) -> tuple:
@@ -1913,7 +1913,8 @@ class AccountStore:
 
     # -- signing in with Google (signin.py has the rules; version 5's columns) ------------------------------------
 
-    def _signs_in(self, account_id: str) -> bool:
+    def signs_in(self, account_id: str) -> bool:
+        """Does Google sign anyone in to this account (the one way back in besides a live session or connection)?"""
         with self._lock:
             row = self._db.execute("SELECT google_key FROM accounts WHERE id=?", (account_id,)).fetchone()
         return row is not None and row["google_key"] is not None

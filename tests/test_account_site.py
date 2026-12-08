@@ -199,6 +199,18 @@ class SigningUpAndIn(Site):
         self.assertEqual(status, 200, out)
         self.assertIn("challenge", out["puzzle"])
 
+    def test_a_sign_ups_text_code_needs_a_google_sign_in_first(self):
+        """TRUST #124: with texts on, the sign-up's text code goes only to a browser back from Google: without one it
+        is refused and no code is made."""
+        with mock.patch.object(self.app, "verify_on", True):
+            b = self.site()
+            self.assertEqual(b.post("/auth/sms_start", {"number": "+447700900123"}),
+                             (400, {"error": server.GOOGLE_FIRST}))
+            self.through_google(b, "ada@example.org")
+            status, out = b.post("/auth/sms_start", {"number": "+447700900123"})
+            self.assertEqual(status, 200, out)
+            self.assertIn("code", out)
+
     def test_a_new_account_opens_only_through_google(self):
         """TRUST #124: an email address and a password open no account, nor a puzzle alone, whatever else is right;
         the details step back from Google keeps its own rules (18 and over)."""

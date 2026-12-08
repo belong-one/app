@@ -286,6 +286,20 @@ class Sessions(Site):
         self.assertEqual(status, 403, out)
         self.assertIsNotNone(self.store.get(aid))
 
+    def test_an_account_google_doesnt_sign_in_to_can_still_delete_itself(self):
+        """An account from before sign-in became Google only can't sign in again, so the fresh sign-in delete asks of
+        an account Google signs in to is never asked of it: its own live session may delete it (#75, #130)."""
+        b, *_ = self.sign_up()
+        me = self.page(b.jar)
+        aid = self.store.session(b.jar["belong_id"], self.app._real_now(), 30, 180)[0]
+        self.store._db.execute("UPDATE accounts SET google_key=NULL WHERE id=?", (aid,))
+        self.store._db.commit()
+        with mock.patch.object(server, "FRESH_SECONDS", 0):  # a session signed in a while ago
+            self.assertEqual(me.post("/me/delete", {})[0], 400)  # it still asks to confirm
+            status, out = me.post("/me/delete", {"confirm": True})
+        self.assertEqual((status, out.get("deleted")), (200, True), out)
+        self.assertIsNone(self.store.get(aid))
+
 
 class Limits(Site):
     def test_account_creation_caps(self):

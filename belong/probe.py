@@ -5399,18 +5399,24 @@ def _account_site_attacks(attempt, seed: int) -> None:
     def signup_doors_without_google():
         s = _real_world(seed)
         try:
-            def step(name, with_google):
+            def step(name, with_google, n):
                 jar = "belong_gp=" + server.google_pending_hold({"google_key": "probe", "email": None}) \
                     if with_google else ""
-                who = server.Browser(s, jar, False, "198.51.100.22")
+                who = server.Browser(s, jar, False, f"198.51.100.{22 + n}")
                 try:
                     with s.lock:
-                        return server.flow_step(s, who, name, "probe-request", "probe-cookie", None, {})
+                        return server.flow_step(s, who, name, "probe-request", "probe-cookie", None,
+                                                {"number": f"+4477009001{40 + n}"})
                 except server.Refused as e:
                     return e.code
-            if not isinstance(step("puzzle", True), dict):
-                return True  # the control: back from Google, the details step gets its puzzle
-            return True if step("puzzle", False) != 400 else None
+            def both(with_google, n):  # the puzzle while texts are off, the text code while they're on
+                with mock.patch.object(s, "verify_on", False):
+                    puzzle = step("puzzle", with_google, n)
+                with mock.patch.object(s, "verify_on", True):
+                    return puzzle, step("sms_start", with_google, n + 1)
+            if not all(isinstance(x, dict) for x in both(True, 0)):
+                return True  # the control: back from Google, the details step gets its puzzle and its code
+            return True if both(False, 2) != (400, 400) else None
         finally:
             s.store.close()
     attempt("account site", "Get a sign-up's puzzle or text code without a Google sign-in in progress",

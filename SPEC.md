@@ -196,7 +196,8 @@ from before has its passkeys table dropped (`accounts.RETIRED_TABLES`) and its p
 opens; the columns stay, empty and unread. There is no reset or confirmation by email. The account page (`/` on the
 account site) shows the account's name, username, sign-in email, whether Google signs it in, connected AIs, plan and
 badges, and changes them; logging
-out never deletes an account. Belong staff are accounts marked on the server alone (`python3 -m belong staff`). The
+out never deletes an account Google signs in to (one from before that Google doesn't sign in to goes once its last
+session ends, and its own session may delete it without signing in again). Belong staff are accounts marked on the server alone (`python3 -m belong staff`). The
 phone-label sessions below are the demo's.
 
 `python3 -m belong serve` keeps **accounts** between restarts in one SQLite database (`BELONG_DB`, else

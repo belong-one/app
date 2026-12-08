@@ -1956,7 +1956,10 @@ class _Handler(BaseHTTPRequestHandler):
                 if name == "delete":
                     if body.get("confirm") is not True:
                         raise Refused(400, "Confirm that you want to delete your account.")
-                    if not who.fresh(phone):
+                    # A fresh sign-in is asked of an account Google signs in to; one from before that Google doesn't
+                    # sign in to can't sign in again, and its live sessions are all that keep it (#75), so its own
+                    # session may delete it.
+                    if not who.fresh(phone) and session.store.signs_in(phone.account):
                         raise Refused(403, "Sign in again to delete your account.")
                     session.delete_account(phone.slot)
                     who.sign_out()

@@ -211,6 +211,7 @@ class Phones(Site):
         for aid in ids:
             for text in texts:
                 self.assertNotIn(aid, text)
+                self.assertNotIn(self.app.board_person_id(aid), text)  # nor its board id (TRUST.md #77)
         self.assertNotEqual(a[:4], c[:4])
         self.assertTrue(a.startswith("L") and c.startswith("L"))
 

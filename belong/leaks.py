@@ -2010,7 +2010,8 @@ _CARD_DOORS = {"Text message", "ID check", "Registered AI client", "Compute puzz
 _CARD_USERNAME = re.compile(r"[A-Za-z0-9_]{3,20}")
 _CARD_NEVER = (("an email address", re.compile(r"[^\s@]+@[^\s@]+\.[^\s@]+")),
                ("a phone number", re.compile(r"\+?\d[\d\s().-]{6,}\d")),
-               ("a listing, seat or person id", re.compile(r"\b(?:L[0-9a-f]{16}|s[0-9a-f]{14}|demo[A-Za-z0-9]*-\d+)\b")),
+               ("a listing, seat or person id",
+                re.compile(r"\b(?:L[0-9a-f]{16}|s[0-9a-f]{14}|demo[A-Za-z0-9]*-\d+|P[0-9a-f]{16})\b")),
                ("a keyed hash", re.compile(r"[0-9a-fA-F]{32,}")),
                ("a badge token", re.compile(r"\bb[0-9a-f]{16}\b")),
                ("a badge number", re.compile(r"\b\d{7}\b")))

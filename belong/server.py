@@ -94,6 +94,7 @@ from .accounts import AccountStore, KeyMismatch, Limits, StoreError, cookie_name
 from .agent_openai import OpenAIAgent
 from .demo import DemoError, DemoSession, _Slot
 from .doors import DoorError
+from .warden import ReceiptLogBroken
 
 ROOT = Path(__file__).resolve().parent.parent
 WEB = ROOT / "belong" / "web"
@@ -3125,6 +3126,11 @@ def open_accounts(session: DemoSession, environ=None, out: Path = None) -> Accou
     except KeyMismatch:
         store.close()
         print("The account key doesn't match this database: restore the key, or delete the database to start fresh.",
+              file=sys.stderr, flush=True)
+        raise SystemExit(78)
+    except ReceiptLogBroken as e:  # never a new log over a broken one (Warden.restore_receipts)
+        store.close()
+        print(f"{e} Belong doesn't start on a broken receipt log: restore the database from a backup.",
               file=sys.stderr, flush=True)
         raise SystemExit(78)
     # The person's own AIs: their client documents fetched under cimd.py's rules (the server's one outbound fetch), and

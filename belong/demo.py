@@ -120,7 +120,7 @@ from .schema import (AGE_BANDS, ASK_FIRST, NEED_ANSWERS, AVATAR_STYLES, DOORS, S
                      name_problems, split_key, value_to_json,
                      strip_invisible, text_problems, vouching_problems)
 from .synth import draft_listing, generate  # only to build the demo's board of synthetic people
-from .warden import OWN_WORDS, PLACE_KEYS, PUBLIC_BADGES_MOST, Clock, RefusedByWarden, Warden, account_problem, kept_labels, \
+from .warden import OWN_WORDS, PLACE_KEYS, PUBLIC_BADGES_MOST, Clock, ReceiptLogBroken, RefusedByWarden, Warden, account_problem, kept_labels, \
     unchanged
 
 # Shown with a sign-up code, which the demo puts on screen because there is no SMS provider.
@@ -747,7 +747,9 @@ class _Slot:
 
     def __init__(self, slot: str, person_id: str = None):
         self.slot = slot
-        self.person_id = person_id or f"demo{slot}"  # the person (owner of the listings)
+        # The person (owner of the listings) on the board: a kept account's own board id once it has an account
+        # (DemoSession.board_person_id), the same on every seat; demo<slot> for the demo's phones.
+        self.person_id = person_id or f"demo{slot}"
         self.taken_over = person_id is not None  # a synthetic person the presenter answers as
         self.person = None
         self.name = None
@@ -1036,6 +1038,7 @@ class DemoSession:
         self.payments = None
         self.stripe_hosts = None  # the server's host names, for the audit of Stripe's return addresses (A21)
         self._account_key = None  # the store's account key (attach_store): what the badge book's keyed hashes use
+        self._kept_warden = None  # the Warden whose receipt log the store keeps (_restore_receipts), once there is one
         # Without a store (the demo's own phones), a receipt's account hash is keyed with this session's own random key.
         self._local_ref_key = secrets.token_bytes(32)
         # The person's own AIs (oauth.py), with kept accounts only (attach_store); hosts: the names the server answers
@@ -1331,8 +1334,13 @@ class DemoSession:
         self.ages_years = [(0, self._ages_year)]
         self.birthday_log = []
         self._test_birthdays = {}
+        if self.keeps_session and getattr(self, "warden", None) is self._kept_warden:
+            self.persist_session()  # the log's last receipts kept before its Warden goes
         self.warden = Warden(self.clock, key=hashlib.sha256(f"demo-audit-{seed}".encode()).digest(),
                              approach_limit_per_day=APPROACH_LIMIT)
+        self._receipts_kept = 0  # how many of this Warden's own receipts are kept in the store (persist_session)
+        if self.keeps_session:  # before anything records a receipt: the kept log continued, never started again
+            self._restore_receipts()
         self.board = Marketboard()
         # Private badges (badges.py): kept in the account store with it (in memory without one, gone on a reset), and
         # their tokens on the board made with a key of this board's own, never stored.
@@ -1930,6 +1938,10 @@ class DemoSession:
                 st.birth_date = None
                 raise DemoError("That can't open an account. Try another way to sign up.")
             self.seats[account_id], self.account_of[slot] = slot, account_id
+            # Its board id from now on, the same on every seat (board_person_id). Nothing is held under the seat's own
+            # id yet: the checks above only read it, and bind (below) holds the door's and document's keys under this.
+            st.person_id = self.board_person_id(account_id)
+            person = replace(person, id=st.person_id)
         if bind is not None:
             bind()
         st.door_key, st.id_key = door_key, id_key
@@ -2668,6 +2680,15 @@ class DemoSession:
             if sid not in self.slots and sid not in self.handed_back and sid not in self.personas:
                 return sid
 
+    def board_person_id(self, account_id: str) -> str:
+        """The id a kept account has on the board (its Person and every listing's owner_id): "P" and the first 16 hex
+        characters of a keyed hash (HMAC-SHA256 with the account key) of its account id, the same on every seat and after
+        every restart, so its listings, matches and the Warden's records of them stay its own when it is seated again.
+        Nothing can work it out without the account key, and it never leaves the server: like the account id, it is in
+        no reply, page, log line or receipt (TRUST.md #77)."""
+        digest = hmac.new(self._account_key, f"board-person|{account_id}".encode(), hashlib.sha256).hexdigest()
+        return "P" + digest[:16]
+
     def new_listing_id(self) -> str:
         """A kept account's listing id: random, with nothing shared between one person's listings, so the public
         receipt log can't link them."""
@@ -2705,7 +2726,8 @@ class DemoSession:
     def seat(self, account_id: str):
         """The slot a kept account is on, seating it on a new random slot if it has none (after a restart, a reset, or
         a sign-in): its facts, plan, settings and confirmed address from the store, its keyed hashes held for it
-        again, no listings, and its main agent's chat from the start. None if there is no such account. Lock held."""
+        again, no listings, and its main agent's chat from the start. Its board id is its own on every seat
+        (board_person_id). None if there is no such account. Lock held."""
         slot = self.seats.get(account_id)
         if slot is not None and slot in self.slots:
             return slot
@@ -2714,6 +2736,7 @@ class DemoSession:
             return None
         sid = self.new_slot_id()
         st = _Slot(sid)
+        st.person_id = self.board_person_id(account_id)  # the slot is new each time; its board id never changes
         # Its age band as of today from its birthday (an account kept before birthdays keeps its stored band): it has no
         # listings yet, so nothing else needs bringing in line, and persist_accounts writes the band back (its snapshot
         # below is the row as stored).
@@ -2752,8 +2775,8 @@ class DemoSession:
 
     def persist_accounts(self) -> None:
         """Each seated kept account's facts saved where they changed (an UPDATE of its row only, so an account deleted
-        meanwhile isn't brought back). A failed save is said on the server's error output and tried again next time.
-        Lock held."""
+        meanwhile isn't brought back), then what the session keeps across restarts (persist_session). A failed save is
+        said on the server's error output and tried again next time. Lock held."""
         if self.store is None:
             return
         now = self._real_now()
@@ -2769,6 +2792,51 @@ class DemoSession:
                 st.persisted = facts
             except StoreError as e:
                 print(f"An account change wasn't kept yet: {e}", file=sys.stderr, flush=True)
+        self.persist_session()
+
+    # -- what a session of real accounts keeps across restarts (accounts.py, version 19) --------------------------------
+
+    @property
+    def keeps_session(self) -> bool:
+        """Whether this session keeps what it holds across a restart, beyond the accounts themselves: real accounts with
+        a store (the server's own session). The demo's phones, the simulation, the probe and the demo's synthetic
+        sessions over a store keep nothing more than they did."""
+        return self.store is not None and self.real
+
+    def _restore_receipts(self) -> None:
+        """The receipt log kept in the store, continued by this new Warden (Warden.restore_receipts verifies every kept
+        receipt first). Raises warden.ReceiptLogBroken, and the server doesn't start, if the log doesn't verify or was
+        made under another seed (AccountStore.pin_seed): a log is never started again, which would drop the old one."""
+        if not self.store.pin_seed(self.seed):
+            raise ReceiptLogBroken("The kept receipt log was made under another seed.")
+        self.warden.restore_receipts(self.store.kept_receipts())
+        self._kept_warden = self.warden
+
+    def _kept_changes(self) -> dict:
+        """What changed since the last save, by AccountStore.keep's argument names: the Warden's receipts made since.
+        (The board's changes, each account's and listing's state and the introductions join this batch, so all of it is
+        kept in one transaction.)"""
+        return {"receipts": [r.to_dict() for r in self.warden.receipts[self._receipts_kept:]]}
+
+    def _kept_saved(self, batch: dict) -> None:
+        """A batch from _kept_changes is in the store: the next save starts after it."""
+        self._receipts_kept += len(batch["receipts"])
+
+    def persist_session(self) -> None:
+        """Everything this session keeps across a restart that changed since the last save, in one transaction
+        (AccountStore.keep), for a session that keeps it (keeps_session). A failed save is said on the server's error
+        output and the same changes are tried again next time. Lock held."""
+        if not self.keeps_session or self.warden is not self._kept_warden:
+            return
+        batch = self._kept_changes()
+        if not any(batch.values()):
+            return
+        try:
+            self.store.keep(**batch)
+        except StoreError as e:
+            print(f"A change wasn't kept yet: {e}", file=sys.stderr, flush=True)
+            return
+        self._kept_saved(batch)
 
     def delete_account(self, slot: str) -> None:
         """Delete this phone's account (lock held): its row, sessions, passkeys, payment rows and its AIs' connections

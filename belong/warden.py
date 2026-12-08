@@ -264,6 +264,15 @@ def chain_hash(prev: str, seq: int, check: str, result: str, timestamp: str, com
     return hashlib.sha256(f"{prev}|{seq}|{check}|{result}|{timestamp}|{commitment}".encode()).hexdigest()
 
 
+RECEIPT_FIELDS = frozenset({"seq", "check", "result", "timestamp", "commitment", "hash"})
+_RECEIPT_HEX = re.compile(r"[0-9a-f]{64}")
+
+
+class ReceiptLogBroken(Exception):
+    """The receipt log kept across restarts doesn't verify (Warden.restore_receipts): Belong refuses to start rather than
+    begin a new log, which would amount to dropping the old one."""
+
+
 def verify_chain(receipts: list, prev: str = GENESIS) -> tuple[bool, int]:
     """Re-compute the chain over receipt dicts. Returns (ok, index of the first bad
     entry or -1). Anyone can run this; it needs no keys."""
@@ -3730,7 +3739,11 @@ class Warden:
         self.updates_per_day = updates_per_day
         self.max_intent_chars = max_intent_chars
         self.k_crowd = k_crowd
+        # This process's receipts, in order. A log kept across restarts (restore_receipts) continues from the last kept
+        # receipt: its count and hash are the anchor, and only the receipts made since are held here.
         self.receipts: list[Receipt] = []
+        self._receipts_before = 0  # how many receipts the log held before this list's first (restore_receipts)
+        self._receipt_anchor = GENESIS  # the hash this list's first receipt links to
         self._updates: dict[str, list[str]] = {}  # per listing
         self._owner_updates: dict[str, list[str]] = {}  # per person, across their listings
         self._details_in_use = None  # today's shared list, once built
@@ -3774,14 +3787,41 @@ class Warden:
     def _receipt(self, check: str, ok: bool, subject) -> bool:
         """Record a check result in the hash-chained receipt log (see Receipt)."""
         ts = self.clock.now()
-        seq = len(self.receipts)
+        seq = self._receipts_before + len(self.receipts)
         result = "pass" if ok else "fail"
         body = json.dumps(subject, sort_keys=True, ensure_ascii=False, default=str)
         commitment = hmac.new(self._key, f"{seq}|{check}|{body}".encode(), hashlib.sha256).hexdigest()
-        prev = self.receipts[-1].hash if self.receipts else GENESIS
+        prev = self.receipts[-1].hash if self.receipts else self._receipt_anchor
         self.receipts.append(Receipt(seq, check, result, ts, commitment,
                                      chain_hash(prev, seq, check, result, ts, commitment)))
         return ok
+
+    def restore_receipts(self, rows) -> int:
+        """Continue the receipt log kept across a restart (DemoSession._restore_receipts reads it from the accounts'
+        database, oldest first): every kept receipt is checked before anything else is recorded, so the log is never
+        started again from GENESIS and never continued from a broken one. Each must be exactly a receipt's fields
+        (Receipt.to_dict) in their shapes, its seq the next one, and its hash link to the one before (chain_hash, as
+        verify_chain does); the first one that isn't raises ReceiptLogBroken and nothing is restored. Only the count
+        and the last hash are kept (the anchor of this process's receipts); the kept receipts themselves stay in the
+        database. Before any receipt of this Warden's own only. Returns how many were kept."""
+        if self.receipts or self._receipts_before:
+            raise ReceiptLogBroken("The receipt log can only be continued before any receipt is recorded.")
+        n, prev = 0, GENESIS
+        for r in rows:
+            if not (isinstance(r, dict) and set(r) == RECEIPT_FIELDS and type(r["seq"]) is int and r["seq"] == n
+                    and isinstance(r["check"], str) and r["result"] in ("pass", "fail")
+                    and isinstance(r["timestamp"], str) and isinstance(r["commitment"], str)
+                    and _RECEIPT_HEX.fullmatch(r["commitment"]) and isinstance(r["hash"], str)
+                    and r["hash"] == chain_hash(prev, n, r["check"], r["result"], r["timestamp"], r["commitment"])):
+                raise ReceiptLogBroken(f"The kept receipt log is broken at receipt {n}.")
+            n, prev = n + 1, r["hash"]
+        self._receipts_before, self._receipt_anchor = n, prev
+        return n
+
+    @property
+    def receipts_in_log(self) -> int:
+        """How many receipts the whole log holds: the kept ones it continues (restore_receipts) and this process's."""
+        return self._receipts_before + len(self.receipts)
 
     def record_setting(self, name: str, old: int, new: int) -> None:
         """An operator's change to one of the numbers behind plans and doors (the admin panel: belong/plans.py), as a

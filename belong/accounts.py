@@ -71,6 +71,33 @@ the files 0600):
              action and a day, written in the same transaction as the delete); and a deleted account's document, only
              as its keyed hash, held for 30 days.
 
+What a session of real accounts keeps across a restart (version 19; DemoSession.persist_session writes it after each
+change, in one transaction, and restores it when the server starts):
+
+  receipts   the Warden's public receipt log, as it is (seq, check, result, timestamp, commitment, hash: never content,
+             warden.Receipt). Insert-only: triggers refuse an update, a delete or a receipt that isn't the next one, and
+             the whole log is verified before the server starts (warden.Warden.restore_receipts). Kept when an account is
+             deleted, as the public log always was. The seed its commitments' key comes from is pinned in meta
+             (audit_seed): a log is continued only under the same key.
+  board_events
+             each change the board made to a kept account's listings and account facts, by its change number: a listing
+             put (its every field, hidden ones included: the one place hidden values are on disk) or withdrawn, or the
+             account's facts as matching reads them. Under the account's board id (a keyed hash of its account id), never
+             the account id itself in a body.
+  account_state, listing_state
+             one row per kept account and per listing of its: what its own phone holds besides the account's facts (its
+             listings' drafts and chats, its main agent's chat, Your info, its settings for each listing, today's usage).
+  intros, messages, chat_links
+             introductions with a kept account on either side (the simulated test people on the other), with what each
+             side decided; the messages between two connected people; and a chat link only as the SHA-256 of its secret
+             and of its window's (never a secret). No view: a restored introduction's views are made again by the Warden
+             from the restored board.
+  session_state
+             the session's own counters and windows that are about no one account (the next introduction's number, say).
+
+Every row about an account is removed with it (ON DELETE CASCADE: an introduction with either side's account, and its
+messages and chat links with it), overwritten on disk like the rest.
+
 Deleted rows are overwritten on disk (secure_delete) and the write-ahead log is emptied after every delete. A save
 only ever updates a row that is there, so a late save can't bring a deleted account back. An account nobody can sign
 back into (no password, no Google, no live session, no passkey, no live connection of an AI; an address confirmed
@@ -105,7 +132,7 @@ from pathlib import Path
 
 from .schema import AVATAR_STYLES, calendar_date
 
-SCHEMA_VERSION = "18"
+SCHEMA_VERSION = "19"
 KEY_CHECK = b"belong account key check"
 # Labels a browser gives its phones: A, B, and c1, c2, ... for accounts opened on an AI's sign-in page (server.Browser.next_label).
 # Local to one browser; a label never names an account.
@@ -400,6 +427,63 @@ CREATE TABLE IF NOT EXISTS stripe_due (
   next_on    TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS id_holds (id_key TEXT PRIMARY KEY, until TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS receipts (
+  seq          INTEGER PRIMARY KEY,
+  check_name   TEXT NOT NULL,
+  result       TEXT NOT NULL CHECK (result IN ('pass', 'fail')),
+  timestamp    TEXT NOT NULL,
+  commitment   TEXT NOT NULL,
+  hash         TEXT NOT NULL
+);
+CREATE TRIGGER IF NOT EXISTS receipts_in_order BEFORE INSERT ON receipts
+  WHEN NEW.seq IS NOT (SELECT IFNULL(MAX(seq) + 1, 0) FROM receipts)
+  BEGIN SELECT RAISE(ABORT, 'receipts are added in order'); END;
+CREATE TRIGGER IF NOT EXISTS receipts_never_changed BEFORE UPDATE ON receipts
+  BEGIN SELECT RAISE(ABORT, 'receipts are append-only'); END;
+CREATE TRIGGER IF NOT EXISTS receipts_never_deleted BEFORE DELETE ON receipts
+  BEGIN SELECT RAISE(ABORT, 'receipts are append-only'); END;
+CREATE TABLE IF NOT EXISTS board_events (
+  change       INTEGER PRIMARY KEY,
+  kind         TEXT NOT NULL CHECK (kind IN ('put', 'person', 'withdraw')),
+  account_id   TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  subject      TEXT NOT NULL,
+  body         TEXT
+);
+CREATE INDEX IF NOT EXISTS board_events_account ON board_events(account_id);
+CREATE TABLE IF NOT EXISTS account_state (
+  account_id   TEXT PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+  body         TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS listing_state (
+  listing_id   TEXT PRIMARY KEY,
+  account_id   TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  body         TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS listing_state_account ON listing_state(account_id);
+CREATE TABLE IF NOT EXISTS intros (
+  intro_id     TEXT PRIMARY KEY,
+  a_account    TEXT REFERENCES accounts(id) ON DELETE CASCADE,
+  b_account    TEXT REFERENCES accounts(id) ON DELETE CASCADE,
+  body         TEXT NOT NULL,
+  CHECK (a_account IS NOT NULL OR b_account IS NOT NULL)
+);
+CREATE INDEX IF NOT EXISTS intros_a ON intros(a_account);
+CREATE INDEX IF NOT EXISTS intros_b ON intros(b_account);
+CREATE TABLE IF NOT EXISTS messages (
+  intro_id     TEXT NOT NULL REFERENCES intros(intro_id) ON DELETE CASCADE,
+  idx          INTEGER NOT NULL,
+  body         TEXT NOT NULL,
+  PRIMARY KEY (intro_id, idx)
+);
+CREATE TABLE IF NOT EXISTS chat_links (
+  digest       TEXT PRIMARY KEY,
+  account_id   TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  intro_id     TEXT NOT NULL REFERENCES intros(intro_id) ON DELETE CASCADE,
+  body         TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS chat_links_account ON chat_links(account_id);
+CREATE INDEX IF NOT EXISTS chat_links_intro ON chat_links(intro_id);
+CREATE TABLE IF NOT EXISTS session_state (name TEXT PRIMARY KEY, body TEXT NOT NULL);
 """
 
 # What an account row holds besides its id, handle and dates: what DemoSession.account_facts gives and save takes.
@@ -502,6 +586,13 @@ PAY_STEPS = (("birth_date", "TEXT"), ("id_country", "TEXT"), ("id_name", "TEXT")
 # empty: holdings are kept only under keyed hashes, so no SQL can group one person's; the badge store settles each by
 # code on its holder's next read (badges.BadgeBook._settle_active: oldest grant first, on while fewer than
 # badges.ACTIVE_MAX are, the rest off), with no hand edits.
+# Version 19: what a session of real accounts keeps across restarts (DemoSession.persist_session restores it on start):
+# the Warden's receipt log itself (receipts: insert-only, each the next seq, by triggers; never deleted, not even with an
+# account, since a receipt holds no content), the board's changes for kept accounts (board_events), each kept account's
+# own state and its listings' (account_state, listing_state), introductions with a kept account on either side (intros),
+# their messages and chat links (only as hashes) (messages, chat_links), and the session's counters that are about no
+# one account (session_state). Every row about an account goes with it (ON DELETE CASCADE, overwritten on disk).
+# Tables only, from _SCHEMA's IF NOT EXISTS; no column of an older table changed.
 PUBLIC_STEPS = (("public_badges", (("setup", "TEXT"), ("setup_tries", "INTEGER NOT NULL DEFAULT 0"),
                                    ("setup_failed_at", "TEXT"), ("guide", "TEXT"), ("questions", "TEXT"),
                                    ("severity", "TEXT"), ("rules", "INTEGER"), ("recheck", "TEXT"),
@@ -747,7 +838,12 @@ class AccountStore:
                 "SELECT 1 FROM public_badge_asks UNION ALL "
                 "SELECT 1 FROM public_badge_apps UNION ALL "
                 "SELECT 1 FROM username_holds UNION ALL SELECT 1 FROM id_holds UNION ALL "
-                "SELECT 1 FROM payments WHERE id_key IS NOT NULL LIMIT 1").fetchone()
+                "SELECT 1 FROM payments WHERE id_key IS NOT NULL UNION ALL "
+                # a session's kept state: each kept account is on the board under a keyed hash of its id
+                # (DemoSession.board_person_id), so it reads right only with the key it was kept with
+                "SELECT 1 FROM board_events UNION ALL SELECT 1 FROM account_state UNION ALL "
+                "SELECT 1 FROM listing_state UNION ALL SELECT 1 FROM intros UNION ALL SELECT 1 FROM chat_links "
+                "LIMIT 1").fetchone()
             if row is not None and keyed is not None:
                 return False
             self._write("INSERT OR REPLACE INTO meta(key, value) VALUES ('key_check', ?)", (key_check(key),))
@@ -1441,6 +1537,167 @@ class AccountStore:
         with self._lock:
             row = self._db.execute("SELECT gender_stated FROM accounts WHERE id=?", (account_id,)).fetchone()
         return bool(row and row["gender_stated"])
+
+    # -- what a session of real accounts keeps across restarts (version 19; demo.py decides what, never this store) ---
+
+    RECEIPTS_PAGE = 5000  # kept receipts read this many at a time (kept_receipts), never the whole log at once
+
+    def pin_seed(self, seed: int) -> bool:
+        """The seed the receipt log's commitments are keyed from (the Warden's audit key), pinned in meta the first time:
+        False, and nothing changed, if receipts are kept under another one (a log is continued only under its own key);
+        True otherwise, the seed then pinned."""
+        if type(seed) is not int:
+            raise StoreError("The seed is a whole number.")
+        with self._lock:
+            row = self._db.execute("SELECT value FROM meta WHERE key='audit_seed'").fetchone()
+            if row is not None and row["value"] == str(seed):
+                return True
+            if row is not None and self._db.execute("SELECT 1 FROM receipts LIMIT 1").fetchone() is not None:
+                return False
+            self._write("INSERT OR REPLACE INTO meta(key, value) VALUES ('audit_seed', ?)", (str(seed),))
+            return True
+
+    def receipt_count(self) -> int:
+        """How many receipts the kept log holds."""
+        with self._lock:
+            return self._db.execute("SELECT IFNULL(MAX(seq) + 1, 0) FROM receipts").fetchone()[0]
+
+    def kept_receipts(self):
+        """The kept receipt log, oldest first, as receipt dicts (warden.Receipt.to_dict), read a page at a time."""
+        after = -1
+        while True:
+            with self._lock:
+                rows = self._db.execute("SELECT seq, check_name, result, timestamp, commitment, hash FROM receipts "
+                                        "WHERE seq > ? ORDER BY seq LIMIT ?", (after, self.RECEIPTS_PAGE)).fetchall()
+            for r in rows:
+                yield {"seq": r["seq"], "check": r["check_name"], "result": r["result"], "timestamp": r["timestamp"],
+                       "commitment": r["commitment"], "hash": r["hash"]}
+            if len(rows) < self.RECEIPTS_PAGE:
+                return
+            after = rows[-1]["seq"]
+
+    @staticmethod
+    def _body(value) -> str:
+        """A kept row's body: plain JSON (lists, dicts, strings, numbers, booleans, None), never anything else."""
+        try:
+            return json.dumps(value, ensure_ascii=False, sort_keys=True, allow_nan=False)
+        except (TypeError, ValueError):
+            raise StoreError("That can't be kept.")
+
+    def keep(self, receipts=(), board_events=(), account_state=(), listing_state=(), drop_listings=(), intros=(),
+             drop_intros=(), messages=(), chat_links=(), drop_chat_links=(), session_state=()) -> None:
+        """What changed in a session of real accounts since its last save, all in one transaction (nothing of it kept if
+        any part fails, so the next save tries it all again). Each is a list:
+
+          receipts       receipt dicts (warden.Receipt.to_dict), each the next one in the log (a trigger refuses any
+                         other); never changed or deleted after
+          board_events   (change, kind, account_id, subject, body): one board change for a kept account ("put": subject
+                         the listing id, body the listing; "person": subject its board id, body its facts; "withdraw":
+                         subject the listing id, no body)
+          account_state  (account_id, body); listing_state (listing_id, account_id, body); drop_listings: listing ids
+          intros         (intro_id, a_account, b_account, body): an account id, or None for a simulated test person;
+                         drop_intros: intro ids (their messages and chat links go with them)
+          messages       (intro_id, idx, body)
+          chat_links     (digest, account_id, intro_id, body); drop_chat_links: digests
+          session_state  (name, body)
+
+        Bodies are plain JSON values. A row about an account that is no longer here (deleted meanwhile), or about an
+        introduction that isn't, is left out, so a late save never brings back anything a delete removed."""
+        def account_ok(*ids) -> str:
+            return " AND ".join("(? IS NULL OR EXISTS (SELECT 1 FROM accounts WHERE id=?))" for _ in ids)
+
+        with self._lock:
+            self._db.execute("BEGIN IMMEDIATE")
+            try:
+                for r in receipts:
+                    self._db.execute("INSERT INTO receipts(seq, check_name, result, timestamp, commitment, hash) "
+                                     "VALUES (?, ?, ?, ?, ?, ?)", (r["seq"], r["check"], r["result"], r["timestamp"],
+                                                                   r["commitment"], r["hash"]))
+                for change, kind, account_id, subject, body in board_events:
+                    self._db.execute("INSERT INTO board_events(change, kind, account_id, subject, body) SELECT ?, ?, ?, "
+                                     "?, ? WHERE EXISTS (SELECT 1 FROM accounts WHERE id=?)",
+                                     (change, kind, account_id, subject, None if body is None else self._body(body),
+                                      account_id))
+                for account_id, body in account_state:
+                    self._db.execute("INSERT INTO account_state(account_id, body) SELECT ?, ? WHERE EXISTS (SELECT 1 "
+                                     "FROM accounts WHERE id=?) ON CONFLICT(account_id) DO UPDATE SET "
+                                     "body=excluded.body", (account_id, self._body(body), account_id))
+                for listing_id, account_id, body in listing_state:
+                    self._db.execute("INSERT INTO listing_state(listing_id, account_id, body) SELECT ?, ?, ? WHERE "
+                                     "EXISTS (SELECT 1 FROM accounts WHERE id=?) ON CONFLICT(listing_id) DO UPDATE SET "
+                                     "body=excluded.body WHERE listing_state.account_id=excluded.account_id",
+                                     (listing_id, account_id, self._body(body), account_id))
+                for listing_id in drop_listings:
+                    self._db.execute("DELETE FROM listing_state WHERE listing_id=?", (listing_id,))
+                for intro_id, a, b, body in intros:
+                    if a is None and b is None:
+                        raise StoreError("An introduction is kept only with a kept account on it.")
+                    self._db.execute("INSERT INTO intros(intro_id, a_account, b_account, body) SELECT ?, ?, ?, ? WHERE "
+                                     + account_ok(a, b) + " ON CONFLICT(intro_id) DO UPDATE SET body=excluded.body "
+                                     "WHERE intros.a_account IS excluded.a_account AND "
+                                     "intros.b_account IS excluded.b_account",
+                                     (intro_id, a, b, self._body(body), a, a, b, b))
+                for intro_id in drop_intros:
+                    self._db.execute("DELETE FROM intros WHERE intro_id=?", (intro_id,))
+                for intro_id, idx, body in messages:
+                    self._db.execute("INSERT INTO messages(intro_id, idx, body) SELECT ?, ?, ? WHERE EXISTS (SELECT 1 "
+                                     "FROM intros WHERE intro_id=?) ON CONFLICT(intro_id, idx) DO UPDATE SET "
+                                     "body=excluded.body", (intro_id, idx, self._body(body), intro_id))
+                for digest, account_id, intro_id, body in chat_links:
+                    self._db.execute("INSERT INTO chat_links(digest, account_id, intro_id, body) SELECT ?, ?, ?, ? "
+                                     "WHERE EXISTS (SELECT 1 FROM accounts WHERE id=?) AND EXISTS (SELECT 1 FROM intros "
+                                     "WHERE intro_id=?) ON CONFLICT(digest) DO UPDATE SET body=excluded.body WHERE "
+                                     "chat_links.account_id=excluded.account_id AND "
+                                     "chat_links.intro_id=excluded.intro_id",
+                                     (digest, account_id, intro_id, self._body(body), account_id, intro_id))
+                for digest in drop_chat_links:
+                    self._db.execute("DELETE FROM chat_links WHERE digest=?", (digest,))
+                for name, body in session_state:
+                    self._db.execute("INSERT INTO session_state(name, body) VALUES (?, ?) ON CONFLICT(name) DO UPDATE "
+                                     "SET body=excluded.body", (name, self._body(body)))
+                self._db.execute("COMMIT")
+            except BaseException as e:
+                if self._db.in_transaction:
+                    self._db.execute("ROLLBACK")
+                if isinstance(e, sqlite3.Error):
+                    raise StoreError(f"That wasn't kept: {e}")
+                raise
+            self._private()
+
+    def kept(self) -> dict:
+        """Everything a session of real accounts kept besides the receipt log, as plain data, for it to restore: board
+        events by change number, [(change, kind, account_id, subject, body)]; account_state {account_id: body};
+        listing_state [(listing_id, account_id, body)]; intros [(intro_id, a_account, b_account, body)]; messages
+        {intro_id: [(idx, body)] in order}; chat_links [(digest, account_id, intro_id, body)]; session_state
+        {name: body}. A body that isn't JSON raises StoreError (nothing is restored from a damaged database)."""
+        def load(text):
+            try:
+                return None if text is None else json.loads(text)
+            except ValueError:
+                raise StoreError("A kept row isn't readable.")
+
+        with self._lock:
+            out = {
+                "board_events": [(r["change"], r["kind"], r["account_id"], r["subject"], load(r["body"]))
+                                 for r in self._db.execute("SELECT change, kind, account_id, subject, body FROM "
+                                                           "board_events ORDER BY change")],
+                "account_state": {r["account_id"]: load(r["body"])
+                                  for r in self._db.execute("SELECT account_id, body FROM account_state")},
+                "listing_state": [(r["listing_id"], r["account_id"], load(r["body"]))
+                                  for r in self._db.execute("SELECT listing_id, account_id, body FROM listing_state "
+                                                            "ORDER BY rowid")],
+                "intros": [(r["intro_id"], r["a_account"], r["b_account"], load(r["body"]))
+                           for r in self._db.execute("SELECT intro_id, a_account, b_account, body FROM intros "
+                                                     "ORDER BY rowid")],
+                "messages": {},
+                "chat_links": [(r["digest"], r["account_id"], r["intro_id"], load(r["body"]))
+                               for r in self._db.execute("SELECT digest, account_id, intro_id, body FROM chat_links")],
+                "session_state": {r["name"]: load(r["body"])
+                                  for r in self._db.execute("SELECT name, body FROM session_state")},
+            }
+            for r in self._db.execute("SELECT intro_id, idx, body FROM messages ORDER BY intro_id, idx"):
+                out["messages"].setdefault(r["intro_id"], []).append((r["idx"], load(r["body"])))
+        return out
 
     # -- sessions -----------------------------------------------------------------------------------------------
 

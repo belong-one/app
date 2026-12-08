@@ -801,6 +801,9 @@ class _Slot:
         self.info_declined = set()
         self.info_chat = [{"from": "agent", "text": your_info.INFO_CHAT_START}]
         self.info_conversation, self.info_busy = [], False
+        # Where a running main or Your info turn began in its conversation (None while none runs): only what came before
+        # it is kept across a restart (DemoSession._slot_plain).
+        self.main_turn_start = self.info_turn_start = None
         # Their chat with their main agent (main_agent.py), which acts for them through the same methods their taps
         # call: only their phone ever shows it.
         self.main_chat = [{"from": "agent", "text": main_agent.MAIN_CHAT_START}]
@@ -883,7 +886,43 @@ _SLOT_KEPT = ("last_n", "current", "receipts", "usage_day", "used", "noticed", "
               "dismissed_suggestions", "dismissed_opportunities", "badge_said", "ai_shown")
 _LISTING_KEPT = ("n", "agent_conversation", "draft", "has_profile", "origin", "entry", "followups", "intro_ids", "prefs",
                  "badge", "own_prefs", "asked", "pending_kind", "said_before", "ideally_since", "about_me",
-                 "about_me_hidden", "provisional", "choices", "offers", "from_opportunity", "show_requests")
+                 "about_me_hidden", "provisional", "choices", "offers", "from_opportunity", "show_requests",
+                 "save_after")
+
+
+def _board_read_at(intros, listings) -> dict:
+    """What restoring a kept board needs of each listing's history (AccountStore._compact_board): {listing id: the board
+    changes something kept is read at}. A kept introduction is read at its board change, the board it was made from
+    and sent at, its close match's passing and each yes (Warden.restore_introduction, and the audit after it); a kept
+    question at the board it was made from and the one it went out at, for its own listing and each it was made from
+    (_restore_followups, leaks R5 and A34). Read from the kept bodies alone (intros' and listing_state's), as plain
+    data: anything out of shape names nothing (it isn't restored either)."""
+    out: dict = {}
+
+    def add(listing_ids, *changes):
+        for lid in listing_ids:
+            if isinstance(lid, str):
+                out.setdefault(lid, set()).update(c for c in changes if type(c) is int)
+
+    for body in intros:
+        record = body.get("warden") if isinstance(body, dict) else None
+        if not isinstance(record, dict):
+            continue
+        pair = (record.get("person_a"), record.get("person_b"))
+        made = body.get("made") if isinstance(body.get("made"), dict) else {}
+        yes_at = body.get("yes_at") if isinstance(body.get("yes_at"), dict) else {}
+        add(pair, record.get("board_change"), record.get("passed_on"), made.get("made_at"), made.get("sent"),
+            body.get("close_passed"), *yes_at.values())
+    for _, body in listings:
+        items = body.get("followups_out") if isinstance(body, dict) else None
+        for item in items if isinstance(items, list) else ():
+            out_ = item.get("out") if isinstance(item, dict) else None
+            made = item.get("made") if isinstance(item, dict) else None
+            if not (isinstance(out_, dict) and isinstance(made, dict)):
+                continue
+            listing_ids = [out_.get("person_id")] + (made["listings"] if isinstance(made.get("listings"), list) else [])
+            add(listing_ids, out_.get("board_change"), made.get("made_at"))
+    return out
 
 
 def _plain(value):
@@ -1481,6 +1520,11 @@ class DemoSession:
         # each restored listing's matches in the order it had them (_restore_waiting_intros).
         self._intros_waiting, self._intro_order, self._kept_followup_ns, self._links_waiting = [], {}, [], []
         self._intros_gone = set()  # kept introductions both of whose listings were deleted: their rows dropped next save
+        self._intros_in_store = set()  # the introductions the store holds rows of (_kept_saved, _restore_board)
+        # After a restart: questions about a simulated test person's listing waiting for it to be back
+        # [(listing id, question, what that listing showed)], the Warden's limits on each test person as they stood
+        # ({person id: kept_windows}), and the simulated replies owed when a stop cut one off [(intro id, listing id)].
+        self._followups_waiting, self._test_windows_kept, self._persona_owed = [], {}, []
         if self.keeps_session:  # the kept board back as it was, before anything else goes on it (test people after)
             self._restore_board()
         if self.real:  # no seeded badge in a session of real accounts
@@ -2889,6 +2933,9 @@ class DemoSession:
         restored = self._kept_bodies.pop(account_id, None) if getattr(self, "_kept_bodies", None) else None
         if restored is not None:  # after a restart: everything its own phone held, as it was (_restore_slot)
             self._restore_slot(st, *restored)
+            # Every listing row the store holds for it, whether put back under its own id, relisted under a new one or
+            # left out: the next save drops each its phone no longer holds, so none comes back twice.
+            self._kept_lids[account_id] = set(restored[1])
         # No message channel: the address an old account confirmed in the demo days kept as it is in the store (_facts
         # writes it back unchanged), never linked to anything.
         st.kept_channel = (row["channel_address"], bool(row["channel_on"]), bool(row["channel_updates"]))
@@ -2912,6 +2959,7 @@ class DemoSession:
         if self.store is None:
             return
         now = self._real_now()
+        changed = []
         for slot, account_id in list(self.account_of.items()):
             st = self.slots.get(slot)
             if st is None or st.person is None:
@@ -2919,12 +2967,29 @@ class DemoSession:
             facts = self.account_facts(st)
             if facts == st.persisted:
                 continue
+            if self.keeps_session and self.warden is self._kept_warden:
+                changed.append((account_id, facts, now, st))  # in the same transaction as the board (persist_session)
+                continue
             try:
                 self.store.save(account_id, facts, now)
                 st.persisted = facts
             except StoreError as e:
                 print(f"An account change wasn't kept yet: {e}", file=sys.stderr, flush=True)
-        self.persist_session()
+        written = self.persist_session([(a, f, n) for a, f, n, _ in changed])
+        for account_id, facts, _, st in changed:
+            if written is None:
+                continue  # nothing of the batch was kept: tried again next time
+            if account_id in written and written[account_id] is None:
+                print("An account change wasn't kept yet: That change can't be kept.", file=sys.stderr, flush=True)
+                continue
+            st.persisted = facts
+
+    def keep_receipts_now(self) -> None:
+        """A read that worked something out (a phone's view with its effects: a suggestion, an opportunity's checks) can
+        make receipts; for a session that keeps them they are kept straight away, before the reply, so a crash never
+        lets the log give their numbers to other receipts. Nothing to keep, nothing written. Lock held."""
+        if self.keeps_session and self.warden is self._kept_warden and len(self.warden.receipts) > self._receipts_kept:
+            self.persist_accounts()
 
     # -- what a session of real accounts keeps across restarts (accounts.py, version 19) --------------------------------
 
@@ -2993,6 +3058,12 @@ class DemoSession:
             drop += sorted(kept_lids.get(account_id, set()) - lids_of[account_id])
         batch.update(account_state=account_state, listing_state=listing_state, drop_listings=drop)
         batch.update(self._kept_matches(owners, texts))
+        # Whenever what the kept board needs may have shrunk (a listing changed or deleted, a match or a listing gone)
+        # and on the first save after a start: the kept board cut to what restoring it needs (_board_read_at), so an
+        # earlier version or a deleted listing, hidden details and all, is never kept longer than something kept is
+        # read at it (TRUST.md #75).
+        if events or batch["drop_intros"] or drop or getattr(self, "_compact_due", False):
+            batch["compact"] = _board_read_at
         self._kept_pending = (self.board.changes, texts, lids_of)
         return batch
 
@@ -3005,7 +3076,7 @@ class DemoSession:
         its hash and the hash of its window's secret, never a secret), and the session's counters. owners: board id ->
         account id of every seated kept account. Each kept text goes in texts for _kept_saved."""
         kept_texts = self._kept_texts
-        intros, messages, links, session = [], [], [], []
+        intros, messages, links, session, gone = [], [], [], [], []
         said = {}
         for (intro_id, listing_id), yes in self.decisions.items():
             said.setdefault(intro_id, {})[listing_id] = yes
@@ -3024,6 +3095,13 @@ class DemoSession:
                     sides = None
                     break
             if sides is None or sides == [None, None]:
+                continue
+            if not any(account is not None and listing_id in self.board
+                       for account, listing_id in zip(sides, (record["person_a"], record["person_b"]))):
+                # No kept account's listing of it is on the board any more (deleted): nobody of theirs sees it again,
+                # so neither it nor what it holds of the deleted listings is kept (its rows go: drop_intros).
+                if intro_id in self._intros_in_store:
+                    gone.append(intro_id)
                 continue
             test = next((lid for lid, acc in zip((record["person_a"], record["person_b"]), sides) if acc is None), None)
             body = {"warden": record, "reasons": list(self.intro_reasons.get(intro_id, [])),
@@ -3054,13 +3132,18 @@ class DemoSession:
                 links.append((digest, e["account"], e["intro"], body))
             texts[("c", digest)] = text
         dropped = sorted(k[1] for k in kept_texts if k[0] == "c" and k not in texts)
+        # The Warden's limits on each simulated test person (introductions a day and the rest), so a restart never gives
+        # them a fresh day either; those not back yet since a restart stay as they were kept.
+        test_windows = {**self._test_windows_kept,
+                        **{pid: self.warden.kept_windows(pid, [pid]) for pid in getattr(self, "test_people", {})}}
         for name, body in (("warden", self.warden.kept_counters()), ("changes", self.changes),
-                           ("board_changes", self.board.changes)):
+                           ("board_changes", self.board.changes), ("test_windows", test_windows)):
             text = json.dumps(body, sort_keys=True)
             if kept_texts.get(("s", name)) != text:
                 session.append((name, body))
             texts[("s", name)] = text
-        return {"intros": intros, "drop_intros": sorted(self._intros_gone), "messages": messages, "chat_links": links,
+        return {"intros": intros, "drop_intros": sorted(self._intros_gone | set(gone)), "messages": messages,
+                "chat_links": links,
                 "drop_chat_links": dropped, "session_state": session}
 
     def _test_shown(self, listing_id: str) -> str:
@@ -3093,6 +3176,8 @@ class DemoSession:
         """A batch from _kept_changes is in the store: the next save starts after it. An account no longer seated here
         (deleted: its rows went with it) is forgotten."""
         self._receipts_kept += len(batch["receipts"])
+        if batch.get("compact") is not None:
+            self._compact_due = False
         board_change, texts, lids_of = self._kept_pending
         self._board_kept = max(self._board_kept, board_change)
         here = set(self.account_of.values())
@@ -3100,6 +3185,8 @@ class DemoSession:
         alive = {("l", lid) for lids in self._kept_lids.values() for lid in lids} | {("a", a) for a in here}
         alive |= {k for k in texts if k[0] in ("i", "m", "c", "s")}  # matches, messages, links, counters kept now
         self._intros_gone -= set(batch.get("drop_intros", ()))
+        self._intros_in_store = (self._intros_in_store | {row[0] for row in batch.get("intros", ())}) \
+            - set(batch.get("drop_intros", ()))
         self._kept_texts = {k: v for k, v in {**self._kept_texts, **texts}.items() if k in alive}
 
     # -- restoring it (after a restart) ---------------------------------------------------------------------------
@@ -3120,6 +3207,8 @@ class DemoSession:
         self._board_kept = rows[-1][0] if rows else 0  # a listing taken off by the re-check is kept as taken off
         self._kept_restore = kept
         self._kept_texts, self._kept_lids = {}, {}
+        self._compact_due = True
+        self._intros_in_store = {row[0] for row in kept["intros"]}
 
     def _restore_people(self) -> None:
         """After a restart (attach_store, once the board is back): every account that kept anything is seated again on
@@ -3137,6 +3226,9 @@ class DemoSession:
         # Matches before anyone is seated, so each listing finds its own: the session's counters, the questions let
         # out as the audit reads them, then every introduction the Warden can issue again now (_restore_intros).
         self.warden.restore_counters(kept["session_state"].get("warden"))
+        windows = kept["session_state"].get("test_windows")
+        self._test_windows_kept = {k: v for k, v in windows.items() if isinstance(k, str) and isinstance(v, dict)} \
+            if isinstance(windows, dict) else {}
         changes = kept["session_state"].get("changes")
         if type(changes) is int and changes > self.changes:
             self.changes = changes
@@ -3148,6 +3240,12 @@ class DemoSession:
         finally:
             self._kept_bodies = {}
         self._restore_links(kept["chat_links"])
+        # A save pressed while the agent was bringing the profile in line, cut off by the stop with that turn: it goes
+        # to the Warden's entry check now, the listing as its draft was kept (_finish_save, as when the agent can't).
+        for slot, st in list(self.slots.items()):
+            for mine in list(st.listings):
+                if mine.save_after:
+                    self._finish_save(slot, mine)
         held = {mine.id for st in self.slots.values() for mine in st.listings}
         for listing in self.board.listings():
             if listing.person_id not in held and listing.person_id not in getattr(self, "test_people", {}):
@@ -3187,6 +3285,14 @@ class DemoSession:
             # Questions waiting only while their listing is live, and one about another listing only while that is a
             # kept account's, live (a simulated test person's comes back from its spec, matched afresh); matches only
             # those back (one with a test person joins once their listing is: _restore_waiting_intros).
+            # One about a simulated test person's listing (lb["test_about"]: what it showed then) waits for that
+            # listing to be back (_restore_waiting_followups).
+            test_about = lb.get("test_about") if isinstance(lb.get("test_about"), dict) else {}
+            if listing_id in self.board:
+                for f in mine.followups:
+                    if isinstance(f, dict) and isinstance(f.get("about"), str) and f["about"] not in self.board \
+                            and isinstance(test_about.get(f["about"]), str):
+                        self._followups_waiting.append((listing_id, f, test_about[f["about"]]))
             mine.followups = [f for f in mine.followups if isinstance(f, dict) and (
                 not f.get("about") or (f["about"] in self.board and f["about"] not in self.test_people))] \
                 if listing_id in self.board else []
@@ -3327,6 +3433,12 @@ class DemoSession:
                     self._intros_gone.add(intro_id)
         for intro_id in back:
             intro = self.intros[intro_id]
+            for me in (intro.person_a, intro.person_b):
+                thread = self.threads.get(intro_id, [])
+                if me in getattr(self, "test_people", {}) and self.warden.is_connected(intro_id) \
+                        and self.persona_replies.get(intro_id, 0) < PERSONA_REPLIES \
+                        and (not thread or thread[-1]["from"] != me):
+                    self._persona_owed.append((intro_id, me))
             for listing_id in (intro.person_a, intro.person_b):
                 _, mine = self._owner_of(listing_id)
                 if mine is not None and intro_id not in mine.intro_ids:
@@ -3338,6 +3450,33 @@ class DemoSession:
         if back and self._links_waiting:
             rows, self._links_waiting = self._links_waiting, []
             self._restore_links(rows)
+
+    def _restore_waiting_followups(self) -> None:
+        """Each question that waited for a simulated test person's listing (_restore_slot) back on its listing, now that
+        listing is back showing what it showed when the question was on the phone, and while the question's own listing
+        is still live and on its phone; any other is dropped (the Matchmaker may ask afresh)."""
+        waiting, self._followups_waiting = self._followups_waiting, []
+        for listing_id, question, shown in waiting:
+            about = question["about"]
+            if about not in self.test_people or about not in self.board or listing_id not in self.board:
+                continue
+            if self._test_shown(about) != shown:
+                continue
+            _, mine = self._owner_of(listing_id)
+            if mine is None or any(f.get("question_id") == question.get("question_id") and f.get("about") == about
+                                   for f in mine.followups):
+                continue
+            mine.followups.append(question)
+            self._drop_moot_questions(mine)
+
+    def resume_persona_turns(self) -> None:
+        """The simulated replies a stop cut off (_restore_waiting_intros found them owed: a connected test person whose
+        match is back, with the last word, or no word yet, from the other side), each started again as if just asked.
+        Call without the lock (a reply takes it itself)."""
+        with self.lock:
+            owed, self._persona_owed = self._persona_owed, []
+        for intro_id, me in owed:
+            self._persona_turn(intro_id, me)
 
     def _restore_intro(self, intro_id: str, body: dict, messages, owners, at) -> bool:
         """One kept introduction issued again (Warden.restore_introduction) and the session's own record of it put back,
@@ -3446,6 +3585,12 @@ class DemoSession:
         """What a kept account's own phone holds besides its account facts and its listings, as plain data (the names
         in _SLOT_KEPT, its two chats with each entry's number, its listings' order, and the Warden's limits for it)."""
         out = {name: _plain(getattr(st, name)) for name in _SLOT_KEPT}
+        # Never a turn half done (a tool call kept without its result breaks the model's record for good): a running
+        # main or Your info turn is kept as its conversation was when it began; the person's message stays in the chat.
+        for busy, name, start in (("main_busy", "main_conversation", "main_turn_start"),
+                                  ("info_busy", "info_conversation", "info_turn_start")):
+            if getattr(st, busy) and getattr(st, start, None) is not None:
+                out[name] = _plain(getattr(st, name)[:getattr(st, start)])
         out["main_chat"], out["info_chat"] = _kept_chat(st.main_chat), _kept_chat(st.info_chat)
         out["badge_place_wish"] = _plain(getattr(st, "badge_place_wish", None))
         out["listing_order"] = [mine.id for mine in st.listings]
@@ -3461,6 +3606,17 @@ class DemoSession:
         out = {name: _plain(getattr(mine, name)) for name in _LISTING_KEPT}
         if mine.agent_busy and mine.agent_turn_start is not None:  # never a turn half done
             out["agent_conversation"] = _plain(mine.agent_conversation[:mine.agent_turn_start])
+        # A question about a simulated test person's listing waits after a restart until that listing is back
+        # (_restore_waiting_followups): kept with the others meanwhile, and with what that listing showed when the
+        # question was on the phone, so it comes back only while the listing shows the same.
+        waiting = [f for lid, f, _ in getattr(self, "_followups_waiting", []) if lid == mine.id]
+        if waiting:
+            out["followups"] = _plain(list(mine.followups) + waiting)
+        test_about = {f["about"]: self._test_shown(f["about"]) for f in mine.followups
+                      if isinstance(f, dict) and f.get("about") in getattr(self, "test_people", {})}
+        test_about.update({f["about"]: shown for lid, f, shown in getattr(self, "_followups_waiting", [])
+                           if lid == mine.id})
+        out["test_about"] = test_about
         out["chat"] = _kept_chat(mine.chat)
         out["asks_seen"] = _plain(self._asks_seen.get(mine.id)) if mine.id in self._asks_seen else None
         out["declined"] = sorted(about for lid, about in self.declined if lid == mine.id and isinstance(about, str))
@@ -3471,21 +3627,25 @@ class DemoSession:
         out["more_asked"] = list(self.more_asked.get(mine.id, []))
         return out
 
-    def persist_session(self) -> None:
+    def persist_session(self, facts=()):
         """Everything this session keeps across a restart that changed since the last save, in one transaction
-        (AccountStore.keep), for a session that keeps it (keeps_session). A failed save is said on the server's error
-        output and the same changes are tried again next time. Lock held."""
+        (AccountStore.keep), for a session that keeps it (keeps_session), with the accounts' changed facts (facts:
+        (account_id, facts, now), from persist_accounts), so an account's row and the board's record of it never part on
+        a crash. A failed save is said on the server's error output and the same changes are tried again next time.
+        Returns keep's answer about the facts ({} with nothing to keep), or None when nothing was kept. Lock held."""
         if not self.keeps_session or self.warden is not self._kept_warden:
-            return
+            return None
         batch = self._kept_changes()
+        batch["facts"] = list(facts)
         if not any(batch.values()):
-            return
+            return {}
         try:
-            self.store.keep(**batch)
+            written = self.store.keep(**batch)
         except StoreError as e:
             print(f"A change wasn't kept yet: {e}", file=sys.stderr, flush=True)
-            return
+            return None
         self._kept_saved(batch)
+        return written
 
     def delete_account(self, slot: str) -> None:
         """Delete this phone's account (lock held): its row, sessions, passkeys, payment rows and its AIs' connections
@@ -6106,8 +6266,12 @@ class DemoSession:
             raise DemoError("Test people are for a session of real accounts.")
         self._test_people_spec = [p for p in people] if isinstance(people, list) else []
         self._admit_test_people()
-        if self.keeps_session:  # kept matches with them, back now their listings are (_restore_waiting_intros)
+        if self.keeps_session:  # kept matches and questions with them, back now their listings are
+            for pid in self.test_people:  # and the Warden's limits on them as they stood
+                if pid in self._test_windows_kept:
+                    self.warden.restore_windows(pid, self._test_windows_kept.pop(pid))
             self._restore_waiting_intros()
+            self._restore_waiting_followups()
         return len(self.test_people), list(self.test_people_refused)
 
     def _admit_test_people(self) -> None:
@@ -7026,6 +7190,7 @@ class DemoSession:
             st.info_busy = True
             generation, llm = self.generation, self.llm
             name, band, conversation = st.name, st.person.age_band, st.info_conversation
+            st.info_turn_start = len(conversation)
             so_far = your_info.info_so_far(st.info)
         added_rows, refused, reply, removals, saved, unmatched = [], [], None, [], [], []
         info_now = [dict(i) for i in st.info]
@@ -7164,7 +7329,7 @@ class DemoSession:
             if not conversation and st.main_chat and st.main_chat[0].get("greeting"):
                 # The model's own record of the chat starts with the greeting it is continuing from.
                 conversation.append({"role": "assistant", "content": st.main_chat[0]["text"]})
-            begin = len(conversation)  # where this turn starts in the model's record
+            begin = st.main_turn_start = len(conversation)  # where this turn starts in the model's record
         done, refused, opened = [], [], []
 
         def run(tool, args):

@@ -306,6 +306,7 @@ class Browser:
             return {**self.session.blank_phone(phone.label), "signin": signin}
         out = {**self.session.phone_state(phone.slot), "slot": phone.label}
         self.session.shown_on_screen(phone.slot)
+        self.session.keep_receipts_now()  # a receipt this read made is kept before the reply carries it
         if phone.kind == "account":
             # The account's username, for its own phone alone (never in phone_state, which other replies carry): and
             # whether it still needs one, and the first day it may change again.
@@ -1985,6 +1986,7 @@ class _Handler(BaseHTTPRequestHandler):
         raw = session.phone_state(phone.slot, effects=not light)
         if not light:
             session.shown_on_screen(phone.slot)
+            session.keep_receipts_now()  # a receipt this read made is kept before the reply carries it
         view = {k: v for k, v in raw.items() if k not in ("holder", "taken_over")}
         out = session.warden.exit_app_view(view, phone.slot, phone.account, session.account_of.get)
         if out is None:
@@ -3200,6 +3202,7 @@ def load_test_people(app: DemoSession, host: str, environ=os.environ) -> int:
     people = data.get("people") if isinstance(data, dict) else None
     with app.lock:
         added, refused = app.add_test_people(people if isinstance(people, list) else [])
+    app.resume_persona_turns()  # a simulated reply a stop cut off, started again now their matches are back
     for name, why in refused:
         print(f"Test person {name} skipped: {why}", flush=True)
     print(f"Test people: {added} simulated people added from {Path(path).name}", flush=True)
@@ -3271,7 +3274,7 @@ def serve(port: int = 8000, host: str = "127.0.0.1") -> None:
 
 def stop_cleanly(session: DemoSession) -> None:
     """The server stopping (SIGTERM or Ctrl+C): everything its session keeps is kept one last time, under its lock
-    (persist_accounts: the accounts, then what keeps_session keeps, in one transaction), and the database closed. A turn
+    (persist_accounts: the accounts' facts and what keeps_session keeps, in one transaction), and the database closed. A turn
     still running on a thread of its own is lost; what was said before it is kept."""
     if session.store is None:
         return

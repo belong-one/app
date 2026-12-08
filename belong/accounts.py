@@ -1080,17 +1080,22 @@ class AccountStore:
         a deleted account back. Whether the row was there. StoreError on a held door key, document or address. The
         identity document's country and the name on it are never written from facts: they stay only while the account
         stays verified by the ID check, and go otherwise."""
-        args = self._row_args(facts)
-        by_id_check = bool(args[6]) and args[14] == "id_check"
+        sql, args = self._save_sql(account_id, facts, now)
         try:
-            cur = self._write("UPDATE accounts SET first_name=?, age_band=?, birth_date=?, gender=?, door=?, door_key=?, verified=?, "
-                              "id_key=?, plan=?, settings=?, channel_address=?, channel_on=?, channel_updates=?, front=?, "
-                              "verified_by=?, updated_on=?, id_country=CASE WHEN ? THEN id_country ELSE NULL END, "
-                              "id_name=CASE WHEN ? THEN id_name ELSE NULL END WHERE id=?",
-                              (*args, _day(now), int(by_id_check), int(by_id_check), account_id))
+            cur = self._write(sql, args)
         except sqlite3.IntegrityError:
             raise StoreError("That change can't be kept.")
         return cur.rowcount == 1
+
+    def _save_sql(self, account_id: str, facts: dict, now) -> tuple:
+        """save's one UPDATE and its arguments (keep runs the same inside its own transaction)."""
+        args = self._row_args(facts)
+        by_id_check = bool(args[6]) and args[14] == "id_check"
+        return ("UPDATE accounts SET first_name=?, age_band=?, birth_date=?, gender=?, door=?, door_key=?, verified=?, "
+                "id_key=?, plan=?, settings=?, channel_address=?, channel_on=?, channel_updates=?, front=?, "
+                "verified_by=?, updated_on=?, id_country=CASE WHEN ? THEN id_country ELSE NULL END, "
+                "id_name=CASE WHEN ? THEN id_name ELSE NULL END WHERE id=?",
+                (*args, _day(now), int(by_id_check), int(by_id_check), account_id))
 
     def delete(self, account_id: str, now=None, hold_days: int = 30) -> bool:
         """The account, its sessions, passkeys and payment rows, gone (overwritten on disk), and the write-ahead log
@@ -1585,9 +1590,16 @@ class AccountStore:
             raise StoreError("That can't be kept.")
 
     def keep(self, receipts=(), board_events=(), account_state=(), listing_state=(), drop_listings=(), intros=(),
-             drop_intros=(), messages=(), chat_links=(), drop_chat_links=(), session_state=()) -> None:
+             drop_intros=(), messages=(), chat_links=(), drop_chat_links=(), session_state=(), facts=(),
+             compact=None) -> dict:
         """What changed in a session of real accounts since its last save, all in one transaction (nothing of it kept if
         any part fails, so the next save tries it all again). Each is a list:
+
+          facts          (account_id, facts, now): an account's facts as save writes them, in this same transaction, so
+                         its row and the board's record of it never part on a crash. One that save would refuse (a held
+                         door key, say) is left out alone (its own savepoint), as save would refuse it, and said in the
+                         answer: {account_id: True when its row was written, False when there
+                         is no such row (deleted meanwhile), None when it was refused}
 
           receipts       receipt dicts (warden.Receipt.to_dict), each the next one in the log (a trigger refuses any
                          other); never changed or deleted after
@@ -1600,15 +1612,29 @@ class AccountStore:
           messages       (intro_id, idx, body)
           chat_links     (digest, account_id, intro_id, body); drop_chat_links: digests
           session_state  (name, body)
+          compact        None, or a function (intro bodies, [(listing_id, body)] of listing_state) -> {listing id: the
+                         board changes something kept is read at}: the kept board is then cut to what restoring it
+                         needs, after the rest of the batch (_compact_board)
 
         Bodies are plain JSON values. A row about an account that is no longer here (deleted meanwhile), or about an
         introduction that isn't, is left out, so a late save never brings back anything a delete removed."""
         def account_ok(*ids) -> str:
             return " AND ".join("(? IS NULL OR EXISTS (SELECT 1 FROM accounts WHERE id=?))" for _ in ids)
 
+        written = {}
         with self._lock:
             self._db.execute("BEGIN IMMEDIATE")
             try:
+                for account_id, account_facts, now in facts:
+                    sql, args = self._save_sql(account_id, account_facts, now)
+                    self._db.execute("SAVEPOINT facts")
+                    try:
+                        written[account_id] = self._db.execute(sql, args).rowcount == 1
+                        self._db.execute("RELEASE facts")
+                    except sqlite3.IntegrityError:
+                        self._db.execute("ROLLBACK TO facts")
+                        self._db.execute("RELEASE facts")
+                        written[account_id] = None
                 for r in receipts:
                     self._db.execute("INSERT INTO receipts(seq, check_name, result, timestamp, commitment, hash) "
                                      "VALUES (?, ?, ?, ?, ?, ?)", (r["seq"], r["check"], r["result"], r["timestamp"],
@@ -1655,6 +1681,8 @@ class AccountStore:
                 for name, body in session_state:
                     self._db.execute("INSERT INTO session_state(name, body) VALUES (?, ?) ON CONFLICT(name) DO UPDATE "
                                      "SET body=excluded.body", (name, self._body(body)))
+                if compact is not None:
+                    self._compact_board(compact)
                 self._db.execute("COMMIT")
             except BaseException as e:
                 if self._db.in_transaction:
@@ -1663,6 +1691,71 @@ class AccountStore:
                     raise StoreError(f"That wasn't kept: {e}")
                 raise
             self._private()
+        return written
+
+    def _compact_board(self, refs_of) -> None:
+        """The kept board cut to what restoring it needs (inside keep's transaction): an earlier version of a listing,
+        and a deleted listing, hidden details and all, are kept only while something kept is read at a board change
+        they were live at (a match or a question made from them, refs_of's answer), and a deleted listing only while
+        that or its person's phone still holds it (listing_state). Of each listing, the puts kept are its latest (while
+        it is live, held on a phone or read at all) and the one live at each change it is read at; a deleted listing
+        kept at all keeps its withdrawal. Every other put becomes a row of its person's account facts alone, at the same
+        change, so the board's record of each person stays as it was at every change; and the account facts rows before
+        the account's first put still kept go (nothing is read at them: the board holds no person before a listing of
+        theirs). Each row keeps its own change number (gaps are allowed). Nothing else is touched; with secure_delete on,
+        what goes is overwritten."""
+        def load(text):
+            try:
+                return None if text is None else json.loads(text)
+            except ValueError:
+                raise StoreError("A kept row isn't readable.")
+
+        intros = [load(r["body"]) for r in self._db.execute("SELECT body FROM intros")]
+        held = [(r["listing_id"], load(r["body"]))
+                for r in self._db.execute("SELECT listing_id, body FROM listing_state")]
+        refs = refs_of(intros, held)
+        held_ids = {lid for lid, _ in held}
+        rows = self._db.execute("SELECT change, kind, account_id, subject, body FROM board_events "
+                                "ORDER BY change").fetchall()
+        puts, withdrawn, account_of = {}, {}, {}
+        for r in rows:
+            if r["kind"] == "put":
+                puts.setdefault(r["subject"], []).append(r["change"])
+                account_of[r["subject"]] = r["account_id"]
+            elif r["kind"] == "withdraw":
+                withdrawn[r["subject"]] = r["change"]
+        kept_puts, drop = set(), set()
+        for subject, changes in puts.items():
+            read_at = {c for c in refs.get(subject, ()) if type(c) is int}
+            mine = set()
+            if subject not in withdrawn or subject in held_ids or read_at:
+                mine.add(changes[-1])
+            for c in read_at:
+                live = [p for p in changes if p <= c]
+                if live:
+                    mine.add(live[-1])
+            kept_puts |= mine
+            if not mine and subject in withdrawn:
+                drop.add(withdrawn[subject])
+        first = {}
+        for r in rows:
+            if r["kind"] == "put" and r["change"] in kept_puts:
+                first.setdefault(r["account_id"], r["change"])
+        for r in rows:
+            if r["kind"] == "withdraw" or r["change"] in kept_puts:
+                continue
+            start = first.get(r["account_id"])
+            if start is None or r["change"] < start:
+                drop.add(r["change"])
+            elif r["kind"] == "put":
+                person = (load(r["body"]) or {}).get("person")
+                person_id = person.get("id") if isinstance(person, dict) else None
+                if not isinstance(person_id, str):
+                    raise StoreError("A kept row isn't readable.")
+                self._db.execute("UPDATE board_events SET kind='person', subject=?, body=? WHERE change=?",
+                                 (person_id, self._body(person), r["change"]))
+        for change in sorted(drop):
+            self._db.execute("DELETE FROM board_events WHERE change=?", (change,))
 
     def kept(self) -> dict:
         """Everything a session of real accounts kept besides the receipt log, as plain data, for it to restore: board

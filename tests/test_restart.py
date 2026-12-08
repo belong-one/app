@@ -248,6 +248,33 @@ class KeptTables(unittest.TestCase):
         self.assertEqual([x[0] for x in kept["chat_links"]], [])
         self.assertEqual([x[0] for x in kept["listing_state"]], ["La"])
 
+    def test_the_kept_board_is_cut_to_what_restoring_it_needs(self):
+        a = self.store.create(bare("Ada"), NOW)
+
+        def put(change, lid, secret):
+            return (change, "put", a, lid, {"person": {"id": "Pa", "v": change}, "listing": {"secret": secret}})
+        self.store.keep(board_events=[put(1, "L1", "first"), put(2, "L2", "old"), put(3, "L2", "new")],
+                        listing_state=[("L1", a, {}), ("L2", a, {})])
+
+        def board():
+            return [(e[0], e[1], e[3], e[4]) for e in self.store.kept()["board_events"]]
+        # Something kept is read at change 2: the version live then stays.
+        self.store.keep(compact=lambda intros, listings: {"L2": {2}})
+        self.assertEqual([e[:3] for e in board()], [(1, "put", "L1"), (2, "put", "L2"), (3, "put", "L2")])
+        # Nothing is: the earlier version becomes its person's facts alone, at its own change.
+        self.store.keep(compact=lambda intros, listings: {})
+        self.assertEqual(board(), [(1, "put", "L1", put(1, "L1", "first")[4]), (2, "person", "Pa", {"id": "Pa", "v": 2}),
+                                   (3, "put", "L2", put(3, "L2", "new")[4])])
+        # L1 deleted, off its phone and read at by nothing: none of it stays, nor the facts before the first put kept.
+        self.store.keep(board_events=[(4, "withdraw", a, "L1", None)], drop_listings=["L1"],
+                        compact=lambda intros, listings: {})
+        self.assertEqual([e[:3] for e in board()], [(3, "put", "L2")])
+        self.assertNotIn("old", json.dumps(board()))
+        # What the function is given: the kept introductions' and listings' bodies.
+        seen = []
+        self.store.keep(compact=lambda intros, listings: seen.append((intros, listings)) or {})
+        self.assertEqual(seen, [([], [("L2", {})])])
+
     def test_a_damaged_row_restores_nothing(self):
         a, _ = self.fill()
         self.store._write("UPDATE account_state SET body='{not json' WHERE account_id=?", (a,))
@@ -533,8 +560,153 @@ class KeptListings(Restarts):
         again = self.restart(s)
         with again.lock:
             self.assertEqual(again.slots[again.seats[aid]].listings, [])
-            self.assertTrue(again.board.withdrawn(lid))  # its id never used again
+            # Nothing of it kept (nothing kept is read at it): not on the board, not even its history; a new listing's
+            # id is random and never one the board or a phone holds (new_listing_id).
+            self.assertNotIn(lid, again.board)
+            self.assertFalse(again.board.ever_held(lid))
+            self.assertTrue(again._leak_report()["ok"])
         again.store.close()
+
+    def database_bytes(self) -> bytes:
+        """The database file and its write-ahead files as they are on disk."""
+        return b"".join(Path(str(self.path) + suffix).read_bytes() for suffix in ("", "-wal")
+                        if Path(str(self.path) + suffix).exists())
+
+    def test_a_deleted_listings_hidden_details_leave_the_database(self):
+        s = real_session(self.path, self.key)
+        slot, aid, lid = self.account_with_listing(s)  # a hidden employer, Quillmoor Ltd
+        with s.lock:
+            other = lister(s, slot, "Odile", "a cello teacher", "a cellist")  # another listing of theirs stays
+        self.assertTrue(any("Quillmoor" in (r[0] or "") for r in self.kept_rows("SELECT body FROM board_events")))
+        with s.lock:
+            s.delete_listing(slot, lid)
+            s.persist_accounts()
+        for table in ("board_events", "listing_state", "account_state"):
+            self.assertFalse([r for r in self.kept_rows(f"SELECT * FROM {table}") if "Quillmoor" in json.dumps(r)],
+                             table)
+        self.assertEqual(self.kept_rows("SELECT * FROM board_events WHERE subject=?", (lid,)), [])
+        s.store.close()
+        self.assertNotIn(b"Quillmoor", self.database_bytes())  # overwritten on disk, not only out of the table
+        again = real_session(self.path, self.key)
+        with again.lock:
+            self.assertFalse(again.board.ever_held(lid))
+            self.assertIn(other, again.board)
+            self.assertEqual([x.id for x in again.slots[again.seats[aid]].listings], [other])
+            self.assertTrue(again._leak_report()["ok"])
+        again.store.close()
+
+    def test_a_detail_taken_off_a_listing_leaves_the_database(self):
+        s = real_session(self.path, self.key)
+        slot, aid, lid = self.account_with_listing(s)
+        with s.lock:
+            st = s.slots[slot]
+            s.submit(slot, {"intent_text": "Looking for a kite owner in Lyon.", "exactness": 0.6,
+                            "fields": [{"key": f.key, "value": f.value, "visibility": f.visibility}
+                                       for f in s.board.listing(lid).fields if f.key != "employer"]}, lid)
+            self.assertTrue(st.listing(lid).entry["accepted"])
+            self.assertEqual(s.board.listing(lid).hidden(), {})
+            version, changes = s.board.listing(lid).version, s.board.changes
+            s.persist_accounts()
+        self.assertFalse([r for r in self.kept_rows("SELECT body FROM board_events") if "Quillmoor" in (r[0] or "")])
+        self.assertEqual([k for k, in self.kept_rows("SELECT kind FROM board_events WHERE account_id=? ORDER BY "
+                                                     "change", (aid,))], ["put"])  # nothing before it is read
+        s.store.close()
+        self.assertNotIn(b"Quillmoor", self.database_bytes())  # overwritten on disk, not only out of the table
+        again = real_session(self.path, self.key)
+        with again.lock:
+            self.assertEqual((again.board.listing(lid).version, again.board.listing(lid).hidden()), (version, {}))
+            self.assertEqual(again.board.changes, changes)
+            self.assertTrue(again._leak_report()["ok"])
+        again.store.close()
+
+    def test_a_listing_withdrawn_but_still_on_the_phone_comes_back_once(self):
+        s = real_session(self.path, self.key)
+        slot, aid, lid = self.account_with_listing(s)
+        with s.lock:  # taken off the board by the Warden (a re-check it no longer passes, say), still on the phone
+            s.warden.withdraw(s.board.person(lid), lid, s.board)
+            s.persist_accounts()
+        for _ in range(3):
+            s = self.restart(s)
+            with s.lock:
+                st = s.slots[s.seats[aid]]
+                self.assertEqual(len(st.listings), 1)  # never a second copy of it
+                self.assertEqual(len(self.kept_rows("SELECT * FROM listing_state WHERE account_id=?", (aid,))), 1)
+                self.assertTrue(s._leak_report()["ok"])
+        s.store.close()
+
+    def test_a_turn_of_the_main_or_info_agent_running_at_a_stop_is_kept_as_it_was_before_it(self):
+        s = real_session(self.path, self.key)
+        slot, aid, lid = self.account_with_listing(s)
+        with s.lock:
+            st = s.slots[slot]
+            for busy, name, start in (("main_busy", "main_conversation", "main_turn_start"),
+                                      ("info_busy", "info_conversation", "info_turn_start")):
+                before = [{"role": "user", "content": "earlier"}, {"role": "assistant", "content": "done"}]
+                setattr(st, name, before + [{"role": "user", "content": "Show my listings"},
+                                            {"role": "assistant", "content": None, "tool_calls": [{"id": "c1"}]}])
+                setattr(st, start, len(before))
+                setattr(st, busy, True)  # a tool call made, its result not yet back
+        server.stop_cleanly(s)
+        again = real_session(self.path, self.key)
+        with again.lock:
+            st = again.slots[again.seats[aid]]
+            for name in ("main_conversation", "info_conversation"):
+                self.assertEqual(getattr(st, name), [{"role": "user", "content": "earlier"},
+                                                     {"role": "assistant", "content": "done"}], name)
+            self.assertFalse(st.main_busy or st.info_busy)
+        again.store.close()
+
+    def test_a_save_pressed_during_an_agent_turn_cut_off_by_a_stop_goes_to_the_warden_after_it(self):
+        s = real_session(self.path, self.key)
+        slot, aid, lid = self.account_with_listing(s)
+        with s.lock:
+            mine = s.slots[slot].listing(lid)
+            version = s.board.listing(lid).version
+            mine.draft["intent_text"] = "Looking for a kite owner in Lyon, weekends too."
+            mine.agent_busy, mine.agent_turn_start, mine.save_after = True, len(mine.agent_conversation), True
+        server.stop_cleanly(s)
+        again = real_session(self.path, self.key)
+        with again.lock:
+            mine = again.slots[again.seats[aid]].listing(lid)
+            self.assertFalse(mine.save_after or mine.agent_busy)
+            self.assertTrue(mine.entry["accepted"])
+            self.assertEqual(again.board.listing(lid).intent_text, "Looking for a kite owner in Lyon, weekends too.")
+            self.assertGreater(again.board.listing(lid).version, version)
+            self.assertTrue(again._leak_report()["ok"])
+        again.store.close()
+
+    def test_an_accounts_facts_are_kept_with_the_board_in_one_transaction(self):
+        s = real_session(self.path, self.key)
+        slot, aid, lid = self.account_with_listing(s)
+        with s.lock:
+            st = s.slots[slot]
+            s.set_settings(slot, {"always_close": True})
+            real_keep = s.store.keep
+
+            def failing(**batch):
+                self.assertTrue(batch["facts"])  # the changed facts go in the batch, never on their own
+                raise StoreError("That wasn't kept: disk full")
+            s.store.keep = failing
+            with redirect_stderr(io.StringIO()):
+                s.persist_accounts()
+            self.assertFalse(s.store.get(aid)["settings"].get("always_close"))  # nothing of it written
+            s.store.keep = real_keep
+            s.persist_accounts()  # tried again, all of it
+            self.assertTrue(s.store.get(aid)["settings"]["always_close"])
+            self.assertEqual(st.persisted, s.account_facts(st))
+        s.store.close()
+
+    def test_a_receipt_a_read_makes_is_kept_before_the_reply(self):
+        s = real_session(self.path, self.key)
+        slot, aid, lid = self.account_with_listing(s)
+        with s.lock:
+            count = s.store.receipt_count()
+            s.keep_receipts_now()  # nothing new: nothing written
+            self.assertEqual(s.store.receipt_count(), count)
+            s.warden._receipt("suggestion", True, {"x": 1})  # as a phone view's suggestion check makes one
+            s.keep_receipts_now()
+            self.assertEqual(s.store.receipt_count(), count + 1)
+        s.store.close()
 
     def test_a_kept_board_row_out_of_shape_or_place_stops_the_server(self):
         s = real_session(self.path, self.key)
@@ -741,6 +913,32 @@ class KeptMatches(Restarts):
             self.assertTrue(again._leak_report()["ok"])
         again.store.close()
 
+    def test_a_version_a_kept_match_was_made_from_stays_until_the_match_goes(self):
+        s = self.session()
+        a, aid, la, b, bid, lb, iid = self.matched(s)
+        with s.lock:
+            made_at = s.intros[iid].board_change
+            for n in range(2):  # two updates after the match: only the version it was made from is read at
+                s.submit(a, {"intent_text": f"Looking for a kite repairer in Lyon, take {n}.", "exactness": 0.6,
+                             "fields": [{"key": f.key, "value": f.value, "visibility": f.visibility}
+                                        for f in s.board.listing(la).fields]}, la)
+            s.persist_accounts()
+        puts = [c for c, in self.kept_rows("SELECT change FROM board_events WHERE kind='put' AND subject=?", (la,))]
+        self.assertEqual(len(puts), 2)  # the one live at the match's board change, and the latest
+        self.assertTrue(puts[0] <= made_at < puts[1])
+        for _ in range(2):  # restored, and restored again from what the first restore kept
+            s = self.restart(s)
+            with s.lock:
+                self.assertIn(iid, s.intros)
+                self.assertTrue(s._leak_report()["ok"])
+        with s.lock:  # both listings deleted: the match goes, and every version with it
+            s.delete_listing(s.seats[aid], la)
+            s.delete_listing(s.seats[bid], lb)
+            s.persist_accounts()
+        self.assertEqual(self.kept_rows("SELECT * FROM intros"), [])
+        self.assertEqual(self.kept_rows("SELECT * FROM board_events WHERE kind!='person'"), [])
+        s.store.close()
+
     def test_messages_and_reactions_come_back_and_go_on(self):
         s = self.session()
         a, aid, la, b, bid, lb, iid = self.matched(s)
@@ -876,6 +1074,61 @@ class KeptMatches(Restarts):
         with third.lock:
             self.assertEqual(third.threads[iid][len(thread)]["text"], "Back again")
         third.store.close()
+
+    def test_test_peoples_limits_waiting_questions_and_cut_off_replies_come_back_with_them(self):
+        s = judged_session(self.path, self.key)
+        with s.lock:
+            s.add_test_people([noor()])
+            slot = probe._real_account(s, "Odile")
+            aid = s.account_of[slot]
+            s.store.new_session(aid, s._real_now())
+            lid = probe._real_listing(s, slot, "Odile", "a chess partner")
+            s.rng = AlwaysYes(1)
+            s.run_matchmaker()
+            iid = next(iter(s.intros))
+            test = next(iter(s.test_people))
+        s.decide(slot, iid, True)
+        with s.lock:
+            approaches = list(s.warden._approaches.get(test, []))
+            self.assertTrue(approaches)  # the Warden counted the introduction against the test person
+            mine = s.slots[slot].listing(lid)
+            mine.prefs["notify_questions"] = True
+            question = {"question_id": "q-test", "question_text": "Would you also meet on weekends?",
+                        "offer_add": None, "seek_add": None, "pay": None, "about": test}
+            mine.followups.append(dict(question))
+            # Their message is in, the simulated reply to it not yet written when the server stops.
+            replies = s.persona_replies.get(iid, 0)
+            s.threads[iid].append({"from": lid, "text": "Still there?", "at": "2026-12-08T10:00:00+00:00",
+                                   "reactions": {}})
+            s.persist_accounts()
+        s.store.close()
+        again = judged_session(self.path, self.key)
+        with again.lock:  # before the test person is back: the question waits, and is kept while it waits
+            nslot = again.seats[aid]
+            self.assertNotIn(question, again.slots[nslot].listing(lid).followups)
+            again.persist_accounts()
+        again.store.close()
+        third = judged_session(self.path, self.key)
+        with third.lock:
+            third.add_test_people([noor()])
+            nslot = third.seats[aid]
+            self.assertEqual(third.warden._approaches.get(test), approaches)  # no fresh day for them
+            self.assertIn(question, third.slots[nslot].listing(lid).followups)
+            self.assertEqual(third.threads[iid][-1]["from"], lid)
+        third.resume_persona_turns()
+        with third.lock:
+            self.assertEqual(third.threads[iid][-1]["from"], test)  # the cut-off reply, written now
+            self.assertEqual(third.persona_replies[iid], replies + 1)
+            report = third._leak_report()
+            self.assertTrue(report["ok"], report["findings"])
+            third.persist_accounts()
+        third.store.close()
+        fourth = judged_session(self.path, self.key)
+        with fourth.lock:  # someone else under the test person's number: the question about them doesn't come back
+            fourth.add_test_people([noor(offering="a tennis partner")])
+            self.assertNotIn(question, fourth.slots[fourth.seats[aid]].listing(lid).followups)
+        fourth.resume_persona_turns()
+        fourth.store.close()
 
     def test_a_chat_link_still_opens_after_a_restart(self):
         s = self.session()

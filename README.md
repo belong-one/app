@@ -288,7 +288,7 @@ default, so a deploy never turns them on by accident: nothing asks for a phone n
 for an identity document (a public badge's proof may still be a photo of one), no text message code is made or sent, Stripe is never asked for an ID check (Monthly still goes through Stripe), and Get
 verified, its fee, the Verified and Not verified marks, verified people only and staff verification are left out of
 every page, message, AI tool and the admin panel; their routes answer 404, as unknown routes do. New accounts open
-with a compute puzzle each page solves (difficulty: the admin panel's `pow_bits`), under the same caps on new
+(after Continue with Google) with a compute puzzle each page solves (difficulty: the admin panel's `pow_bits`), under the same caps on new
 accounts, and badges are issued from accounts on Monthly. Stored verification is kept as it is, ready for when the
 switch is turned on. `tools/build_site.py` reads the same variable for the public website (marked parts:
 `<!--#verify-->`, `<!--#noverify-->`, `belong/switches.py`). The tests and `python3 -m belong run` exercise text

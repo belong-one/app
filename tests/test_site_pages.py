@@ -139,12 +139,15 @@ class TheSignInPage(_SitePage, unittest.TestCase):
         email address or password field anywhere on the page's sign-up, and without Google configured it says signing
         up isn't available instead of offering another way."""
         body = """site.click("tab-up"); out.google = site.shown("up-start") && !site.el("up-start").querySelector(".google").hidden;
-out.off = site.shown("up-off"); out.up = site.el("up").innerHTML;"""
+out.agent = site.shown("up-agent"); out.off = site.shown("up-off"); out.up = site.el("up").innerHTML;"""
         on = self.run_site(body, {"/auth/whoami": {**self.SIGNED_OUT, "google": True}})
-        self.assertEqual((on["google"], on["off"]), (True, False))
+        self.assertEqual((on["google"], on["agent"], on["off"]), (True, True, False))
         self.assertNotRegex(on["up"], r'type="(?:email|password)"|up-email|up-password')
         off = self.run_site(body, {"/auth/whoami": self.SIGNED_OUT})
-        self.assertEqual((off["google"], off["off"]), (False, True))
+        self.assertEqual((off["google"], off["agent"], off["off"]), (False, False, True))
+        # The account site not answering: whether Google works is unknown, so nothing is offered and it says so.
+        down = self.run_site(body, {"/auth/whoami": [503, {}]})
+        self.assertEqual((down["google"], down["agent"], down["off"]), (False, False, True))
         html = (OUT[False] / self.PAGE).read_text(encoding="utf-8")
         self.assertNotIn("up-email-form", html)
         self.assertNotIn("password_again", html)

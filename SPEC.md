@@ -50,7 +50,7 @@ Both people must say yes before they are introduced.
 ### Accounts and doors (`belong/doors.py`, `belong/clients.py`)
 
 Nobody needs an ID check to use Belong, dating included. Every new account is opened through one **door**
-(`schema.SIGN_UP_DOORS`), whichever app or AI the person comes from, on Belong's own pages: a weak gate whose key
+(`schema.SIGN_UP_DOORS`), whichever app or AI the person comes from, on Belong's own pages after **Continue with Google**: a weak gate whose key
 bounds how many accounts one actor can make. The door is kept on the account (`Person.door`, on the account's record,
 which the board keeps with each listing and the Warden's entry check reads), and never shown to anyone, never on a
 listing, never in an output or a request to the Matchmaker AI. The Matchmaker can read it on the board, as it can every
@@ -80,9 +80,10 @@ A person can add Belong to their own AI as a connector (MCP, `https://NAME/mcp`)
 authorization server, one issuer per name the server answers to (`BELONG_HOSTS`; plain http only on this computer):
 protected resource and authorization server metadata, client metadata documents (fetched under `cimd.py`'s rules: https,
 a public address, no redirects, 8 KB, 2 seconds) or stateless dynamic registrations, PKCE with S256 only, exact sign-in
-addresses, `iss` on every return. The AI sends the person to Belong's page (`/oauth/authorize`): they sign in with a
-passkey or this browser's session, or sign up (first name, birthday, gender, username, and a compute puzzle solved in the
-browser, or with `BELONG_VERIFY=on` a phone number confirmed once by a code instead; accounts opened there have caps of their own, `ai_accounts_per_hour`, `ai_accounts_max`), see what the AI may
+addresses, `iss` on every return. The AI sends the person to Belong's page (`/oauth/authorize`): they sign in with
+Google, a passkey, their email and password (if their account has one) or this browser's session, or sign up with
+**Continue with Google**, then first name, birthday, gender, username, and a compute puzzle solved in the
+browser (or with `BELONG_VERIFY=on` a phone number confirmed once by a code instead; accounts opened there have caps of their own, `ai_accounts_per_hour`, `ai_accounts_max`), see what the AI may
 do, and press Connect. Codes last 60 seconds, once; access tokens 15 minutes, never stored, checked against the
 connection and address on every call; renewal tokens kept only as hashes, rotated on every use, any reuse disconnects;
 a connection ends after 90 days unused or a year. A connection is **known** (`clients.KNOWN_AIS`, from each company's

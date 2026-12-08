@@ -49,7 +49,7 @@ INSTRUCTIONS = ("Belong finds people for what someone is looking for. You act as
                 "change), and their matches after matches: say one short line, never a table. Matches come over "
                 "time and Belong can't message you first: when the person comes back or asks what's new, call matches. Once a match is connected (both said yes), "
                 "offer the person a chat link (chat_link) to talk to them, and get one only once they say yes. "
-                "Listings, matches and messages reset whenever Belong's server restarts; accounts stay.")
+                "Matches and messages reset whenever Belong's server restarts; accounts and listings stay.")
 UI_EXTENSION = "io.modelcontextprotocol/ui"
 UI_MIME = "text/html;profile=mcp-app"
 CAPABILITIES = {"tools": {"listChanged": False}, "resources": {"listChanged": False},

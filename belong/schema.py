@@ -676,6 +676,90 @@ def value_to_json(value: Value):
     return value if isinstance(value, str) else list(value)
 
 
+# --------------------------------------------------------------------------------------
+# A board record as plain data (what a session of real accounts keeps across a restart: accounts.py board_events). Every
+# field written out by name, read back only with exactly those names in their own types, so a kept row can never
+# build anything else (never pickle). The Warden alone puts what is read back on a board (Warden.restore_board).
+# --------------------------------------------------------------------------------------
+
+_PERSON_PLAIN = ("id", "verified", "age_band", "created_at", "gender", "door", "held", "age_years")
+_FIELD_PLAIN = ("key", "value", "visibility", "sensitive", "compare", "steps", "required")
+_LISTING_PLAIN = ("person_id", "intent_text", "exactness", "fields", "updated_at", "version", "confirmed_shown",
+                  "owner_id", "notify_close", "notify_questions", "active", "verified_only", "holders_only", "center")
+
+
+class PlainError(ValueError):
+    """A kept record that isn't exactly a record's plain form."""
+
+
+def _need(ok, what: str) -> None:
+    if not ok:
+        raise PlainError(what)
+
+
+def _strs(value, what: str) -> tuple:
+    _need(isinstance(value, list) and all(isinstance(v, str) for v in value), what)
+    return tuple(value)
+
+
+def person_to_plain(p: Person) -> dict:
+    return {"id": p.id, "verified": p.verified, "age_band": p.age_band, "created_at": p.created_at,
+            "gender": p.gender, "door": p.door, "held": [list(h) for h in p.held], "age_years": p.age_years}
+
+
+def person_from_plain(d) -> Person:
+    _need(isinstance(d, dict) and set(d) == set(_PERSON_PLAIN), "a person's fields")
+    for k in ("id", "age_band", "created_at", "gender", "door"):
+        _need(isinstance(d[k], str), k)
+    _need(type(d["verified"]) is bool, "verified")
+    _need(d["age_years"] is None or type(d["age_years"]) is int, "age_years")
+    _need(isinstance(d["held"], list) and all(isinstance(h, list) and len(h) == 2 and isinstance(h[0], str)
+                                              and isinstance(h[1], str) for h in d["held"]), "held")
+    return Person(id=d["id"], verified=d["verified"], age_band=d["age_band"], created_at=d["created_at"],
+                  gender=d["gender"], door=d["door"], held=tuple(tuple(h) for h in d["held"]),
+                  age_years=d["age_years"])
+
+
+def listing_to_plain(listing: Listing) -> dict:
+    """Every field of a listing, hidden ones included (only ever kept on the server, never sent)."""
+    return {"person_id": listing.person_id, "intent_text": listing.intent_text, "exactness": listing.exactness,
+            "fields": [{"key": f.key, "value": f.value if isinstance(f.value, str) else list(f.value),
+                        "visibility": f.visibility, "sensitive": f.sensitive, "compare": f.compare,
+                        "steps": list(f.steps), "required": f.required} for f in listing.fields],
+            "updated_at": listing.updated_at, "version": listing.version,
+            "confirmed_shown": list(listing.confirmed_shown), "owner_id": listing.owner_id,
+            "notify_close": listing.notify_close, "notify_questions": listing.notify_questions,
+            "active": listing.active, "verified_only": listing.verified_only, "holders_only": listing.holders_only,
+            "center": list(listing.center)}
+
+
+def listing_from_plain(d) -> Listing:
+    _need(isinstance(d, dict) and set(d) == set(_LISTING_PLAIN), "a listing's fields")
+    for k in ("person_id", "intent_text", "updated_at", "owner_id", "holders_only"):
+        _need(isinstance(d[k], str), k)
+    for k in ("notify_close", "notify_questions", "active", "verified_only"):
+        _need(type(d[k]) is bool, k)
+    _need(type(d["exactness"]) in (int, float), "exactness")
+    _need(type(d["version"]) is int, "version")
+    _need(isinstance(d["center"], list) and len(d["center"]) in (0, 2)
+          and all(type(c) in (int, float) for c in d["center"]), "center")
+    _need(isinstance(d["fields"], list), "fields")
+    fields = []
+    for f in d["fields"]:
+        _need(isinstance(f, dict) and set(f) == set(_FIELD_PLAIN), "a field's parts")
+        for k in ("key", "visibility", "compare"):
+            _need(isinstance(f[k], str), k)
+        _need(type(f["sensitive"]) is bool and type(f["required"]) is bool, "a field's switches")
+        value = f["value"] if isinstance(f["value"], str) else _strs(f["value"], "a field's value")
+        fields.append(Field(key=f["key"], value=value, visibility=f["visibility"], sensitive=f["sensitive"],
+                            compare=f["compare"], steps=_strs(f["steps"], "a field's steps"), required=f["required"]))
+    return Listing(person_id=d["person_id"], intent_text=d["intent_text"], exactness=d["exactness"],
+                   fields=tuple(fields), updated_at=d["updated_at"], version=d["version"],
+                   confirmed_shown=_strs(d["confirmed_shown"], "confirmed_shown"), owner_id=d["owner_id"],
+                   notify_close=d["notify_close"], notify_questions=d["notify_questions"], active=d["active"],
+                   verified_only=d["verified_only"], holders_only=d["holders_only"], center=tuple(d["center"]))
+
+
 def field_to_json(f: Field):
     """A shown field as an introduction carries it: a built-in's value, or an open detail with
     everything needed to read it (its values, how they compare, its scale, and whether it's required)."""

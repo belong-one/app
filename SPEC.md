@@ -197,8 +197,10 @@ phone-label sessions below are the demo's.
 `python3 -m belong serve` keeps **accounts** between restarts in one SQLite database (`BELONG_DB`, else
 `out/belong.db`; folder 0700, files 0600), opened by the server alone: the first name, birthday, age band, gender, door,
 verified or not, plan, settings and any address confirmed while the message channel ran (kept as it was), with the number and identity document as
-keyed hashes, and the person's connected AIs (renewal tokens only as hashes) (`BELONG_ACCOUNT_KEY`, kept apart from the database; a local server makes `out/account.key`). Listings,
-matches, messages, Your info and the main agent's chat still start again on a restart. Each server has its own
+keyed hashes, and the person's connected AIs (renewal tokens only as hashes) (`BELONG_ACCOUNT_KEY`, kept apart from the database; a local server makes `out/account.key`). A session of real accounts
+also keeps each account's listings (live and draft, their chats and choices), Your info, the main agent's chat, today's
+usage and the Warden's daily limits on it, saved as each change happens and put back through the Warden on start
+(`Warden.restore_board`, `DemoSession._restore_people`); matches and messages still start again on a restart. Each server has its own
 database: the online server holds the only real accounts, a local one test accounts only.
 
 A sign-up signs that **browser** in: a random token in an HttpOnly, SameSite=Strict cookie per phone label (A, B,
@@ -921,8 +923,8 @@ and places also drop every accent (`schema.plain_place`). Values are stored as w
   published sensitive list, and the person sees and can hide every detail before matching starts. The rules
   agent reads self-facts only in the shared list's words (`agent.listed_details`) and already puts them on the listing
   as shown details about them on every kind; it suggests nothing for Your info. Carry-over to a new listing, suggestions and opportunities read only Your info, never a pending suggestion; nothing
-  of one reaches anyone else, the presenter's log or the Matchmaker AI. Your info lives in memory like listings, so
-  there is nothing kept for an account across a restart.
+  of one reaches anyone else, the presenter's log or the Matchmaker AI. On the server of real accounts Your info is kept
+  with the account's listings across a restart (TRUST.md #75); the demo keeps it in memory.
 - **What a person could offer** is read from their info by one fixed rule (`your_info.fit`): a word
   of what someone looks for, in some form (`agent.same_word`), grammar aside, in a value of an item
   they show that isn't sensitive and isn't where or who they are. No word list.
@@ -1428,7 +1430,7 @@ name, kinds and a fixed severity; an answers request kept is always a finding; `
   6 starts and 6 pauses an hour (making a live listing's changes live is a start; a draft save counts only as a
   save); per connection: 10 new listings a day. A full window's refusal says when to try again: in a minute, or in an
   hour.
-- **Resets.** Listings, matches and messages still reset when the server restarts; accounts and connections stay. The
+- **Resets.** Matches and messages still reset when the server restarts; accounts, listings and connections stay. The
   connector's own instructions and `account`'s note say so.
 - **Match cards (MCP Apps).** `matches`, `match` and `answer` carry `_meta.ui.resourceUri`, the address of one fixed
   card (`text/html;profile=mcp-app`, from `web/match-card.html` with the design tokens written in): `ui://belong/match-card-`

@@ -78,7 +78,8 @@ class Pair(unittest.TestCase):
         self.assertTrue(mine["listed"])
         self.assertEqual(next(i for i in mine["intros"] if i["intro_id"] == self.ma)["status"], "connected")
         self.assertEqual(self.a.data("account")["first_name"], "Odile")
-        self.assertIn("reset whenever Belong's server restarts", self.a.data("account")["note"])
+        self.assertIn("Matches and messages reset whenever Belong's server restarts; your account and listings stay.",
+                      self.a.data("account")["note"])
         self.assertTrue(self.a.data("receipts")["receipts"])
         self.assertEqual(self.a.data("questions"), {"questions": []})
 

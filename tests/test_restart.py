@@ -16,7 +16,9 @@ from pathlib import Path
 from belong import accounts, server, usernames
 from belong.accounts import AccountStore, StoreError
 from belong.demo import DemoSession
-from belong.warden import GENESIS, Clock, ReceiptLogBroken, Warden, chain_hash, verify_chain
+from belong.demo import Chat, _Slot
+from belong.warden import (APP_ENTRY_REFUSED, GENESIS, Clock, KeptStateBroken, ReceiptLogBroken, Warden, chain_hash,
+                           verify_chain)
 from tests.test_store import FACTS, NOW, lister, sign_up_sms
 
 
@@ -376,6 +378,240 @@ class ReceiptLog(Restarts):
             s.persist_accounts()
         self.assertFalse(s.keeps_session)
         self.assertEqual(store.receipt_count(), 0)
+        store.close()
+
+
+def view(s, slot) -> dict:
+    """A phone's own view, but its seat (a new random slot after every restart)."""
+    return {k: v for k, v in s.phone_state(slot).items() if k != "slot"}
+
+
+class KeptListings(Restarts):
+    """Listings and everything a person's own phone holds come back after a restart as they were (TRUST.md #75)."""
+
+    def kept_rows(self, sql, args=()):
+        db = sqlite3.connect(self.path)
+        try:
+            return db.execute(sql, args).fetchall()
+        finally:
+            db.close()
+
+    def test_a_listing_comes_back_as_it_was(self):
+        s = real_session(self.path, self.key)
+        slot, aid, lid = self.account_with_listing(s)  # live, with a hidden detail
+        with s.lock:
+            s.set_prefs(slot, lid, {"notify_close": True})
+            draft = s.new_listing(slot)  # a second listing, a draft its agent is still writing
+        s.agent_message(slot, "I'm looking for a cello teacher in Lyon", listing_id=draft)
+        with s.lock:
+            st = s.slots[slot]
+            mine, other = st.listing(lid), st.listing(draft)
+            before, board_before = view(s, slot), s.board.listing(lid)
+            changes, chat = s.board.changes, [dict(e) for e in other.chat]
+            self.assertTrue(mine.has_profile and mine.prefs["notify_close"])
+        again = self.restart(s)
+        with again.lock:
+            found = again.seats[aid]
+            st = again.slots[found]
+            self.assertNotEqual(found, slot)  # a new seat, as ever
+            self.assertEqual(view(again, found), before)  # everything its phone showed, as it was
+            self.assertEqual([x.id for x in st.listings], [lid, draft])
+            self.assertEqual(again.board.listing(lid), board_before)  # the same version, hidden detail and all
+            self.assertEqual(again.board.listing(lid).hidden(), {"employer": "Quillmoor Ltd"})
+            self.assertEqual(again.board.changes, changes)  # every change number as it was (outputs are read by them)
+            self.assertNotIn(draft, again.board)  # a draft stays a draft
+            back = st.listing(draft)
+            self.assertEqual(([dict(e) for e in back.chat], back.draft), (chat, other.draft))
+            self.assertEqual((st.listing(lid).prefs["notify_close"], st.listing(lid).has_profile), (True, True))
+            self.assertFalse(back.agent_busy)
+            self.assertTrue(again._leak_report()["ok"])
+            # A restored listing goes on as any other: its next update is checked and goes live.
+            again.set_prefs(found, lid, {"notify_close": False})
+            self.assertFalse(again.board.listing(lid).notify_close)
+        again.store.close()
+
+    def test_chats_main_chat_and_your_info_come_back_with_their_order(self):
+        s = real_session(self.path, self.key)
+        slot, aid, lid = self.account_with_listing(s)
+        s.agent_message(slot, "Make it about kites in Lyon", listing_id=lid)
+        s.main_message(slot, "Show my listings")
+        s.info_message(slot, "I live in Lyon, France")
+        with s.lock:
+            st = s.slots[slot]
+            chats = {name: ([dict(e) for e in getattr(st, name)], getattr(st, name).seqs())
+                     for name in ("main_chat", "info_chat")}
+            listing_chat = ([dict(e) for e in st.listing(lid).chat], st.listing(lid).chat.seqs())
+            info, conversation = list(st.info), list(st.main_conversation)
+            self.assertTrue(info, "the rules agent kept something for their info")
+        again = self.restart(s)
+        with again.lock:
+            st = again.slots[again.seats[aid]]
+            for name, kept in chats.items():
+                self.assertEqual(([dict(e) for e in getattr(st, name)], getattr(st, name).seqs()), kept, name)
+            self.assertEqual(([dict(e) for e in st.listing(lid).chat], st.listing(lid).chat.seqs()), listing_chat)
+            self.assertEqual((st.info, st.main_conversation), (info, conversation))
+            newest = max(chats["main_chat"][1] + listing_chat[1] + chats["info_chat"][1])
+            st.main_chat.append({"from": "agent", "text": "Still here."})
+            self.assertGreater(st.main_chat.seqs()[-1], newest)  # said after everything kept
+        again.store.close()
+
+    def test_a_kept_main_chat_entry_passes_the_wardens_rule_again(self):
+        s = real_session(self.path, self.key)
+        slot, aid, lid = self.account_with_listing(s)
+        s.store.close()
+        db = sqlite3.connect(self.path)
+        body = json.loads(db.execute("SELECT body FROM account_state WHERE account_id=?", (aid,)).fetchone()[0])
+        body["main_chat"]["entries"].append({"from": "agent", "text": "planted", "cards": [{"kind": 5}]})
+        body["main_chat"]["seqs"].append(body["main_chat"]["seqs"][-1] + 1)
+        db.execute("UPDATE account_state SET body=? WHERE account_id=?", (json.dumps(body), aid))
+        db.commit()
+        db.close()
+        with redirect_stderr(io.StringIO()):
+            again = real_session(self.path, self.key)
+        with again.lock:
+            last = again.slots[again.seats[aid]].main_chat[-1]
+            self.assertEqual(last, {"from": "agent", "text": APP_ENTRY_REFUSED})  # the fixed line, never the entry
+        again.store.close()
+
+    def test_settings_usage_and_the_update_limit_survive(self):
+        s = real_session(self.path, self.key)
+        slot, aid, lid = self.account_with_listing(s)
+        with s.lock:
+            st = s.slots[slot]
+            s.set_settings(slot, {"always_close": True})
+            s._charge(st, 1234, st.main_chat)
+            accepted = 0
+            for n in range(20):  # updates until the Warden's daily limit for the listing refuses one
+                s.submit(slot, {"intent_text": f"Looking for a kite owner in Lyon, take {n}.", "exactness": 0.6,
+                                "fields": [{"key": f.key, "value": f.value, "visibility": f.visibility}
+                                           for f in s.board.listing(lid).fields]}, lid)
+                if not st.listing(lid).entry["accepted"]:
+                    break
+                accepted += 1
+            self.assertIn("too many listing updates today", st.listing(lid).entry["problems"])
+            used, version = st.used, s.board.listing(lid).version
+        again = self.restart(s)
+        with again.lock:
+            found = again.seats[aid]
+            st = again.slots[found]
+            self.assertEqual((st.settings["always_close"], st.used, st.usage_day), (True, used, s._real_now()[:10]))
+            again.submit(found, {"intent_text": "Looking for a kite owner in Lyon, once more.", "exactness": 0.6,
+                                 "fields": [{"key": f.key, "value": f.value, "visibility": f.visibility}
+                                            for f in again.board.listing(lid).fields]}, lid)
+            self.assertFalse(st.listing(lid).entry["accepted"])  # a restart never gives a fresh day
+            self.assertIn("too many listing updates today", st.listing(lid).entry["problems"])
+            self.assertEqual(again.board.listing(lid).version, version)
+        again.store.close()
+
+    def test_a_deleted_account_leaves_no_row_and_comes_back_as_nothing(self):
+        s = real_session(self.path, self.key)
+        slot, aid, lid = self.account_with_listing(s)
+        other_slot, other, other_lid = self.account_with_listing(s, "+15550101", "Bea")
+        with s.lock:
+            s.delete_account(slot)
+            s.persist_accounts()
+        for table in ("board_events", "account_state", "listing_state"):
+            self.assertEqual(self.kept_rows(f"SELECT * FROM {table} WHERE account_id=?", (aid,)), [], table)
+        self.assertEqual(self.kept_rows("SELECT listing_id FROM listing_state"), [(other_lid,)])
+        again = self.restart(s)
+        with again.lock:
+            self.assertNotIn(aid, again.seats)
+            self.assertFalse(again.board.ever_held(lid))  # nothing of it on the board, not even its history
+            self.assertIn(other_lid, again.board)
+            self.assertEqual([x.id for x in again.slots[again.seats[other]].listings], [other_lid])
+            self.assertTrue(again._leak_report()["ok"])
+        again.store.close()
+
+    def test_a_deleted_listing_stays_deleted(self):
+        s = real_session(self.path, self.key)
+        slot, aid, lid = self.account_with_listing(s)
+        with s.lock:
+            s.delete_listing(slot, lid)
+            s.persist_accounts()
+        self.assertEqual(self.kept_rows("SELECT * FROM listing_state WHERE listing_id=?", (lid,)), [])
+        again = self.restart(s)
+        with again.lock:
+            self.assertEqual(again.slots[again.seats[aid]].listings, [])
+            self.assertTrue(again.board.withdrawn(lid))  # its id never used again
+        again.store.close()
+
+    def test_a_kept_board_row_out_of_shape_or_place_stops_the_server(self):
+        s = real_session(self.path, self.key)
+        slot, aid, lid = self.account_with_listing(s)
+        _, bea, _ = self.account_with_listing(s, "+15550101", "Bea")
+        s.store.close()
+        good = self.kept_rows("SELECT change, body FROM board_events WHERE kind='put' AND account_id=?", (aid,))[0]
+        for name, sql, args in (
+                ("a field of another type", "UPDATE board_events SET body=? WHERE change=?",
+                 (good[1].replace('"version": 1', '"version": "1"'), good[0])),
+                ("a listing kept under another account", "UPDATE board_events SET account_id=? WHERE change=?",
+                 (bea, good[0])),
+                ("an extra field", "UPDATE board_events SET body=? WHERE change=?",
+                 (json.dumps({**json.loads(good[1]), "more": 1}), good[0]))):
+            with self.subTest(name):
+                db = sqlite3.connect(self.path)
+                db.execute("SAVEPOINT x")
+                db.execute(sql, args)
+                db.commit()
+                store = AccountStore(self.path)
+                try:
+                    with self.assertRaises(KeptStateBroken):
+                        DemoSession(seed=7, people=0, real=True, verify=True, agent=None, store=store,
+                                    account_key=self.key)
+                finally:
+                    store.close()
+                db.execute("UPDATE board_events SET account_id=?, body=? WHERE change=?", (aid, good[1], good[0]))
+                db.commit()
+                db.close()
+        again = real_session(self.path, self.key)  # put right: it starts
+        self.assertIn(lid, again.board)
+        again.store.close()
+
+    def test_test_people_are_never_kept_and_come_back_from_their_spec(self):
+        s = real_session(self.path, self.key)
+        slot, aid, lid = self.account_with_listing(s)
+        spec = [{"name": "Sam Fuchsia", "gender": "man", "birthday": "1990-04-02", "listing": {
+            "intent_text": "Looking for a kite repairer in Lyon.", "exactness": 0.6, "fields": [
+                {"key": k, "value": v, "visibility": "shown"} for k, v in
+                {"first_name": "Sam", "country": "France", "city": "Lyon", "seeking": "a kite repairer",
+                 "offering": "a kite"}.items()]}}]
+        with s.lock:
+            self.assertEqual(s.add_test_people(spec)[0], 1)
+            s.persist_accounts()
+        self.assertEqual(self.kept_rows("SELECT * FROM board_events WHERE subject LIKE 'test%'"), [])
+        again = self.restart(s)
+        with again.lock:
+            self.assertNotIn("test1", again.board)
+            again.add_test_people(spec)  # as the server does after opening the accounts
+            self.assertIn("test1", again.board)
+            self.assertIn(lid, again.board)
+            self.assertGreater(again.board.events()[-1][0], max(c for c, *_ in again.store.kept()["board_events"]))
+        again.store.close()
+
+    def test_a_clean_stop_keeps_what_changed_since_the_last_save(self):
+        s = real_session(self.path, self.key)
+        slot, aid, lid = self.account_with_listing(s)
+        with s.lock:
+            s.slots[slot].main_chat.append({"from": "agent", "text": "Said just before the stop."})  # not saved yet
+        server.stop_cleanly(s)  # what serve() does on SIGTERM (every deploy) or Ctrl+C
+        with self.assertRaises(Exception):
+            s.store.count()  # closed
+        again = real_session(self.path, self.key)
+        with again.lock:
+            self.assertEqual(again.slots[again.seats[aid]].main_chat[-1]["text"], "Said just before the stop.")
+        again.store.close()
+
+    def test_only_a_session_of_real_accounts_keeps_listings(self):
+        store = AccountStore(self.path)
+        s = DemoSession(seed=7, agent=None, store=store, account_key=self.key)  # the demo's own, over a store
+        s.run_inline = True
+        with s.lock:
+            slot, aid = sign_up_sms(s)
+            s.store.new_session(aid, s._real_now())
+            lister(s, slot, "Odile", "a kite repairer", "a kite owner")
+            s.persist_accounts()
+        for table in ("board_events", "account_state", "listing_state"):
+            self.assertEqual(self.kept_rows(f"SELECT * FROM {table}"), [], table)
         store.close()
 
 

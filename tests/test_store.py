@@ -282,7 +282,9 @@ class OnDisk(unittest.TestCase):
         self.assertNotEqual(found.slot, slot)  # a new seat each time
         self.assertEqual((st.name, st.plan, st.person.verified, st.settings["always_close"]),
                          ("Odile", "monthly", True, True))
-        self.assertEqual(st.listings, [])  # listings start again
+        # The demo's own session over a store keeps the account alone (only real accounts' keep their listings:
+        # DemoSession.keeps_session, tests/test_restart.py), so its listings start again.
+        self.assertEqual(st.listings, [])
         self.assertEqual(again.phone_state(found.slot)["account"], True)
         again.store.close()
 

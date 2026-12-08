@@ -100,7 +100,7 @@ from . import (accounts, agent, badge_review, badges as badges_module, banned, m
 from .agent_llm import (ACCOUNT_KEYS, about_me_line, EDIT_UNSAVED_NOTE, KEPT_IDEALLY, SINGLED_OUT_NOTE, AgentUnavailable, ClaudeAgent, build_draft,
                         description_save_problems, detail_save_problems, edit_message, edit_note, listed_name_problems,
                         read_exactness)
-from .accounts import Challenges, KeyMismatch, StoreError, TooSoon, UsernameTaken
+from .accounts import KeyMismatch, StoreError, TooSoon, UsernameTaken
 from .badges import (BadgeBook, BadgeError, seed_key as badge_seed_key, seeded_held, seeded_token, shown_code,
                      token as badge_token)
 from .agent_openai import OpenAIAgent
@@ -176,9 +176,8 @@ DELETED_NOTE = "This person deleted their account."
 # holders-only listing at work. Most of its holders are simulated people.
 # Who may issue badges while the ID check is off (badge_issuer): Monthly, paid through Stripe, stands in for it.
 ISSUER_PLAN = "Badges can be issued from an account on Monthly."
-# Why an issuer can't take off its last way back in (badges_keep_reach).
-ISSUER_REACH = ("You issue badges, so this account needs another way back in to keep them, such as a passkey or a "
-                "password. Add one first, or end your badges on the badge dashboard.")
+# Why an account Google doesn't sign in to can't issue badges (badge_issuer): nothing would keep it once its sessions end.
+ISSUER_REACH = "Only an account you sign in to with Google can issue badges."
 DEMO_BADGE = {"name": "Demo members", "issuer_name": "Demo issuer", "label": "Presenter",
               "description": "A badge for showing holders-only listings in the demo. Most of its holders are simulated "
                              "people."}
@@ -1175,9 +1174,6 @@ class DemoSession:
         # told, because what they write to that person passes through the assistant's provider.
         self.assistant_slots: set = set()
         self.run_inline = False  # tests: run agent work directly instead of on a thread
-        # Passkey challenges and fresh confirmations (accounts.Challenges): in memory only, kept across resets (they
-        # are bound to browsers and sessions, not to seats).
-        self.challenges = Challenges()
         # The ID check and payments through Stripe's sandbox (payments.Payments), when the server runs with Stripe keys
         # (server.serve alone sets it); None: both simulated, as before. Kept across resets.
         self.payments = None
@@ -3653,7 +3649,7 @@ class DemoSession:
         return written
 
     def delete_account(self, slot: str) -> None:
-        """Delete this phone's account (lock held): its row, sessions, passkeys, payment rows and its AIs' connections
+        """Delete this phone's account (lock held): its row, sessions, payment rows and its AIs' connections
         from the store at once (so their next call fails), and in the same step what Stripe is still owed for it queued
         (accounts.AccountStore.delete; payments.Payments.sweep does it, off the lock); every listing off the board
         through the Warden (a listing_withdrawn receipt each, in the public log); its number free again and its
@@ -3676,8 +3672,6 @@ class DemoSession:
                 self.persona_typing.discard(intro_id)
         receipts = self._receipts_since(start)
         self.doors.unbind(st.door_key, st.id_key)
-        if account_id is not None:
-            self.challenges.forget(account_id=account_id)  # its passkey challenges and confirmations
         st.deleted = True
         del self.slots[slot]
         self.seats.pop(account_id, None)
@@ -3699,18 +3693,8 @@ class DemoSession:
         row = self.store.get(account_id)
         self._forget_badges(account_id)
         self.store.delete(account_id, self._real_now(), usernames.HOLD_DAYS)
-        self.challenges.forget(account_id=account_id)
         if row is not None:
             self.doors.unbind(row["door_key"], row["id_key"])
-
-    def passkey_noted(self, slot: str, added: bool) -> None:
-        """A line in the account's main chat each time a passkey is added or removed, with the day (lock held)."""
-        st = self.slots.get(slot)
-        if st is None or st.person is None:
-            return
-        day = datetime.fromisoformat(self._real_now().rstrip("Z"))
-        when = f"{day.day} {day.strftime('%b')}"
-        st.main_chat.append({"from": "agent", "text": f"A passkey was {'added' if added else 'removed'} on {when}."})
 
     # -- the person's own AIs (oauth.py; SPEC §2, "Your own AI"; TRUST.md #110 to #115) ------------------------------
     # Every output of a connection goes through a Warden exit first and is kept in ai_replies for the leak audit (A19).
@@ -4094,8 +4078,8 @@ class DemoSession:
             st.main_chat.append({"from": "agent", "text": f"Your username changed on {self._day_words()}."})
 
     def release(self, account_id: str) -> bool:
-        """After a sign-out: an account nobody can sign back into (no live session, no passkey, no password or Google, no
-        live connection of an AI) is deleted. Whether it was. Lock held."""
+        """After a sign-out: an account nobody can sign back into (no live session, no Google, no live connection of an
+        AI) is deleted. Whether it was. Lock held."""
         n = self.plan_numbers
         if self.store is None or self.store.reachable(account_id, self._real_now(), n["session_days"],
                                                       n["session_max_days"], self._host_names()):
@@ -4734,8 +4718,8 @@ class DemoSession:
 
     def badge_issuer(self, account_id: str) -> None:
         """Can this kept account issue badges: Verified (the ID check), or on Monthly while the ID check is off
-        (switches.py), and reachable by a passkey, a password or Google, so its badges can't
-        end because nobody can sign back into it (DemoError with what to do, else)."""
+        (switches.py), and signed in to with Google, so its badges can't end because nobody can sign back into it
+        (DemoError with what to do, else)."""
         row = self.store.get(account_id) if self.store is not None else None
         if row is None:
             raise DemoError("Sign in on your phone first.")
@@ -4746,22 +4730,10 @@ class DemoSession:
             # accountable person behind a badge (one an earlier ID check verified still counts).
             raise DemoError(ISSUER_PLAN)
         facts = self.store.login_facts(account_id) or {}
-        if not (self.store.passkeys_of(account_id) or facts.get("password_set") or facts.get("google")):
-            # The ways back in that keep an account from being deleted as one nobody can sign back into
-            # (AccountStore.purge): a passkey, a password or Google. An address confirmed while the message channel
-            # ran signs nobody in, so it is none.
-            raise DemoError("Add a passkey or a password first, so your badges can't end by accident.")
-
-    def badges_keep_reach(self, account_id, passkeys_after: int) -> None:
-        """An account that issues a live badge keeps a way back in, a passkey, a password or Google, so its holders'
-        badges never end because its last one was taken off (an account nobody can sign back into is deleted, and its
-        badges end with it). DemoError when this change would leave it with none."""
-        if account_id is None or self.store is None or passkeys_after > 0:
-            return
-        facts = self.store.login_facts(account_id) or {}
-        if facts.get("password_set") or facts.get("google"):
-            return  # a password or Google still signs it in
-        if self.badges.issues_live(account_id):
+        if not facts.get("google"):
+            # The one way back in that keeps an account from being deleted as one nobody can sign back into
+            # (AccountStore.purge) once its sessions end: Google. Google can't be taken off an account, so an issuer
+            # keeps it for good.
             raise DemoError(ISSUER_REACH)
 
     def badge_dashboard(self, account_id: str) -> dict:

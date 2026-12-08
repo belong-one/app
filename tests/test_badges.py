@@ -1098,9 +1098,9 @@ class Dashboard(Site):
                 s.badge_dashboard(s.account_of[slot])
             s.get_verified(slot)
             s.persist_accounts()
-            with self.assertRaisesRegex(DemoError, "Add a passkey or a password first"):
+            with self.assertRaisesRegex(DemoError, re.escape(server_demo.ISSUER_REACH)):
                 s.badge_dashboard(s.account_of[slot])
-            s.store.add_passkey(s.account_of[slot], "cred", b"k", 1, -8, 0, "Phone", "2026-11-15")
+            s.store.set_google(s.account_of[slot], "ab" * 32)
             self.assertEqual(s.badge_dashboard(s.account_of[slot]), {"badges": []})
         finally:
             s.store.close()
@@ -1174,9 +1174,10 @@ def _sms_account(s, name: str, n: int = 1) -> str:
 
 
 class IssuerReach(unittest.TestCase):
-    """An account issuing live badges keeps a way back in (DemoSession.badges_keep_reach, which /me/passkey/remove calls;
-    TRUST.md #85): an account a password or Google signs in to always has one, so this is for one that only a passkey
-    reaches. An address confirmed while the message channel ran signs nobody in, so it is never a way back in."""
+    """Only an account Google signs in to issues badges (DemoSession.badge_issuer; TRUST.md #85): Google can't be taken
+    off an account, so an issuer keeps its way back in for good. A password or passkey from before signing in became
+    Google only, and an address confirmed while the message channel ran, sign nobody in, so they are never a way back
+    in."""
 
     def setUp(self):
         self.s = DemoSession(seed=7, agent=None, people=30, store=AccountStore(":memory:"), account_key=KEY)
@@ -1194,16 +1195,17 @@ class IssuerReach(unittest.TestCase):
                                                  "description": "Members of one studio.",
                                                  "issuer_name": "Kiln Club Ltd"}, "http://localhost")["number"]
 
-    def test_an_issuer_cant_remove_its_last_passkey(self):
+    def test_an_issuer_signs_in_with_google_and_keeps_it(self):
         s = self.s
-        s.store.add_passkey(self.account, "cred", b"k", 1, -8, 0, "Phone", "2026-11-15")
-        self.create()
+        s.store._write("UPDATE accounts SET password_hash='scrypt$15$8$1$s$h' WHERE id=?", (self.account,))
         with self.assertRaisesRegex(DemoError, re.escape(server_demo.ISSUER_REACH)):
-            s.badges_keep_reach(self.account, 0)  # what removing its one passkey would leave
-        s.badges_keep_reach(self.account, 1)  # another passkey left: fine
+            s.badge_issuer(self.account)  # an old password is no way back in
+        s.store.set_google(self.account, "ab" * 32)
+        self.create()
         s.store.end_all(self.account)
-        self.assertFalse(s.release(self.account))  # signed out everywhere, it stays: its passkey is a way back in
+        self.assertFalse(s.release(self.account))  # signed out everywhere, it stays: Google is a way back in
         self.assertTrue(s.badges.issues_live(self.account))
+        self.assertFalse(hasattr(s, "badges_keep_reach"))  # nothing takes Google off, so nothing to guard
 
     def test_an_address_kept_from_the_message_channel_is_no_way_back_in(self):
         """Nothing signs in with an address confirmed while the message channel ran, so it neither opens the badge
@@ -1212,7 +1214,7 @@ class IssuerReach(unittest.TestCase):
         s.slots[self.slot].kept_channel = ("odile@example.org", True, False)
         s.persist_accounts()
         self.assertEqual(s.store.get(self.account)["channel_address"], "odile@example.org")
-        with self.assertRaisesRegex(DemoError, "Add a passkey or a password first"):
+        with self.assertRaisesRegex(DemoError, re.escape(server_demo.ISSUER_REACH)):
             s.badge_issuer(self.account)
         s.store.end_all(self.account)
         self.assertFalse(s.store.reachable(self.account, s._real_now(), 30, 180))

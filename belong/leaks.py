@@ -3829,9 +3829,8 @@ def stripe_kept_problems(stripe: dict) -> list:
 # A23 to A25: the account site (its own copies of the shapes; nothing from the Warden, server or demo).
 # --------------------------------------------------------------------------------------
 
-_PAGE_KEYS = frozenset({"first_name", "username", "username_next_change", "login_email", "password_set", "password_on",
-                        "google", "google_on", "passkeys", "passkeys_here", "connected_ais", "connector", "plan", "usage",
-                        "prices", "badges", "pay"})
+_PAGE_KEYS = frozenset({"first_name", "username", "username_next_change", "login_email", "google", "google_on",
+                        "connected_ais", "connector", "plan", "usage", "prices", "badges", "pay"})
 _PAGE_NEVER = (("an account id or keyed hash", re.compile(r"[0-9a-f]{32,}")), ("a password hash", re.compile(r"scrypt\$")))
 
 

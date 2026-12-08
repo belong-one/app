@@ -116,7 +116,7 @@ class Hosts(Site):
         b = Browser(self.port, host="evil.example")
         self.assertEqual(b.get("/me/state")[0], 421)
         self.assertEqual(b.get("/")[0], 421)
-        self.assertEqual(b.post("/auth/signin", {})[0], 421)
+        self.assertEqual(b.post("/auth/signup", {})[0], 421)
         self.assertEqual(b.post("/me/do/new_listing", {})[0], 421)
         with mock.patch.dict(os.environ, {"BELONG_HOSTS": "belong.example.org"}):
             self.assertEqual(Browser(self.port, host="belong.example.org").get("/auth/whoami")[0], 200)
@@ -126,8 +126,8 @@ class Hosts(Site):
         with mock.patch.dict(os.environ, {"BELONG_HOSTS": "192.168.1.20"}):
             own = f"http://192.168.1.20:{self.port}"
             b = Browser(self.port, host=f"192.168.1.20:{self.port}", headers={"Origin": own})
-            status, out = b.post("/auth/puzzle", {"for": "signup"}, headers={"Sec-Fetch-Site": "same-origin"})
-            self.assertEqual(status, 200, out)
+            status, out = b.post("/auth/pending", {}, headers={"Sec-Fetch-Site": "same-origin"})
+            self.assertEqual((status, out), (200, {"pending": False}))
             _, status, out = self.sign_up(b)
             self.assertEqual(status, 200, out)
             self.assertEqual(b.get("/me/state")[1]["account"]["first_name"], "Ada")
@@ -148,7 +148,7 @@ class Hosts(Site):
             self.assertEqual(me.post("/me/do/new_listing", {}, headers=headers)[0], 403, headers)
         evil = Browser(self.port, host=f"localhost:{self.port}", headers={"Origin": "https://evil.example"})
         evil.jar = dict(b.jar)
-        for path in ("/me/do/new_listing", "/me/name", "/auth/signin"):
+        for path in ("/me/do/new_listing", "/me/name", "/auth/signup"):
             self.assertEqual(evil.post(path, {}, headers={"Sec-Fetch-Site": "cross-site"})[0], 403, path)
         for jar in (b.jar, {}):  # no Origin and no Sec-Fetch-Site: refused, cookie or not
             self.assertEqual(self._raw_post("/me/do/new_listing", jar), 403)
@@ -251,7 +251,7 @@ class Sessions(Site):
         self.assertEqual((status, out["account"]), (200, None))
         self.assertNotIn("belong_id", me.jar)
         self.assertIsNone(self.store.session(token, self.app._real_now(), 30, 180)[0])
-        self.assertIsNotNone(self.store.get(aid))  # it has a password: a way back in, so it stays
+        self.assertIsNotNone(self.store.get(aid))  # Google signs it in: a way back in, so it stays
         self.assertEqual(self.page(b.jar).get("/me/state")[0], 401)
 
     def test_log_out_everywhere(self):
@@ -263,7 +263,7 @@ class Sessions(Site):
         self.assertEqual(one.post("/me/logout_all", {})[0], 200)
         self.assertEqual(two.get("/me/state")[0], 401)
         self.assertEqual(self.page(elsewhere.jar).get("/me/state")[0], 401)
-        self.assertIsNotNone(self.store.get(aid))  # it has a password: a way back in, so it stays
+        self.assertIsNotNone(self.store.get(aid))  # Google signs it in: a way back in, so it stays
 
     def test_delete_account_over_http(self):
         b, *_ = self.sign_up()
@@ -277,7 +277,7 @@ class Sessions(Site):
         self.assertEqual(self.store.count(), 0)
         self.assertNotIn("belong_id", me.jar)
 
-    def test_delete_needs_a_fresh_sign_in_or_a_passkey_confirmation(self):
+    def test_delete_needs_a_fresh_sign_in(self):
         b, *_ = self.sign_up()
         me = self.page(b.jar)
         aid = self.store.session(b.jar["belong_id"], self.app._real_now(), 30, 180)[0]
@@ -331,22 +331,23 @@ class Admin(Site):
         self.assertIsInstance(out["matching"], dict)  # how matching is doing (test_plans.AdminMatching checks what it holds)
 
 
-class PasskeysOff(Site):
-    """Without the cryptography package the server runs, and every passkey route says passkeys aren't available."""
+class NoOldWaysIn(Site):
+    """Signing in is Google only: the website's menu is told nothing about passkeys, and the routes that took a
+    password or a passkey answer a plain "not found" (never a server error), signed in or not."""
 
-    def test_without_the_package_every_endpoint_says_so(self):
-        from belong import passkeys
+    def test_removed_routes_answer_not_found(self):
+        self.assertNotIn("passkeys", self.site().get("/auth/whoami")[1])
         b, *_ = self.sign_up()
         me = self.page(b.jar)
-        with mock.patch.object(passkeys, "_crypto", False):
-            for name in ("register/options", "register/finish", "confirm/options", "confirm/finish", "remove"):
-                status, out = me.post(f"/me/passkey/{name}", {})
-                self.assertEqual((status, out["error"]), (503, server.PASSKEYS_OFF), name)
-            for name in ("options", "finish"):
-                status, out = self.site().post(f"/auth/passkey/{name}", {})
-                self.assertEqual((status, out["error"]), (503, server.PASSKEYS_OFF), name)
-            self.assertFalse(self.site().get("/auth/whoami")[1]["passkeys"])
-            self.assertFalse(me.get("/me/state")[1]["account"]["passkeys_here"])
+        for path in ("/auth/signin", "/auth/passkey/options", "/auth/passkey/finish"):
+            for who in (self.site(), Browser(self.port, host=f"localhost:{self.port}",
+                                             headers={"Origin": "http://localhost:8100",
+                                                      "Sec-Fetch-Site": "same-site"})):
+                self.assertEqual(who.post(path, {"email": "ada@example.org", "password": "x" * 12})[0], 404, path)
+        for name in ("password", "passkey/register/options", "passkey/register/finish", "passkey/confirm/options",
+                     "passkey/confirm/finish", "passkey/remove"):
+            self.assertEqual(me.post(f"/me/{name}", {})[0], 404, name)
+        self.assertEqual(me.get("/me/state")[0], 200)  # still signed in
 
 
 def _kept_session():

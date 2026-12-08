@@ -226,8 +226,11 @@ class TheSignInPageUsesTheAccountSite(unittest.TestCase):
     def test_it_calls_only_the_account_sites_sign_in_routes(self):
         page = (OUT / "signin.html").read_text(encoding="utf-8")
         called = set(re.findall(r'call\("(/[a-z/_]+)"', page))
-        self.assertEqual(called, {"/auth/whoami", "/auth/pending", "/auth/passkey/options", "/auth/passkey/finish",
-                                  "/auth/puzzle", "/auth/signin", "/auth/sms_start", "/auth/signup"})
+        self.assertEqual(called, {"/auth/whoami", "/auth/pending", "/auth/puzzle", "/auth/sms_start", "/auth/signup"})
+        # Signing in is Google only: no email and password, no passkey.
+        # (The pre-launch gate's own password field is the site's, outside <main>.)
+        main = page[page.index('<main class="signin">'):]
+        self.assertNotRegex(main, r'type="(?:email|password)"|passkey|/auth/signin')
         # (sms_start only where the page has a phone number field, which is there only with text messages on.)
         self.assertIn('credentials: "include"', page)
         own = (SITE / "signin.html").read_text(encoding="utf-8")  # its own script (the pre-launch gate is shared)
@@ -256,13 +259,13 @@ class TheSignInPageUsesTheAccountSite(unittest.TestCase):
         self.assertIn("location.replace(AFTER)", page)
 
     def test_what_the_server_turns_off_stays_hidden(self):
-        """Google and passkeys start hidden and show only when /auth/whoami says they're on; a component's own display
-        (.btn's inline-flex) must not undo hidden, and with neither on, no empty box or lone "or" sits above the form."""
+        """Google starts hidden and shows only when /auth/whoami says it is on; a component's own display (.btn's
+        inline-flex) must not undo hidden, and without it the page says signing in isn't available."""
         own = (SITE / "signin.html").read_text(encoding="utf-8")
         self.assertRegex(own, r"\[hidden\]\s*\{\s*display:\s*none\s*!important;?\s*\}")
-        self.assertIn('id="in-others" hidden', own)
-        self.assertIn('id="in-or" hidden', own)
-        self.assertIn('$("in-others").hidden = $("in-or").hidden = !(me.google || !$("in-passkey").hidden);', own)
+        self.assertIn('class="btn secondary block google" hidden', own)
+        self.assertIn('id="off" role="alert" hidden', own)
+        self.assertIn('$("off").hidden = !!me.google;', own)
 
     def test_no_page_links_an_account_page_here(self):
         for page in pages():

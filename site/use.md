@@ -24,8 +24,8 @@ https://app.belong.one/mcp
   URL and OAuth as its authentication.
 - **Any other AI** that supports remote MCP servers with OAuth adds the same URL.
 
-Connecting sends you to Belong's own page: sign in, or sign up there with Google, see what the AI may do, and press
-Connect. The AI never sees a password, passkey<!--#verify-->, phone number<!--#/verify--> or code. It can then do for your account
+Connecting sends you to Belong's own page: sign in or sign up there with Google, see what the AI may do, and press
+Connect. The AI never sees your Google sign-in<!--#verify-->, phone number<!--#/verify--> or code. It can then do for your account
 exactly what the Belong app can, and no more. Disconnect it any time from your account, under Connected
 AIs.
 

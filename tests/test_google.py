@@ -79,7 +79,7 @@ class OverHttp(Site):
         self.assertEqual((posted["grant_type"], posted["client_id"]), ("authorization_code", CLIENT))
         self.assertIn("code_verifier", posted)
         page = self.page(site.jar).get("/me/state")[1]["account"]
-        self.assertEqual((page["google"], page["login_email"], page["password_set"]), (True, "ada@example.org", False))
+        self.assertEqual((page["google"], page["login_email"]), (True, "ada@example.org"))
         dump = "\n".join(self.store._db.iterdump())
         for never in (self.google.sub, "ya29", "s3cret"):
             self.assertNotIn(never, dump)
@@ -90,8 +90,9 @@ class OverHttp(Site):
         self.assertEqual(self.store.count(), 1)
 
     def test_someone_elses_typed_address_is_neither_linked_nor_refused(self):
-        # Eve's Google gave no verified address; she typed Ada's when she added a password on her account page.
-        _, status, _ = self.sign_up(b=self.site(), email=None, name="Eve", password=None)
+        # Eve's Google gave no verified address; her account holds Ada's as its sign-in address, typed with a password
+        # before sign-in became Google only.
+        _, status, _ = self.sign_up(b=self.site(), email=None, name="Eve")
         self.assertEqual(status, 200)
         eve = self.store._db.execute("SELECT id FROM accounts").fetchone()[0]
         self.store.set_login(eve, "ada@example.org", signin.login_key(self.app._account_key, "ada@example.org"))

@@ -26,7 +26,7 @@ class DeployFiles(unittest.TestCase):
 
     def test_setup_makes_the_key_once_and_keeps_the_database_apart(self):
         setup = (DEPLOY / "setup.sh").read_text()
-        self.assertIn("python3-cryptography", setup)
+        self.assertNotIn("cryptography", setup)  # signing in is Google only: no passkey signatures to check
         self.assertIn("install -d -m 700 -o belong -g belong /var/lib/belong", setup)
         self.assertIn("if [ ! -f /etc/belong/env ]; then", setup)  # never replaced once made
         self.assertIn("BELONG_DB=/var/lib/belong/belong.db", setup)

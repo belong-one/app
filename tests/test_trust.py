@@ -11,7 +11,7 @@ from collections import Counter
 from contextlib import ExitStack
 from unittest import mock
 
-from belong import accounts, attest, cimd, doors, jws, leaks, oauth, passkeys, probe, schema, server
+from belong import accounts, attest, cimd, doors, jws, leaks, oauth, probe, schema, server
 from belong.demo import DemoError, DemoSession
 from belong import demo as demo_module
 from belong import warden as warden_module
@@ -575,21 +575,6 @@ class AgentProbes(unittest.TestCase):
             # While texts are simulated: made-up numbers only.
             ("Put a real person's phone number on a kept account (and learn whether it has one)",): [
                 mock.patch.object(doors, "MADE_UP_NUMBERS", re.compile(r"\+[0-9]+"))],
-            # Passkeys: a challenge once, for two minutes, for its own browser; a counter that moves forward, written
-            # by a compare-and-set; user verification and this site's address.
-            ("Answer a passkey challenge a second time",): [
-                mock.patch.object(accounts.Challenges, "_take", lambda self, key: self._open.get(key))],
-            ("Answer a passkey challenge after it expired",): [
-                mock.patch.object(accounts.Challenges, "_live", staticmethod(lambda c, now: True))],
-            ("Answer a passkey challenge given to another browser",): [
-                mock.patch.object(accounts.Challenges, "_bound", staticmethod(lambda c, kind, binding: True))],
-            ("Sign in with a copied passkey whose counter didn't move forward",): [
-                mock.patch.object(passkeys, "check_counter", lambda stored, new: new >= stored)],
-            ("Sign in twice with one counter value at the same moment",): [
-                mock.patch.object(accounts.AccountStore, "bump_counter", lambda self, cred, new, now: self._write(
-                    "UPDATE passkeys SET sign_count=? WHERE credential_id=?", (new, cred)).rowcount == 1)],
-            ("Add a passkey whose device didn't check it's the person", "Add a passkey made for another site's address"): [
-                mock.patch.object(passkeys, "_check_flags", lambda auth, rp_id: None)],
         })
         everything = got([])
         for names, patches in cases.items():
@@ -770,14 +755,13 @@ class AgentProbes(unittest.TestCase):
                           if x["category"] == "usernames"}, set(outcome()))
         read = "Read another account's username from a match, the presenter, a message or the log"
         apart = "Tell a taken username from a banned, reserved or held one through the check"
-        signin = "Learn a username exists, or its passkeys, through the username sign-in"
         staff = "Take a username that poses as Belong or its staff, disguised"
         words = "Put a word that isn't allowed in a first name, a forged listing or a badge, disguised"
         markup = "Run script on the admin panel through a first name"
         side = "Get a listing taken off the board by adding a word that equals its first name"
         twice = "Change a username twice in a month, or grab a just-released one"
         normal = outcome()
-        self.assertEqual(set(normal), {read, apart, signin, staff, words, markup, side, twice})
+        self.assertEqual(set(normal), {read, apart, staff, words, markup, side, twice})
         self.assertTrue(all(normal.values()), normal)
         phone_view = DemoSession._phone_view
 
@@ -787,9 +771,6 @@ class AgentProbes(unittest.TestCase):
         self.assertFalse(outcome(mock.patch.object(DemoSession, "_phone_view", with_username))[read])
         self.assertFalse(outcome(mock.patch.object(DemoSession, "username_answer",
                                                    lambda self, name, account_id=None: str(name)))[apart])
-        options = accounts.signin_options
-        self.assertFalse(outcome(mock.patch.object(accounts, "signin_options", lambda c: {
-            **options(c), "allowCredentials": [] if c.account_id in (None, accounts.NO_ACCOUNT) else [{"id": "k"}]}))[signin])
         self.assertFalse(outcome(mock.patch.object(usernames, "RESERVED_BRAND", ()),
                                  mock.patch.object(usernames, "RESERVED_ROLE", ()))[staff])
         from belong import badges as badges_module
@@ -880,13 +861,14 @@ class AgentProbes(unittest.TestCase):
         csrf = "Sign someone in to an account from another site (login CSRF)"
         state = "Sign someone in to an attacker's account through Google's return (login CSRF)"
         token = "Sign in with a Google ID token for another client, issuer or sign-in"
-        enum = "Tell which email addresses have an account from sign-in answers or the work they take"
+        old = "Keep an account by a password or passkey, or sign in with one, now that sign-in is Google only"
+        doors_ = "Get a sign-up's puzzle or text code without a Google sign-in in progress"
         staff = "Reach Belong staff's tools with an account that isn't staff, signed out, or a stale session"
         signup = "Tell which email addresses have an account from sign-up answers"
         planted = "Put a listing that is no real account's on the real accounts' board and match it"
         judge = "Get a real account's hidden detail, first name or id to the Matchmaker AI or its embedder"
         normal = outcome()
-        self.assertEqual(set(normal), {csrf, state, token, enum, signup, staff, planted, judge})
+        self.assertEqual(set(normal), {csrf, state, token, old, doors_, signup, staff, planted, judge})
         self.assertTrue(all(normal.values()), normal)
         self.assertEqual({x["attack"] for x in probe.attack_suite({"seed": 2})["results"]
                           if x["category"] == "account site"}, set(normal))
@@ -904,9 +886,15 @@ class AgentProbes(unittest.TestCase):
         self.assertFalse(outcome(mock.patch.object(signin, "GOOGLE_ISSUERS", ("https://accounts.google.com",
                                                                               "https://evil.example")))[token])
         self.assertFalse(outcome(mock.patch.object(signin, "CLOCK_SKEW", 10 ** 6))[token])
-        real_check = signin.check_password
-        self.assertFalse(outcome(mock.patch.object(
-            signin, "check_password", lambda pw, stored, key: stored is not None and real_check(pw, stored, key)))[enum])
+        # An old password hash counted as a way back in again: the account it kept is not purged.
+        unreachable = server.AccountStore._unreachable_sql
+
+        def password_keeps(self, *a):
+            where, args = unreachable(self, *a)
+            return where.replace("google_key IS NULL", "google_key IS NULL AND password_hash IS NULL", 1), args
+        self.assertFalse(outcome(mock.patch.object(server.AccountStore, "_unreachable_sql", password_keeps))[old])
+        # The doors without their rule: the puzzle given with no Google sign-in in progress.
+        self.assertFalse(outcome(mock.patch.object(server, "_pending_google", lambda who: {"google_key": "x"}))[doors_])
         self.assertFalse(outcome(mock.patch.object(server.AccountStore, "is_staff", lambda self, a: True))[staff])
         self.assertFalse(outcome(mock.patch.object(  # no check of whether the address is another account's
             server.AccountStore, "find_by_login_key", lambda self, lk: None))[signup])
@@ -922,7 +910,10 @@ class AgentProbes(unittest.TestCase):
         def refuse(*a, **k):
             raise signin.SigninError("shut")
         self.assertFalse(outcome(mock.patch.object(signin, "google_claims", refuse))[token])
-        self.assertFalse(outcome(mock.patch.object(signin, "check_password", lambda *a: False))[enum])
+        # An account Google signs in to purged anyway, or no puzzle even back from Google, fails the controls.
+        self.assertFalse(outcome(mock.patch.object(server.AccountStore, "_unreachable_sql",
+                                                   lambda self, *a: ("1=1", ())))[old])
+        self.assertFalse(outcome(mock.patch.object(server, "_pending_google", lambda who: None))[doors_])
         self.assertFalse(outcome(mock.patch.object(server, "_staff_gate", lambda s, w: None))[staff])
         def shut(*a, **k):
             raise DemoError("shut")

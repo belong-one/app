@@ -9,7 +9,7 @@ set -eu
 ADDRESS="${1:?Give the address people will open, e.g. 34-1-2-3.sslip.io}"
 
 apt-get update -q
-apt-get install -y -q python3 python3-cryptography caddy
+apt-get install -y -q python3 caddy
 
 id belong >/dev/null 2>&1 || useradd --system --home-dir /opt/belong --shell /usr/sbin/nologin belong
 mkdir -p /opt/belong

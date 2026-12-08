@@ -1,58 +1,33 @@
-"""Passwords and sign-in names (belong/signin.py; TRUST.md #123, #124): what is kept, the rules, the limits and the one
-answer. No network."""
+"""No passwords any more, and what signin.py keeps (TRUST.md #123 to #125, #129): signing in is Google only, so nothing
+hashes or checks a password; Google's address is kept only in its shape and looked up by a keyed hash; Google sign-ins
+started are capped; only Belong's own app and website are taken. No network."""
 from __future__ import annotations
 
 import inspect
 import unittest
+from pathlib import Path
 
 from belong import signin
 
 KEY, OTHER = b"k" * 32, b"o" * 32
 
 
-class Storage(unittest.TestCase):
-    def test_a_keyed_scrypt_hash_in_its_own_shape(self):
-        stored = signin.hash_password("tidewater lanterns 7", KEY)
-        scheme, logn, r, p, salt, digest = stored.split("$")
-        self.assertEqual((scheme, logn, r, p), ("scrypt", "15", "8", "1"))
-        self.assertEqual((len(signin._unb64(salt)), len(signin._unb64(digest))), (16, 32))
-        self.assertNotIn("tidewater", stored)
-        self.assertNotEqual(stored, signin.hash_password("tidewater lanterns 7", KEY))  # a salt of its own each time
-        self.assertTrue(signin.check_password("tidewater lanterns 7", stored, KEY))
-        self.assertFalse(signin.check_password("tidewater lanterns 8", stored, KEY))
-
-    def test_a_copied_database_alone_cant_be_tried(self):
-        # The account key (kept apart from the database) is mixed in before scrypt: with any other key, the right
-        # password doesn't match.
-        stored = signin.hash_password("tidewater lanterns 7", KEY)
-        self.assertFalse(signin.check_password("tidewater lanterns 7", stored, OTHER))
-
-    def test_compared_in_constant_time_and_the_same_work_without_a_hash(self):
-        self.assertIn("hmac.compare_digest(got, want)", inspect.getsource(signin.check_password))
-        calls = []
-        real = signin._derive
-        signin._derive = lambda *a: calls.append(1) or real(*a)
-        try:
-            for stored in (None, "nonsense", signin.hash_password("x" * 12, KEY)):
-                calls.clear()
-                signin.check_password("guess guess guess", stored, KEY)
-                self.assertEqual(len(calls), 1, stored)
-        finally:
-            signin._derive = real
-        self.assertEqual(signin._SCRYPT_SLOTS._initial_value, signin.SCRYPT_AT_ONCE)
+class NoPasswords(unittest.TestCase):
+    def test_nothing_hashes_or_checks_a_password_any_more(self):
+        """Signing in is Google only: signin.py has no password hashing, checking or rules, the common-password list
+        is gone, and the only limit left is Google sign-ins started."""
+        for gone in ("hash_password", "check_password", "password_problems", "common_passwords", "MISMATCH", "_derive",
+                     "SCRYPT_N"):
+            self.assertFalse(hasattr(signin, gone), gone)
+        self.assertFalse((Path(signin.__file__).parent / "common_passwords.txt").exists())
+        limits = signin.SigninLimits()
+        for gone in ("paused", "failed", "succeeded"):
+            self.assertFalse(hasattr(limits, gone), gone)
+        self.assertNotIn("scrypt", inspect.getsource(signin))
 
 
-class Rules(unittest.TestCase):
-    def test_the_password_rules(self):
-        self.assertEqual(signin.password_problems("short1"), [signin.SHORT])
-        self.assertEqual(signin.password_problems("x" * 129), [signin.LONG])
-        for common in ("password123", "Password123", "qwertyuiop", "1234567890", "aaaaaaaaaaaa", "abcdefghijkl"):
-            self.assertIn(signin.COMMON, signin.password_problems(common), common)
-        self.assertIn(signin.HAS_NAME, signin.password_problems("my name is odile_7 ok", "x@y.org", "Odile_7"))
-        self.assertIn(signin.HAS_NAME, signin.password_problems("odile at home 99", "odile@example.org"))
-        self.assertEqual(signin.password_problems("harbour lights 42", "ada@example.org", "ada_l"), [])
-
-    def test_an_email_address_as_a_sign_in_name(self):
+class Addresses(unittest.TestCase):
+    def test_googles_address_kept_only_in_its_shape_and_looked_up_by_a_keyed_hash(self):
         for ok in ("ada@example.org", "a.b+c@sub.example.co"):
             self.assertEqual(signin.email_problems(ok), "", ok)
         for bad in ("", "ada", "ada@", "ada@example", "a b@example.org", "a@b@example.org", "x" * 250 + "@ex.org",
@@ -65,30 +40,14 @@ class Rules(unittest.TestCase):
 
 
 class Limits(unittest.TestCase):
-    def test_one_connection_cant_lock_someone_out_everywhere(self):
+    def test_google_starts_are_capped(self):
         now = [0.0]
         limits = signin.SigninLimits(clock=lambda: now[0])
-        for _ in range(signin.SigninLimits.PER_PAIR):
-            limits.failed("k1", "203.0.113.5")
-        self.assertTrue(limits.paused("k1", "203.0.113.5"))
-        self.assertFalse(limits.paused("k1", "198.51.100.9"))  # the person themselves, from elsewhere
-        now[0] += signin.SigninLimits.WINDOW
-        self.assertFalse(limits.paused("k1", "203.0.113.5"))
-
-    def test_a_connection_and_an_address_have_ceilings(self):
-        limits = signin.SigninLimits(clock=lambda: 0.0)
-        for n in range(signin.SigninLimits.PER_BUCKET):
-            limits.failed(f"k{n}", "2001:db8::1")
-        self.assertTrue(limits.paused("fresh", "2001:db8::2"))  # IPv6 by its /64
-        spread = signin.SigninLimits(clock=lambda: 0.0)
-        for n in range(signin.SigninLimits.PER_KEY_CEILING):
-            spread.failed("k1", f"198.51.100.{n}")
-        self.assertTrue(spread.paused("k1", "192.0.2.1"))  # the looser ceiling across every connection
-
-    def test_google_starts_are_capped(self):
-        limits = signin.SigninLimits(clock=lambda: 0.0)
         self.assertTrue(all(limits.google_start("203.0.113.5") for _ in range(signin.SigninLimits.GOOGLE_PER_MINUTE)))
         self.assertFalse(limits.google_start("203.0.113.5"))
+        self.assertTrue(limits.google_start("198.51.100.9"))  # another connection
+        now[0] += 60
+        self.assertTrue(limits.google_start("203.0.113.5"))  # a minute later
 
 
 class Origins(unittest.TestCase):

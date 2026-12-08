@@ -319,8 +319,8 @@ class Badges(unittest.TestCase):
         s.subscribe(slot)
         s.persist_accounts()
         with self.assertRaises(DemoError) as e:
-            s.badge_issuer(account)  # Monthly, but no way back in yet
-        self.assertIn("passkey", str(e.exception))
+            s.badge_issuer(account)  # Monthly, but Google doesn't sign it in
+        self.assertIn("Google", str(e.exception))
 
 
 class AdminPanel(unittest.TestCase):

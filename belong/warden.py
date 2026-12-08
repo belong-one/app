@@ -2881,11 +2881,9 @@ def connected_ais_problems(rows) -> list:
 # The account page (app.belong.one, server.account_page; TRUST.md #130): what one signed-in account sees of itself.
 # --------------------------------------------------------------------------------------
 
-ACCOUNT_PAGE_KEYS = frozenset({"first_name", "username", "username_next_change", "login_email", "password_set",
-                               "password_on", "google", "google_on", "passkeys", "passkeys_here", "connected_ais",
-                               "connector", "plan", "usage", "prices", "badges", "pay"})
+ACCOUNT_PAGE_KEYS = frozenset({"first_name", "username", "username_next_change", "login_email", "google", "google_on",
+                               "connected_ais", "connector", "plan", "usage", "prices", "badges", "pay"})
 ACCOUNT_PAGE_VERIFY_KEYS = frozenset({"verified"})  # only while text messages and the ID check are on
-ACCOUNT_PASSKEY_KEYS = frozenset({"id", "label", "added", "last_used"})
 ACCOUNT_HELD_KEYS = frozenset({"number", "name", "issuer_name", "description", "state"})
 _ACCOUNT_DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 
@@ -3027,18 +3025,14 @@ def account_page_problems(page, own: dict, verify: bool = False) -> list:
         out.append("another account's sign-in address or username")
     if not (isinstance(page["first_name"], str) and 0 < len(page["first_name"]) <= 60):
         out.append("first_name")
-    for k in ("password_set", "google", "google_on", "passkeys_here") + (("verified",) if verify else ()):
+    for k in ("google", "google_on") + (("verified",) if verify else ()):
         if page[k] is not True and page[k] is not False:
             out.append(k)
-    for k in ("password_on", "username_next_change"):
-        if page[k] is not None and not (isinstance(page[k], str) and _ACCOUNT_DAY.fullmatch(page[k])):
-            out.append(k)
+    k = "username_next_change"
+    if page[k] is not None and not (isinstance(page[k], str) and _ACCOUNT_DAY.fullmatch(page[k])):
+        out.append(k)
     if page["plan"] not in ("free", "monthly"):
         out.append("plan")
-    keys_ok = isinstance(page["passkeys"], list) and all(
-        isinstance(k, dict) and set(k) == ACCOUNT_PASSKEY_KEYS for k in page["passkeys"])
-    if not keys_ok:
-        out.append("passkeys")
     if connected_ais_problems(page["connected_ais"]):
         out.append("connected_ais")
     if page["connector"] is not None and not (isinstance(page["connector"], str) and page["connector"].endswith("/mcp")):

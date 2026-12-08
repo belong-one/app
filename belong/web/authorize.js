@@ -8,14 +8,10 @@
   const request = app.dataset.request || "";
   const MADE_UP = "A made-up number, like +44 7700 900123";
   const ANY_NUMBER = "Starting with + and your country code";
-  const STOPPED = "The passkey step was cancelled or timed out.";
   let gender = null, sent = false, busy = false, viaGoogle = false;
   // Text messages off (the server's switch): no phone number on the page, and Create account solves the server's
   // compute puzzle here (only its answer is sent) in place of a code.
   const texts = () => !!$("number");
-
-  const b64u = buf => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-  const unb64u = s => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((s.length + 3) % 4)), c => c.charCodeAt(0));
 
   function show(id, on) { $(id).hidden = !on; }
   function error(where, text) {
@@ -76,19 +72,13 @@
       list.appendChild(li);
     }
     const signin = state.signin || {};
-    const passkeys = !!(signin.available && signin.rp_ok);
-    show("passkey", passkeys);
     for (const b of document.querySelectorAll(".google")) b.hidden = !state.google;
-    // A new account only through Google: back from it with an account still to make, its details on New user?;
-    // without Google, a line that signing up isn't available and never another way.
+    // Only Google signs in or opens an account: back from it with an account still to make, its details; without
+    // Google, a line that signing in isn't available and never another way.
     viaGoogle = !!state.pending_google;
     show("up-form", viaGoogle);
-    show("up-others", !viaGoogle && !!state.google);
-    show("up-off", !viaGoogle && !state.google);
-    // No empty box of other ways, and no "or" with nothing before it, when email is the only way to sign in.
-    show("in-others", passkeys || !!state.google);
-    show("in-or", passkeys || !!state.google);
-    if (viaGoogle) pickTab($("tab-up"));
+    show("others", !viaGoogle && !!state.google);
+    show("off", !viaGoogle && !state.google);
     if (texts()) $("number").placeholder = signin.made_up_only ? MADE_UP : ANY_NUMBER;
     show("signin", true);
     show("consent", false);
@@ -123,23 +113,6 @@
     if (!state) return;
     if (state.signed_in) renderConsent(state.consent);
     else renderSignin(state);
-  }
-
-  async function passkey() {
-    const o = await step("passkey/options");
-    if (!o || !o.passkey) return;
-    const pk = o.passkey;
-    let cred;
-    try {
-      cred = await navigator.credentials.get({ publicKey: { challenge: unb64u(pk.challenge), rpId: pk.rpId,
-        timeout: pk.timeout, userVerification: "required", allowCredentials: [] } });
-    } catch (_) { error("signin-err", STOPPED); return; }
-    if (!cred) return;
-    const r = cred.response;
-    const done = await step("passkey/finish", { rawId: b64u(cred.rawId), response: {
-      clientDataJSON: b64u(r.clientDataJSON), authenticatorData: b64u(r.authenticatorData),
-      signature: b64u(r.signature), userHandle: r.userHandle ? b64u(r.userHandle) : "" } });
-    if (done) start();
   }
 
   async function sendCode() {
@@ -187,31 +160,9 @@
     if (out) start();
   }
 
-  async function signIn(e) {
-    e.preventDefault();
-    if (!$("in-person").checked) return error("signin-err", "Confirm you're a person first.");
-    const p = await step("signin_puzzle");
-    if (!p || !p.puzzle) return;
-    $("in-go").disabled = true;
-    let counter;
-    try { counter = await solve(p.puzzle); } finally { $("in-go").disabled = false; }
-    const out = await step("signin", { email: $("in-email").value.trim(), password: $("in-password").value,
-                                       proof: { challenge: p.puzzle.challenge, counter } });
-    if (out) start();
-  }
-
   async function google() {
     const out = await step("google", { back: location.pathname + location.search });
     if (out && typeof out.redirect === "string" && out.redirect.startsWith("/auth/google/start?")) location.assign(out.redirect);
-  }
-
-  const tabs = [...document.querySelectorAll('[role="tab"]')];
-  function pickTab(t) {
-    for (const b of tabs) {
-      const on = b === t;
-      b.classList.toggle("on", on); b.setAttribute("aria-selected", String(on)); b.tabIndex = on ? 0 : -1;
-      $(b.getAttribute("aria-controls")).hidden = !on;
-    }
   }
 
   function pick(button) {
@@ -229,11 +180,8 @@
   }
 
   if (!request) return;  // a refusal shown on the page itself
-  $("passkey").addEventListener("click", passkey);
   $("up-form").addEventListener("submit", signUp);
-  $("in-form").addEventListener("submit", signIn);
   for (const b of document.querySelectorAll(".google")) b.addEventListener("click", google);
-  for (const t of tabs) t.addEventListener("click", () => pickTab(t));
   if (texts()) {
     $("resend").addEventListener("click", sendCode);
     $("number").addEventListener("input", () => { if (sent) { sent = false; show("code-row", false); $("signup").textContent = "Send code"; } });

@@ -10,8 +10,8 @@
 <link rel="stylesheet" href="/ds/belong.css">
 <style>
   /* Belong's sign-in and consent page for a person's own AI (server._authorize_get, oauth.py), with the website's
-     sign-in page's look and its ways in: two tabs, Sign in (Google, a passkey, or email and password with a check that
-     it's a person) and New user? (Google alone, then the account's details; without Google, a line that signing up isn't available). Nearly text-free. Styled only from the design system's tokens and components. No inline script
+     sign-in page's look and its one way in: Continue with Google (or an account this browser is already signed in to),
+     then, for a new account, its details; without Google, a line that signing in isn't available. Nearly text-free. Styled only from the design system's tokens and components. No inline script
      (the page holds a session): its script is /authorize.js, and it is never framed. */
   body { margin: 0; background: var(--surface-card); }
   .wrap { max-width: 420px; margin: 0 auto; padding: var(--space-10) 16px var(--space-16); }
@@ -21,15 +21,10 @@
   .row { display: flex; gap: var(--space-2); align-items: center; }
   .row .input { flex: 1; min-width: 0; }
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-  .tabs { margin-bottom: var(--space-8); gap: 0; }
-  .tabs button { flex: 1; margin-right: 0; text-align: center; }
   .others { display: grid; gap: var(--space-2); }
   /* Google's own G, in Google's own colors as its brand rules ask (CLAUDE.md, Design). */
   .g { width: 18px; height: 18px; flex-shrink: 0; }
-  .check { display: flex; align-items: center; gap: var(--space-3); margin: var(--space-4) 0 var(--space-3); cursor: pointer;
-    font: var(--text-body-s); box-shadow: none; }
-  .check input { width: 18px; height: 18px; margin: 0; accent-color: var(--accent-default); }
-  form.pairs { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-3); }
+  form.pairs { margin-top: var(--space-6); display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-3); }
   form.pairs .form-row { margin: 0; min-width: 0; }
   form.pairs .wide { grid-column: 1 / -1; }
   .input { width: 100%; box-sizing: border-box; }
@@ -42,9 +37,6 @@
   .accounts { list-style: none; padding: 0; margin: 0 0 var(--space-6); display: grid; gap: var(--space-2); }
   .accounts button { width: 100%; justify-content: space-between; }
   .accounts .who { color: var(--text-secondary); font-weight: 400; }
-  .or { display: flex; align-items: center; gap: var(--space-3); margin: var(--space-6) 0; color: var(--text-tertiary);
-        font: var(--text-caption); }
-  .or::before, .or::after { content: ""; flex: 1; height: 1px; background: var(--border-subtle); }
   .code { font: var(--text-mono-m); color: var(--text-primary); }
   .foot { margin-top: var(--space-8); }
   .foot .quiet { display: block; margin: var(--space-3) auto 0; }
@@ -66,49 +58,28 @@
   <section id="signin" hidden>
     <h1 class="sr">Sign in to Belong</h1>
     <ul class="accounts" id="accounts"></ul>
-    <div class="tabs" role="tablist" aria-label="Sign in or create an account">
-      <button type="button" role="tab" id="tab-in" aria-controls="in" aria-selected="true" class="on">Sign in</button>
-      <button type="button" role="tab" id="tab-up" aria-controls="up" aria-selected="false" tabindex="-1">New user?</button>
+    <div class="others" id="others">
+      <button type="button" class="btn secondary block google" hidden><svg class="g" viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>Continue with Google</button>
     </div>
-    <div class="panel" id="in" role="tabpanel" aria-labelledby="tab-in">
-      <div class="others" id="in-others">
-        <button type="button" class="btn secondary block google" hidden><svg class="g" viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>Continue with Google</button>
-        <button class="btn secondary block" id="passkey" type="button">Sign in with a passkey</button>
-      </div>
-      <div class="or" id="in-or" aria-hidden="true">or with your email</div>
-      <form class="tight" id="in-form" novalidate>
-        <div class="form-row"><label class="field-label" for="in-email">Email address</label>
-          <input class="input" id="in-email" type="email" autocomplete="username"></div>
-        <div class="form-row"><label class="field-label" for="in-password">Password</label>
-          <input class="input" id="in-password" type="password" autocomplete="current-password"></div>
-        <label class="check card sm"><input type="checkbox" id="in-person"><span>Confirm you're a person</span></label>
-        <button type="submit" class="btn block lg" id="in-go">Sign in</button>
-      </form>
-    </div>
-    <div class="panel" id="up" role="tabpanel" aria-labelledby="tab-up" hidden>
-      <div class="others" id="up-others">
-        <button type="button" class="btn secondary block google" hidden><svg class="g" viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>Continue with Google</button>
-      </div>
-      <p class="err" id="up-off" hidden>Signing up isn't available right now.</p>
-      <form class="pairs" id="up-form" novalidate hidden>
-        <div class="form-row"><label class="field-label" for="name">Name</label><input class="input" id="name" autocomplete="given-name"></div>
-        <div class="form-row"><label class="field-label" for="uname">User ID</label>
-          <input class="input" id="uname" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="20"></div>
-        <div class="form-row"><label class="field-label" for="birthday">Birthday</label><input class="input" id="birthday" type="date" autocomplete="bday"></div>
-        <div class="form-row"><span class="field-label" id="gender-label">Gender</span>
-          <div class="segmented choice" role="radiogroup" aria-labelledby="gender-label" id="gender">
-            <button type="button" role="radio" aria-checked="false" data-gender="man">Male</button>
-            <button type="button" role="radio" aria-checked="false" data-gender="woman">Female</button>
-            <button type="button" role="radio" aria-checked="false" data-gender="nonbinary">Other</button>
-          </div></div>
-        <!--#verify--><div class="form-row wide"><label class="field-label" for="number">Phone number</label>
-          <input class="input" id="number" type="tel" inputmode="tel" autocomplete="tel"></div>
-        <div class="form-row wide" id="code-row" hidden><label class="field-label" for="code">Code <span class="code" id="sent" role="status"></span></label>
-          <div class="row"><input class="input" id="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6">
-            <button class="btn ghost sm" id="resend" type="button">Send a new code</button></div></div><!--#/verify-->
-        <button class="btn block lg wide" id="signup" type="submit"><!--#verify-->Send code<!--#/verify--><!--#noverify-->Create account<!--#/noverify--></button>
-      </form>
-    </div>
+    <p class="err" id="off" hidden>Signing in isn't available right now.</p>
+    <form class="pairs" id="up-form" novalidate hidden>
+      <div class="form-row"><label class="field-label" for="name">Name</label><input class="input" id="name" autocomplete="given-name"></div>
+      <div class="form-row"><label class="field-label" for="uname">User ID</label>
+        <input class="input" id="uname" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="20"></div>
+      <div class="form-row"><label class="field-label" for="birthday">Birthday</label><input class="input" id="birthday" type="date" autocomplete="bday"></div>
+      <div class="form-row"><span class="field-label" id="gender-label">Gender</span>
+        <div class="segmented choice" role="radiogroup" aria-labelledby="gender-label" id="gender">
+          <button type="button" role="radio" aria-checked="false" data-gender="man">Male</button>
+          <button type="button" role="radio" aria-checked="false" data-gender="woman">Female</button>
+          <button type="button" role="radio" aria-checked="false" data-gender="nonbinary">Other</button>
+        </div></div>
+      <!--#verify--><div class="form-row wide"><label class="field-label" for="number">Phone number</label>
+        <input class="input" id="number" type="tel" inputmode="tel" autocomplete="tel"></div>
+      <div class="form-row wide" id="code-row" hidden><label class="field-label" for="code">Code <span class="code" id="sent" role="status"></span></label>
+        <div class="row"><input class="input" id="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6">
+          <button class="btn ghost sm" id="resend" type="button">Send a new code</button></div></div><!--#/verify-->
+      <button class="btn block lg wide" id="signup" type="submit"><!--#verify-->Send code<!--#/verify--><!--#noverify-->Create account<!--#/noverify--></button>
+    </form>
     <p class="err" id="signin-err" role="alert" hidden></p>
   </section>
 

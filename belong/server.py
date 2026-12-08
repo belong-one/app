@@ -12,18 +12,16 @@ hosted server it answers on every allowed name (BELONG_HOSTS).
   /account, /pay/return     303 to the website's account page (site/account.html), keeping only a Stripe return's ref
   /badges, /me/badges       the badge dashboard (belong/web/badges.html, /badges.js) for the signed-in account's own
                             badges, for an account that may issue (DemoSession.badge_issuer; Warden.exit_badge_counts)
-  /auth/whoami, /auth/puzzle, /auth/signin, /auth/signup, /auth/username, /auth/pending, /auth/sms_start (texts on
-  only), /auth/passkey/options, /auth/passkey/finish
-                            signing in (signin.py: an existing account's email and password, a puzzle, the limits,
-                            one answer; or its passkey) and finishing a Google sign-up (signup only with a pending
-                            Google sign-in: auth_signup refuses anything else, GOOGLE_ONLY), called by the website's
-                            Sign in page with fetch: its exact origin only (CORS with credentials, refusals too) or
-                            the app's own (signin.account_origin_ok)
+  /auth/whoami, /auth/puzzle, /auth/signup, /auth/username, /auth/pending, /auth/sms_start (texts on only)
+                            finishing a Google sign-up (each only with a pending Google sign-in: auth_signup refuses
+                            anything else, GOOGLE_ONLY, and the puzzle and the text code are handed out only then),
+                            called by the website's Sign in page with fetch: its exact origin only (CORS with
+                            credentials, refusals too) or the app's own (signin.account_origin_ok)
   /auth/google/start, /auth/google/callback
                             Continue with Google (google_signin.py; only with GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET),
-                            the only way a new account opens: without it, nobody can sign up
-  /me/state, POST /me/...   the account page's data (account_page, Warden.exit_account_page) and its changes: password,
-                            name, username, logout, logout_all, delete, disconnect_ai, passkey/..., plan/..., badge/...;
+                            the only way to sign up or in: without it, nobody can (a session still live keeps working)
+  /me/state, POST /me/...   the account page's data (account_page, Warden.exit_account_page) and its changes:
+                            name, username, logout, logout_all, delete, disconnect_ai, plan/..., badge/...;
                             the app's own origin, and the website's exact origin (site_me: CORS with credentials)
   /staff, /staff/api/...    Belong staff's page and person tools, for staff accounts alone (TRUST.md #126); anyone else
                             gets an unknown route's answer
@@ -55,16 +53,16 @@ anywhere else none of it answers):
   GET  /.well-known/oauth-authorization-server       RFC 8414
   POST /oauth/register                  dynamic client registration (stateless ids)
   GET  /oauth/authorize                 checks the AI's request and shows Belong's page (a flow cookie of its own)
-  POST /oauth/flow/<step>               the page's steps (start, username, sms_start, sign_up, passkey/options,
-                                        passkey/finish, continue, approve, deny), same origin, with the flow cookie;
+  POST /oauth/flow/<step>               the page's steps (start, username, google, puzzle or sms_start, sign_up,
+                                        continue, approve, deny), same origin, with the flow cookie;
                                         while text messages are off, puzzle in place of sms_start (which answers 404)
   POST /oauth/token                     a code or renewal token for an access token (form)
   POST /oauth/revoke                    RFC 7009, always 200
   POST /mcp                             bearer token; GET and DELETE answer 405
   POST /me/disconnect_ai                {id}: the account page's Connected AIs (the account's own session)
-  The sign-in page also takes signin (an existing account's email and password, with signin_puzzle), google, and
-  sign_up with a pending Google sign-in (nothing else opens an account): the same as the website's (auth_signin,
-  auth_signup), on the account site.
+  The sign-in page signs in only with Google (or a session this browser already holds), and sign_up, puzzle and
+  sms_start take only a pending Google sign-in (nothing else opens an account): the same as the website's
+  (auth_signup), on the account site.
   Cross-origin headers only for the origins in BELONG_MCP_ORIGINS (empty by default; the MCP Inspector on this
   computer).
 
@@ -93,7 +91,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from . import (accounts, admin_people, attest, banned, cimd, connected, connector_demo, google_signin, mcp, oauth,
-               passkeys, payments, places, plans, signin, stripe_api, switches, tour_agent, usage, usernames)
+               payments, places, plans, signin, stripe_api, switches, tour_agent, usage, usernames)
 from . import badges as badges_module
 from .accounts import AccountStore, KeyMismatch, Limits, StoreError, cookie_name, parse_cookies, resolve_phone
 from .agent_openai import OpenAIAgent
@@ -226,11 +224,6 @@ def staff_card(session: DemoSession, card: dict) -> dict:
 # only in memory.
 LIMITS = Limits()
 AI_LIMITS = Limits()  # the AI sign-in page's own caps (Browser.may_open_account(ai=True))
-PASSKEYS_OFF = "Passkeys aren't available on this server."
-PASSKEYS_NEED = "Passkeys need a secure connection to this site's own name (https, or localhost on this computer)."
-CONFIRM_FIRST = "Confirm it's you with your passkey first."
-EXPIRED = "That passkey request has expired or was already used. Try again."
-UNKNOWN_PASSKEY = "This passkey isn't one Belong knows."
 # The availability check's rate limit, shared with the username sign-in (usernames.Checks; addresses in memory only).
 CHECKS = usernames.Checks()
 
@@ -259,7 +252,6 @@ class Browser:
         self.secure, self.peer = secure, peer
         self.cookies = []  # Set-Cookie values for the reply
         self._resolved = {}
-        self.rp = None  # (rpId, origin) where passkeys can be used for this request, else None (_Handler._rp)
         self.issuer = None  # this request's OAuth issuer (_Handler._issuer), or None where no AI can connect
 
     @property
@@ -300,12 +292,9 @@ class Browser:
         return phone.slot if phone.kind in ("account", "simulated") else None
 
     def phone_view(self, phone: accounts.Phone) -> dict:
-        """A phone's own state; for kept accounts also "signin": whether passkeys work on this server and this
-        address, and on an account's phone its own passkeys (id, name, dates) and whether it just confirmed it's them."""
-        # made_up_only: the text-message door takes only numbers set aside for fiction (doors.MADE_UP_NUMBERS), so the
-        # phone's forms say so.
-        signin = {"available": passkeys.available(), "rp_ok": self.rp is not None,
-                  "made_up_only": self.session.doors.sms.made_up_only}
+        """A phone's own state; also "signin": made_up_only, whether the text-message door takes only numbers set aside
+        for fiction (doors.MADE_UP_NUMBERS), so the phone's forms say so."""
+        signin = {"made_up_only": self.session.doors.sms.made_up_only}
         if phone.kind == "anonymous":
             return {**self.session.blank_phone(phone.label), "signin": signin}
         out = {**self.session.phone_state(phone.slot), "slot": phone.label}
@@ -325,9 +314,6 @@ class Browser:
             if self.session.verify_on:
                 out["staff_verified"] = bool(st is not None and st.person is not None and st.person.verified
                                              and st.verified_by == "staff")
-            signin["passkeys"] = [{"id": k["credential_id"], "label": k["label"], "added": k["created_on"],
-                                   "last_used": k["last_used_on"]} for k in self.store.passkeys_of(phone.account)]
-            signin["confirmed"] = self.session.challenges.confirmed(accounts.token_hash(phone.token), phone.account)
             out["signin"] = signin
             # Settings, Connected AIs: the account's own connections (DemoSession.connected_ais, Warden-checked), for
             # its own phone alone, and the address to add Belong at.
@@ -390,14 +376,9 @@ class Browser:
         old = self.resolve(label)
         if old.kind == "account":
             self.store.end_session(old.token)
-            self.session.challenges.forget(binding=accounts.token_hash(old.token))
         token = self.store.new_session(account_id, self.now())
         self._cookie(cookie_name("account", self.secure, label), token, self.days[0] * 86400)
         self._resolved.pop(label, None)
-
-    def pre_binding(self, label: str) -> str:
-        """What a passkey sign-in's challenge is bound to: this browser's cookie from before signing in, and the label."""
-        return hashlib.sha256(f"{self.pre()}:{label}".encode()).hexdigest()
 
     def sign_out(self, label: str) -> None:
         self._cookie(cookie_name("account", self.secure, label), "", 0)
@@ -409,11 +390,8 @@ class Browser:
 # on its one page. Everything here runs on APP.
 
 ACCOUNT_COOKIE = "belong_id"
-FRESH_SECONDS = 10 * 60  # a sign-in this recent may delete the account or add a password
+FRESH_SECONDS = 10 * 60  # a sign-in this recent may delete the account
 SIGNIN_LIMITS = signin.SigninLimits()
-# The small puzzle signing in asks for ("Confirm you're a person"): a key of its own, so it never opens an account.
-from .doors import ProofOfWork as _ProofOfWork  # noqa: E402
-SIGNIN_POW = _ProofOfWork(secrets.token_bytes(32), {"pow_bits": 16, "pow_minutes": 10})
 GOOGLE = None  # Continue with Google (google_signin.GoogleClient), set by serve() from the environment; None: off
 GOOGLE_FLOW_SECONDS, GOOGLE_PENDING_SECONDS, GOOGLE_FLOWS_MAX = 600, 900, 1000
 _google_flows: dict = {}  # SHA-256 of a flow cookie -> {state, verifier, nonce, made, to, flow}
@@ -505,7 +483,7 @@ def route_kind(path: str):
 class AccountBrowser(Browser):
     """One request's browser on the account site: its one session cookie (__Host-belong_id over https, else
     belong_id; HttpOnly, Path=/, SameSite=Lax, no Domain, so it lives on the app's own name and goes with the website's
-    same-site fetches), always under the one label "me". The phone code it shares (passkeys, the AI's sign-in page,
+    same-site fetches), always under the one label "me". The phone code it shares (the AI's sign-in page,
     payments) sees Phone("account", "me", ...) for a live session and Phone("anonymous", "me") otherwise."""
 
     LABEL = "me"
@@ -559,7 +537,6 @@ class AccountBrowser(Browser):
         old = self.resolve(self.LABEL)
         if old.kind == "account":
             self.store.end_session(old.token)
-            self.session.challenges.forget(binding=accounts.token_hash(old.token))
         token = self.store.new_session(account_id, self.now())
         self._cookie(self.account_cookie(), token, self.days[0] * 86400)
         self._resolved.pop(self.LABEL, None)
@@ -610,13 +587,10 @@ def account_page(session: DemoSession, who: AccountBrowser, phone: accounts.Phon
     lets it out (exit_account_page; leaks A23). None if it can't be shown. Lock held."""
     view = who.phone_view(phone)
     login = session.store.login_facts(phone.account) or {}
-    sign = view.get("signin") or {}
     badges = view.get("badges") or {"held": []}
     page = {"first_name": view.get("name") or "", "username": view.get("username"),
             "username_next_change": view.get("username_next_change"), "login_email": login.get("login_email"),
-            "password_set": bool(login.get("password_set")), "password_on": login.get("password_on"),
             "google": bool(login.get("google")), "google_on": GOOGLE is not None,
-            "passkeys": sign.get("passkeys") or [], "passkeys_here": bool(sign.get("available") and sign.get("rp_ok")),
             "connected_ais": view.get("connected_ais") or [], "connector": view.get("connector"),
             "plan": view.get("plan"), "usage": view.get("usage"), "prices": view.get("prices"),
             "badges": {"held": badges.get("held") or [], "offer": badges.get("offer"),
@@ -638,35 +612,8 @@ def _proof(body: dict) -> tuple:
     return proof.get("challenge"), proof.get("counter")
 
 
-def auth_signin(session: DemoSession, who: AccountBrowser, body: dict) -> dict:
-    """POST /auth/signin {email, password, proof}: the small puzzle first (nothing else is looked at without it), then
-    the limits, then the password, the same work and the same answer whether or not an account has that address or a
-    password (signin.check_password against a stand-in). Called off the session's lock: scrypt runs without it."""
-    challenge, counter = _proof(body)
-    try:
-        SIGNIN_POW.check(challenge, counter, session.ai_now())
-    except DoorError:
-        raise Refused(400, "Confirm you're a person first.")
-    key = session._account_key or b""
-    address = signin.normal_email(body.get("email"))
-    lk = signin.login_key(key, address)
-    if SIGNIN_LIMITS.paused(lk, who.peer):
-        raise Refused(429, signin.PAUSED)
-    with session.lock:
-        account_id = session.store.find_by_login_key(lk) if address else None
-        stored = session.store.password_hash_of(account_id) if account_id else None
-    if not signin.check_password(body.get("password"), stored, key) or account_id is None:
-        SIGNIN_LIMITS.failed(lk, who.peer)
-        raise Refused(401, signin.MISMATCH)
-    SIGNIN_LIMITS.succeeded(lk, who.peer)
-    with session.lock:  # the very hash that was checked, still the account's: a change meanwhile wins
-        if session.store.get(account_id) is None or session.store.password_hash_of(account_id) != stored:
-            raise Refused(401, signin.MISMATCH)
-        who.signed_in(account_id)
-    return {"next": "/"}
-
-
 GOOGLE_ONLY = "Sign up with Google."  # the one way a new account opens (TRUST.md #124)
+GOOGLE_FIRST = "Continue with Google first."  # a sign-up's puzzle or text code, asked for with no Google sign-in pending
 
 
 def auth_signup(session: DemoSession, who: AccountBrowser, body: dict, pending=None, front: str = "app",
@@ -808,164 +755,11 @@ def google_pending(cookie, take: bool = False):
 
 
 class Refused(Exception):
-    """A passkey request refused, with its status code and one plain sentence."""
+    """A request refused, with its status code and one plain sentence."""
 
     def __init__(self, code: int, text: str):
         super().__init__(text)
         self.code = code
-
-
-def _answer(body: dict, fields: tuple) -> tuple:
-    """A passkey answer's parts, each canonical base64url within its size (passkeys.b64url_decode): rawId, then the
-    response's fields in order."""
-    response = body.get("response")
-    if not isinstance(response, dict):
-        raise passkeys.PasskeyError("That passkey answer isn't in the right shape.")
-    sizes = {"clientDataJSON": passkeys.CLIENT_DATA_MAX, "attestationObject": passkeys.ATTESTATION_MAX,
-             "authenticatorData": 1024, "signature": passkeys.SIGNATURE_MAX, "userHandle": passkeys.USER_HANDLE_MAX}
-    raw_id = passkeys.b64url_decode(body.get("rawId"), passkeys.CREDENTIAL_ID_MAX)
-    return (raw_id, *(passkeys.b64url_decode(response.get(f), sizes[f]) for f in fields))
-
-
-def _ceremony(who: Browser, client_raw: bytes, kind: str, binding: str):
-    """The challenge this answer names, taken out of the outstanding ones before anything else is checked
-    (accounts.Challenges.pop); refused unless it is live, this binding's, of this kind, and for this address."""
-    c = who.session.challenges.pop(passkeys.challenge_of(client_raw), kind, binding)
-    if c is None or (c.rp_id, c.origin) != who.rp:
-        raise Refused(400, EXPIRED)
-    return c
-
-
-def _options(c, credentials=()) -> dict:
-    return {"challenge": passkeys.b64url(c.challenge), "rpId": c.rp_id, "userVerification": "required",
-            "allowCredentials": [{"type": "public-key", "id": k} for k in credentials],
-            "timeout": accounts.Challenges.LIFETIME * 1000}
-
-
-def _issued(c):
-    if c is None:
-        raise Refused(503, "Too many passkey requests at once. Try again in a minute.")
-    return c
-
-
-def _signed_assertion(who: Browser, c, raw_id: bytes, client_raw: bytes, auth_raw: bytes, signature: bytes,
-                      handle: bytes, account_id: str = None) -> dict:
-    """A sign-in answer checked against the stored passkey it names (of this account, if one is given), and its
-    counter moved forward by a compare-and-set (AccountStore.bump_counter). Returns the account's row."""
-    store = who.store
-    cred = store.passkey(passkeys.b64url(raw_id))
-    if cred is None or (account_id is not None and cred["account_id"] != account_id):
-        raise Refused(400, UNKNOWN_PASSKEY)
-    row = store.get(cred["account_id"])
-    if row is None:
-        raise Refused(400, UNKNOWN_PASSKEY)
-    count = passkeys.verify_assertion(client_raw, auth_raw, signature, handle, cred, row["user_handle"], c.challenge,
-                                      c.rp_id, c.origin)
-    if not store.bump_counter(cred["credential_id"], count, who.now()):
-        raise Refused(400, "That passkey looks like a copy: its counter didn't move forward.")
-    return row
-
-
-def passkey_action(session: DemoSession, who: Browser, found: accounts.Phone, name: str, body: dict) -> dict:
-    """One passkey step for one of this browser's phones (lock held); what it adds to the reply. Adding, confirming,
-    renaming and removing need that account's session; signing in is for A or B. Each answer's challenge is taken out
-    before it is checked (_ceremony). Once an account has a passkey, adding another or removing one needs a fresh
-    confirmation with one (accounts.Challenges.confirmed); each change is written in the account's main chat."""
-    store, challenges = who.store, session.challenges
-    if name.startswith("signin/"):
-        if found.label not in accounts.APP_LABELS or found.kind not in ("anonymous", "account"):
-            raise Refused(400, "Sign in with a passkey on phone A or B.")
-    elif found.kind != "account":
-        raise Refused(401, "Sign in first.")
-    if name in ("rename", "remove"):
-        cred_id = body.get("id") if isinstance(body.get("id"), str) else ""
-        if name == "rename":
-            if not store.rename_passkey(found.account, cred_id, passkeys.clean_label(body.get("label"))):
-                raise Refused(404, "No such passkey.")
-            return {}
-        if not challenges.confirmed(accounts.token_hash(found.token), found.account):
-            raise Refused(403, CONFIRM_FIRST)
-        mine = [p for p in store.passkeys_of(found.account) if p["credential_id"] == cred_id]
-        if mine:
-            try:  # an issuer keeps a way back in (DemoSession.badges_keep_reach)
-                session.badges_keep_reach(found.account, len(store.passkeys_of(found.account)) - 1)
-            except DemoError as e:
-                raise Refused(409, str(e))
-        if not store.remove_passkey(found.account, cred_id):
-            raise Refused(404, "No such passkey.")
-        session.passkey_noted(found.slot, added=False)
-        return {}
-    if who.rp is None:
-        raise Refused(400, PASSKEYS_NEED)
-    rp_id, origin = who.rp
-    if name.startswith("signin/"):
-        binding = who.pre_binding(found.label)
-        if name == "signin/options":
-            # With a username: the same discoverable ceremony (no credential hint, whatever the name), and the
-            # challenge remembers which account it is for (accounts.signin_challenge), so only a passkey of that
-            # account can answer it. It shares the availability check's rate limit.
-            if "username" in body and not CHECKS.allow(who.peer, binding):
-                raise Refused(429, usernames.Checks.REFUSED)
-            c = _issued(accounts.signin_challenge(challenges, store, binding, rp_id, origin, passkeys.OFFERED,
-                                                  body.get("username"), "username" in body))
-            return {"passkey": accounts.signin_options(c)}
-        raw_id, client_raw, auth_raw, signature, handle = _answer(
-            body, ("clientDataJSON", "authenticatorData", "signature", "userHandle"))
-        c = _ceremony(who, client_raw, "signin", binding)
-        row = _signed_assertion(who, c, raw_id, client_raw, auth_raw, signature, handle, c.account_id)
-        for label, phone in who.account_phones().items():
-            if phone.account == row["id"] and label != found.label:
-                raise Refused(400, f"This account is already open on phone {label}.")
-        who.signed_in(row["id"], found.label)
-        return {"signed_in": found.label}
-    binding = accounts.token_hash(found.token)
-    keys = store.passkeys_of(found.account)
-    if name == "confirm/options":
-        if not keys:
-            raise Refused(400, "This account has no passkey yet.")
-        c = _issued(challenges.issue("confirm", binding, rp_id, origin, passkeys.OFFERED, found.account))
-        return {"passkey": _options(c, [k["credential_id"] for k in keys])}
-    if name == "confirm/finish":
-        raw_id, client_raw, auth_raw, signature, handle = _answer(
-            body, ("clientDataJSON", "authenticatorData", "signature", "userHandle"))
-        c = _ceremony(who, client_raw, "confirm", binding)
-        if c.account_id != found.account:
-            raise Refused(400, EXPIRED)
-        _signed_assertion(who, c, raw_id, client_raw, auth_raw, signature, handle, found.account)
-        challenges.confirm(binding, found.account)
-        return {"confirmed": True}
-    # register/options and register/finish
-    if len(keys) >= passkeys.PASSKEYS_MAX:
-        raise Refused(400, f"Belong keeps up to {passkeys.PASSKEYS_MAX} passkeys for an account. Remove one first.")
-    if keys and not challenges.confirmed(binding, found.account):
-        raise Refused(403, CONFIRM_FIRST)
-    if name == "register/options":
-        c = _issued(challenges.issue("register", binding, rp_id, origin, passkeys.OFFERED, found.account))
-        row = store.get(found.account)
-        return {"passkey": {
-            "challenge": passkeys.b64url(c.challenge), "rp": {"id": rp_id, "name": passkeys.RP_NAME},
-            "user": {"id": passkeys.b64url(row["user_handle"]), "name": passkeys.USER_NAME,
-                     "displayName": passkeys.USER_NAME},
-            "pubKeyCredParams": [{"type": "public-key", "alg": a} for a in passkeys.OFFERED],
-            "authenticatorSelection": {"residentKey": "required", "requireResidentKey": True,
-                                       "userVerification": "required"},
-            "attestation": "none", "excludeCredentials": [{"type": "public-key", "id": k["credential_id"]}
-                                                          for k in keys],
-            "timeout": accounts.Challenges.LIFETIME * 1000}}
-    raw_id, client_raw, att_raw = _answer(body, ("clientDataJSON", "attestationObject"))
-    c = _ceremony(who, client_raw, "register", binding)
-    if c.account_id != found.account:
-        raise Refused(400, EXPIRED)
-    new = passkeys.verify_registration(client_raw, att_raw, raw_id, c.challenge, c.rp_id, c.origin, c.offered)
-    if store.passkey(new.credential_id) is not None:
-        raise Refused(400, "That passkey is already added.")
-    try:
-        store.add_passkey(found.account, new.credential_id, new.public_key, new.kty, new.alg, new.sign_count,
-                          passkeys.clean_label(body.get("label")), who.now())
-    except StoreError:
-        raise Refused(400, "That passkey is already added.")
-    session.passkey_noted(found.slot, added=True)
-    return {"passkey_added": True}
 
 
 # -- The person's own AI (oauth.py; SPEC §2, "Your own AI"; TRUST.md #110 to #115) -------------------------------------
@@ -976,8 +770,7 @@ OAUTH_OPEN = {"/mcp", "/mcp/", "/.well-known/oauth-protected-resource", "/.well-
               "/.well-known/oauth-protected-resource/mcp/", "/.well-known/oauth-authorization-server",
               "/.well-known/openid-configuration", "/oauth/register", "/oauth/authorize", "/oauth/token",
               "/oauth/revoke", "/authorize.js", "/puzzle", "/puzzle.js", "/puzzle/solve"}
-FLOW_STEPS = {"start", "username", "sms_start", "puzzle", "signin_puzzle", "signin", "sign_up", "google",
-              "passkey/options", "passkey/finish", "continue", "approve", "deny"}
+FLOW_STEPS = {"start", "username", "sms_start", "puzzle", "sign_up", "google", "continue", "approve", "deny"}
 FLOW_PER_MINUTE = 30  # steps a minute for one pending sign-in
 OAUTH_BODY_MAX = 8 * 1024
 NO_HTTPS = "Connecting an AI needs https."
@@ -1031,6 +824,11 @@ def _flow_allowed(key: str) -> bool:
         return True
 
 
+def _pending_google(who: Browser):
+    """The Google sign-up this browser has pending (its cookie, google_pending), or None."""
+    return google_pending(who.jar.get(("__Host-" if who.secure else "") + "belong_gp"))
+
+
 def _flow_label(who: Browser, account_id) -> str | None:
     """This browser's label for a live session of this account, or None."""
     return next((label for label, p in who.account_phones().items() if p.account == account_id), None)
@@ -1038,9 +836,9 @@ def _flow_label(who: Browser, account_id) -> str | None:
 
 def flow_step(session: DemoSession, who: Browser, step: str, key: str, cookie: str, pending, body: dict) -> dict:
     """One step of Belong's sign-in and consent page for an AI (lock held), for the pending request this browser's flow
-    cookie started. Sign in with this browser's session ("continue") or a passkey, or finish a Google sign-up on the
+    cookie started. Sign in with this browser's session ("continue") or Google, or finish a Google sign-up on the
     phone's own fields (with texts on, a code by text message checked once, made-up numbers only while texts are
-    simulated; else the compute puzzle); then Connect
+    simulated; else the compute puzzle; either handed out only with a Google sign-in pending); then Connect
     ("approve": same origin, the same account's live session in this browser) or Cancel ("deny"). A phone number is
     never a way to sign in. Each step's reply goes to this browser alone; what the AI gets is only the return address
     with its code (DemoSession.ai_approve)."""
@@ -1056,21 +854,19 @@ def flow_step(session: DemoSession, who: Browser, step: str, key: str, cookie: s
                 rows.append({"label": label, "first_name": row["first_name"], "username": row["username"]})
         return {"consent": session.ai_consent(pending), "accounts": rows,
                 "signed_in": pending.account_id is not None and _flow_label(who, pending.account_id) is not None,
-                "signin": {"available": passkeys.available(), "rp_ok": who.rp is not None,
-                           "made_up_only": session.doors.sms.made_up_only},
+                "signin": {"made_up_only": session.doors.sms.made_up_only},
                 "verify": session.verify_on, "google": GOOGLE is not None,
-                "pending_google": google_pending(who.jar.get(("__Host-" if who.secure else "") + "belong_gp"))
-                is not None}
+                "pending_google": _pending_google(who) is not None}
     if step == "username":
         if not CHECKS.allow(who.peer, "f:" + flow_hash):
             raise Refused(429, usernames.Checks.REFUSED)
         return {"username": session.username_answer(body.get("username"))}
+    if step in ("sms_start", "puzzle") and _pending_google(who) is None:  # only a Google sign-up's details step
+        raise Refused(400, GOOGLE_FIRST)
     if step == "sms_start":
         return {"code": session.sms_start(None, body.get("number"), asker=asker)["code"]}
     if step == "puzzle":  # while text messages are off: the sign-up's compute puzzle, for the page to solve
         return {"puzzle": session.signup_puzzle()}
-    if step == "signin_puzzle":  # the small puzzle signing in with a password asks for ("Confirm you're a person")
-        return {"puzzle": SIGNIN_POW.challenge(session.ai_now())}
     if step == "google":  # Continue with Google: back to this page's request afterwards (_google_start)
         if GOOGLE is None:
             raise Refused(404, "No such step.")
@@ -1083,27 +879,6 @@ def flow_step(session: DemoSession, who: Browser, step: str, key: str, cookie: s
         if phone is None:
             raise Refused(401, "Sign in first.")
         session.oauth.bind(key, cookie, phone.account)
-        return {"signed_in": True}
-    if step.startswith("passkey/"):
-        if not passkeys.available():
-            raise Refused(503, PASSKEYS_OFF)
-        if who.rp is None:
-            raise Refused(400, PASSKEYS_NEED)
-        rp_id, origin = who.rp
-        binding = hashlib.sha256(f"flow:{cookie}".encode()).hexdigest()
-        if step == "passkey/options":
-            if "username" in body and not CHECKS.allow(who.peer, "f:" + flow_hash):
-                raise Refused(429, usernames.Checks.REFUSED)
-            c = _issued(accounts.signin_challenge(session.challenges, store, binding, rp_id, origin, passkeys.OFFERED,
-                                                  body.get("username"), "username" in body))
-            return {"passkey": accounts.signin_options(c)}
-        raw_id, client_raw, auth_raw, signature, handle = _answer(
-            body, ("clientDataJSON", "authenticatorData", "signature", "userHandle"))
-        c = _ceremony(who, client_raw, "signin", binding)
-        row = _signed_assertion(who, c, raw_id, client_raw, auth_raw, signature, handle, c.account_id)
-        if _flow_label(who, row["id"]) is None:
-            who.signed_in(row["id"], who.next_label())
-        session.oauth.bind(key, cookie, row["id"])
         return {"signed_in": True}
     if step == "approve":
         if pending.account_id is None or _flow_label(who, pending.account_id) is None:
@@ -1507,25 +1282,11 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _browser(self, session: DemoSession) -> Browser:
         """This request's browser (kept accounts), whose cookies go out with the reply: on the account site (APP) an
-        AccountBrowser, with passkeys for the shared relying party (_app_rp)."""
+        AccountBrowser."""
         cls = AccountBrowser if session is APP else Browser
         self._who = cls(session, self.headers.get("Cookie", ""), self._secure(), self._peer())
-        self._who.rp = self._app_rp() if session is APP else self._rp()
         self._who.issuer = self._issuer()
         return self._who
-
-    def _app_rp(self):
-        """(rpId, (origins...)) for passkeys on the account site: the relying party BELONG_RP_ID (else belong.one on the
-        hosted server, the name itself on this computer), which this request's name must be or end with, and the exact
-        origins whose pages may use it: the app's own and the website's (site_origin). None where passkeys can't work."""
-        own = self._rp()
-        if own is None:
-            return None
-        name, origin = own
-        rp = os.environ.get("BELONG_RP_ID", "").strip().lower() or ("belong.one" if _env_list("BELONG_HOSTS") else name)
-        if not (name == rp or name.endswith("." + rp)):
-            rp = name
-        return rp, (origin, site_origin())
 
     def _issuer(self):
         """This request's OAuth issuer, from the allowed name it is for (allowed_hosts, never the raw header): https and
@@ -1547,25 +1308,6 @@ class _Handler(BaseHTTPRequestHandler):
         origin = self.headers.get("Origin")
         allowed = {o.strip() for o in os.environ.get("BELONG_MCP_ORIGINS", "").split(",") if o.strip()}
         return origin if path in CORS_PATHS and origin in allowed else None
-
-    def _rp(self):
-        """(rpId, origin) for passkeys on this request, or None. The rpId is the allowed name this request is for
-        (allowed_hosts, never the raw header), never an IP address; passkeys need a secure context: https, or
-        localhost on this computer. The origin is the scheme, that name and the port the browser used."""
-        found = _HOST.fullmatch(self.headers.get("Host", "").strip())
-        name = self._host()
-        if found is None or name is None:
-            return None
-        try:
-            ipaddress.ip_address(name.strip("[]"))
-            return None
-        except ValueError:
-            pass
-        https = self._https()
-        if not https and name != "localhost":
-            return None
-        port = found.group(2)
-        return name, ("https://" if https else "http://") + name + (f":{port}" if port else "")
 
     def _body_length(self):
         """The request's Content-Length: a plain whole number, never negative; None if it is anything else, which is
@@ -1749,9 +1491,8 @@ class _Handler(BaseHTTPRequestHandler):
                 # Staff or not decides only whether the website's account menu offers Belong's staff page; this
                 # browser's own account alone, never anyone else's.
                 staff = bool(signed and APP.store is not None and APP.store.is_staff(found.account))
-                rp = who.rp
             return self._json(200, {"signed_in": signed, "staff": staff, "google": GOOGLE is not None,
-                                    "verify": APP.verify_on, "passkeys": bool(passkeys.available() and rp is not None)})
+                                    "verify": APP.verify_on})
         if path == "/auth/google/start":
             return self._google_start()
         if path == "/auth/google/callback":
@@ -1785,7 +1526,6 @@ class _Handler(BaseHTTPRequestHandler):
                     found = who.resolve("me")
                     if found.kind == "account" and APP.store is not None and APP.store.is_staff(found.account):
                         APP.store.end_session(found.token)
-                        APP.challenges.forget(binding=accounts.token_hash(found.token))
                         who.sign_out("me")
                         APP.release(found.account)
                         APP.changes += 1
@@ -2011,9 +1751,10 @@ class _Handler(BaseHTTPRequestHandler):
                                 "result": result if isinstance(result, (str, int, bool)) else None})
 
     def _auth_post(self, name: str):
-        """/auth/<name>, from the website's sign-in page or the app's own: sign in, sign up, the puzzles, the username
-        check, a pending Google sign-up, and signing in with a passkey. Answers carry the website's CORS headers (_send),
-        errors too, so its page can read them."""
+        """/auth/<name>, from the website's sign-in page or the app's own: finishing a Google sign-up (its puzzle or text
+        code, the username check, whether one is pending, the sign-up itself) and logging out. Signing in is only
+        Continue with Google (_google_start). Answers carry the website's CORS headers (_send), errors too, so its page
+        can read them."""
         length = self._body_length()
         if length is None or length > AUTH_BODY_MAX:
             return self._drop_body(413, {"error": "Request too large."})
@@ -2023,8 +1764,6 @@ class _Handler(BaseHTTPRequestHandler):
         with APP.lock:
             who = self._browser(APP)
         try:
-            if name == "signin":
-                return self._json(200, auth_signin(APP, who, body))
             if name == "signup":
                 pending = None
                 if body.get("via") == "google":
@@ -2039,13 +1778,13 @@ class _Handler(BaseHTTPRequestHandler):
                     google_pending(who.jar.get(self._g_cookie("gp")), take=True)
                     who._cookie(self._g_cookie("gp"), "", 0)
                 return self._json(200, out)
-            if name == "puzzle":
+            if name == "puzzle":  # the sign-up's compute puzzle (texts off), only for a Google sign-up's details step
+                if body.get("for") != "signup" or APP.verify_on:
+                    return self._json(404, {"error": NOT_HERE})
+                if google_pending(who.jar.get(self._g_cookie("gp"))) is None:
+                    raise Refused(400, GOOGLE_FIRST)
                 with APP.lock:
-                    if body.get("for") == "signup":
-                        if APP.verify_on:
-                            return self._json(404, {"error": NOT_HERE})
-                        return self._json(200, {"puzzle": APP.signup_puzzle()})
-                    return self._json(200, {"puzzle": SIGNIN_POW.challenge(APP.ai_now())})
+                    return self._json(200, {"puzzle": APP.signup_puzzle()})
             if name == "pending":
                 found = google_pending(who.jar.get(self._g_cookie("gp")))
                 return self._json(200, {"pending": found is not None})
@@ -2054,9 +1793,11 @@ class _Handler(BaseHTTPRequestHandler):
                     raise Refused(429, usernames.Checks.REFUSED)
                 with APP.lock:
                     return self._json(200, {"username": APP.username_answer(body.get("username"))})
-            if name == "sms_start":
+            if name == "sms_start":  # the sign-up's text code (texts on), only for a Google sign-up's details step
                 if not APP.verify_on:
                     return self._json(404, {"error": NOT_HERE})
+                if google_pending(who.jar.get(self._g_cookie("gp"))) is None:
+                    raise Refused(400, GOOGLE_FIRST)
                 with APP.lock:
                     asker = "app:" + hashlib.sha256(who.pre().encode()).hexdigest()[:32]
                     return self._json(200, {"code": APP.sms_start(None, body.get("number"), asker=asker)["code"]})
@@ -2067,42 +1808,16 @@ class _Handler(BaseHTTPRequestHandler):
                     found = who.resolve("me")
                     if found.kind == "account" and APP.store is not None:
                         APP.store.end_session(found.token)
-                        APP.challenges.forget(binding=accounts.token_hash(found.token))
                         who.sign_out("me")
                         APP.release(found.account)
                         APP.changes += 1
                         APP.persist_accounts()
                 return self._json(200, {"signed_in": False})
-            if name in ("passkey/options", "passkey/finish"):
-                if not passkeys.available():
-                    raise Refused(503, PASSKEYS_OFF)
-                with APP.lock:
-                    return self._json(200, self._passkey_signin(who, name, body))
         except Refused as e:
             return self._json(e.code, {"error": str(e)})
-        except passkeys.PasskeyError as e:
-            return self._json(400, {"error": str(e)})
         except DemoError as e:
             return self._json(400, {"error": str(e)})
         return self._json(404, {"error": NOT_HERE})
-
-    def _passkey_signin(self, who: AccountBrowser, name: str, body: dict) -> dict:
-        """Signing in with a passkey on the account site (lock held): a discoverable ceremony for the shared relying
-        party, bound to this browser's cookie from before signing in."""
-        if who.rp is None:
-            raise Refused(400, PASSKEYS_NEED)
-        rp_id, origins = who.rp
-        binding = who.pre_binding("me")
-        if name == "passkey/options":
-            c = _issued(APP.challenges.issue("signin", binding, rp_id, origins, passkeys.OFFERED, None))
-            return {"passkey": accounts.signin_options(c)}
-        raw_id, client_raw, auth_raw, signature, handle = _answer(
-            body, ("clientDataJSON", "authenticatorData", "signature", "userHandle"))
-        c = _ceremony(who, client_raw, "signin", binding)
-        row = _signed_assertion(who, c, raw_id, client_raw, auth_raw, signature, handle, None)
-        who.signed_in(row["id"])
-        APP.changes += 1
-        return {"next": "/"}
 
     def _tour_concierge(self):
         """POST /me/tour/concierge: the tour's Concierge (tour_agent, TRUST #135). The person's own model agent answers
@@ -2226,27 +1941,22 @@ class _Handler(BaseHTTPRequestHandler):
             if phone.kind != "account":
                 return self._json(401, {"error": "Sign in first.", "signin": site_origin() + "/signin.html"})
         try:
-            if name == "password":
-                return self._json(200, {**self._me_password(who, phone, body), **state()})
             with session.lock:
                 if name == "logout":
                     session.store.end_session(phone.token)
-                    session.challenges.forget(binding=accounts.token_hash(phone.token))
                     STAFF.forget(accounts.token_hash(phone.token))
                     who.sign_out()
                     session.changes += 1
                     return self._json(200, {"account": None, "next": site_origin() + "/signin.html"})
                 if name == "logout_all":
                     session.store.end_all(phone.account)
-                    session.challenges.forget(account_id=phone.account)
                     who.sign_out()
                     session.changes += 1
                     return self._json(200, {"account": None, "next": site_origin() + "/signin.html"})
                 if name == "delete":
                     if body.get("confirm") is not True:
                         raise Refused(400, "Confirm that you want to delete your account.")
-                    if not (who.fresh(phone) or session.challenges.confirmed(accounts.token_hash(phone.token),
-                                                                             phone.account)):
+                    if not who.fresh(phone):
                         raise Refused(403, "Sign in again to delete your account.")
                     session.delete_account(phone.slot)
                     who.sign_out()
@@ -2261,14 +1971,6 @@ class _Handler(BaseHTTPRequestHandler):
                     if not CHECKS.allow(who.peer, "s:" + accounts.token_hash(phone.token)):
                         raise Refused(429, usernames.Checks.REFUSED)
                     session.set_username(phone.slot, body.get("username"))
-                elif name.startswith("passkey/") and name.removeprefix("passkey/") in (
-                        "register/options", "register/finish", "confirm/options", "confirm/finish", "remove"):
-                    if not passkeys.available():
-                        raise Refused(503, PASSKEYS_OFF)
-                    extra = passkey_action(session, who, phone, name.removeprefix("passkey/"), body)
-                    session.changes += 1
-                    session.persist_accounts()
-                    return self._json(200, {**extra, **state()})
                 elif name.startswith("badge/") and name.removeprefix("badge/") in ("preview", "accept", "decline",
                                                                                     "leave", "confirm"):
                     action = ACTIONS["badge_" + name.removeprefix("badge/")]
@@ -2283,58 +1985,8 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._json(200, state())
         except Refused as e:
             return self._json(e.code, {"error": str(e)})
-        except passkeys.PasskeyError as e:
-            return self._json(400, {"error": str(e)})
         except (DemoError, StoreError) as e:
             return self._json(400, {"error": str(e)})
-
-    def _me_password(self, who: AccountBrowser, phone: accounts.Phone, body: dict) -> dict:
-        """Change the password (the current one first), or add one to an account that has none (its sign-in address
-        too, if it has none; on any live session of an account with no password, as the account page asks first).
-        Every other session ends, and this one gets a new token."""
-        session = APP
-        key = session._account_key or b""
-        with session.lock:
-            stored = session.store.password_hash_of(phone.account)
-            facts = session.store.login_facts(phone.account) or {}
-            username = session.store.username_of(phone.account) or ""
-        if body.get("new") != body.get("again"):
-            raise Refused(400, signin.TWICE)
-        address = facts.get("login_email")
-        if stored is not None:
-            # The same limits as signing in (auth_signin), read before the guess is checked: a session held by someone
-            # else can't try passwords without end, and the sign-in page's count and this one are one count.
-            lk = signin.login_key(key, address or "")
-            if SIGNIN_LIMITS.paused(lk, who.peer):
-                raise Refused(429, signin.PAUSED)
-            if not signin.check_password(body.get("current"), stored, key):
-                SIGNIN_LIMITS.failed(lk, who.peer)
-                raise Refused(401, "That isn't your current password.")
-            SIGNIN_LIMITS.succeeded(lk, who.peer)
-        elif not address:
-            address = signin.normal_email(body.get("email"))
-            problem = signin.email_problems(address)
-            if problem:
-                raise Refused(400, problem)
-        problems = signin.password_problems(body.get("new"), address or "", username)
-        if problems:
-            raise Refused(400, problems[0])
-        new = signin.hash_password(body["new"], key)
-        with session.lock:  # still signed in, and the password still the one checked: a log out or change meanwhile wins
-            if session.store.session_made(phone.token) is None:
-                raise Refused(401, "Sign in first.")
-            if session.store.password_hash_of(phone.account) != stored:
-                raise Refused(409, "Your password changed meanwhile. Reload and try again.")
-            if not facts.get("login_email"):
-                lk = signin.login_key(key, address)
-                if session.store.find_by_login_key(lk) not in (None, phone.account):
-                    raise Refused(400, signin.EMAIL_TAKEN)
-                session.store.set_login(phone.account, address, lk)
-            session.store.set_password(phone.account, new, session._real_now())
-            session.store.end_others(phone.account, phone.token)
-            who.signed_in(phone.account)
-            session.changes += 1
-        return {"changed": True}
 
     def _g_cookie(self, kind: str) -> str:
         return ("__Host-" if self._secure() else "") + {"g": "belong_g", "gp": "belong_gp"}[kind]
@@ -2536,28 +2188,25 @@ class _Handler(BaseHTTPRequestHandler):
             return self._json(400, {"error": oauth.EXPIRED})
         if not _flow_allowed(key):
             return self._json(429, {"error": "Too many tries. Wait a minute, then try again."})
-        if step in ("signin", "sign_up"):
-            # The same sign-in and sign-up as the website's (auth_signin, auth_signup: scrypt off the lock), then this
-            # request is bound to the account. A new account here counts towards an AI page's own caps.
+        if step == "sign_up":
+            # The same sign-up as the website's (auth_signup: only with a pending Google sign-in), then this request is
+            # bound to the account. A new account here counts towards an AI page's own caps.
             with APP.lock:
                 who = self._browser(APP)
             try:
-                if step == "signin":
-                    auth_signin(APP, who, body)
-                else:
-                    held = None
-                    if body.get("via") == "google":  # looked at now, taken only once the account opens
-                        held = google_pending(who.jar.get(self._g_cookie("gp")), take=False)
-                        if held is None:
-                            raise Refused(400, "That Google sign-in ran out. Start again.")
-                    if body.get("username") is not None and not CHECKS.allow(
-                            who.peer, "f:" + hashlib.sha256(cookie.encode()).hexdigest()):
-                        raise Refused(429, usernames.Checks.REFUSED)
-                    auth_signup(APP, who, body, held, front="ai",
-                                asker="flow:" + hashlib.sha256(cookie.encode()).hexdigest()[:32])
-                    if held is not None:
-                        google_pending(who.jar.get(self._g_cookie("gp")), take=True)
-                        self._g_set("gp", "", 0)
+                held = None
+                if body.get("via") == "google":  # looked at now, taken only once the account opens
+                    held = google_pending(who.jar.get(self._g_cookie("gp")), take=False)
+                    if held is None:
+                        raise Refused(400, "That Google sign-in ran out. Start again.")
+                if body.get("username") is not None and not CHECKS.allow(
+                        who.peer, "f:" + hashlib.sha256(cookie.encode()).hexdigest()):
+                    raise Refused(429, usernames.Checks.REFUSED)
+                auth_signup(APP, who, body, held, front="ai",
+                            asker="flow:" + hashlib.sha256(cookie.encode()).hexdigest()[:32])
+                if held is not None:
+                    google_pending(who.jar.get(self._g_cookie("gp")), take=True)
+                    self._g_set("gp", "", 0)
             except Refused as e:
                 return self._json(e.code, {"error": str(e)})
             except DemoError as e:
@@ -2572,8 +2221,6 @@ class _Handler(BaseHTTPRequestHandler):
             who = self._browser(APP)
             try:
                 out = flow_step(APP, who, step, key, cookie, pending, body)
-            except passkeys.PasskeyError as e:
-                return self._json(400, {"error": str(e)})
             except Refused as e:
                 return self._json(e.code, {"error": str(e)})
             except DemoError as e:
@@ -3216,7 +2863,7 @@ def serve(port: int = 8000, host: str = "127.0.0.1") -> None:
     if os.environ.get("BELONG_ADMIN_PASSWORD"):
         print("BELONG_ADMIN_PASSWORD is ignored: Belong staff are accounts marked with python3 -m belong staff.",
               flush=True)
-    print(f"Accounts with no password and no Google: {APP.store.no_way_in()}", flush=True)
+    print(f"Accounts Google doesn't sign in to: {APP.store.no_way_in()}", flush=True)
     stopping = threading.Event()
 
     def on_term(signum, frame):  # systemd's stop (every deploy): stop serving, then keep everything and close

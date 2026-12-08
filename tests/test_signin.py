@@ -1,7 +1,8 @@
 """The test browser and server harness the account site's HTTP tests share: Browser (a cookie jar of its own) and
 Served (a server whose account site, server.APP, is a fresh session of real accounts over a store in memory). Signing in
-on the account site, its cookie, its hosts, logging out and passkeys are in tests/test_account_http.py and
-tests/test_account_passkeys.py. No network beyond loopback."""
+on the account site (Google only), its cookie, its hosts and logging out are in tests/test_account_site.py and
+tests/test_account_http.py; that no passkey route answers, in tests/test_account_passkeys.py. No network beyond
+loopback."""
 from __future__ import annotations
 
 import http.client

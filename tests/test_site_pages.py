@@ -1,12 +1,10 @@
 """The website's sign-in and account pages, run (site/signin.html and site/account.html with _account-script.html, as
 tools/build_site.py builds them, in node through tests/site_dom.js; SPEC §2 "Signing in", "Usernames"; TRUST.md #55,
-#76, #79, #80, #98, #101, #130): the promises the retired demo phone's tests (its sign-in page and sign-up form)
-proved there, proved on the pages people use. A passkey sign-in only where the server and the browser can do it,
-never with a hint of whose; signing up only through Google, then the details form sends the username and the
-gender as given; the account page
-lists its own passkeys, asks before removing one and confirms with a passkey first, confirms before adding a second,
-logs out without deleting, asks before logging out everywhere and before deleting, and changes the username. Every
-request is recorded and answered by the test; nothing reaches the network."""
+#76, #79, #80, #98, #101, #124, #130): the promises the retired demo phone's tests (its sign-in page and sign-up
+form) proved there, proved on the pages people use. Signing in and signing up only through Google, with no password or
+passkey anywhere, then the details form sends the username and the gender as given; the account page offers no
+password or passkey, logs out without deleting, asks before logging out everywhere and before deleting, and changes the
+username. Every request is recorded and answered by the test; nothing reaches the network."""
 from __future__ import annotations
 
 import json
@@ -30,10 +28,8 @@ _TMP = tempfile.TemporaryDirectory()
 OUT = {False: Path(_TMP.name) / "plain", True: Path(_TMP.name) / "verify"}
 # A coral primary: a .btn that is neither secondary, ghost, destructive nor the sign-in page's gray Cancel.
 PRIMARY = re.compile(r'<button[^>]* class="btn(?![^"]*\b(?:secondary|ghost|destructive|cancel)\b)[^"]*"[^>]*>([^<]*)<')
-KEY = {"id": "AAECAwQFBgcICQoLDA0ODw", "label": "Work laptop", "added": "2026-11-02", "last_used": "2026-11-14"}
-OPTIONS = {"passkey": {"challenge": "AAECAw", "rpId": "belong.one", "timeout": 60000, "allowCredentials": [],
-                       "user": {"id": "AAEC", "name": "Belong account", "displayName": "Belong account"},
-                       "excludeCredentials": []}}
+# Anything of a password or a passkey in a page's markup or its own script.
+OLD_WAYS = re.compile(r'type="password"|passkey|/auth/signin\b|/me/password|navigator\.credentials', re.I)
 
 
 def setUpModule():
@@ -48,8 +44,7 @@ def tearDownModule():
 def account(**over) -> dict:
     """The account page's state as GET /me/state sends it: exactly the Warden's keys (exit_account_page)."""
     a = {"first_name": "Ada", "username": "Ada_31", "username_next_change": None, "login_email": "ada@example.org",
-         "password_set": True, "password_on": "2026-11-01", "google": False, "google_on": None, "passkeys": [],
-         "passkeys_here": True, "connected_ais": [], "connector": "", "plan": "free",
+         "google": True, "google_on": "2026-11-01", "connected_ais": [], "connector": "", "plan": "free",
          "usage": {"used": 0, "allowance": 100}, "prices": {"monthly_usd": 9}, "badges": [], "pay": None, **over}
     assert set(a) == set(ACCOUNT_PAGE_KEYS), set(a) ^ set(ACCOUNT_PAGE_KEYS)
     return a
@@ -95,62 +90,34 @@ site.run({json.dumps(own[0])});
 
 class TheSignInPage(_SitePage, unittest.TestCase):
     PAGE = "signin.html"
-    MARK = 'call("/auth/passkey/options"'
-    SIGNED_OUT = {"signed_in": False, "staff": False, "google": False, "verify": False, "passkeys": True}
+    MARK = 'call("/auth/pending"'
+    SIGNED_OUT = {"signed_in": False, "staff": False, "google": False, "verify": False}
 
-    def test_a_passkey_is_offered_only_where_the_server_and_the_browser_can_do_it(self):
-        """TRUST #79: "Sign in with a passkey" shows only when the account site says passkeys work here (the package,
-        and https or localhost: /auth/whoami's passkeys) and the browser has WebAuthn; otherwise nothing of it."""
-        body = 'out.passkey = site.shown("in-passkey"); out.others = site.shown("in-others"); out.or = site.shown("in-or");'
-        on = self.run_site(body, {"/auth/whoami": self.SIGNED_OUT})
-        self.assertEqual((on["passkey"], on["others"], on["or"]), (True, True, True))
-        off = self.run_site(body, {"/auth/whoami": {**self.SIGNED_OUT, "passkeys": False}})
-        self.assertEqual((off["passkey"], off["others"], off["or"]), (False, False, False))
-        no_browser = self.run_site(body, {"/auth/whoami": self.SIGNED_OUT}, webauthn=False)
-        self.assertFalse(no_browser["passkey"])
-
-    def test_a_passkey_sign_in_sends_no_name_and_asks_for_no_one_in_particular(self):
-        """TRUST #79, #101: the options are asked for with nothing (no username, no address), the device is asked with
-        no credential hint and user verification required, and only the device's answer goes back; then home."""
-        out = self.run_site('site.click("in-passkey"); await site.until(() => site.env.replaced.length);',
-                            {"/auth/whoami": self.SIGNED_OUT, "/auth/passkey/options": OPTIONS,
-                             "/auth/passkey/finish": {"next": "/"}})
-        posts = self.posts(out)
-        self.assertEqual([p for p, _ in posts], ["/auth/passkey/options", "/auth/passkey/finish"])
-        self.assertEqual(posts[0][1], {})
-        [ceremony] = out["ceremonies"]
-        self.assertEqual(ceremony["kind"], "get")
-        self.assertEqual(ceremony["publicKey"]["allowCredentials"], [])
-        self.assertEqual(ceremony["publicKey"]["userVerification"], "required")
-        self.assertEqual(set(posts[1][1]), {"rawId", "response"})
-        self.assertEqual(set(posts[1][1]["response"]), {"clientDataJSON", "authenticatorData", "signature", "userHandle"})
-        self.assertTrue(all(r["credentials"] == "include" for r in out["requests"]))
-        self.assertEqual(out["replaced"], ["./"])
-
-    def test_a_refused_passkey_sign_in_signs_no_one_in(self):
-        out = self.run_site('site.click("in-passkey"); await site.settle(); out.err = site.el("in-start-err").textContent;',
-                            {"/auth/whoami": self.SIGNED_OUT, "/auth/passkey/options": OPTIONS,
-                             "/auth/passkey/finish": [400, {"error": "That passkey isn't one of Belong's."}]})
-        self.assertEqual(out["err"], "That passkey isn't one of Belong's.")
-        self.assertEqual(out["replaced"], [])
-
-    def test_signing_up_is_google_only_and_says_so_when_google_is_off(self):
-        """TRUST #124: the New user? tab offers Google (directly or through the person's own AI) and nothing else: no
-        email address or password field anywhere on the page's sign-up, and without Google configured it says signing
-        up isn't available instead of offering another way."""
-        body = """site.click("tab-up"); out.google = site.shown("up-start") && !site.el("up-start").querySelector(".google").hidden;
-out.agent = site.shown("up-agent"); out.off = site.shown("up-off"); out.up = site.el("up").innerHTML;"""
+    def test_signing_in_and_up_is_google_only_and_says_so_when_google_is_off(self):
+        """TRUST #124, #125: the page offers Google (directly, or through the person's own AI to sign up) and nothing
+        else: no email address, password or passkey anywhere on it, and without Google configured, or with the account
+        site not answering, it says signing in isn't available instead of offering another way."""
+        body = """out.google = !site.el("start").querySelector(".google").hidden;
+out.agent = site.shown("up-agent"); out.off = site.shown("off"); out.start = site.el("start").innerHTML;"""
         on = self.run_site(body, {"/auth/whoami": {**self.SIGNED_OUT, "google": True}})
         self.assertEqual((on["google"], on["agent"], on["off"]), (True, True, False))
-        self.assertNotRegex(on["up"], r'type="(?:email|password)"|up-email|up-password')
+        self.assertNotRegex(on["start"], r'type="(?:email|password)"')
         off = self.run_site(body, {"/auth/whoami": self.SIGNED_OUT})
         self.assertEqual((off["google"], off["agent"], off["off"]), (False, False, True))
-        # The account site not answering: whether Google works is unknown, so nothing is offered and it says so.
         down = self.run_site(body, {"/auth/whoami": [503, {}]})
         self.assertEqual((down["google"], down["agent"], down["off"]), (False, False, True))
         html = (OUT[False] / self.PAGE).read_text(encoding="utf-8")
-        self.assertNotIn("up-email-form", html)
-        self.assertNotIn("password_again", html)
+        main = html[html.index('<main class="signin">'):]  # the pre-launch gate's own field is outside <main>
+        self.assertNotRegex(main, OLD_WAYS)
+        self.assertNotIn("password_again", main)
+        self.assertEqual([p for p, _ in self.posts(on)], [])  # nothing sent before the person acts
+
+    def test_google_sends_the_browser_to_the_account_sites_own_start(self):
+        """TRUST #124: the button sends no address or name; the account site starts Google's sign-in itself."""
+        out = self.run_site('site.el("start").querySelector(".google").click(); await site.settle();',
+                            {"/auth/whoami": {**self.SIGNED_OUT, "google": True}})
+        self.assertEqual(self.posts(out), [])
+        self.assertEqual(out["ceremonies"], [])
 
     def test_the_sign_up_sends_the_username_and_the_gender_as_given(self):
         """TRUST #98, #55: back from Google, the one details form takes a username (User ID) and the gender from a
@@ -199,19 +166,6 @@ site.el("up-code").value = "123456"; site.submit("up-details-form"); await site.
                          ("+44 7700 900123", "123456", "woman", "google"))
         self.assertNotIn("proof", posts[2][1])
 
-    def test_signing_in_by_email_asks_that_it_is_a_person_before_anything_is_sent(self):
-        out = self.run_site("""site.el("in-email").value = "ada@example.org"; site.submit("in-email-form");
-site.el("in-password").value = "harbour lights 42"; site.submit("in-password-form"); await site.settle();
-out.err = site.el("in-err").textContent; out.before = site.writes().length;
-site.el("in-person").checked = true; site.submit("in-password-form"); await site.until(() => site.env.replaced.length);""",
-                            {"/auth/whoami": self.SIGNED_OUT, "/auth/puzzle": {"puzzle": {"challenge": "c2", "bits": 1}},
-                             "/auth/signin": {"next": "/"}})
-        self.assertEqual((out["err"], out["before"]), ("Confirm you're a person first.", 0))
-        posts = self.posts(out)
-        self.assertEqual([p for p, _ in posts], ["/auth/puzzle", "/auth/signin"])
-        self.assertEqual({k: posts[1][1][k] for k in ("email", "password")},
-                         {"email": "ada@example.org", "password": "harbour lights 42"})
-
 
 class TheAccountPage(_SitePage, unittest.TestCase):
     PAGE = "account.html"
@@ -221,55 +175,16 @@ class TheAccountPage(_SitePage, unittest.TestCase):
         state = {"account": a}
         return self.run_site(body, {"/me/state": state, **(answers or {})})
 
-    def test_it_lists_its_own_passkeys_and_offers_one_only_where_they_work(self):
-        """TRUST #79: each passkey with its name and the days it was added and last used, and Add a passkey only where
-        the server can do passkeys; with none held and none possible, no Passkeys part at all."""
-        body = ('out.part = site.shown("passkeys-part"); out.add = site.shown("passkey-add"); '
-                'out.list = site.el("passkeys").textContent; out.empty = site.shown("passkeys-empty");')
-        held = self.page(body, account(passkeys=[KEY]))
-        self.assertEqual((held["part"], held["add"], held["empty"]), (True, True, False))
-        self.assertIn("Work laptop", held["list"])
-        self.assertIn("Added November 2, 2026 · last used November 14, 2026", held["list"])
-        none = self.page(body, account())
-        self.assertEqual((none["part"], none["add"], none["empty"]), (True, True, True))
-        off = self.page(body, account(passkeys_here=False))
-        self.assertFalse(off["part"])
-        held_off = self.page(body, account(passkeys=[KEY], passkeys_here=False))
-        self.assertEqual((held_off["part"], held_off["add"]), (True, False))  # it can still be removed
-
-    def test_removing_a_passkey_asks_first_then_confirms_with_a_passkey(self):
-        """TRUST #79: removing one asks first (Cancel sends nothing), then a passkey confirmation before the removal."""
-        click = 'site.el("passkeys").querySelector("button").click(); out.open = site.el("ask").open; out.title = site.el("ask-title").textContent;'
-        answers = {"/me/passkey/confirm/options": {**OPTIONS, "passkey": {**OPTIONS["passkey"],
-                                                                          "allowCredentials": [{"id": KEY["id"]}]}},
-                   "/me/passkey/confirm/finish": {"account": account(passkeys=[KEY])},
-                   "/me/passkey/remove": {"account": account()}}
-        cancel = self.page(click + ' site.el("ask").returnValue = "no"; site.el("ask").close(); await site.settle();',
-                           account(passkeys=[KEY]), answers)
-        self.assertEqual((cancel["open"], cancel["title"]), (True, "Remove the passkey Work laptop?"))
-        self.assertEqual(self.posts(cancel), [])
-        out = self.page(click + ' site.el("ask").returnValue = "yes"; site.el("ask").close(); '
-                        'await site.until(() => site.requests.some(r => r.path === "/me/passkey/remove"));',
-                        account(passkeys=[KEY]), answers)
-        self.assertEqual([p for p, _ in self.posts(out)],
-                         ["/me/passkey/confirm/options", "/me/passkey/confirm/finish", "/me/passkey/remove"])
-        self.assertEqual(self.posts(out)[-1][1], {"id": KEY["id"]})
-        self.assertEqual(out["ceremonies"][0]["publicKey"]["userVerification"], "required")
-
-    def test_a_second_passkey_needs_the_first_and_the_first_goes_straight_on(self):
-        """TRUST #79: with a passkey held, adding another starts with a passkey confirmation; without, it doesn't."""
-        answers = {"/me/passkey/confirm/options": OPTIONS, "/me/passkey/confirm/finish": {"account": account(passkeys=[KEY])},
-                   "/me/passkey/register/options": OPTIONS, "/me/passkey/register/finish": {"account": account(passkeys=[KEY])}}
-        go = 'site.click("passkey-add"); await site.until(() => site.requests.some(r => r.path === "/me/passkey/register/finish"));'
-        second = self.page(go, account(passkeys=[KEY]), answers)
-        self.assertEqual([p for p, _ in self.posts(second)], ["/me/passkey/confirm/options", "/me/passkey/confirm/finish",
-                                                              "/me/passkey/register/options", "/me/passkey/register/finish"])
-        first = self.page(go, account(), answers)
-        self.assertEqual([p for p, _ in self.posts(first)], ["/me/passkey/register/options", "/me/passkey/register/finish"])
-        self.assertEqual(set(self.posts(first)[-1][1]["response"]), {"clientDataJSON", "attestationObject"})
-        refused = self.page('site.click("passkey-add"); await site.settle();', account(passkeys=[KEY]),
-                            {**answers, "/me/passkey/confirm/finish": [400, {"error": "That didn't work."}]})
-        self.assertNotIn("/me/passkey/register/options", [p for p, _ in self.posts(refused)])
+    def test_it_offers_no_password_or_passkey(self):
+        """TRUST #79, #125: Google is the one way in, so the account page has no password, passkey or other sign-in
+        row, in its markup or its script, and loading it asks for nothing of the kind."""
+        html = (OUT[False] / self.PAGE).read_text(encoding="utf-8")
+        main = html[html.index("<main"):]
+        self.assertNotRegex(main, OLD_WAYS)
+        out = self.page('out.html = site.doc.body.innerHTML;', account())
+        self.assertNotRegex(out["html"], r"(?i)password|passkey")
+        self.assertEqual(self.posts(out), [])
+        self.assertEqual(out["ceremonies"], [])
 
     def test_log_out_never_deletes_and_log_out_everywhere_asks_first(self):
         """TRUST #76, #130: Log out ends this browser's session with no question (it never deletes the account) and goes
@@ -292,7 +207,7 @@ class TheAccountPage(_SitePage, unittest.TestCase):
 
     def test_delete_asks_first_and_sends_its_confirmation(self):
         """TRUST #80: Delete account says what goes and that it can't be undone, Cancel sends nothing, and yes sends the
-        confirmation the server needs (it also needs a recent sign-in or a passkey confirmation: test_account_site)."""
+        confirmation the server needs (it also needs a recent sign-in: test_account_site)."""
         ask = ('site.doc.querySelector(\'[data-ask="delete"]\').click(); out.title = site.el("ask-title").textContent; '
                'out.text = site.el("ask-text").textContent; out.yes = site.el("ask-yes").outerHTML;')
         gone = {"account": None, "deleted": True, "next": "https://belong.one/signin.html"}

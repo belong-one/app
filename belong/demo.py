@@ -74,6 +74,7 @@ kept for the leak audit (A9, A10).
 from __future__ import annotations
 
 import base64
+import bisect
 import contextlib
 import copy
 import hashlib
@@ -1476,6 +1477,10 @@ class DemoSession:
         # What was last kept of each seated account and listing (("a", account id) or ("l", listing id) -> its JSON),
         # each account's listings then, and what a batch being written moves on (_kept_changes, _kept_saved).
         self._kept_texts, self._kept_lids, self._kept_pending, self._kept_restore = {}, {}, None, None
+        # Kept introductions not issued again yet (one with a simulated test person, until their listing is back), and
+        # each restored listing's matches in the order it had them (_restore_waiting_intros).
+        self._intros_waiting, self._intro_order, self._kept_followup_ns, self._links_waiting = [], {}, [], []
+        self._intros_gone = set()  # kept introductions both of whose listings were deleted: their rows dropped next save
         if self.keeps_session:  # the kept board back as it was, before anything else goes on it (test people after)
             self._restore_board()
         if self.real:  # no seeded badge in a session of real accounts
@@ -2967,6 +2972,7 @@ class DemoSession:
         texts, lids_of = {}, {}
         account_state, listing_state, drop = [], [], []
         kept_texts, kept_lids = self._kept_texts, self._kept_lids
+        index = self._kept_index()
         for account_id, st in seated:
             try:
                 body = self._slot_plain(st)
@@ -2975,7 +2981,7 @@ class DemoSession:
                     account_state.append((account_id, body))
                 texts[("a", account_id)] = text
                 for mine in st.listings:
-                    body = self._listing_plain(mine)
+                    body = self._listing_plain(mine, index)
                     text = json.dumps(body, sort_keys=True, ensure_ascii=False)
                     if kept_texts.get(("l", mine.id)) != text:
                         listing_state.append((mine.id, account_id, body))
@@ -2986,8 +2992,102 @@ class DemoSession:
             lids_of[account_id] = {mine.id for mine in st.listings}
             drop += sorted(kept_lids.get(account_id, set()) - lids_of[account_id])
         batch.update(account_state=account_state, listing_state=listing_state, drop_listings=drop)
+        batch.update(self._kept_matches(owners, texts))
         self._kept_pending = (self.board.changes, texts, lids_of)
         return batch
+
+    def _kept_matches(self, owners: dict, texts: dict) -> dict:
+        """The part of a batch (_kept_changes) about matches, where it differs from what was last kept: each
+        introduction with a seated kept account on it (the Warden's own record of it, kept_introduction, never its
+        views; whose accounts its two sides are, None for a simulated test person, with what that person showed then;
+        and the session's own record of it: reasons, fit, the board it was made from, each answer, close match passing,
+        simulated replies), each message of a connected pair (reactions in it), each chat link of a kept account (only
+        its hash and the hash of its window's secret, never a secret), and the session's counters. owners: board id ->
+        account id of every seated kept account. Each kept text goes in texts for _kept_saved."""
+        kept_texts = self._kept_texts
+        intros, messages, links, session = [], [], [], []
+        said = {}
+        for (intro_id, listing_id), yes in self.decisions.items():
+            said.setdefault(intro_id, {})[listing_id] = yes
+        for intro_id in self.intros:
+            got = self.warden.kept_introduction(intro_id)
+            if got is None or got[1] is None:
+                continue
+            record, first_owners = got
+            sides = []
+            for owner, listing_id in zip(first_owners, (record["person_a"], record["person_b"])):
+                if owner in owners:
+                    sides.append(owners[owner])
+                elif listing_id in self.test_people and owner == listing_id:
+                    sides.append(None)
+                else:  # an account no longer here (deleted: its rows went with it)
+                    sides = None
+                    break
+            if sides is None or sides == [None, None]:
+                continue
+            test = next((lid for lid, acc in zip((record["person_a"], record["person_b"]), sides) if acc is None), None)
+            body = {"warden": record, "reasons": list(self.intro_reasons.get(intro_id, [])),
+                    "fit": self.intro_fit.get(intro_id, 0.0), "made": self.intro_made.get(intro_id),
+                    "said": said.get(intro_id, {}), "yes_at": dict(self.yes_at.get(intro_id, {})),
+                    "close_passed": self.close_passed.get(intro_id),
+                    "close_passed_after": self.close_passed_after.get(intro_id),
+                    "persona_replies": self.persona_replies.get(intro_id, 0),
+                    "test": None if test is None else {"listing": test, "shown": self._test_shown(test)}}
+            text = json.dumps(body, sort_keys=True, ensure_ascii=False)
+            if kept_texts.get(("i", intro_id)) != text:
+                intros.append((intro_id, sides[0], sides[1], body))
+            texts[("i", intro_id)] = text
+            for idx, message in enumerate(self.threads.get(intro_id, ())):
+                plain = _plain(message)
+                text = json.dumps(plain, sort_keys=True, ensure_ascii=False)
+                if kept_texts.get(("m", intro_id, idx)) != text:
+                    messages.append((intro_id, idx, plain))
+                texts[("m", intro_id, idx)] = text
+        here = set(owners.values())
+        for digest, e in self.chat_links.items():
+            if e.get("account") not in here or ("i", e.get("intro")) not in texts:
+                continue
+            body = {"intro": e["intro"], "grant": e.get("grant"), "made": e.get("made_epoch"), "wid": e["wid"],
+                    "window": e["window"], "seen": e.get("seen_epoch")}
+            text = json.dumps(body, sort_keys=True)
+            if kept_texts.get(("c", digest)) != text:
+                links.append((digest, e["account"], e["intro"], body))
+            texts[("c", digest)] = text
+        dropped = sorted(k[1] for k in kept_texts if k[0] == "c" and k not in texts)
+        for name, body in (("warden", self.warden.kept_counters()), ("changes", self.changes),
+                           ("board_changes", self.board.changes)):
+            text = json.dumps(body, sort_keys=True)
+            if kept_texts.get(("s", name)) != text:
+                session.append((name, body))
+            texts[("s", name)] = text
+        return {"intros": intros, "drop_intros": sorted(self._intros_gone), "messages": messages, "chat_links": links,
+                "drop_chat_links": dropped, "session_state": session}
+
+    def _test_shown(self, listing_id: str) -> str:
+        """What a simulated test person's listing shows, as a digest: a match with them comes back after a restart only
+        if their listing, re-admitted from its spec, shows the same (_intro_ready)."""
+        shown = {k: field_to_json(f) for k, f in self.board.listing(listing_id).shown_fields().items()} \
+            if self.board.ever_held(listing_id) else None
+        return hashlib.sha256(json.dumps(shown, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+    def _kept_index(self) -> dict:
+        """What the session holds about each listing among its matching records, by listing id, for _listing_plain: the
+        questions let out to it (outputs["followups"]) with the board each was made from (followup_made), pairs and
+        questions held back, its daily limit hit and its asks for more."""
+        made = {rec["n"]: rec for rec in self.followup_made}
+        followups, held, questions = {}, {}, {}
+        for n, out in enumerate(self.outputs["followups"]):
+            rec = made.get(n)
+            if rec is not None:
+                followups.setdefault(out.get("person_id"), []).append(
+                    {"n": n, "out": out, "made": {"made_at": rec["made_at"], "listings": list(rec["listings"])}})
+        for pair, (versions, failed, at, change) in self.held_back.items():
+            row = [sorted(pair), list(versions), list(failed), at, change]
+            for listing_id in pair:
+                held.setdefault(listing_id, []).append(row)
+        for (listing_id, question, about), version in self.held_questions.items():
+            questions.setdefault(listing_id, []).append([question, about, version])
+        return {"followups": followups, "held_back": held, "held_questions": questions}
 
     def _kept_saved(self, batch: dict) -> None:
         """A batch from _kept_changes is in the store: the next save starts after it. An account no longer seated here
@@ -2998,6 +3098,8 @@ class DemoSession:
         here = set(self.account_of.values())
         self._kept_lids = {a: lids for a, lids in {**self._kept_lids, **lids_of}.items() if a in here}
         alive = {("l", lid) for lids in self._kept_lids.values() for lid in lids} | {("a", a) for a in here}
+        alive |= {k for k in texts if k[0] in ("i", "m", "c", "s")}  # matches, messages, links, counters kept now
+        self._intros_gone -= set(batch.get("drop_intros", ()))
         self._kept_texts = {k: v for k, v in {**self._kept_texts, **texts}.items() if k in alive}
 
     # -- restoring it (after a restart) ---------------------------------------------------------------------------
@@ -3012,7 +3114,9 @@ class DemoSession:
             raise KeptStateBroken(str(e))
         rows = [(change, kind, subject, body, self.board_person_id(account_id))
                 for change, kind, account_id, subject, body in kept["board_events"]]
-        self.warden.restore_board(rows, self.board)
+        # The board's last change number too (the deleted accounts' and the test people's changes aren't kept), so no
+        # change number is ever given twice and what was made at one is read at the board it was made from.
+        self.warden.restore_board(rows, self.board, kept["session_state"].get("board_changes"))
         self._board_kept = rows[-1][0] if rows else 0  # a listing taken off by the re-check is kept as taken off
         self._kept_restore = kept
         self._kept_texts, self._kept_lids = {}, {}
@@ -3030,11 +3134,20 @@ class DemoSession:
             listings.setdefault(account_id, {})[listing_id] = body
         accounts_kept = set(kept["account_state"]) | set(listings) | {e[2] for e in kept["board_events"]}
         self._kept_bodies = {a: (kept["account_state"].get(a), listings.get(a, {})) for a in accounts_kept}
+        # Matches before anyone is seated, so each listing finds its own: the session's counters, the questions let
+        # out as the audit reads them, then every introduction the Warden can issue again now (_restore_intros).
+        self.warden.restore_counters(kept["session_state"].get("warden"))
+        changes = kept["session_state"].get("changes")
+        if type(changes) is int and changes > self.changes:
+            self.changes = changes
+        self._restore_followups(kept["listing_state"])
+        self._restore_intros(kept)
         try:
             for account_id in sorted(accounts_kept):
                 self.seat(account_id)
         finally:
             self._kept_bodies = {}
+        self._restore_links(kept["chat_links"])
         held = {mine.id for st in self.slots.values() for mine in st.listings}
         for listing in self.board.listings():
             if listing.person_id not in held and listing.person_id not in getattr(self, "test_people", {}):
@@ -3071,9 +3184,16 @@ class DemoSession:
             chat = _restored_chat(Chat, lb.get("chat"))
             if chat is not None:
                 mine.chat = chat
-            # Questions waiting only while their listing is live; matches only those still here.
-            mine.followups = [f for f in mine.followups if isinstance(f, dict)] if listing_id in self.board else []
+            # Questions waiting only while their listing is live, and one about another listing only while that is a
+            # kept account's, live (a simulated test person's comes back from its spec, matched afresh); matches only
+            # those back (one with a test person joins once their listing is: _restore_waiting_intros).
+            mine.followups = [f for f in mine.followups if isinstance(f, dict) and (
+                not f.get("about") or (f["about"] in self.board and f["about"] not in self.test_people))] \
+                if listing_id in self.board else []
+            if any(i not in self.intros for i in mine.intro_ids):
+                self._intro_order[listing_id] = [i for i in mine.intro_ids if isinstance(i, str)]
             mine.intro_ids = [i for i in mine.intro_ids if i in self.intros]
+            self._restore_listing_records(listing_id, lb)
             if lb.get("asks_seen") is not None:
                 try:
                     self._asks_seen[listing_id] = _unplain(lb["asks_seen"])
@@ -3094,6 +3214,234 @@ class DemoSession:
         if self.board.has_person(st.person_id):  # the same person the board kept, as long as nothing else changed
             st.person = replace(st.person, created_at=self.board.person_of(st.person_id).created_at)
 
+    def _restore_listing_records(self, listing_id: str, lb: dict) -> None:
+        """A kept listing's own matching records back (_listing_plain): pairs and questions held back, its daily limit
+        hit, its asks for more; only in their own shapes, anything else left out."""
+        def times(value) -> list:
+            return [t for t in value if isinstance(t, str)] if isinstance(value, list) else []
+        for row in lb.get("held_back") if isinstance(lb.get("held_back"), list) else ():
+            if isinstance(row, list) and len(row) == 5 and isinstance(row[0], list) and len(row[0]) == 2 \
+                    and listing_id in row[0] and all(isinstance(x, str) for x in row[0]) \
+                    and isinstance(row[1], list) and all(type(v) is int for v in row[1]) \
+                    and isinstance(row[2], list) and all(isinstance(c, str) for c in row[2]) \
+                    and isinstance(row[3], str) and type(row[4]) is int:
+                self.held_back[frozenset(row[0])] = (tuple(row[1]), tuple(row[2]), row[3], row[4])
+        for row in lb.get("held_questions") if isinstance(lb.get("held_questions"), list) else ():
+            if isinstance(row, list) and len(row) == 3 and isinstance(row[0], str) \
+                    and (row[1] is None or isinstance(row[1], str)) and type(row[2]) is int:
+                self.held_questions[(listing_id, row[0], row[1])] = row[2]
+        if isinstance(lb.get("at_limit"), str):
+            self.at_limit[listing_id] = lb["at_limit"]
+        if times(lb.get("more_asked")):
+            self.more_asked[listing_id] = times(lb["more_asked"])
+
+    def _restore_followups(self, listing_state) -> None:
+        """The questions let out to kept accounts' listings, back in the audit's record of them (outputs["followups"],
+        followup_made) in the order they went out: each exactly a question's plain form, to its own listing, made from
+        and let out at boards the kept board holds, about kept accounts' listings only (a simulated test person's
+        listing is back only later, under new change numbers). Their places in the record are new, so each match's
+        record of how many had gone out when it was passed on is read against them (_kept_place)."""
+        keys = {"person_id", "question_id", "question_text", "phrase", "offer_add", "seek_add", "pay", "board_change"}
+        found = []
+        for listing_id, account_id, body in listing_state:
+            if not (isinstance(body, dict) and isinstance(body.get("followups_out"), list)
+                    and self.board.ever_held(listing_id)
+                    and self.board.owner_id(listing_id) == self.board_person_id(account_id)):
+                continue
+            for item in body["followups_out"]:
+                out = item.get("out") if isinstance(item, dict) else None
+                made = item.get("made") if isinstance(item, dict) else None
+                if not (type(item.get("n") if isinstance(item, dict) else None) is int and isinstance(out, dict)
+                        and set(out) == keys and out["person_id"] == listing_id
+                        and all(isinstance(out[k], str) for k in keys - {"board_change"})
+                        and type(out["board_change"]) is int and out["board_change"] <= self.board.changes
+                        and isinstance(made, dict) and set(made) == {"made_at", "listings"}
+                        and type(made["made_at"]) is int and 0 <= made["made_at"] <= out["board_change"]
+                        and isinstance(made["listings"], list) and made["listings"][:1] == [listing_id]
+                        and all(isinstance(x, str) and self.board.ever_held(x) and x not in self.test_people
+                                for x in made["listings"])):
+                    continue
+                found.append((item["n"], out, made))
+        found.sort(key=lambda f: f[0])
+        self._kept_followup_ns = [n for n, _, _ in found]
+        for _, out, made in found:
+            self.outputs["followups"].append(dict(out))
+            self.followup_made.append({"n": len(self.outputs["followups"]) - 1, "made_at": made["made_at"],
+                                       "listings": list(made["listings"])})
+
+    def _kept_place(self, n):
+        """How many of the restored questions went out before place n of the record they were kept from, or None."""
+        if type(n) is not int or n < 0:
+            return None
+        return bisect.bisect_left(getattr(self, "_kept_followup_ns", []), n)
+
+    def _restore_intros(self, kept: dict) -> None:
+        """Every kept introduction waits to be issued again (_restore_waiting_intros): at once when both its listings
+        are kept accounts', and one with a simulated test person once that person's listing is back on the board."""
+        self._intro_order = {}
+        self._intros_waiting = [(intro_id, a, b, body, kept["messages"].get(intro_id, []))
+                                for intro_id, a, b, body in kept["intros"]]
+        self._restore_waiting_intros()
+
+    def _intro_ready(self, a_account, b_account, body):
+        """Whether a kept introduction can be issued again now: (its owners on the board, the board change its
+        records are read at, or None to keep its own), "wait" while a simulated test person's listing isn't back yet,
+        or None never to bring it back while that listing shows anything else than it did."""
+        record = body.get("warden") if isinstance(body, dict) else None
+        if not isinstance(record, dict):
+            raise KeptStateBroken("A kept introduction can't be put back: its record.")
+        owners, test = [], None
+        for account_id, listing_id in ((a_account, record.get("person_a")), (b_account, record.get("person_b"))):
+            if account_id is not None:
+                owners.append(self.board_person_id(account_id))
+                continue
+            test = body.get("test")
+            if not (isinstance(test, dict) and test.get("listing") == listing_id and isinstance(listing_id, str)):
+                raise KeptStateBroken("A kept introduction can't be put back: its simulated test person.")
+            if listing_id not in self.test_people or listing_id not in self.board:
+                return "wait"
+            if test.get("shown") != self._test_shown(listing_id):
+                return None
+            owners.append(self.board.owner_id(listing_id))
+        # A match with a test person: their listing is back under a change after every kept one, so every board change
+        # in its records is read at the board as it is now, the one it is issued again from.
+        return owners, (self.board.changes if test is not None else None)
+
+    def _restore_waiting_intros(self) -> None:
+        """Each kept introduction that can be issued again now (_intro_ready) issued by the Warden on the board as it is
+        (Warden.restore_introduction: its views rebuilt from the board, nothing read from what was kept), with the
+        session's own record of it (_restore_intro); the rest keep waiting. Each listing seated already gets back its
+        matches in the order it had them."""
+        waiting, self._intros_waiting = getattr(self, "_intros_waiting", []), []
+        back = []
+        for row in waiting:
+            intro_id, a_account, b_account, body, messages = row
+            ready = self._intro_ready(a_account, b_account, body)
+            if ready == "wait":
+                self._intros_waiting.append(row)
+                continue
+            if ready is not None:
+                if self._restore_intro(intro_id, body, messages, *ready):
+                    back.append(intro_id)
+                else:  # both its listings deleted since: nobody to show it to, so nothing of it is kept either
+                    self._intros_gone.add(intro_id)
+        for intro_id in back:
+            intro = self.intros[intro_id]
+            for listing_id in (intro.person_a, intro.person_b):
+                _, mine = self._owner_of(listing_id)
+                if mine is not None and intro_id not in mine.intro_ids:
+                    order = self._intro_order.get(listing_id, [])
+                    mine.intro_ids = [i for i in order if i in self.intros] \
+                        + [i for i in mine.intro_ids if i not in order]
+                    if intro_id not in mine.intro_ids:
+                        mine.intro_ids.append(intro_id)
+        if back and self._links_waiting:
+            rows, self._links_waiting = self._links_waiting, []
+            self._restore_links(rows)
+
+    def _restore_intro(self, intro_id: str, body: dict, messages, owners, at) -> bool:
+        """One kept introduction issued again (Warden.restore_introduction) and the session's own record of it put back,
+        only in its own shapes: its reasons, fit, the board it was made from and first went out at, each answer, the yes
+        times, a close match passing, its simulated replies and, between two people both connected, its messages in
+        order (a message out of shape ends the thread there: reactions are by place). at: None, or the board change
+        every one of its records is read at (a match with a simulated test person). Whether it is back."""
+        record = dict(body["warden"])
+        if at is not None:
+            record["board_change"] = at
+            if record.get("passed_on") is not None:
+                record["passed_on"] = at
+        reasons = body.get("reasons")
+        intro = self.warden.restore_introduction(intro_id, record, owners, reasons, self.board)
+        if intro is None:
+            return False
+        a, b = intro.person_a, intro.person_b
+        self.intros[intro_id] = intro
+        self.intro_reasons[intro_id] = list(reasons)
+        fit = body.get("fit")
+        self.intro_fit[intro_id] = float(fit) if type(fit) in (int, float) and math.isfinite(fit) else 0.0
+        made = body.get("made")
+        if at is not None:
+            self.intro_made[intro_id] = {"made_at": at, "sent": at}
+        elif isinstance(made, dict) and set(made) == {"made_at", "sent"} \
+                and all(type(made[k]) is int for k in made):
+            self.intro_made[intro_id] = {"made_at": made["made_at"], "sent": made["sent"]}
+        said = body.get("said")
+        for listing_id, yes in (said.items() if isinstance(said, dict) else ()):
+            if listing_id in (a, b) and isinstance(yes, bool):
+                self.decisions[(intro_id, listing_id)] = yes
+        yes_at = body.get("yes_at")
+        good = {k: (at if at is not None else v) for k, v in (yes_at.items() if isinstance(yes_at, dict) else ())
+                if k in (a, b) and type(v) is int and v <= self.board.changes}
+        if good:
+            self.yes_at[intro_id] = good
+        passed = body.get("close_passed")
+        if type(passed) is int and intro.one_way_to and self.warden.passed_on(intro_id) is not None:
+            self.close_passed[intro_id] = at if at is not None else passed
+            place = self._kept_place(body.get("close_passed_after"))
+            if place is not None:
+                self.close_passed_after[intro_id] = place
+        replies = body.get("persona_replies")
+        if type(replies) is int and replies > 0:
+            self.persona_replies[intro_id] = replies
+        self.introduced_pairs.add(frozenset((a, b)))
+        if self.warden.is_connected(intro_id):
+            self.connections.add(frozenset((a, b)))
+            thread = []
+            for idx, message in messages:
+                try:
+                    m = _unplain(message)
+                except (TypeError, ValueError):
+                    break
+                if idx != len(thread) or not self._kept_message(m, a, b):
+                    break
+                thread.append(m)
+            if thread:
+                self.threads[intro_id] = thread
+        return True
+
+    @staticmethod
+    def _kept_message(m, a: str, b: str) -> bool:
+        """A kept message is exactly a message's shape (send_message, _persona_reply) between these two listings."""
+        if not (isinstance(m, dict) and set(m) - {"agent"} == {"from", "text", "at", "reactions"}
+                and m["from"] in (a, b) and isinstance(m["text"], str) and m["text"].strip()
+                and len(m["text"]) <= MESSAGE_MAX and isinstance(m["at"], str) and isinstance(m["reactions"], dict)
+                and m.get("agent", True) is True):
+            return False
+        return all(who in (a, b) and who != m["from"] and emoji in REACTIONS for who, emoji in m["reactions"].items())
+
+    def _restore_links(self, rows) -> None:
+        """Each kept chat link (only its hash and its window's hash were kept, never a secret) back on its account's
+        new seat, while it is still good (_talk_good: the same account and person, the pair still connected, its AI's
+        connection still there) and still within its time (TALK_OPEN_WITHIN unopened, TALK_GRACE since its window was
+        last seen): the time it was made and last seen counted in real time across the restart."""
+        hexdigest = re.compile(r"[0-9a-f]{64}")
+        now_epoch, now = time.time(), time.monotonic()
+        later = {row[0] for row in self._intros_waiting}
+        for digest, account_id, intro_id, body in rows:
+            if intro_id in later:  # its match waits for a simulated test person's listing: so does the link
+                self._links_waiting.append((digest, account_id, intro_id, body))
+                continue
+            slot = self.seats.get(account_id)
+            st = self.slots.get(slot)
+            if not (st is not None and st.person is not None and isinstance(digest, str) and hexdigest.fullmatch(digest)
+                    and isinstance(body, dict) and set(body) == {"intro", "grant", "made", "wid", "window", "seen"}
+                    and body["intro"] == intro_id and intro_id in self.intros
+                    and any(intro_id in mine.intro_ids for mine in st.listings)
+                    and (body["grant"] is None or isinstance(body["grant"], str))
+                    and type(body["made"]) in (int, float) and math.isfinite(body["made"])
+                    and isinstance(body["wid"], str) and re.fullmatch(r"[A-Za-z0-9_-]{16}", body["wid"])
+                    and (body["window"] is None or (isinstance(body["window"], str)
+                                                    and hexdigest.fullmatch(body["window"])))
+                    and (body["seen"] is None if body["window"] is None else
+                         type(body["seen"]) in (int, float) and math.isfinite(body["seen"]))):
+                continue
+            seen = None if body["seen"] is None else now - max(0.0, now_epoch - body["seen"])
+            self.chat_links[digest] = {"slot": slot, "account": account_id, "person": st.person.id, "intro": intro_id,
+                                       "grant": body["grant"], "made": now - max(0.0, now_epoch - body["made"]),
+                                       "generation": self.generation, "wid": body["wid"], "window": body["window"],
+                                       "seen": seen, "made_epoch": body["made"], "seen_epoch": body["seen"]}
+        self._talk_trim()
+
     def _slot_plain(self, st: _Slot) -> dict:
         """What a kept account's own phone holds besides its account facts and its listings, as plain data (the names
         in _SLOT_KEPT, its two chats with each entry's number, its listings' order, and the Warden's limits for it)."""
@@ -3104,15 +3452,23 @@ class DemoSession:
         out["warden"] = self.warden.kept_windows(st.person_id, [mine.id for mine in st.listings])
         return out
 
-    def _listing_plain(self, mine: _Listing) -> dict:
+    def _listing_plain(self, mine: _Listing, index: dict = None) -> dict:
         """One listing of a kept account as plain data: the names in _LISTING_KEPT, its chat with each entry's number,
-        and what the session holds about it alone (the questions put before its person, the questions it said no to)."""
+        and what the session holds about it alone (the questions put before its person, the questions it said no to,
+        and from _kept_index: the questions let out to it as the audit reads them, pairs and questions with it held
+        back, when it hit its daily limit and when its person asked for more)."""
+        index = index if index is not None else self._kept_index()
         out = {name: _plain(getattr(mine, name)) for name in _LISTING_KEPT}
         if mine.agent_busy and mine.agent_turn_start is not None:  # never a turn half done
             out["agent_conversation"] = _plain(mine.agent_conversation[:mine.agent_turn_start])
         out["chat"] = _kept_chat(mine.chat)
         out["asks_seen"] = _plain(self._asks_seen.get(mine.id)) if mine.id in self._asks_seen else None
         out["declined"] = sorted(about for lid, about in self.declined if lid == mine.id and isinstance(about, str))
+        out["followups_out"] = _plain(index["followups"].get(mine.id, []))
+        out["held_back"] = _plain(index["held_back"].get(mine.id, []))
+        out["held_questions"] = _plain(index["held_questions"].get(mine.id, []))
+        out["at_limit"] = self.at_limit.get(mine.id)
+        out["more_asked"] = list(self.more_asked.get(mine.id, []))
         return out
 
     def persist_session(self) -> None:
@@ -5750,6 +6106,8 @@ class DemoSession:
             raise DemoError("Test people are for a session of real accounts.")
         self._test_people_spec = [p for p in people] if isinstance(people, list) else []
         self._admit_test_people()
+        if self.keeps_session:  # kept matches with them, back now their listings are (_restore_waiting_intros)
+            self._restore_waiting_intros()
         return len(self.test_people), list(self.test_people_refused)
 
     def _admit_test_people(self) -> None:
@@ -6334,7 +6692,7 @@ class DemoSession:
         self.chat_links[digest] = {"slot": slot, "account": self.account_of.get(slot), "person": st.person.id,
                                    "intro": intro_id, "grant": grant_id, "made": time.monotonic(),
                                    "generation": self.generation, "wid": secrets.token_urlsafe(12), "window": None,
-                                   "seen": None}
+                                   "seen": None, "made_epoch": time.time(), "seen_epoch": None}
         return secret, digest
 
     def chat_link_drop(self, digest: str) -> None:
@@ -6362,6 +6720,7 @@ class DemoSession:
             return None
         window = secrets.token_urlsafe(32)
         entry["window"], entry["seen"] = hashlib.sha256(window.encode()).hexdigest(), time.monotonic()
+        entry["seen_epoch"] = time.time()
         return entry["wid"], window
 
     def _talk_good(self, entry: dict) -> bool:
@@ -6391,7 +6750,7 @@ class DemoSession:
         entry = next((e for e in self.chat_links.values() if e["wid"] == wid), None)
         if entry is None or entry["window"] is None or not hmac.compare_digest(entry["window"], digest):
             return None
-        entry["seen"] = time.monotonic()
+        entry["seen"], entry["seen_epoch"] = time.monotonic(), time.time()
         return entry
 
     def talk_state(self, wid: str, window: str):

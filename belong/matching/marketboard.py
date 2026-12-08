@@ -159,6 +159,11 @@ class Marketboard:
         """Was a listing ever accepted under this id (live now or withdrawn)?"""
         return listing_id in self._events
 
+    def first_change(self, listing_id: str):
+        """The change a listing under this id was first put on the board at, or None if it never was."""
+        happened = self._events.get(listing_id)
+        return happened[0][0] if happened else None
+
     def withdrawn(self, listing_id: str) -> bool:
         """Was the listing under this id ever withdrawn?"""
         return listing_id in self._withdrawn
@@ -183,12 +188,14 @@ class Marketboard:
                 hi = mid
         return self._log[lo:]
 
-    def load_events(self, rows) -> None:
+    def load_events(self, rows, changes=None) -> None:
         """A board kept across a restart, put back exactly as it was: each row (change, kind, id, what) as changes_since
         gave it, applied with its own change number, so every version, event and change number is what it was (the
         audit reads outputs against them). Change numbers must go up (gaps allowed: changes of people the session
-        doesn't keep), and only onto an empty board. Only the Warden calls this (Warden.restore_board, which checks
-        every record first); raises ValueError, and the board must then be thrown away, on anything out of place."""
+        doesn't keep), and only onto an empty board. changes: the last change number the board had given (None: the
+        last row's), so a change number is never given twice, whoever's change it was. Only the Warden calls this
+        (Warden.restore_board, which checks every record first); raises ValueError, and the board must then be thrown
+        away, on anything out of place."""
         self._writable()
         if self.changes or self._events or self._persons:
             raise ValueError("a kept board goes back only onto an empty one")
@@ -215,6 +222,10 @@ class Marketboard:
                 raise ValueError("not a kind of change")
             if self.changes != change:
                 raise ValueError("a kept change out of place")
+        if changes is not None:
+            if type(changes) is not int or changes < self.changes:
+                raise ValueError("a kept board's last change before its changes")
+            self.changes = changes
 
     def person(self, listing_id: str) -> Person:
         """The person who owns the listing, with their account facts as they are now (the same for every listing of

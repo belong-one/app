@@ -200,7 +200,8 @@ verified or not, plan, settings and any address confirmed while the message chan
 keyed hashes, and the person's connected AIs (renewal tokens only as hashes) (`BELONG_ACCOUNT_KEY`, kept apart from the database; a local server makes `out/account.key`). A session of real accounts
 also keeps each account's listings (live and draft, their chats and choices), Your info, the main agent's chat, today's
 usage and the Warden's daily limits on it, saved as each change happens and put back through the Warden on start
-(`Warden.restore_board`, `DemoSession._restore_people`); matches and messages still start again on a restart. Each server has its own
+(`Warden.restore_board`, `DemoSession._restore_people`), and its matches (each issued again by the Warden from the board
+as it was put back: `Warden.restore_introduction`), answers, messages and chat links (as hashes). Each server has its own
 database: the online server holds the only real accounts, a local one test accounts only.
 
 A sign-up signs that **browser** in: a random token in an HttpOnly, SameSite=Strict cookie per phone label (A, B,
@@ -1430,7 +1431,7 @@ name, kinds and a fixed severity; an answers request kept is always a finding; `
   6 starts and 6 pauses an hour (making a live listing's changes live is a start; a draft save counts only as a
   save); per connection: 10 new listings a day. A full window's refusal says when to try again: in a minute, or in an
   hour.
-- **Resets.** Matches and messages still reset when the server restarts; accounts, listings and connections stay. The
+- **Restarts.** Accounts, listings, matches, messages and connections stay when the server restarts. The
   connector's own instructions and `account`'s note say so.
 - **Match cards (MCP Apps).** `matches`, `match` and `answer` carry `_meta.ui.resourceUri`, the address of one fixed
   card (`text/html;profile=mcp-app`, from `web/match-card.html` with the design tokens written in): `ui://belong/match-card-`

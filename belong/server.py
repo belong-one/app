@@ -1883,6 +1883,8 @@ class _Handler(BaseHTTPRequestHandler):
         if path == "/talk/open":
             with APP.lock:
                 opened = APP.chat_link_open(body.get("link") if isinstance(body.get("link"), str) else "")
+                if opened is not None:
+                    APP.persist_accounts()  # the link spent, kept so (a restart keeps its window, never reopens it)
             if opened is None:
                 return self._json(410, {"error": "This chat link has ended."})
             wid, window = opened
@@ -1898,6 +1900,7 @@ class _Handler(BaseHTTPRequestHandler):
                 APP.talk_send(wid, window, body.get("text") if isinstance(body.get("text"), str) else "")
             except DemoError as e:
                 return self._json(410 if "ended" in str(e) else 400, {"error": str(e)})
+            APP.persist_accounts()  # the message kept as it is sent, like a phone's
             out = APP.talk_state(wid, window)
         return self._json(200, out) if out is not None else self._json(410, {"error": "This chat link has ended."})
 

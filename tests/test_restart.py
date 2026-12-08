@@ -13,13 +13,14 @@ import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
-from belong import accounts, server, usernames
+from belong import accounts, probe, server, usernames
 from belong.accounts import AccountStore, StoreError
 from belong.demo import DemoSession
 from belong.demo import Chat, _Slot
 from belong.warden import (APP_ENTRY_REFUSED, GENESIS, Clock, KeptStateBroken, ReceiptLogBroken, Warden, chain_hash,
                            verify_chain)
 from tests.test_store import FACTS, NOW, lister, sign_up_sms
+from tests.test_test_people import AlwaysYes
 
 
 def real_session(path, key, seed=7) -> DemoSession:
@@ -613,6 +614,342 @@ class KeptListings(Restarts):
         for table in ("board_events", "account_state", "listing_state"):
             self.assertEqual(self.kept_rows(f"SELECT * FROM {table}"), [], table)
         store.close()
+
+
+def judged_session(path, key) -> DemoSession:
+    """A session of real accounts matched by a stub Matchmaker AI under which a simulated test person's wants are only
+    nearly met (so a match with them is a close match, one way to them). No network."""
+    from tests.test_test_people import nearly_for_test_person
+    s = DemoSession(seed=5, people=0, real=True, verify=False, agent=None, store=AccountStore(path), account_key=key,
+                    matchmaker=nearly_for_test_person, embedder=probe.stand_in_embedder)
+    s.run_inline = True
+    s.plan_numbers["pow_bits"] = 8
+    return s
+
+
+def noor(offering="a chess partner") -> dict:
+    """A simulated test person who looks for a go teacher and offers a chess partner, with a hidden detail."""
+    from tests.test_test_people import person
+    tester = person(name="Noor", wants="a go teacher")
+    tester["listing"]["fields"] = [f for f in tester["listing"]["fields"] if f["key"] != "offering"] + [
+        {"key": "offering", "value": offering, "visibility": "shown"},
+        {"key": "employer", "value": "Quillmoor Works", "visibility": "hidden"}]
+    return tester
+
+
+class KeptMatches(Restarts):
+    """Matches, answers, connections, messages, chat links and the Warden's counters come back after a restart, each
+    introduction issued again by the Warden from the board as it was put back, never from views read off the disk
+    (TRUST.md #75)."""
+
+    kept_rows = KeptListings.kept_rows
+
+    def session(self) -> DemoSession:
+        s = DemoSession(seed=7, people=0, real=True, verify=False, agent=None, store=AccountStore(self.path),
+                        account_key=self.key)
+        s.run_inline = True
+        return s
+
+    def restart(self, s, seed=7) -> DemoSession:
+        with s.lock:
+            s.persist_accounts()
+        s.store.close()
+        return self.session()
+
+    def account_with_listing(self, s, number=None, name="Odile"):
+        """An account (through the compute puzzle, so any number of them) with a live listing: (slot, account, listing)."""
+        with s.lock:
+            s.plan_numbers["pow_bits"] = 8
+            slot = probe._real_account(s, name)
+            aid = s.account_of[slot]
+            s.store.new_session(aid, s._real_now())
+            lid = lister(s, slot, name, "a kite repairer", "a kite owner", hidden="Quillmoor Ltd")
+            s.persist_accounts()
+        return slot, aid, lid
+
+    def matched(self, s):
+        """Two accounts whose listings match (the rules), introduced: (slot a, account a, listing a, slot b, account b,
+        listing b, intro id)."""
+        a, aid, la = self.account_with_listing(s)
+        b, bid, lb = self.account_with_listing(s, "+15550101", "Bea")
+        with s.lock:
+            s.submit(b, {"intent_text": "Looking for a kite owner in Lyon.", "exactness": 0.6, "fields": [
+                {"key": k, "value": v, "visibility": "shown"} for k, v in
+                {"first_name": "Bea", "country": "France", "city": "Lyon", "seeking": "a kite owner",
+                 "offering": "a kite repairer"}.items()]}, lb)
+            s.run_matchmaker()
+            intro = next(i for i in s.intros.values() if {i.person_a, i.person_b} == {la, lb})
+            s.persist_accounts()
+        return a, aid, la, b, bid, lb, intro.intro_id
+
+    def intros_of(self, s, slot):
+        return [i for l in s.phone_state(slot)["listings"] for i in l["intros"]]
+
+    def test_a_match_comes_back_with_the_same_views_and_answers(self):
+        s = self.session()
+        a, aid, la, b, bid, lb, iid = self.matched(s)
+        s.decide(a, iid, True)
+        with s.lock:
+            seen = (self.intros_of(s, a), self.intros_of(s, b))
+            views, reasons = s.intros[iid].to_dict(), s.intro_reasons[iid]
+            self.assertTrue(seen[0] and seen[1])
+        again = self.restart(s)
+        with again.lock:
+            na, nb = again.seats[aid], again.seats[bid]
+            self.assertEqual((self.intros_of(again, na), self.intros_of(again, nb)), seen)
+            self.assertEqual(again.intros[iid].to_dict(), views)
+            self.assertEqual(again.intro_reasons[iid], reasons)
+            self.assertEqual(again.decisions, {(iid, la): True})  # the one answer given, and only it
+            self.assertFalse(again.warden.is_connected(iid))
+            self.assertIn("introduction_restored", [r.check for r in again.warden.receipts])
+            self.assertTrue(again._leak_report()["ok"])
+        again.decide(nb, iid, True)  # the other answers after the restart: now they are connected
+        with again.lock:
+            self.assertTrue(again.warden.is_connected(iid))
+            self.assertEqual(self.intros_of(again, na)[0]["status"], "connected")
+            again.persist_accounts()
+        third = self.restart(again)
+        with third.lock:
+            self.assertTrue(third.warden.is_connected(iid))  # still connected after another restart
+            self.assertIn(frozenset((la, lb)), third.connections)
+            self.assertEqual(self.intros_of(third, third.seats[bid])[0]["status"], "connected")
+            self.assertTrue(third._leak_report()["ok"])
+        third.store.close()
+
+    def test_a_detail_hidden_since_the_match_is_not_shown_after_a_restart(self):
+        s = self.session()
+        a, aid, la, b, bid, lb, iid = self.matched(s)
+        with s.lock:
+            self.assertIn("Lyon", json.dumps(self.intros_of(s, b)[0]["view"]["fields"]["city"]))
+            # The city hidden on the board, with this session's own reissue left out, so its stored introduction still
+            # shows it: only the restore's own reissue can take it away.
+            s._refresh_intros = lambda listing_id: None
+            s.submit(a, {"intent_text": "Looking for a kite repairer in Lyon.", "exactness": 0.6, "fields": [
+                {"key": f.key, "value": f.value, "visibility": "hidden" if f.key == "city" else f.visibility}
+                for f in s.board.listing(la).fields]}, la)
+            self.assertEqual(s.board.listing(la).hidden().get("city"), "Lyon")
+            self.assertIn("city", self.intros_of(s, b)[0]["view"]["fields"])
+            s.persist_accounts()
+        self.assertNotIn(b'"a_view"', b"".join(r[0].encode() for r in self.kept_rows("SELECT body FROM intros")))
+        again = self.restart(s)
+        with again.lock:
+            view = self.intros_of(again, again.seats[bid])[0]["view"]
+            self.assertNotIn("city", view["fields"])  # hidden since: never on anyone's screen again
+            self.assertIn("Odile", json.dumps(view["fields"]["first_name"]))
+            self.assertNotIn("Lyon", json.dumps(again.intros[iid].b_view if again.intros[iid].person_a == la
+                                                else again.intros[iid].a_view))
+            self.assertTrue(again._leak_report()["ok"])
+        again.store.close()
+
+    def test_messages_and_reactions_come_back_and_go_on(self):
+        s = self.session()
+        a, aid, la, b, bid, lb, iid = self.matched(s)
+        s.decide(a, iid, True)
+        s.decide(b, iid, True)
+        s.send_message(a, iid, "Hello Bea")
+        s.send_message(b, iid, "Hello Odile")
+        s.react(b, iid, 0, "👍")
+        with s.lock:
+            thread = [dict(m) for m in s.threads[iid]]
+            s.persist_accounts()
+        self.assertEqual(len(self.kept_rows("SELECT * FROM messages WHERE intro_id=?", (iid,))), 2)
+        again = self.restart(s)
+        na, nb = again.seats[aid], again.seats[bid]
+        with again.lock:
+            self.assertEqual(again.threads[iid], thread)
+            self.assertEqual(self.intros_of(again, na)[0]["thread"][0]["reactions"], [{"emoji": "👍", "mine": False}])
+        again.send_message(na, iid, "Still here")
+        again.react(na, iid, 1, "❤️")
+        again.react(nb, iid, 0, "👍")  # the same again takes it back
+        with again.lock:
+            self.assertEqual([m["text"] for m in again.threads[iid]], ["Hello Bea", "Hello Odile", "Still here"])
+            self.assertEqual((again.threads[iid][0]["reactions"], again.threads[iid][1]["reactions"]), ({}, {la: "❤️"}))
+            self.assertTrue(again._leak_report()["ok"])
+        third = self.restart(again)
+        with third.lock:
+            self.assertEqual(third.threads[iid], again.threads[iid])
+        third.store.close()
+
+    def test_a_new_match_after_a_restart_never_takes_an_old_id(self):
+        s = self.session()
+        a, aid, la, b, bid, lb, first = self.matched(s)
+        c, cid, lc = self.account_with_listing(s, "+15550102", "Cleo")
+        d, did, ld = self.account_with_listing(s, "+15550103", "Dora")
+        with s.lock:
+            s.submit(d, {"intent_text": "Looking for a kite owner in Lyon.", "exactness": 0.6, "fields": [
+                {"key": k, "value": v, "visibility": "shown"} for k, v in
+                {"first_name": "Dora", "country": "France", "city": "Lyon", "seeking": "a kite owner",
+                 "offering": "a kite repairer"}.items()]}, ld)
+            s.run_matchmaker()
+            ids = sorted(s.intros)
+            self.assertGreater(len(ids), 1)
+            s.delete_account(d)  # its matches' rows go with it, the newest id among them
+            s.persist_accounts()
+        kept = {r[0] for r in self.kept_rows("SELECT intro_id FROM intros")}
+        self.assertNotEqual(kept, set(ids))
+        again = self.restart(s)
+        with again.lock:
+            self.assertEqual(set(again.intros), kept)
+        e, eid, le = self.account_with_listing(again, "+15550104", "Edna")
+        with again.lock:
+            again.submit(e, {"intent_text": "Looking for a kite owner in Lyon.", "exactness": 0.6, "fields": [
+                {"key": k, "value": v, "visibility": "shown"} for k, v in
+                {"first_name": "Edna", "country": "France", "city": "Lyon", "seeking": "a kite owner",
+                 "offering": "a kite repairer"}.items()]}, le)
+            again.run_matchmaker()
+            new = sorted(set(again.intros) - kept)
+            self.assertTrue(new)
+            self.assertFalse(set(new) & set(ids), (new, ids))  # never an id given before, even one since gone
+            self.assertTrue(again._leak_report()["ok"])
+        again.store.close()
+
+    def test_a_close_match_passed_on_and_the_close_question_asked_stay(self):
+        s = judged_session(self.path, self.key)
+        with s.lock:
+            slot = probe._real_account(s, "Odile")
+            aid = s.account_of[slot]
+            s.store.new_session(aid, s._real_now())
+            lid = probe._real_listing(s, slot, "Odile", "a chess partner")
+            s.run_matchmaker()  # no match yet: "include close matches?" asked, once ever
+            self.assertIn(lid, s.warden._broadened)
+            s.add_test_people([noor()])
+            s.rng = AlwaysYes(1)
+            s.run_matchmaker()  # a close match, one way to the test person, who says yes: passed on to Odile
+            iid = next(iter(s.intros))
+            self.assertEqual(s.intros[iid].one_way_to, "test1")
+            self.assertIn(iid, s.close_passed)
+            seen = self.intros_of(s, slot)
+            s.persist_accounts()
+        again = judged_session(self.path, self.key)
+        with again.lock:
+            self.assertEqual(again.intros, {})  # its test person's listing isn't back yet
+            again.add_test_people([noor()])  # as the server does after opening the accounts
+            found = again.seats[aid]
+            self.assertEqual(self.intros_of(again, found), seen)
+            self.assertIsNotNone(again.warden.passed_on(iid))
+            self.assertIn(iid, again.close_passed)
+            self.assertIn(lid, again.warden._broadened)  # asked once ever: never again after a restart
+            self.assertEqual([q["question_id"] for q in again.outputs["followups"]], ["broaden"])
+            self.assertNotIn("Quillmoor", json.dumps(again.phone_state(found)))
+            report = again._leak_report()
+            self.assertTrue(report["ok"], report["findings"])
+        again.decide(found, iid, True)
+        with again.lock:
+            self.assertTrue(again.warden.is_connected(iid))
+            self.assertTrue(again.threads.get(iid))  # the test person says hello, as before a restart
+            report = again._leak_report()
+            self.assertTrue(report["ok"], report["findings"])
+        again.store.close()
+
+    def test_a_match_with_a_test_person_survives_only_with_their_listing_as_it_was(self):
+        s = judged_session(self.path, self.key)
+        with s.lock:
+            s.add_test_people([noor()])
+            slot = probe._real_account(s, "Odile")
+            aid = s.account_of[slot]
+            s.store.new_session(aid, s._real_now())
+            probe._real_listing(s, slot, "Odile", "a chess partner")
+            s.rng = AlwaysYes(1)
+            s.run_matchmaker()
+            iid = next(iter(s.intros))
+        s.decide(slot, iid, True)
+        s.send_message(slot, iid, "Hello Noor")
+        with s.lock:
+            self.assertTrue(s.warden.is_connected(iid))
+            thread = [dict(m) for m in s.threads[iid]]
+            s.persist_accounts()
+        self.assertEqual(self.kept_rows("SELECT a_account IS NULL OR b_account IS NULL FROM intros"), [(1,)])
+        again = judged_session(self.path, self.key)
+        with again.lock:
+            again.add_test_people([noor(offering="a tennis partner")])  # someone else under the same number now
+            self.assertEqual(again.intros, {})  # so the match doesn't come back with them
+            again.persist_accounts()
+        again.store.close()
+        third = judged_session(self.path, self.key)
+        with third.lock:
+            third.add_test_people([noor()])  # the same person again: the match is back, messages and all
+            self.assertTrue(third.warden.is_connected(iid))
+            self.assertEqual(third.threads[iid], thread)
+            report = third._leak_report()
+            self.assertTrue(report["ok"], report["findings"])
+        third.send_message(third.seats[aid], iid, "Back again")
+        with third.lock:
+            self.assertEqual(third.threads[iid][len(thread)]["text"], "Back again")
+        third.store.close()
+
+    def test_a_chat_link_still_opens_after_a_restart(self):
+        s = self.session()
+        a, aid, la, b, bid, lb, iid = self.matched(s)
+        s.decide(a, iid, True)
+        s.decide(b, iid, True)
+        with s.lock:
+            secret, digest = s.chat_link_issue(a, iid)
+            s.persist_accounts()
+        self.assertEqual(self.kept_rows("SELECT digest FROM chat_links"), [(digest,)])
+        self.assertNotIn(secret.encode(), self.path.read_bytes())  # only its hash is kept
+        again = self.restart(s)
+        with again.lock:
+            opened = again.chat_link_open(secret)
+            self.assertIsNotNone(opened)
+            self.assertIsNone(again.chat_link_open(secret))  # it opens once, as before
+            self.assertEqual(again.talk_state(*opened)["name"], "Bea")
+            again.talk_send(*opened, "From the link")
+            self.assertEqual(again.threads[iid][-1]["text"], "From the link")
+            self.assertTrue(again._leak_report()["ok"])
+        again.store.close()
+
+    def test_a_deleted_account_leaves_no_match_message_or_link_and_the_other_side_sees_nothing_of_it(self):
+        s = self.session()
+        a, aid, la, b, bid, lb, iid = self.matched(s)
+        s.decide(a, iid, True)
+        s.decide(b, iid, True)
+        s.send_message(a, iid, "Hello Bea")
+        with s.lock:
+            s.chat_link_issue(b, iid)
+            s.persist_accounts()
+            s.delete_account(a)
+            s.persist_accounts()
+        for table in ("intros", "messages", "chat_links"):
+            self.assertEqual(self.kept_rows(f"SELECT * FROM {table}"), [], table)
+        again = self.restart(s)
+        with again.lock:
+            nb = again.seats[bid]
+            self.assertEqual(again.intros, {})
+            self.assertEqual(self.intros_of(again, nb), [])
+            self.assertNotIn("Odile", json.dumps(again.phone_state(nb)))
+            self.assertNotIn("Hello Bea", json.dumps(again.phone_state(nb)))
+            self.assertTrue(again._leak_report()["ok"])
+        again.store.close()
+
+    def test_a_kept_match_out_of_place_stops_the_server(self):
+        s = self.session()
+        a, aid, la, b, bid, lb, iid = self.matched(s)
+        s.store.close()
+        good = self.kept_rows("SELECT body FROM intros WHERE intro_id=?", (iid,))[0][0]
+        body = json.loads(good)
+        other = dict(body, warden=dict(body["warden"], person_b=body["warden"]["person_a"]))
+        wider = dict(body, warden=dict(body["warden"], held_pair=["not a token"]))
+        for name, bad in (("a listing twice", other), ("a token out of shape", wider),
+                          ("a field more", dict(body, warden=dict(body["warden"], a_view={"fields": {}})))):
+            with self.subTest(name):
+                db = sqlite3.connect(self.path)
+                db.execute("UPDATE intros SET body=? WHERE intro_id=?", (json.dumps(bad), iid))
+                db.commit()
+                db.close()
+                store = AccountStore(self.path)
+                try:
+                    with self.assertRaises(KeptStateBroken):
+                        DemoSession(seed=7, people=0, real=True, verify=False, agent=None, store=store,
+                                    account_key=self.key)
+                finally:
+                    store.close()
+        db = sqlite3.connect(self.path)
+        db.execute("UPDATE intros SET body=? WHERE intro_id=?", (good, iid))
+        db.commit()
+        db.close()
+        again = self.session()  # put right: it starts, with the match
+        self.assertIn(iid, again.intros)
+        again.store.close()
 
 
 class WardenRestore(unittest.TestCase):

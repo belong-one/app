@@ -3758,6 +3758,12 @@ class Warden:
         self.receipts: list[Receipt] = []
         self._receipts_before = 0  # how many receipts the log held before this list's first (restore_receipts)
         self._receipt_anchor = GENESIS  # the hash this list's first receipt links to
+        # A log of its own, never kept and never continued (receipts_apart): the receipts of checks run while the
+        # session admits the simulated test people again at every start (they have no account and are never kept), so
+        # the kept log holds only what is about real accounts and never grows by them at each start. Hash-chained from
+        # GENESIS like any log, in memory only, gone with this Warden.
+        self.receipts_apart: list[Receipt] = []
+        self._apart = False
         self._updates: dict[str, list[str]] = {}  # per listing
         self._owner_updates: dict[str, list[str]] = {}  # per person, across their listings
         self._details_in_use = None  # today's shared list, once built
@@ -3801,14 +3807,26 @@ class Warden:
     def _receipt(self, check: str, ok: bool, subject) -> bool:
         """Record a check result in the hash-chained receipt log (see Receipt)."""
         ts = self.clock.now()
-        seq = self._receipts_before + len(self.receipts)
+        log = self.receipts_apart if self._apart else self.receipts
+        seq = len(log) if self._apart else self._receipts_before + len(log)
         result = "pass" if ok else "fail"
         body = json.dumps(subject, sort_keys=True, ensure_ascii=False, default=str)
         commitment = hmac.new(self._key, f"{seq}|{check}|{body}".encode(), hashlib.sha256).hexdigest()
-        prev = self.receipts[-1].hash if self.receipts else self._receipt_anchor
-        self.receipts.append(Receipt(seq, check, result, ts, commitment,
-                                     chain_hash(prev, seq, check, result, ts, commitment)))
+        prev = log[-1].hash if log else (GENESIS if self._apart else self._receipt_anchor)
+        log.append(Receipt(seq, check, result, ts, commitment, chain_hash(prev, seq, check, result, ts, commitment)))
         return ok
+
+    def receipts_apart_while(self, run):
+        """Run run() with every receipt it makes recorded in the log apart (receipts_apart), never the kept one: for
+        the session's admission of the simulated test people (DemoSession._admit_test_people), whose checks are the
+        same as anyone's and receipted the same, only in a log that is never kept. Returns what run returns."""
+        if self._apart:
+            raise ValueError("already recording apart")
+        self._apart = True
+        try:
+            return run()
+        finally:
+            self._apart = False
 
     def restore_receipts(self, rows) -> int:
         """Continue the receipt log kept across a restart (DemoSession._restore_receipts reads it from the accounts'

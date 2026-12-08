@@ -11,6 +11,7 @@ import sqlite3
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
+from dataclasses import replace
 from pathlib import Path
 
 from belong import accounts, leaks, probe, server, usernames
@@ -761,6 +762,37 @@ class KeptListings(Restarts):
             self.assertGreater(again.board.events()[-1][0], max(c for c, *_ in again.store.kept()["board_events"]))
         again.store.close()
 
+    def test_test_peoples_admissions_are_receipted_apart_and_never_kept(self):
+        spec = [{"name": "Sam Fuchsia", "gender": "man", "birthday": "1990-04-02", "listing": {
+            "intent_text": "Looking for a kite repairer in Lyon.", "exactness": 0.6, "fields": [
+                {"key": k, "value": v, "visibility": "shown"} for k, v in
+                {"first_name": "Sam", "country": "France", "city": "Lyon", "seeking": "a kite repairer",
+                 "offering": "a kite"}.items()]}}]
+        s = real_session(self.path, self.key)
+        self.account_with_listing(s)
+        for _ in range(3):  # every start admits them again; the kept log never grows by it
+            with s.lock:
+                s.persist_accounts()
+                kept_before = s.store.receipt_count()
+                in_log = s.warden.receipts_in_log
+                self.assertEqual(s.add_test_people(spec)[0], 1)
+                self.assertEqual(s.warden.receipts_in_log, in_log)  # nothing of theirs in the kept log
+                apart = s.warden.receipts_apart
+                self.assertIn("listing_schema", [r.check for r in apart])  # receipted all the same
+                self.assertEqual(verify_chain([r.to_dict() for r in apart]), (True, -1))  # from the genesis hash
+                s.persist_accounts()
+                self.assertEqual(s.store.receipt_count(), kept_before)
+                self.assertTrue(s._leak_report()["ok"])
+            s = self.restart(s)
+        # A6 reads the log apart as a chain of its own: one broken in it is found.
+        with s.lock:
+            s.add_test_people(spec)
+            r = s.warden.receipts_apart[1]
+            s.warden.receipts_apart[1] = replace(r, result="fail" if r.result == "pass" else "pass")
+            self.assertIn("the receipt log apart is broken at receipt 1",
+                          [f["detail"] for f in s._leak_report()["findings"] if f["audit"] == "A6"])
+        s.store.close()
+
     def test_a_clean_stop_keeps_what_changed_since_the_last_save(self):
         s = real_session(self.path, self.key)
         slot, aid, lid = self.account_with_listing(s)
@@ -887,6 +919,20 @@ class KeptMatches(Restarts):
             self.assertEqual(self.intros_of(third, third.seats[bid])[0]["status"], "connected")
             self.assertTrue(third._leak_report()["ok"])
         third.store.close()
+
+    def test_the_other_side_sees_the_same_match_before_and_after_a_restart_once_a_listing_is_deleted(self):
+        s = self.session()
+        a, aid, la, b, bid, lb, iid = self.matched(s)
+        with s.lock:
+            s.delete_listing(a, la)
+            seen = self.intros_of(s, b)
+            s.persist_accounts()
+        self.assertTrue(seen)
+        again = self.restart(s)
+        with again.lock:
+            self.assertEqual(self.intros_of(again, again.seats[bid]), seen)
+            self.assertTrue(again._leak_report()["ok"])
+        again.store.close()
 
     def test_a_detail_hidden_since_the_match_is_not_shown_after_a_restart(self):
         s = self.session()

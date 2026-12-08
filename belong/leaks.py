@@ -684,10 +684,12 @@ def leak_report(board, introductions: list, followups: list, receipts: list,
                 agent_accounts=None, birthdays=None, public_badges=None, chat_links=None, embed_requests=None,
                 embed_wire=(), embed_wire_checked=None, judge_dropped=0, drafts=(), embed_wire_texts=None,
                 made_at=None, judged_pairs=None, ages=None, close_passed_after=None, embed_earlier=None,
-                embed_lost=0, more_asked=None, kept_state=None) -> dict:
+                embed_lost=0, more_asked=None, kept_state=None, receipts_apart=None) -> dict:
     """All arguments except board/proposals are plain dicts as delivered.
 
     connections: set of frozenset({a, b}) pairs that both said yes.
+    receipts_apart: the Warden's log apart (the simulated test people's admissions, never kept), audited like receipts
+    (A5) and as a chain of its own from the genesis hash (A6).
     details_lists: the shared lists of details in use, as DetailsInUse.to_dict() delivered them.
     judge_requests: with the Matchmaker AI, every request sent to its judge, as {"request", "labels" (label ->
     listing id), "board_change" (the board change it was built at)} (audit A8); None without it.
@@ -832,10 +834,10 @@ def leak_report(board, introductions: list, followups: list, receipts: list,
         for s in hidden_in(said):
             find("A3", f"follow-up to {fu['person_id']} contains hidden value {s!r}")
 
-    # A5: receipts carry no content
+    # A5: receipts carry no content (the log apart too: the simulated test people's admissions, never kept)
     all_values = set().union(*(strings(pid) for pid in listings)) if listings else set()
     value_in = _finder({v for v in all_values if len(v) > 2})
-    for r in receipts:
+    for r in list(receipts) + list(receipts_apart or ()):
         if (set(r) != RECEIPT_KEYS or r["result"] not in ("pass", "fail") or not isinstance(r["seq"], int)
                 or not _HEX64.fullmatch(str(r["hash"])) or not _HEX64.fullmatch(str(r["commitment"]))):
             find("A5", f"receipt has unexpected shape: {sorted(r)}")
@@ -852,6 +854,15 @@ def leak_report(board, introductions: list, followups: list, receipts: list,
         if r["seq"] != prev["seq"] + 1 or r["hash"] != expected:
             find("A6", f"receipt chain broken at seq {r['seq']}")
             break
+    # A6 for the log apart (receipts_apart): a log of its own, whole in memory, so it verifies from the genesis hash.
+    prev_hash = "0" * 64
+    for n, r in enumerate(receipts_apart or ()):
+        ok = isinstance(r, dict) and set(r) == RECEIPT_KEYS and r["seq"] == n and r["hash"] == hashlib.sha256(
+            f"{prev_hash}|{r['seq']}|{r['check']}|{r['result']}|{r['timestamp']}|{r['commitment']}".encode()).hexdigest()
+        if not ok:
+            find("A6", f"the receipt log apart is broken at receipt {n}")
+            break
+        prev_hash = r["hash"]
 
     # A7: the shared lists of details in use, each rebuilt here from the board as it was
     entries = 0
@@ -6298,8 +6309,8 @@ def _kept_board_problems(t) -> list:
 def _kept_receipt_problems(t, receipts) -> list:
     """A38: the whole kept receipt log verifies from the start, with this file's own hashing (A6's): each receipt
     exactly its shape, its seq its place in the log, and its hash linking to the one before, from the genesis hash; and
-    every receipt this process made that the log holds is exactly the one it holds (no receipt anyone holds is missing
-    from the log, nor given its number twice)."""
+    every receipt this process made that the log holds is exactly the one it holds (a receipt not saved yet isn't
+    checked here: between saves that is normal)."""
     out, prev = [], "0" * 64
     rows = sorted(t["receipts"], key=lambda r: r["seq"] if type(r.get("seq")) is int else -1)
     kept = {}

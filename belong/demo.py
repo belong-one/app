@@ -4346,8 +4346,13 @@ class DemoSession:
         st = self._signed_up(slot)
         mine = st.listing(listing_id)
         start = len(self.warden.receipts)
-        if mine.id in self.board and not self.warden.withdraw(st.person, mine.id, self.board):
-            raise DemoError("That listing couldn't be deleted.")
+        if mine.id in self.board:
+            if not self.warden.withdraw(st.person, mine.id, self.board):
+                raise DemoError("That listing couldn't be deleted.")
+            # Its matches issued again now (the Warden's reissue with one listing gone), so the other person sees now
+            # what they would see after a restart (Warden.restore_introduction reissues the same way), never one view
+            # before and another after.
+            self._refresh_intros(mine.id)
         st.listings.remove(mine)
         if mine.about_me or mine.about_me_hidden:
             st.info_rev += 1  # its suggestions for their info go with it
@@ -6310,7 +6315,9 @@ class DemoSession:
                 self.test_people_refused.append((name or pid, str(e)))
                 continue
             self._log_birthday(pid, born)
-            result = self.warden.admit(person, listing, self.board)
+            # Receipted like anyone's admission, in the Warden's log apart (receipts_apart): test people are admitted
+            # again at every start and never kept, so their receipts never go into the kept log.
+            result = self.warden.receipts_apart_while(lambda: self.warden.admit(person, listing, self.board))
             if not result.accepted:
                 self.test_people_refused.append((first, "; ".join(result.problems)))
                 continue
@@ -10271,6 +10278,7 @@ class DemoSession:
         kw = dict(introductions=[i.to_dict() for i in self.intros.values()],
                   followups=list(self.outputs["followups"]),
                   receipts=[r.to_dict() for r in self.warden.receipts[self._seed_receipts:]],
+                  receipts_apart=[r.to_dict() for r in self.warden.receipts_apart],
                   connections=set(self.connections), k_crowd=K_CROWD, approach_limit=APPROACH_LIMIT,
                   more_asked={k: list(v) for k, v in self.more_asked.items()},
                   details_lists=list(self.outputs["details_in_use"]),

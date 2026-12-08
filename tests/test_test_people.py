@@ -430,7 +430,8 @@ class LoadingFast(unittest.TestCase):
             added, refused = s.add_test_people(people)
         self.assertEqual((added, refused), (len(people), []))
         self.assertEqual(calls, [])  # no whole-board read per listing
-        checks = [r.check for r in s.warden.receipts[before:]]
+        self.assertEqual(len(s.warden.receipts), before)  # their admissions are receipted apart, never kept
+        checks = [r.check for r in s.warden.receipts_apart]
         for check in ("account", "listing_schema", "listing_id_owner", "sensitive_defaults", "specific_person",
                       "update_rate_limit"):
             self.assertEqual(checks.count(check), len(people), check)

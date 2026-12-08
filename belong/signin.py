@@ -1,5 +1,5 @@
-"""Signing in to an account with an email address and a password, or with Google (SPEC §2, "Signing in"; TRUST.md #123
-to #125 and #129). OPEN SOURCE, published with the accounts.
+"""Signing in to an account with an email address and a password, or with Google; a new account opens only with
+Google (SPEC §2, "Signing in"; TRUST.md #123 to #125 and #129). OPEN SOURCE, published with the accounts.
 
 Plain data in, plain data out; the HTTP routes are server.py's. Here:
 
@@ -16,8 +16,7 @@ Plain data in, plain data out; the HTTP routes are server.py's. Here:
               (login_key, google_key); the address as typed is kept for the account's own page, and Google's id never.
   limits      SigninLimits, in memory only: wrong tries per address and connection, per connection, and per address
               across every connection (a looser ceiling, so nobody can lock someone else out from one connection);
-              the answer for an address already in use, per connection per day; Google sign-ins started, per
-              connection per minute. Connection addresses (IPv6 by its /64) are held only in memory, never stored.
+              Google sign-ins started, per connection per minute. Connection addresses (IPv6 by its /64) are held only in memory, never stored.
   Google      google_claims: an ID token's claims, read strictly (RS256, Google's issuer, this client as its audience
               and authorized party, not expired, the nonce this sign-in sent): only Google's account id and, when Google
               says it is verified, the email address come back. pkce_pair for the code exchange.
@@ -204,18 +203,16 @@ class SigninLimits:
       per connection: PER_BUCKET wrong tries in WINDOW, then it pauses for every address;
       per address across every connection: PER_KEY_CEILING in an hour, then the address pauses everywhere (a looser
       ceiling, so one connection can't lock someone else out);
-      "That email can't be used" answers: TAKEN_PER_DAY per connection a day;
       Google sign-ins started: GOOGLE_PER_MINUTE per connection a minute."""
 
     WINDOW = 15 * 60
     PER_PAIR, PER_BUCKET, PER_KEY_CEILING = 5, 20, 50
-    TAKEN_PER_DAY = 20
     GOOGLE_PER_MINUTE = 10
 
     def __init__(self, clock=time.monotonic):
         self._clock = clock
         self._lock = threading.Lock()
-        self._pair, self._bucket, self._key, self._taken, self._google = {}, {}, {}, {}, {}
+        self._pair, self._bucket, self._key, self._google = {}, {}, {}, {}
 
     @staticmethod
     def _recent(table: dict, k, now: float, window: float) -> deque:
@@ -230,10 +227,10 @@ class SigninLimits:
         return times
 
     def _trim(self, now: float) -> None:
-        if sum(map(len, (self._pair, self._bucket, self._key, self._taken, self._google))) < 20000:
+        if sum(map(len, (self._pair, self._bucket, self._key, self._google))) < 20000:
             return
         for table, window in ((self._pair, self.WINDOW), (self._bucket, self.WINDOW), (self._key, 3600),
-                              (self._taken, 86400), (self._google, 60)):
+                              (self._google, 60)):
             for k in list(table):
                 self._recent(table, k, now, window)
 
@@ -269,10 +266,6 @@ class SigninLimits:
                 return False
             table.setdefault(b, times).append(now)
             return True
-
-    def taken_answer(self, peer) -> bool:
-        """May this connection be told an address is in use (counted)? False past TAKEN_PER_DAY a day."""
-        return self._capped(self._taken, peer, 86400, self.TAKEN_PER_DAY)
 
     def google_start(self, peer) -> bool:
         """May this connection start a Google sign-in (counted)? False past GOOGLE_PER_MINUTE a minute."""

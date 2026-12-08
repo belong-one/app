@@ -882,7 +882,7 @@ class AgentProbes(unittest.TestCase):
         token = "Sign in with a Google ID token for another client, issuer or sign-in"
         enum = "Tell which email addresses have an account from sign-in answers or the work they take"
         staff = "Reach Belong staff's tools with an account that isn't staff, signed out, or a stale session"
-        signup = "Tell which email addresses have an account from sign-up answers, with one solved puzzle"
+        signup = "Tell which email addresses have an account from sign-up answers"
         planted = "Put a listing that is no real account's on the real accounts' board and match it"
         judge = "Get a real account's hidden detail, first name or id to the Matchmaker AI or its embedder"
         normal = outcome()
@@ -908,11 +908,8 @@ class AgentProbes(unittest.TestCase):
         self.assertFalse(outcome(mock.patch.object(
             signin, "check_password", lambda pw, stored, key: stored is not None and real_check(pw, stored, key)))[enum])
         self.assertFalse(outcome(mock.patch.object(server.AccountStore, "is_staff", lambda self, a: True))[staff])
-        from belong import doors as doors_module
-        self.assertFalse(outcome(mock.patch.object(doors_module.ProofOfWork, "check",
-                                                   doors_module.ProofOfWork.valid))[signup])  # never spent
-        self.assertFalse(outcome(mock.patch.object(DemoSession, "_stated",
-            lambda self, name, birthday, gender, current=None: (name, "18-24", gender, birthday)))[signup])  # the birthday not checked first
+        self.assertFalse(outcome(mock.patch.object(  # no check of whether the address is another account's
+            server.AccountStore, "find_by_login_key", lambda self, lk: None))[signup])
         self.assertFalse(outcome(mock.patch.object(DemoSession, "_board_is_real", lambda self: True))[planted])
         self.assertFalse(outcome(mock.patch.object(hybrid.Redactor, "clean",
                                                    lambda self, text, keep=(): schema.display_form(text)),

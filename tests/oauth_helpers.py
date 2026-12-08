@@ -111,3 +111,33 @@ class Server:
     def refresh(self, client_id, refresh_token, issuer=ISSUER, peer=None, **form):
         sent = {"grant_type": "refresh_token", "refresh_token": refresh_token, "client_id": client_id, **form}
         return self.oauth.token({k: [x] for k, x in sent.items()}, issuer, peer)
+
+
+GOOGLE_CLIENT = "client-a.apps.googleusercontent.com"
+
+
+class FakeGoogle:
+    """Google's token endpoint and keys (no network): the token it hands back carries the nonce the sign-in sent, and
+    the sub and email set on it (email None: an address Google hasn't verified)."""
+
+    def __init__(self, sub="10987654321", email="ada@example.org", verified=True):
+        self.sub, self.email, self.verified = sub, email, verified
+        self.nonce, self.posted, self.gets = None, [], 0
+
+    def client(self):
+        from belong import google_signin
+        return google_signin.GoogleClient(GOOGLE_CLIENT, "s3cret-not-shown", post=self.post, get=self.get)
+
+    def get(self, url):
+        self.gets += 1
+        return 200, json.dumps({"keys": [{**RFC_JWK, "kid": "k1", "alg": "RS256"}]}).encode(), "max-age=600"
+
+    def post(self, url, form):
+        import time
+        self.posted.append((url, dict(form)))
+        now = int(time.time())
+        claims = {"iss": "https://accounts.google.com", "aud": GOOGLE_CLIENT, "azp": GOOGLE_CLIENT, "sub": self.sub,
+                  "iat": now, "exp": now + 600, "nonce": self.nonce, "email": self.email or "unverified@example.org",
+                  "email_verified": self.verified and self.email is not None}
+        return 200, json.dumps({"id_token": sign({"alg": "RS256", "kid": "k1"}, claims),
+                                "access_token": "ya29.not-kept", "token_type": "Bearer"}).encode(), ""

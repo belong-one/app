@@ -2,7 +2,8 @@
 tools/build_site.py builds them, in node through tests/site_dom.js; SPEC §2 "Signing in", "Usernames"; TRUST.md #55,
 #76, #79, #80, #98, #101, #130): the promises the retired demo phone's tests (its sign-in page and sign-up form)
 proved there, proved on the pages people use. A passkey sign-in only where the server and the browser can do it,
-never with a hint of whose; the sign-up sends the username and the gender as given, on its one form; the account page
+never with a hint of whose; signing up only through Google, then the details form sends the username and the
+gender as given; the account page
 lists its own passkeys, asks before removing one and confirms with a passkey first, confirms before adding a second,
 logs out without deleting, asks before logging out everywhere and before deleting, and changes the username. Every
 request is recorded and answered by the test; nothing reaches the network."""
@@ -133,52 +134,67 @@ class TheSignInPage(_SitePage, unittest.TestCase):
         self.assertEqual(out["err"], "That passkey isn't one of Belong's.")
         self.assertEqual(out["replaced"], [])
 
+    def test_signing_up_is_google_only_and_says_so_when_google_is_off(self):
+        """TRUST #124: the New user? tab offers Google (directly or through the person's own AI) and nothing else: no
+        email address or password field anywhere on the page's sign-up, and without Google configured it says signing
+        up isn't available instead of offering another way."""
+        body = """site.click("tab-up"); out.google = site.shown("up-start") && !site.el("up-start").querySelector(".google").hidden;
+out.off = site.shown("up-off"); out.up = site.el("up").innerHTML;"""
+        on = self.run_site(body, {"/auth/whoami": {**self.SIGNED_OUT, "google": True}})
+        self.assertEqual((on["google"], on["off"]), (True, False))
+        self.assertNotRegex(on["up"], r'type="(?:email|password)"|up-email|up-password')
+        off = self.run_site(body, {"/auth/whoami": self.SIGNED_OUT})
+        self.assertEqual((off["google"], off["off"]), (False, True))
+        html = (OUT[False] / self.PAGE).read_text(encoding="utf-8")
+        self.assertNotIn("up-email-form", html)
+        self.assertNotIn("password_again", html)
+
     def test_the_sign_up_sends_the_username_and_the_gender_as_given(self):
-        """TRUST #98, #55: the one sign-up form takes a username (User ID) and the gender from a choice of Female, Male
-        and Other, neither of them a coral button, and both go with the sign-up, after the check that it's a person."""
-        fill = """site.click("tab-up"); site.submit("up-email-form");
-site.el("up-name").value = "Robin"; site.el("up-id").value = %s; site.el("up-email-3").value = "robin@example.org";
+        """TRUST #98, #55: back from Google, the one details form takes a username (User ID) and the gender from a
+        choice of Female, Male and Other, neither of them a coral button, and both go with the sign-up (marked as
+        Google's, with no address or password), after the check that it's a person."""
+        fill = """out.details = site.shown("up-details");
+site.el("up-name").value = "Robin"; site.el("up-id").value = %s;
 site.el("up-birthday").value = "1994-05-06"; site.el("up-gender").value = "nonbinary";
-site.el("up-password").value = "harbour lights 42"; site.el("up-password-2").value = "harbour lights 42";
-out.form = site.el("up-details-form").innerHTML; out.details = site.shown("up-details");
+out.form = site.el("up-details-form").innerHTML;
 site.submit("up-details-form"); await site.until(() => site.env.replaced.length);"""
-        answers = {"/auth/whoami": self.SIGNED_OUT, "/auth/puzzle": {"puzzle": {"challenge": "c1", "bits": 1}},
-                   "/auth/signup": {"next": "/"}}
-        out = self.run_site('site.el("up-email").value = "robin@example.org"; ' + fill % '" Robin_22 "', answers)
+        answers = {"/auth/whoami": {**self.SIGNED_OUT, "google": True}, "/auth/pending": {"pending": True},
+                   "/auth/puzzle": {"puzzle": {"challenge": "c1", "bits": 1}}, "/auth/signup": {"next": "/"}}
+        out = self.run_site(fill % '" Robin_22 "', answers, hash="#finish")
         self.assertTrue(out["details"])
         options = re.search(r'<select[^>]*id="up-gender"[^>]*>(.*?)</select>', out["form"], re.S).group(1)
         self.assertEqual(re.findall(r'<option value="(\w+)">(\w+)</option>', options),
                          [("woman", "Female"), ("man", "Male"), ("nonbinary", "Other")])
         self.assertEqual(PRIMARY.findall(out["form"]), ["Create account"])
         posts = self.posts(out)
-        self.assertEqual([p for p, _ in posts], ["/auth/puzzle", "/auth/signup"])
-        self.assertEqual(posts[0][1], {"for": "signup"})
-        sent = posts[1][1]
-        self.assertEqual({k: sent[k] for k in ("name", "username", "gender", "birthday", "email")},
+        self.assertEqual([p for p, _ in posts], ["/auth/pending", "/auth/puzzle", "/auth/signup"])
+        self.assertEqual(posts[1][1], {"for": "signup"})
+        sent = posts[2][1]
+        self.assertEqual({k: sent[k] for k in ("name", "username", "gender", "birthday", "via")},
                          {"name": "Robin", "username": "Robin_22", "gender": "nonbinary", "birthday": "1994-05-06",
-                          "email": "robin@example.org"})
+                          "via": "google"})
+        self.assertFalse({"email", "password", "password_again"} & set(sent))
         self.assertEqual(sent["proof"]["challenge"], "c1")
-        none = self.run_site('site.el("up-email").value = "robin@example.org"; ' + fill % '""', answers)
-        self.assertIsNone(self.posts(none)[1][1]["username"])
+        none = self.run_site(fill % '""', answers, hash="#finish")
+        self.assertIsNone(self.posts(none)[2][1]["username"])
 
     def test_with_text_messages_on_the_code_comes_first_then_goes_with_the_sign_up(self):
         """TRUST #1: with text messages on, the number gets a code first, and the code goes with the rest; no puzzle."""
-        out = self.run_site("""site.click("tab-up"); site.el("up-email").value = "robin@example.org"; site.submit("up-email-form");
-site.el("up-name").value = "Robin"; site.el("up-email-3").value = "robin@example.org"; site.el("up-gender").value = "woman";
-site.el("up-password").value = "harbour lights 42"; site.el("up-password-2").value = "harbour lights 42";
+        out = self.run_site("""site.el("up-name").value = "Robin"; site.el("up-gender").value = "woman";
 out.codeBefore = site.shown("up-code-row");
 site.el("up-number").value = "+44 7700 900123"; site.submit("up-details-form"); await site.settle();
 out.codeAfter = site.shown("up-code-row"); out.signups = site.requests.filter(r => r.path === "/auth/signup").length;
 site.el("up-code").value = "123456"; site.submit("up-details-form"); await site.until(() => site.env.replaced.length);""",
-                            {"/auth/whoami": {**self.SIGNED_OUT, "verify": True}, "/auth/sms_start": {"ok": True},
-                             "/auth/signup": {"next": "/"}}, verify=True)
+                            {"/auth/whoami": {**self.SIGNED_OUT, "verify": True, "google": True},
+                             "/auth/pending": {"pending": True}, "/auth/sms_start": {"ok": True},
+                             "/auth/signup": {"next": "/"}}, verify=True, hash="#finish")
         self.assertEqual((out["codeBefore"], out["codeAfter"], out["signups"]), (False, True, 0))
         posts = self.posts(out)
-        self.assertEqual([p for p, _ in posts], ["/auth/sms_start", "/auth/signup"])
-        self.assertEqual(posts[0][1], {"number": "+44 7700 900123"})
-        self.assertEqual((posts[1][1]["number"], posts[1][1]["code"], posts[1][1]["gender"]),
-                         ("+44 7700 900123", "123456", "woman"))
-        self.assertNotIn("proof", posts[1][1])
+        self.assertEqual([p for p, _ in posts], ["/auth/pending", "/auth/sms_start", "/auth/signup"])
+        self.assertEqual(posts[1][1], {"number": "+44 7700 900123"})
+        self.assertEqual((posts[2][1]["number"], posts[2][1]["code"], posts[2][1]["gender"], posts[2][1]["via"]),
+                         ("+44 7700 900123", "123456", "woman", "google"))
+        self.assertNotIn("proof", posts[2][1])
 
     def test_signing_in_by_email_asks_that_it_is_a_person_before_anything_is_sent(self):
         out = self.run_site("""site.el("in-email").value = "ada@example.org"; site.submit("in-email-form");

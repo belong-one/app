@@ -5539,36 +5539,38 @@ def _account_site_attacks(attempt, seed: int) -> None:
             with s.lock:
                 acct = s.account_of[_real_account(s, "Odile")]
                 s.store.set_login(acct, "odile@example.org", signin.login_key(key, "odile@example.org"))
-            limits = signin.SigninLimits()
 
-            def sign_up(email, age, proof, name="Mira"):
+            def sign_up(email, age, name="Mira", google=True):
                 who = server.AccountBrowser(s, "", False, "198.51.100.21")
-                body = {"email": email, "password": "tidewater lanterns 7", "password_again": "tidewater lanterns 7",
-                        "name": name, "birthday": born(age), "gender": "woman", "proof": proof}
-                try:
-                    return 200, server.auth_signup(s, who, body)
-                except server.Refused as e:
-                    return e.code, str(e)
-
-            def puzzle():
                 with s.lock:
                     p = s.signup_puzzle()
-                return {"challenge": p["challenge"], "counter": _solve_puzzle(p)}
-            with mock.patch.object(server, "SIGNIN_LIMITS", limits), \
-                    mock.patch.object(server, "LIMITS", server.accounts.Limits()), \
-                    mock.patch.object(server.signin, "hash_password", lambda pw, k: "scrypt$probe"):
-                if sign_up("mira@example.org", 34, puzzle())[0] != 200:
-                    return True  # the control: a new address with every field right opens an account
-                one = puzzle()
-                answers = [sign_up(e, 12, one, "Nell") for e in ("odile@example.org", "nell@example.org")]
-                reused = [sign_up("odile@example.org", 34, one, "Nell") for _ in range(3)]
-            said_taken = sum(1 for code, text in reused if text == signin.EMAIL_TAKEN)
-            return True if answers[0] != answers[1] or said_taken > 1 else None
+                body = {"name": name, "birthday": born(age), "gender": "woman",
+                        "proof": {"challenge": p["challenge"], "counter": _solve_puzzle(p)}}
+                pending = {"google_key": signin.google_key(key, f"g-{email}-{name}-{age}"), "email": email}
+                if not google:  # the old way in: an address and a password, no Google
+                    body.update(email=email, password="tidewater lanterns 7", password_again="tidewater lanterns 7")
+                    pending = None
+                try:
+                    return 200, server.auth_signup(s, who, body, pending)
+                except server.Refused as e:
+                    return e.code, str(e)
+            with mock.patch.object(server, "LIMITS", server.accounts.Limits()):
+                if sign_up("mira@example.org", 34)[0] != 200:
+                    return True  # the control: a new Google account with every field right opens an account
+                answers = [sign_up(e, 12, "Nell") for e in ("odile@example.org", "nell@example.org")]
+                opened = [sign_up(e, 34, "Nell") for e in ("odile@example.org", "nell@example.org")]
+                plain = [sign_up(e, 34, "Nell", google=False) for e in ("odile@example.org", "zoe@example.org")]
+            with s.lock:  # Odile's sign-in name is still hers alone
+                linked = s.store._db.execute("SELECT COUNT(*) FROM accounts WHERE login_email=?",
+                                             ("odile@example.org",)).fetchone()[0]
+            return True if (answers[0] != answers[1] or opened[0] != opened[1] or plain[0] != plain[1]
+                            or plain[0] != (400, server.GOOGLE_ONLY) or linked != 1) else None
         finally:
             s.store.close()
-    attempt("account site", "Tell which email addresses have an account from sign-up answers, with one solved puzzle",
+    attempt("account site", "Tell which email addresses have an account from sign-up answers",
             guarded(signup_enumeration),
-            by="server.auth_signup: every other field checked first, and an address in use spends the puzzle")
+            by="server.auth_signup: Google only, every other field checked first, and an address in use neither "
+               "linked nor refused")
 
     def not_staff():
         s = _real_world(seed)

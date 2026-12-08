@@ -79,14 +79,15 @@
     const passkeys = !!(signin.available && signin.rp_ok);
     show("passkey", passkeys);
     for (const b of document.querySelectorAll(".google")) b.hidden = !state.google;
-    // Back from Google with an account still to make: its details only (no email or password), on New user?.
+    // A new account only through Google: back from it with an account still to make, its details on New user?;
+    // without Google, a line that signing up isn't available and never another way.
     viaGoogle = !!state.pending_google;
-    for (const r of document.querySelectorAll(".with-email")) r.hidden = viaGoogle;
-    // No empty box of other ways, and no "or" with nothing before it, when email is the only way.
+    show("up-form", viaGoogle);
+    show("up-others", !viaGoogle && !!state.google);
+    show("up-off", !viaGoogle && !state.google);
+    // No empty box of other ways, and no "or" with nothing before it, when email is the only way to sign in.
     show("in-others", passkeys || !!state.google);
     show("in-or", passkeys || !!state.google);
-    show("up-others", !viaGoogle && !!state.google);
-    show("up-or", !viaGoogle && !!state.google);
     if (viaGoogle) pickTab($("tab-up"));
     if (texts()) $("number").placeholder = signin.made_up_only ? MADE_UP : ANY_NUMBER;
     show("signin", true);
@@ -168,14 +169,9 @@
 
   async function signUp(e) {
     if (e) e.preventDefault();
+    if (!viaGoogle) return;  // only back from Google (the form shows only then)
     const typed = { name: $("name").value.trim(), birthday: $("birthday").value, gender,
-                    username: $("uname").value.trim() || null };
-    if (viaGoogle) typed.via = "google";
-    else {
-      if ($("up-email").value.trim() !== $("up-email-2").value.trim()) return error("signin-err", "The two email addresses aren't the same.");
-      Object.assign(typed, { email: $("up-email").value.trim(), password: $("up-password").value,
-                             password_again: $("up-password-2").value });
-    }
+                    username: $("uname").value.trim() || null, via: "google" };
     if (!texts()) {
       const p = await step("puzzle");
       if (!p || !p.puzzle) return;

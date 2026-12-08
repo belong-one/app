@@ -182,12 +182,14 @@ model calls cost money. Free's allowance keeps everyday use free.
 synthetic people, matched by the Matchmaker AI through the same Warden checks as the demo (each person's own agent is OpenAI's model when the server has
 `OPENAI_API_KEY`, else the rules: TRUST.md #132); simulation runs and tests keep theirs in memory (the two-phone demo is retired).
 People sign up on the website's Sign in page (belong.one/signin.html, which calls the account site's `/auth/...`
-routes from its exact origin) or on the sign-in page their own AI opens: an **email address and a password** (typed
-twice; the address is the account's sign-in name, never confirmed, shown only on its own account page), first name,
-username, birthday (18+) and gender, and a compute puzzle solved in the browser (with `BELONG_VERIFY=on`, a phone number
-confirmed once by a code instead), or **Continue with Google** (OpenID Connect with PKCE, state and nonce; only a keyed
-hash of Google's id is kept). They sign in later with their email and password (after a small puzzle: "Confirm you're a
-person"), Google or a passkey (relying party belong.one, so the website and the app share it). A password is kept only
+routes from its exact origin) or on the sign-in page their own AI opens, with **Continue with Google** alone (OpenID
+Connect with PKCE, state and nonce; only a keyed hash of Google's id is kept, and Google's verified address becomes the
+sign-in name unless another account has it), then first name, username, birthday (18+) and gender, and a compute
+puzzle solved in the browser (with `BELONG_VERIFY=on`, a phone number confirmed once by a code instead). An email
+address and a password open no account (`server.auth_signup` refuses anything without a pending Google sign-in), and
+without Google configured the pages say signing up isn't available. They sign in later with Google, a passkey (relying
+party belong.one, so the website and the app share it) or, if their account has one, their email and password (after a
+small puzzle: "Confirm you're a person"); the account page can add a password or a passkey. A password is kept only
 as scrypt over HMAC-SHA256 with the account key; wrong tries are capped per address and connection, and every wrong
 answer reads the same. There is no reset or confirmation by email. The account page (`/` on the account site) shows the
 account's name, username, sign-in email, password, passkeys, connected AIs, plan and badges, and changes them; logging

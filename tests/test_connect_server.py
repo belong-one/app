@@ -52,7 +52,6 @@ class Http:
 class Flow(Served):
     """The person's own AI connects to the account site (server.APP, a session of real accounts over its own store)."""
     REDIRECT = "http://127.0.0.1:7777/cb"
-    PASSWORD = "harbour lights 42"
 
     def setUp(self):
         super().setUp()
@@ -88,13 +87,18 @@ class Flow(Served):
         key = re.search(r'data-request="([^"]+)"', page).group(1)
         return key, v
 
+    @staticmethod
+    def back_from_google(b, email):
+        """This browser back from Google with a new Google account to finish (the hold its callback leaves:
+        tests/test_google.py runs the round trip itself)."""
+        b.jar["belong_gp"] = server.google_pending_hold({"google_key": secrets.token_hex(32), "email": email})
+
     def sign_up(self, b, key, number="+447700900123", name="Ines", email=None):
+        self.back_from_google(b, email or f"{name.lower()}.{number[-4:]}@example.org")
         status, out = b.post("/oauth/flow/sms_start", {"request": key, "number": number})
         self.assertEqual(status, 200, out)
-        status, out = b.post("/oauth/flow/sign_up", {"request": key, "name": name, "birthday": born(30), "gender": "woman",
-                                                     "number": number, "code": out["code"],
-                                                     "email": email or f"{name.lower()}.{number[-4:]}@example.org",
-                                                     "password": self.PASSWORD, "password_again": self.PASSWORD})
+        status, out = b.post("/oauth/flow/sign_up", {"request": key, "via": "google", "name": name, "birthday": born(30),
+                                                     "gender": "woman", "number": number, "code": out["code"]})
         self.assertEqual(status, 200, out)
 
     def connect(self, b=None, client_id=None, number="+447700900123"):
@@ -271,11 +275,11 @@ class ThePage(Flow):
         self.sign_up(b, key, number="+447700900155")
         b2 = self.page()
         key2, _ = self.start(b2, self.register())
+        self.back_from_google(b2, "other@example.org")
         status, out = b2.post("/oauth/flow/sms_start", {"request": key2, "number": "+447700900155"})
-        status, out = b2.post("/oauth/flow/sign_up", {"request": key2, "name": "Ines", "birthday": born(30), "gender": "woman",
-                                                      "number": "+447700900155", "code": out["code"],
-                                                      "email": "other@example.org", "password": self.PASSWORD,
-                                                      "password_again": self.PASSWORD})
+        status, out = b2.post("/oauth/flow/sign_up", {"request": key2, "via": "google", "name": "Ines",
+                                                      "birthday": born(30), "gender": "woman",
+                                                      "number": "+447700900155", "code": out["code"]})
         self.assertEqual((status, out["error"]), (400, "That number already has an account."))
         status, out = b2.post("/oauth/flow/approve", {"request": key2})
         self.assertEqual(status, 401)
@@ -286,12 +290,31 @@ class ThePage(Flow):
         self.sign_up(b, key, number="+447700900156", email="taken@example.org")
         b2 = self.page()
         key2, _ = self.start(b2, self.register())
+        self.back_from_google(b2, "taken@example.org")
         b2.post("/oauth/flow/sms_start", {"request": key2, "number": "+447700900157"})
-        status, out = b2.post("/oauth/flow/sign_up", {"request": key2, "name": "Ines", "birthday": born(30),
-                                                      "gender": "woman", "number": "+447700900157", "code": "x",
-                                                      "email": "taken@example.org", "password": self.PASSWORD,
-                                                      "password_again": self.PASSWORD})
+        status, out = b2.post("/oauth/flow/sign_up", {"request": key2, "via": "google", "name": "Ines",
+                                                      "birthday": born(30), "gender": "woman",
+                                                      "number": "+447700900157", "code": "x"})
         self.assertEqual((status, out["error"]), (400, "That code isn't right."))
+
+    def test_the_ai_page_opens_no_account_without_google(self):
+        """TRUST #124: an email address and a password, or the details alone, open no account here either, and the
+        page offers no email or password field to sign up with."""
+        b = self.page()
+        key, _ = self.start(b, self.register())
+        status, out = b.post("/oauth/flow/sms_start", {"request": key, "number": "+447700900159"})
+        status, out = b.post("/oauth/flow/sign_up", {"request": key, "name": "Ines", "birthday": born(30),
+                                                     "gender": "woman", "number": "+447700900159", "code": out["code"],
+                                                     "email": "ines@example.org", "password": "harbour lights 42",
+                                                     "password_again": "harbour lights 42"})
+        self.assertEqual((status, out["error"]), (400, server.GOOGLE_ONLY))
+        status, out = b.post("/oauth/flow/sign_up", {"request": key, "via": "google", "name": "Ines",
+                                                     "birthday": born(30), "gender": "woman"})
+        self.assertEqual((status, out["error"]), (400, "That Google sign-in ran out. Start again."))
+        self.assertEqual(self.store.count(), 0)
+        page = (server.WEB / "authorize.html").read_text()
+        up = page[page.index('id="up"'):page.index('id="signin-err"')]
+        self.assertNotRegex(up, r'type="(?:email|password)"')
 
     def test_a_google_sign_up_refused_on_a_field_keeps_its_google_sign_in(self):
         b = self.page()
@@ -314,20 +337,20 @@ class ThePage(Flow):
             self.connect()
             b = self.page()
             key, _ = self.start(b, self.register())
+            self.back_from_google(b, "third@example.org")
             status, out = b.post("/oauth/flow/sms_start", {"request": key, "number": "+447700900124"})
-            status, out = b.post("/oauth/flow/sign_up", {"request": key, "name": "Ines", "birthday": born(30),
-                                                         "gender": "woman", "number": "+447700900124",
-                                                         "code": out["code"], "email": "third@example.org",
-                                                         "password": self.PASSWORD, "password_again": self.PASSWORD})
+            status, out = b.post("/oauth/flow/sign_up", {"request": key, "via": "google", "name": "Ines",
+                                                         "birthday": born(30), "gender": "woman",
+                                                         "number": "+447700900124", "code": out["code"]})
             self.assertEqual((status, out["error"]), (400, accounts.Limits.REFUSED))
             # the app's own sign-up (the website's /auth/signup) still works: its caps are its own
             site = Browser(self.port, host=f"localhost:{self.port}", headers={"Origin": f"http://localhost:{self.port}"})
+            self.back_from_google(site, "app@example.org")
             status, out = site.post("/auth/sms_start", {"number": "+447700900125"})
             self.assertEqual(status, 200, out)
-            status, out = site.post("/auth/signup", {"email": "app@example.org", "password": self.PASSWORD,
-                                                     "password_again": self.PASSWORD, "name": "Mia",
-                                                     "birthday": born(30), "gender": "woman",
-                                                     "number": "+447700900125", "code": out["code"]})
+            status, out = site.post("/auth/signup", {"via": "google", "name": "Mia", "birthday": born(30),
+                                                     "gender": "woman", "number": "+447700900125",
+                                                     "code": out["code"]})
             self.assertEqual(status, 200, out)
         self.assertEqual(self.store.count(ai=True), 1)
         self.assertEqual(self.store.count(ai=False), 1)

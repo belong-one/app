@@ -3,42 +3,17 @@ a stub stands in for Google (its token endpoint and its keys, signed with RFC 75
 leaves this computer. What Google is asked, what comes back, and that only a keyed hash of Google's id is kept."""
 from __future__ import annotations
 
-import json
 import os
-import time
 import unittest
 from unittest import mock
 from urllib.parse import parse_qs, urlsplit
 
 from belong import google_signin, server, signin
-from tests.oauth_helpers import RFC_JWK, sign
+from tests.oauth_helpers import GOOGLE_CLIENT
 from tests.test_account_site import SITE, Site
 from tests.helpers import born
 
-CLIENT = "client-a.apps.googleusercontent.com"
-
-
-class FakeGoogle:
-    """Google's token endpoint and keys: the token it hands back carries the nonce the sign-in sent."""
-
-    def __init__(self, sub="10987654321", email="ada@example.org", verified=True):
-        self.sub, self.email, self.verified = sub, email, verified
-        self.nonce, self.posted, self.gets = None, [], 0
-
-    def client(self):
-        return google_signin.GoogleClient(CLIENT, "s3cret-not-shown", post=self.post, get=self.get)
-
-    def get(self, url):
-        self.gets += 1
-        return 200, json.dumps({"keys": [{**RFC_JWK, "kid": "k1", "alg": "RS256"}]}).encode(), "max-age=600"
-
-    def post(self, url, form):
-        self.posted.append((url, dict(form)))
-        now = int(time.time())
-        claims = {"iss": "https://accounts.google.com", "aud": CLIENT, "azp": CLIENT, "sub": self.sub, "iat": now,
-                  "exp": now + 600, "nonce": self.nonce, "email": self.email, "email_verified": self.verified}
-        return 200, json.dumps({"id_token": sign({"alg": "RS256", "kid": "k1"}, claims),
-                                "access_token": "ya29.not-kept", "token_type": "Bearer"}).encode(), ""
+CLIENT = GOOGLE_CLIENT
 
 
 class Claims(unittest.TestCase):
@@ -73,12 +48,7 @@ class Claims(unittest.TestCase):
 
 
 class OverHttp(Site):
-    def setUp(self):
-        super().setUp()
-        self.google = FakeGoogle()
-        patch = mock.patch.object(server, "GOOGLE", self.google.client())
-        patch.start()
-        self.addCleanup(patch.stop)
+    """Site's own stand-in for Google (self.google)."""
 
     def go(self, b=None):
         """The browser through Google: start, then back with the code (the stub's token carries the nonce)."""
@@ -120,7 +90,12 @@ class OverHttp(Site):
         self.assertEqual(self.store.count(), 1)
 
     def test_someone_elses_typed_address_is_neither_linked_nor_refused(self):
-        self.sign_up(email="ada@example.org", name="Eve")  # someone typed Ada's address first
+        # Eve's Google gave no verified address; she typed Ada's when she added a password on her account page.
+        _, status, _ = self.sign_up(b=self.site(), email=None, name="Eve", password=None)
+        self.assertEqual(status, 200)
+        eve = self.store._db.execute("SELECT id FROM accounts").fetchone()[0]
+        self.store.set_login(eve, "ada@example.org", signin.login_key(self.app._account_key, "ada@example.org"))
+        self.google.sub, self.google.email = "10987654321", "ada@example.org"  # Ada's own Google account
         b, status, where = self.go()
         site = self.site()
         site.jar = dict(b.jar)

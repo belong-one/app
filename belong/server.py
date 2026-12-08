@@ -14,11 +14,14 @@ hosted server it answers on every allowed name (BELONG_HOSTS).
                             badges, for an account that may issue (DemoSession.badge_issuer; Warden.exit_badge_counts)
   /auth/whoami, /auth/puzzle, /auth/signin, /auth/signup, /auth/username, /auth/pending, /auth/sms_start (texts on
   only), /auth/passkey/options, /auth/passkey/finish
-                            signing up and in (signin.py: email and password, a puzzle, the limits, one answer),
-                            called by the website's Sign in page with fetch: its exact origin only (CORS with
-                            credentials, refusals too) or the app's own (signin.account_origin_ok)
+                            signing in (signin.py: an existing account's email and password, a puzzle, the limits,
+                            one answer; or its passkey) and finishing a Google sign-up (signup only with a pending
+                            Google sign-in: auth_signup refuses anything else, GOOGLE_ONLY), called by the website's
+                            Sign in page with fetch: its exact origin only (CORS with credentials, refusals too) or
+                            the app's own (signin.account_origin_ok)
   /auth/google/start, /auth/google/callback
-                            Continue with Google (google_signin.py; only with GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET)
+                            Continue with Google (google_signin.py; only with GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET),
+                            the only way a new account opens: without it, nobody can sign up
   /me/state, POST /me/...   the account page's data (account_page, Warden.exit_account_page) and its changes: password,
                             name, username, logout, logout_all, delete, disconnect_ai, passkey/..., plan/..., badge/...;
                             the app's own origin, and the website's exact origin (site_me: CORS with credentials)
@@ -59,8 +62,9 @@ anywhere else none of it answers):
   POST /oauth/revoke                    RFC 7009, always 200
   POST /mcp                             bearer token; GET and DELETE answer 405
   POST /me/disconnect_ai                {id}: the account page's Connected AIs (the account's own session)
-  The sign-in page also takes signin (email and password, with signin_puzzle), google, and sign_up with email and
-  password (or a pending Google sign-in): the same as the website's (auth_signin, auth_signup), on the account site.
+  The sign-in page also takes signin (an existing account's email and password, with signin_puzzle), google, and
+  sign_up with a pending Google sign-in (nothing else opens an account): the same as the website's (auth_signin,
+  auth_signup), on the account site.
   Cross-origin headers only for the origins in BELONG_MCP_ORIGINS (empty by default; the MCP Inspector on this
   computer).
 
@@ -662,29 +666,21 @@ def auth_signin(session: DemoSession, who: AccountBrowser, body: dict) -> dict:
     return {"next": "/"}
 
 
+GOOGLE_ONLY = "Sign up with Google."  # the one way a new account opens (TRUST.md #124)
+
+
 def auth_signup(session: DemoSession, who: AccountBrowser, body: dict, pending=None, front: str = "app",
                 asker: str = None) -> dict:
-    """POST /auth/signup: a new account. The puzzle (or, with text messages on, the text code) first, so nothing about
-    the address is looked at without it; then every rule that doesn't depend on whose address it is (its shape, the
-    password's rules, the first name, a birthday of someone 18 or over, gender and username), so a wrong field gets the same answer whether or
-    not the address has an account; then whether the address is free (said only TAKEN_PER_DAY times a day to one
-    connection, and spending the puzzle, so one solved puzzle asks about one address at most); then the password hashed
-    and DemoSession.sign_up on APP (the caps on new accounts), with the sign-in name and password kept with it. A
-    sign-up spends its puzzle just before the hash (ProofOfWork.claim), so no puzzle runs scrypt twice, and the caps
-    are checked again where the new account is recorded. pending: a Google identity
-    to finish ({google_key, email}), which takes the place of the email and password."""
-    via_google = pending is not None
+    """POST /auth/signup: a new account, only through Continue with Google (pending: the Google identity to finish,
+    {google_key, email}); anything else is refused before anything is looked at (GOOGLE_ONLY). Then the puzzle (or,
+    with text messages on, the text code); then every rule of the details step (the first name, a birthday of someone
+    18 or over, gender and username); then DemoSession.sign_up on APP (the caps on new accounts, checked again in the
+    hold of the lock where the new account is recorded), with Google's keyed id kept with it, and its verified address
+    as the sign-in name unless another account already has it (then neither linked nor said)."""
+    if pending is None:
+        raise Refused(400, GOOGLE_ONLY)
     challenge, counter = _proof(body)
     sms = session.verify_on
-
-    def spend():  # the compute puzzle used up (text codes are used up by their own door)
-        if not sms:
-            with session.lock:
-                try:
-                    session.doors.pow.check(challenge, counter, session._real_now())
-                except DoorError:
-                    pass
-
     asker = asker or "app:" + hashlib.sha256(who.pre().encode()).hexdigest()[:32]
     with session.lock:
         try:
@@ -703,66 +699,31 @@ def auth_signup(session: DemoSession, who: AccountBrowser, body: dict, pending=N
                 session.doors.pow.valid(challenge, counter, session._real_now())
             except DoorError as e:
                 raise Refused(400, str(e))
-    key = session._account_key or b""
-    if not via_google:
-        address = signin.normal_email(body.get("email"))
-        problem = signin.email_problems(address)
-        if problem:
-            raise Refused(400, problem)
-        if body.get("password") != body.get("password_again"):
-            raise Refused(400, signin.TWICE)
-        problems = signin.password_problems(body.get("password"), address, body.get("username") or "")
-        if problems:
-            raise Refused(400, problems[0])
-    with session.lock:  # the same checks sign_up makes, here before anything about the address is looked at
-        try:
+        try:  # the same checks sign_up makes
             session._stated(body.get("name"), body.get("birthday"), body.get("gender"))
             session._username_ok(body.get("username"))
         except DemoError as e:
             raise Refused(400, str(e))
-    if via_google:
-        address, stored, lk = pending.get("email"), None, None
-    else:
-        lk = signin.login_key(key, address)
-        with session.lock:
-            taken = session.store.find_by_login_key(lk) is not None
-        if taken:
-            spend()
-            if not SIGNIN_LIMITS.taken_answer(who.peer):
-                raise Refused(429, signin.PAUSED)
-            raise Refused(400, signin.EMAIL_TAKEN)
-        if not sms:  # the puzzle spent before scrypt, so one puzzle runs it once (sign_up redeems the claim)
-            with session.lock:
-                try:
-                    proof = {"claim": session.doors.pow.claim(challenge, counter, session._real_now())}
-                except DoorError as e:
-                    raise Refused(400, str(e))
-        stored = signin.hash_password(body["password"], key)
+    key = session._account_key or b""
+    address = pending.get("email")
     with session.lock:
         try:  # the caps on new accounts again, checked and recorded (who.signed_up) in this one hold of the lock
             who.may_open_account(ai=front == "ai")
         except DemoError as e:
-            if "claim" in proof:
-                session.doors.pow.drop(proof["claim"])
             raise Refused(400, str(e))
-        if via_google and address:
-            lk = signin.login_key(key, address)
-            if session.store.find_by_login_key(lk) is not None:  # someone typed this address first: not linked,
-                address, lk = None, None                           # and nothing said about them
+        lk = signin.login_key(key, address) if address else None
+        if lk is not None and session.store.find_by_login_key(lk) is not None:  # another account's sign-in name:
+            address, lk = None, None                                              # not linked, and nothing said
         slot = session.new_slot_id()
         session.slots[slot] = _Slot(slot)
         try:
             session.sign_up(slot, door, body.get("name"), body.get("birthday"), body.get("gender"), proof,
-                            asker=asker,
-                            username=body.get("username"), front=front)
+                            asker=asker, username=body.get("username"), front=front)
             account_id = session.account_of[slot]
             try:
                 if lk is not None:
                     session.store.set_login(account_id, address, lk)
-                if via_google:
-                    session.store.set_google(account_id, pending["google_key"])
-                else:
-                    session.store.set_password(account_id, stored, session._real_now())
+                session.store.set_google(account_id, pending["google_key"])
             except StoreError:
                 session.delete_account(slot)
                 raise DemoError(signin.EMAIL_TAKEN)
@@ -773,8 +734,6 @@ def auth_signup(session: DemoSession, who: AccountBrowser, body: dict, pending=N
         finally:
             if slot not in session.account_of:
                 session.slots.pop(slot, None)
-            if "claim" in proof:
-                session.doors.pow.drop(proof["claim"])  # redeemed or refused: its puzzle stays spent
         who.signed_up(slot, ai=front == "ai")
         session.changes += 1
         session.persist_accounts()
@@ -1079,8 +1038,9 @@ def _flow_label(who: Browser, account_id) -> str | None:
 
 def flow_step(session: DemoSession, who: Browser, step: str, key: str, cookie: str, pending, body: dict) -> dict:
     """One step of Belong's sign-in and consent page for an AI (lock held), for the pending request this browser's flow
-    cookie started. Sign in with this browser's session ("continue") or a passkey, or sign up on the phone's own
-    fields with a code by text message checked once (made-up numbers only while texts are simulated); then Connect
+    cookie started. Sign in with this browser's session ("continue") or a passkey, or finish a Google sign-up on the
+    phone's own fields (with texts on, a code by text message checked once, made-up numbers only while texts are
+    simulated; else the compute puzzle); then Connect
     ("approve": same origin, the same account's live session in this browser) or Cancel ("deny"). A phone number is
     never a way to sign in. Each step's reply goes to this browser alone; what the AI gets is only the return address
     with its code (DemoSession.ai_approve)."""

@@ -85,10 +85,8 @@ class Limits(unittest.TestCase):
             spread.failed("k1", f"198.51.100.{n}")
         self.assertTrue(spread.paused("k1", "192.0.2.1"))  # the looser ceiling across every connection
 
-    def test_taken_answers_and_google_starts_are_capped(self):
+    def test_google_starts_are_capped(self):
         limits = signin.SigninLimits(clock=lambda: 0.0)
-        self.assertTrue(all(limits.taken_answer("203.0.113.5") for _ in range(signin.SigninLimits.TAKEN_PER_DAY)))
-        self.assertFalse(limits.taken_answer("203.0.113.5"))
         self.assertTrue(all(limits.google_start("203.0.113.5") for _ in range(signin.SigninLimits.GOOGLE_PER_MINUTE)))
         self.assertFalse(limits.google_start("203.0.113.5"))
 

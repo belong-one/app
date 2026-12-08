@@ -456,7 +456,8 @@ The web app opens on one chat with the person's agent, full screen; the menu's D
 Credentials, Create credentials, OAuth client ID, Web application, with the authorized redirect URIs
 `https://app.belong.one/auth/google/callback` and `http://localhost:8000/auth/google/callback`. Copy the client ID and
 secret into `/etc/belong/env` (and `.env` locally). While the consent screen is in Testing, only the test users listed
-there can sign in.
+there can sign in. Google is the only way to sign up (TRUST.md #124): without these two settings nobody can make a new
+account, and the sign-in pages say so.
 
 **What moving costs existing trial accounts:** passkeys made at the sslip.io name don't work at app.belong.one (they
 now belong to belong.one); an old phone session on the sslip.io name comes over to the account site once if that name
@@ -467,7 +468,7 @@ must be added again at `https://app.belong.one/mcp`. There is no password reset 
 
 Belong's MCP server runs on the account site at `https://NAME/mcp` (NAME is the first name in `BELONG_HOSTS`:
 `app.belong.one`), open to anyone: `/mcp`, the discovery documents (`/.well-known/...`), `/oauth/*` and `/puzzle`. Every person signs in on Belong's own page, the same ways as on the website (email and
-password, Continue with Google, a passkey, or this browser's session), or makes a new account there. An account, its listings, matches and messages and its connected AIs stay
+password, Continue with Google, a passkey, or this browser's session), or makes a new account there with Google. An account, its listings, matches and messages and its connected AIs stay
 when the server restarts.
 
 - **On this computer.** `python3 -m belong serve`, then `python3 tools/mcp_try.py`: it registers, opens Belong's page

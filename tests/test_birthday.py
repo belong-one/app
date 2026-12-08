@@ -148,14 +148,13 @@ class SigningUp(unittest.TestCase):
             with s.lock:
                 p = s.signup_puzzle()
             proof = {"challenge": p["challenge"], "counter": probe._solve_puzzle(p)}
-            body = {"email": "mira@example.org", "password": "tidewater lanterns 7",
-                    "password_again": "tidewater lanterns 7", "name": "Mira", "age": 34, "gender": "woman",
-                    "proof": proof}
-            with mock.patch.object(server.signin, "hash_password", lambda pw, k: "scrypt$test"), \
-                    mock.patch.object(server, "LIMITS", server.accounts.Limits()):
+            body = {"via": "google", "name": "Mira", "age": 34, "gender": "woman", "proof": proof}
+            google = {"google_key": "g" * 64, "email": "mira@example.org"}  # back from Google
+            with mock.patch.object(server, "LIMITS", server.accounts.Limits()):
                 with self.assertRaises(server.Refused):
-                    server.auth_signup(s, who, body)  # an age alone is no birthday
-                server.auth_signup(s, who, {**{k: v for k, v in body.items() if k != "age"}, "birthday": born(34)})
+                    server.auth_signup(s, who, body, google)  # an age alone is no birthday
+                server.auth_signup(s, who, {**{k: v for k, v in body.items() if k != "age"}, "birthday": born(34)},
+                                   google)
             self.assertEqual([st.birth_date for st in s.slots.values() if st.person], [born(34)])  # Mira's alone
         finally:
             s.store.close()

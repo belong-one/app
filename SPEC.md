@@ -201,7 +201,11 @@ keyed hashes, and the person's connected AIs (renewal tokens only as hashes) (`B
 also keeps each account's listings (live and draft, their chats and choices), Your info, the main agent's chat, today's
 usage and the Warden's daily limits on it, saved as each change happens and put back through the Warden on start
 (`Warden.restore_board`, `DemoSession._restore_people`), and its matches (each issued again by the Warden from the board
-as it was put back: `Warden.restore_introduction`), answers, messages and chat links (as hashes). Each server has its own
+as it was put back: `Warden.restore_introduction`), answers, messages and chat links (as hashes). The leak audit reads
+what is kept with its own SQL (`leaks.kept_state_problems`): every match issued again against what the store held at the
+start and the board as it is now (A36), every kept row's columns, shape, owner and words (messages only of connected
+pairs, no hidden detail in another account's row, no sign-in secret, nothing of a deleted account, no board version
+restoring it doesn't need: A37), and the whole kept receipt log from the genesis hash (A38). Each server has its own
 database: the online server holds the only real accounts, a local one test accounts only.
 
 A sign-up signs that **browser** in: a random token in an HttpOnly, SameSite=Strict cookie per phone label (A, B,

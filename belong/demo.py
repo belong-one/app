@@ -107,7 +107,7 @@ from .agent_openai import OpenAIAgent
 from .doors import DoorError, Doors
 from .oauth import OAuth, OAuthError, PageError, RedirectError
 from .places import country as world_country, resolve as world_city
-from .leaks import leak_report, public_badge_moment, public_held_at_start as leaks_held_at_start
+from .leaks import kept_intros_at_start, leak_report, public_badge_moment, public_held_at_start as leaks_held_at_start
 from .matching.marketboard import Marketboard
 from .matching.contract import FollowUp, Proposal
 from .matching.hybrid import JudgeWaiting, LLMMatcher
@@ -1521,6 +1521,9 @@ class DemoSession:
         self._intros_waiting, self._intro_order, self._kept_followup_ns, self._links_waiting = [], {}, [], []
         self._intros_gone = set()  # kept introductions both of whose listings were deleted: their rows dropped next save
         self._intros_in_store = set()  # the introductions the store holds rows of (_kept_saved, _restore_board)
+        # For the audit (leaks A36): what the store kept of each introduction when the session started, read with the
+        # audit's own SQL before anything was restored, and the ids of those the Warden issued again.
+        self._kept_intros_at_start, self._intros_restored = {}, set()
         # After a restart: questions about a simulated test person's listing waiting for it to be back
         # [(listing id, question, what that listing showed)], the Warden's limits on each test person as they stood
         # ({person id: kept_windows}), and the simulated replies owed when a stop cut one off [(intro id, listing id)].
@@ -3058,11 +3061,11 @@ class DemoSession:
             drop += sorted(kept_lids.get(account_id, set()) - lids_of[account_id])
         batch.update(account_state=account_state, listing_state=listing_state, drop_listings=drop)
         batch.update(self._kept_matches(owners, texts))
-        # Whenever what the kept board needs may have shrunk (a listing changed or deleted, a match or a listing gone)
-        # and on the first save after a start: the kept board cut to what restoring it needs (_board_read_at), so an
+        # Whenever what the kept board needs may have changed (a listing changed or deleted, a match changed or gone, a
+        # listing gone) and on the first save after a start: the kept board cut to what restoring it needs (_board_read_at), so an
         # earlier version or a deleted listing, hidden details and all, is never kept longer than something kept is
         # read at it (TRUST.md #75).
-        if events or batch["drop_intros"] or drop or getattr(self, "_compact_due", False):
+        if events or batch["intros"] or batch["drop_intros"] or drop or getattr(self, "_compact_due", False):
             batch["compact"] = _board_read_at
         self._kept_pending = (self.board.changes, texts, lids_of)
         return batch
@@ -3206,6 +3209,7 @@ class DemoSession:
         self.warden.restore_board(rows, self.board, kept["session_state"].get("board_changes"))
         self._board_kept = rows[-1][0] if rows else 0  # a listing taken off by the re-check is kept as taken off
         self._kept_restore = kept
+        self._kept_intros_at_start = kept_intros_at_start(self.store._db, self.store._lock)
         self._kept_texts, self._kept_lids = {}, {}
         self._compact_due = True
         self._intros_in_store = {row[0] for row in kept["intros"]}
@@ -3493,6 +3497,7 @@ class DemoSession:
         intro = self.warden.restore_introduction(intro_id, record, owners, reasons, self.board)
         if intro is None:
             return False
+        self._intros_restored.add(intro_id)
         a, b = intro.person_a, intro.person_b
         self.intros[intro_id] = intro
         self.intro_reasons[intro_id] = list(reasons)
@@ -10297,10 +10302,22 @@ class DemoSession:
                            "followups": [dict(x, listings=list(x["listings"])) for x in self.followup_made]},
                   real={"personas": len(self.personas), "test_people": set(self.test_people),
                         "seated": {self.slots[s].person.id for s in self.account_of
-                                   if s in self.slots and self.slots[s].person}} if self.real else None)
+                                   if s in self.slots and self.slots[s].person}} if self.real else None,
+                  kept_state=self._kept_audit())
         stores = self._stores_frozen(kw)
         return {"board": board, "kw": kw, "proposals": list(self.last_proposals), "at": self.last_proposals_at,
                 "stores": stores}
+
+    def _kept_audit(self):
+        """What the audit of what a session of real accounts keeps across restarts reads (leaks A36 to A38): the account
+        store (its own SQL), the account key (its own copy of the board id rule), the introductions the Warden issued
+        again at the start with what the store kept of each then, and every receipt this process made. None for any
+        other session."""
+        if not self.keeps_session:
+            return None
+        return {"db": self.store._db, "lock": self.store._lock, "key": self._account_key,
+                "restored": sorted(self._intros_restored), "at_start": copy.deepcopy(self._kept_intros_at_start),
+                "receipts": [r.to_dict() for r in self.warden.receipts]}
 
     @staticmethod
     def audit_done(inputs: dict) -> None:

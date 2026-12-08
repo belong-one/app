@@ -344,7 +344,8 @@ everything below stays simulated.
 month: nothing is charged). Always: text messages (no message is sent: the phone shows the code, labeled "Demo only:
 no text message is sent"). Connecting your own AI is real OAuth (below). The compute puzzle, the one-account-per-number and
 per-document rules, the daily allowances and every limit are real code, kept in memory, so a restart
-forgets them, except what the accounts' database holds (one account per number and document). The server keeps
+forgets them, except what the accounts' database holds (one account per number and document, and each account's use
+today and the Warden's daily limits on it). The server keeps
 the admin panel's numbers (`out/admin.json`) and the accounts ("Run it online", Accounts) with their listings, chats
 and Your info, matches and messages (saved as each change happens).
 

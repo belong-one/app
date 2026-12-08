@@ -290,6 +290,24 @@ Audits:
                               involves a dating listing; no "include close matches?" went to a listing with an
                               introduction it knew of at that change. Findings name only a check and ids: never an
                               age, birthday, year or range
+  A36 restored introductions  on a session of real accounts, every introduction issued again when the server started
+                              was one the store held then (read with this file's own SQL before anything was restored):
+                              the same listings, close match recipient, badges and (with no simulated test person on it)
+                              board change; each kept account's side a listing its board id owns (its own copy of the
+                              board id rule); and both views pass the same checks as a reissue against the board as it
+                              is now (A1, A2 and A12's: kept_state_problems)
+  A37 kept rows               the rows kept across a restart, read with its own SQL: every table exactly its columns and
+                              every body exactly its shape (its own copies; never a view of an introduction); no row
+                              about an account that is gone; every board change under the account whose board id it
+                              carries, a listing's state and an introduction's sides under the account its board changes
+                              are under; messages only of an introduction both of whose answers counted as yes; no
+                              hidden text of a kept listing in a row not about its own account (A26's excuses); no
+                              sign-in key, Google id or password hash anywhere, a sign-in address only in its own rows;
+                              and the kept board no more than restoring it needs (its own copy of the rule: a listing's
+                              latest version while live, held or read at, and the one live at each change something kept
+                              is read at; no account's facts from before its first kept version)
+  A38 the kept receipt log    the whole receipt log the store keeps verifies from the genesis hash with its own hashing,
+                              every seq its place; and every receipt this process made that the log holds is exactly it
 """
 from __future__ import annotations
 
@@ -666,7 +684,7 @@ def leak_report(board, introductions: list, followups: list, receipts: list,
                 agent_accounts=None, birthdays=None, public_badges=None, chat_links=None, embed_requests=None,
                 embed_wire=(), embed_wire_checked=None, judge_dropped=0, drafts=(), embed_wire_texts=None,
                 made_at=None, judged_pairs=None, ages=None, close_passed_after=None, embed_earlier=None,
-                embed_lost=0, more_asked=None) -> dict:
+                embed_lost=0, more_asked=None, kept_state=None) -> dict:
     """All arguments except board/proposals are plain dicts as delivered.
 
     connections: set of frozenset({a, b}) pairs that both said yes.
@@ -747,6 +765,10 @@ def leak_report(board, introductions: list, followups: list, receipts: list,
     the listing ids it is to and about}]}; None without it.
     ages: {"years": [(board change, year)] each move of the year in force, "birthdays": [(board change, person id,
     birthday)] each birthday as it took effect} (A35's record check); the pair checks run whatever.
+    kept_state: on a session of real accounts that keeps its state across restarts, {"db": the account store's connection,
+    "lock": its lock, "key": the account key, "restored": the ids of the introductions issued again when it started,
+    "at_start": what the store kept of each introduction then (kept_intros_at_start, read before anything was restored),
+    "receipts": every receipt this process made} (A36 to A38); None otherwise.
     """
     listings = {l.person_id: l for l in board.listings(include_withdrawn=True)}  # what was sent, even if since deleted
 
@@ -762,16 +784,18 @@ def leak_report(board, introductions: list, followups: list, receipts: list,
         findings.append({"audit": audit, "detail": detail})
 
     # A1 + A2: introductions
-    for intro in introductions:
+    def intro_problems(intro):
+        """Each view of one introduction against its two listings as they are now: [(audit, detail)]."""
+        got = []
         for viewer, other, key in ((intro["person_a"], intro["person_b"], "a_view"),
                                    (intro["person_b"], intro["person_a"], "b_view")):
             view = intro[key]
             for k, v in view["fields"].items():
                 f = listings[other].get(k)
                 if f is None or f.visibility != SHOWN:
-                    find("A1", f"{intro['intro_id']} {key}: field {k!r} is not shown by its owner {other}")
+                    got.append(("A1", f"{intro['intro_id']} {key}: field {k!r} is not shown by its owner {other}"))
                 elif _as_view(f) != v:
-                    find("A1", f"{intro['intro_id']} {key}: field {k!r} value differs from owner's")
+                    got.append(("A1", f"{intro['intro_id']} {key}: field {k!r} value differs from owner's"))
             # The recipient may see: the counterpart's shown values (and shown open details' names and
             # steps); their own values only for keys BOTH show, and for open details of a name both
             # show (those are the only things a reason may use).
@@ -784,9 +808,14 @@ def leak_report(board, introductions: list, followups: list, receipts: list,
             said = view_said(view, allowed)
             for s in hidden_in(said.text):
                 if said.says(s):
-                    find("A2", f"{intro['intro_id']} {key}: hidden value {s!r} reached {viewer}")
+                    got.append(("A2", f"{intro['intro_id']} {key}: hidden value {s!r} reached {viewer}"))
             for problem in _where_untrue(view.get("reason"), mine, theirs):
-                find("A12", f"{intro['intro_id']} {key}: {problem}")
+                got.append(("A12", f"{intro['intro_id']} {key}: {problem}"))
+        return got
+
+    for intro in introductions:
+        for audit, detail in intro_problems(intro):
+            find(audit, detail)
 
     # A3: follow-ups
     for fu in followups:
@@ -1231,6 +1260,13 @@ def leak_report(board, introductions: list, followups: list, receipts: list,
         for problem in stale_delivery_problems(board, introductions, followups, made_at):
             find("A34", problem)
 
+    # A36 to A38: what a session of real accounts keeps across a restart: the introductions it issued again, the kept
+    # rows themselves, and the whole kept receipt log
+    if kept_state is not None:
+        for audit, detail in kept_state_problems(board, introductions, kept_state,
+                                                 lambda intro: [d for _, d in intro_problems(intro)]):
+            find(audit, detail)
+
     # A21 and A22: what went to Stripe, and what is kept from it
     if stripe is not None:
         for problem in stripe_sent_problems(stripe, board):
@@ -1254,6 +1290,8 @@ def leak_report(board, introductions: list, followups: list, receipts: list,
         "received": len(received or ()),
         "agent_requests": len(agent_sent or ()),
     }
+    if kept_state is not None:
+        checked.update(restored_introductions=len(kept_state.get("restored") or ()))
     if judge_requests is not None:  # only with the Matchmaker AI
         checked.update(judge_requests=judged, judge_entries=entries_sent, wire_requests=len(wire_requests))
         if wire_checked is not None:
@@ -5813,4 +5851,491 @@ def browser_view_problems(view) -> list:
     for n, e in enumerate(view.get("events") or []):
         if not isinstance(e, dict) or e.get("kind") == "inside":
             out.append(f"log line {n} is about the Matchmaker's own work")
+    return out
+
+
+# --------------------------------------------------------------------------------------
+# A36 to A38: what a session of real accounts keeps across a restart (its own SQL on the account store, its own copies
+# of the rows' shapes, of the board id rule, of the rule that cuts the kept board and of the receipt chain; nothing from
+# the Warden, demo.py or accounts.py).
+# --------------------------------------------------------------------------------------
+
+_K_COLUMNS = {
+    "receipts": {"seq", "check_name", "result", "timestamp", "commitment", "hash"},
+    "board_events": {"change", "kind", "account_id", "subject", "body"},
+    "account_state": {"account_id", "body"},
+    "listing_state": {"listing_id", "account_id", "body"},
+    "intros": {"intro_id", "a_account", "b_account", "body"},
+    "messages": {"intro_id", "idx", "body"},
+    "chat_links": {"digest", "account_id", "intro_id", "body"},
+    "session_state": {"name", "body"},
+}
+_K_PUT = {"person", "listing", "places"}
+_K_PERSON = {"id", "verified", "age_band", "created_at", "gender", "door", "held", "age_years"}
+_K_LISTING = {"person_id", "intent_text", "exactness", "fields", "updated_at", "version", "confirmed_shown", "owner_id",
+              "notify_close", "notify_questions", "active", "verified_only", "holders_only", "center"}
+_K_FIELD = {"key", "value", "visibility", "sensitive", "compare", "steps", "required"}
+_K_ACCOUNT = {"last_n", "current", "receipts", "usage_day", "used", "noticed", "info", "info_removed", "info_rev",
+              "info_declined", "info_conversation", "main_conversation", "main_turns", "greeted", "offered_suggestion",
+              "asked", "asking", "declined", "opps_turned_off", "scope", "scope_rev", "view", "card_seen",
+              "dismissed_suggestions", "dismissed_opportunities", "badge_said", "ai_shown",
+              "main_chat", "info_chat", "badge_place_wish", "listing_order", "warden"}
+_K_LISTING_STATE = {"n", "agent_conversation", "draft", "has_profile", "origin", "entry", "followups", "intro_ids",
+                    "prefs", "badge", "own_prefs", "asked", "pending_kind", "said_before", "ideally_since", "about_me",
+                    "about_me_hidden", "provisional", "choices", "offers", "from_opportunity", "show_requests",
+                    "save_after", "test_about", "chat", "asks_seen", "declined", "followups_out", "held_back",
+                    "held_questions", "at_limit", "more_asked"}
+_K_INTRO = {"warden", "reasons", "fit", "made", "said", "yes_at", "close_passed", "close_passed_after",
+            "persona_replies", "test"}
+_K_INTRO_RECORD = {"person_a", "person_b", "one_way_to", "sent_at", "board_change", "held_pair", "counted", "passed_on"}
+_K_MESSAGE = {"from", "text", "at", "reactions"}
+_K_LINK = {"intro", "grant", "made", "wid", "window", "seen"}
+_K_SESSION = {"warden", "changes", "board_changes", "test_windows"}
+_K_SECRET_COLUMNS = ("login_email", "login_key", "google_key", "password_hash")
+
+
+def _k_board_id(key, account_id) -> str | None:
+    """A kept account's board id, by this file's own copy of the rule: "P" and the first 16 hex characters of the
+    HMAC-SHA256, under the account key, of "board-person|" and its account id."""
+    if not isinstance(key, (bytes, bytearray)) or not isinstance(account_id, str):
+        return None
+    return "P" + hmac.new(bytes(key), f"board-person|{account_id}".encode(), hashlib.sha256).hexdigest()[:16]
+
+
+def _k_load(text):
+    """A kept row's body, or the marker _K_BAD when it isn't JSON."""
+    if text is None:
+        return None
+    try:
+        return json.loads(text)
+    except (TypeError, ValueError):
+        return _K_BAD
+
+
+_K_BAD = object()
+
+
+def _k_tables(db, lock) -> dict | None:
+    """Every kept table's rows as dicts (bodies read as JSON), or None when the store keeps none of them (an older
+    store, or none)."""
+    with lock:
+        names = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if not set(_K_COLUMNS) <= names:
+            return None
+        out = {"columns": {t: {r[1] for r in db.execute(f"PRAGMA table_info({t})")} for t in _K_COLUMNS}}
+        for t in _K_COLUMNS:
+            cur = db.execute(f"SELECT * FROM {t}")
+            cols = [d[0] for d in cur.description]
+            out[t] = [dict(zip(cols, r)) for r in cur.fetchall()]
+        out["accounts"] = {r[0] for r in db.execute("SELECT id FROM accounts")}
+        acols = {r[1] for r in db.execute("PRAGMA table_info(accounts)")}
+        wanted = [c for c in _K_SECRET_COLUMNS if c in acols]
+        out["secrets"] = {r[0]: dict(zip(wanted, r[1:])) for r in
+                          db.execute(f"SELECT id{''.join(', ' + c for c in wanted)} FROM accounts")}
+    for t in ("board_events", "account_state", "listing_state", "intros", "messages", "chat_links", "session_state"):
+        for r in out[t]:
+            r["body"] = _k_load(r.get("body"))
+    return out
+
+
+def kept_intros_at_start(db, lock) -> dict:
+    """What the store keeps of each introduction when a session of real accounts starts, read with this file's own SQL
+    before anything is restored or saved: {intro id: {"a_account", "b_account", "warden": its kept record, or None out
+    of shape}} (A36 reads every restored introduction against it). {} without the kept tables."""
+    with lock:
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='intros'").fetchone():
+            return {}
+        rows = db.execute("SELECT intro_id, a_account, b_account, body FROM intros").fetchall()
+    out = {}
+    for intro_id, a, b, body in rows:
+        loaded = _k_load(body)
+        record = loaded.get("warden") if isinstance(loaded, dict) else None
+        out[intro_id] = {"a_account": a, "b_account": b, "warden": record if isinstance(record, dict) else None}
+    return out
+
+
+def _restored_intro_problems(listings: dict, introductions: list, kept: dict, k_view_problems) -> list:
+    """A36. Each introduction issued again after a restart (kept["restored"]) was one the store held when the session
+    started (kept["at_start"], read with this file's own SQL before anything was restored): the same two listings, the
+    same close match recipient and badge tokens, and the same board change unless one side is a simulated test person
+    (whose listing came back later, so its records are read at the board as it was then); each kept account's side is a
+    listing that account's board id owns (this file's own copy of the board id rule), a test person's side their own
+    listing; and both its views pass the same checks as a reissue against the board as it is now (k_view_problems:
+    every field shown by its owner now with the same value, nothing hidden of anyone, every "near"/"both in" true)."""
+    out = []
+    by_id = {i.get("intro_id"): i for i in introductions if isinstance(i, dict)}
+    at_start, key = kept.get("at_start") or {}, kept.get("key")
+    for intro_id in sorted(kept.get("restored") or ()):
+        intro, base = by_id.get(intro_id), at_start.get(intro_id)
+        if intro is None:
+            continue  # nothing of it is on anyone's screen
+        label = f"restored introduction {intro_id}"
+        record = base.get("warden") if isinstance(base, dict) else None
+        if record is None:
+            out.append(f"{label}: not one the store held when the session started")
+            continue
+        pair = (intro.get("person_a"), intro.get("person_b"))
+        if pair != (record.get("person_a"), record.get("person_b")) \
+                or intro.get("one_way_to") != record.get("one_way_to") \
+                or sorted(intro.get("held_pair") or ()) != sorted(record.get("held_pair") or ()):
+            out.append(f"{label}: not the listings, close match or badges the store held for it")
+        sides = (base.get("a_account"), base.get("b_account"))
+        if None not in sides and intro.get("board_change") != record.get("board_change"):
+            out.append(f"{label}: read at another board than the store held for it")
+        for account, lid in zip(sides, pair):
+            listing = listings.get(lid)
+            owner = getattr(listing, "owner", None)
+            if account is None:
+                if owner != lid:
+                    out.append(f"{label}: a simulated test person's side isn't their own listing")
+            elif owner is None or owner != _k_board_id(key, account):
+                out.append(f"{label}: a side's listing isn't its kept account's")
+        out += [f"{label}: {p}" for p in k_view_problems(intro)]
+    return out
+
+
+def _k_said(fd) -> list:
+    """Everything a kept field says (a value, or an open detail's name and steps), read from its plain form."""
+    if not isinstance(fd, dict):
+        return []
+    value = fd.get("value")
+    said = [value] if isinstance(value, str) else [v for v in value if isinstance(v, str)] \
+        if isinstance(value, list) else []
+    key = fd.get("key")
+    if _about(key):
+        said += [str(key).partition(":")[2]] + [s for s in fd.get("steps") or () if isinstance(s, str)]
+    return [s for s in said if s.strip()]
+
+
+def _k_puts(t) -> list:
+    """The kept board's puts in shape: [(change, account id, listing id, body)]."""
+    return [(r["change"], r["account_id"], r["subject"], r["body"]) for r in t["board_events"]
+            if r.get("kind") == "put" and isinstance(r.get("body"), dict)
+            and isinstance(r["body"].get("listing"), dict)]
+
+
+def _kept_shape_problems(t) -> list:
+    """A37: every kept table holds exactly its columns, and every body is exactly its shape: a put its person, listing
+    (every field in its parts) and places, a person row a person, a withdrawal nothing; an account's and a listing's
+    state exactly their names; an introduction its record and the session's own record of it, never a view; a message,
+    a chat link and the session's counters theirs."""
+    out = [f"the {name} table doesn't hold exactly its columns" for name, cols in _K_COLUMNS.items()
+           if t["columns"].get(name) != cols]
+
+    def is_obj(x, keys):
+        return isinstance(x, dict) and set(x) == keys
+
+    for r in t["board_events"]:
+        kind, body, label = r.get("kind"), r.get("body"), f"board change {r.get('change')}"
+        if kind == "put":
+            if not (is_obj(body, _K_PUT) and is_obj(body["person"], _K_PERSON)
+                    and is_obj(body["listing"], _K_LISTING) and isinstance(body["listing"]["fields"], list)
+                    and all(is_obj(f, _K_FIELD) for f in body["listing"]["fields"])
+                    and isinstance(body["places"], list)):
+                out.append(f"{label}: a kept put isn't its shape")
+        elif kind == "person":
+            if not is_obj(body, _K_PERSON):
+                out.append(f"{label}: a kept person isn't its shape")
+        elif kind == "withdraw":
+            if body is not None:
+                out.append(f"{label}: a kept withdrawal holds something")
+        else:
+            out.append(f"{label}: not a kind of change")
+    out += ["an account's kept state isn't its shape" for r in t["account_state"] if not is_obj(r["body"], _K_ACCOUNT)]
+    out += [f"listing {r['listing_id']}'s kept state isn't its shape" for r in t["listing_state"]
+            if not is_obj(r["body"], _K_LISTING_STATE)]
+    for r in t["intros"]:
+        body = r["body"]
+        if not (is_obj(body, _K_INTRO) and is_obj(body["warden"], _K_INTRO_RECORD)
+                and (body["test"] is None or is_obj(body["test"], {"listing", "shown"}))):
+            out.append(f"kept introduction {r['intro_id']} isn't its shape (a view, or anything else, in it)")
+    for r in t["messages"]:
+        body = r["body"]
+        if not (isinstance(body, dict) and set(body) - {"agent"} == _K_MESSAGE and isinstance(body.get("text"), str)
+                and type(r.get("idx")) is int):
+            out.append(f"a kept message of {r['intro_id']} isn't its shape")
+    out += ["a kept chat link isn't its shape" for r in t["chat_links"]
+            if not (is_obj(r["body"], _K_LINK) and _HEX64.fullmatch(str(r["digest"])))]
+    out += [f"the session keeps {r['name']!r}, which isn't one of its counters" for r in t["session_state"]
+            if r["name"] not in _K_SESSION or r["body"] is _K_BAD]
+    return out
+
+
+def _kept_orphan_problems(t) -> list:
+    """A37: no row about an account that is gone (deleted), and no message or chat link of an introduction that is."""
+    accounts, out = t["accounts"], []
+    for name in ("board_events", "account_state", "listing_state", "chat_links"):
+        n = sum(1 for r in t[name] if r.get("account_id") not in accounts)
+        if n:
+            out.append(f"{n} {name} row(s) about an account that is gone")
+    n = sum(1 for r in t["intros"] if any(a is not None and a not in accounts for a in (r["a_account"], r["b_account"])))
+    if n:
+        out.append(f"{n} kept introduction(s) with an account that is gone")
+    intros = {r["intro_id"]: r for r in t["intros"]}
+    n = sum(1 for r in t["messages"] if r["intro_id"] not in intros)
+    if n:
+        out.append(f"{n} kept message(s) of an introduction that is gone")
+    for r in t["chat_links"]:
+        intro = intros.get(r["intro_id"])
+        if intro is None or r["account_id"] not in (intro["a_account"], intro["b_account"]):
+            out.append("a kept chat link of an introduction that is gone, or not its account's")
+    return out
+
+
+def _kept_owner_problems(t, key) -> list:
+    """A37: every kept board change is under the account whose board id it carries (this file's own copy of the rule):
+    a put's person and listing owner, a person row's person, a withdrawal's listing; a listing's own state only under
+    the account its kept puts are under; and each kept account's side of an introduction a listing of that account (a
+    simulated test person's side named as theirs)."""
+    out, account_of = [], {}
+    for change, account, lid, body in _k_puts(t):
+        bid = _k_board_id(key, account)
+        person = body.get("person") if isinstance(body.get("person"), dict) else {}
+        if bid is None or person.get("id") != bid or body["listing"].get("owner_id") != bid \
+                or body["listing"].get("person_id") != lid:
+            out.append(f"board change {change}: a listing kept under another account than its owner's")
+        account_of.setdefault(lid, set()).add(account)
+    for r in t["board_events"]:
+        if r.get("kind") == "person":
+            bid = _k_board_id(key, r["account_id"])
+            if bid is None or r["subject"] != bid or not isinstance(r["body"], dict) or r["body"].get("id") != bid:
+                out.append(f"board change {r['change']}: a person kept under another account")
+        elif r.get("kind") == "withdraw" and account_of.get(r["subject"], {r["account_id"]}) != {r["account_id"]}:
+            out.append(f"board change {r['change']}: a withdrawal kept under another account")
+    out += [f"listing {lid}: kept under more than one account" for lid, a in account_of.items() if len(a) > 1]
+    for r in t["listing_state"]:
+        if account_of.get(r["listing_id"], {r["account_id"]}) != {r["account_id"]}:
+            out.append(f"listing {r['listing_id']}: its state kept under another account than its board changes")
+    for r in t["intros"]:
+        record = r["body"].get("warden") if isinstance(r["body"], dict) else None
+        if not isinstance(record, dict):
+            continue
+        test = r["body"].get("test") if isinstance(r["body"].get("test"), dict) else {}
+        for account, lid in ((r["a_account"], record.get("person_a")), (r["b_account"], record.get("person_b"))):
+            if account is None and test.get("listing") != lid:
+                out.append(f"kept introduction {r['intro_id']}: a side with no account isn't its test person's")
+            elif account is not None and account_of.get(lid, {account}) != {account}:
+                out.append(f"kept introduction {r['intro_id']}: a side's listing isn't its account's")
+    return out
+
+
+def _kept_message_problems(t) -> list:
+    """A37: messages only between two connected people: every kept message is of an introduction both of whose
+    listings' answers counted as yes (its kept record), and from one of its two listings."""
+    out, intros = [], {r["intro_id"]: r for r in t["intros"]}
+    for r in t["messages"]:
+        intro = intros.get(r["intro_id"])
+        record = intro["body"].get("warden") if intro is not None and isinstance(intro["body"], dict) else None
+        if not isinstance(record, dict):
+            continue  # an orphan or out of shape: said by those checks
+        pair = (record.get("person_a"), record.get("person_b"))
+        counted = record.get("counted") if isinstance(record.get("counted"), dict) else {}
+        if not all(counted.get(lid) is True for lid in pair):
+            out.append(f"kept introduction {r['intro_id']}: a message kept for a pair that isn't connected")
+        elif not isinstance(r["body"], dict) or r["body"].get("from") not in pair:
+            out.append(f"kept introduction {r['intro_id']}: a message from neither of its listings")
+    return out
+
+
+def _k_rows(t) -> list:
+    """Every kept row that can hold words, with the accounts it is about: [(label, accounts, body)]. A board change, an
+    account's or a listing's state and a chat link are their account's; an introduction and its messages its two
+    accounts'; the session's counters and the receipts nobody's."""
+    intros = {r["intro_id"]: {a for a in (r["a_account"], r["b_account"]) if a is not None} for r in t["intros"]}
+    rows = [(f"board change {r['change']}", {r["account_id"]}, r["body"]) for r in t["board_events"]]
+    rows += [("an account's state", {r["account_id"]}, r["body"]) for r in t["account_state"]]
+    rows += [(f"listing {r['listing_id']}'s state", {r["account_id"]}, r["body"]) for r in t["listing_state"]]
+    rows += [(f"kept introduction {r['intro_id']}", intros[r["intro_id"]], r["body"]) for r in t["intros"]]
+    rows += [(f"a message of {r['intro_id']}", intros.get(r["intro_id"], set()), r["body"]) for r in t["messages"]]
+    rows += [("a kept chat link", {r["account_id"]}, r["body"]) for r in t["chat_links"]]
+    rows += [(f"the session's {r['name']!r}", set(), r["body"]) for r in t["session_state"]]
+    rows += [(f"receipt {r['seq']}", set(), [r["check_name"], r["timestamp"]]) for r in t["receipts"]]
+    return [(label, owners, body) for label, owners, body in rows if body is not _K_BAD]
+
+
+def _k_own_words(t) -> dict:
+    """Each kept account's own words, from its own rows alone (as A26 reads them from the session): its info, what it
+    typed to its agents, its drafts and what it said about itself, and the messages in its chats."""
+    out = {}
+    typed = lambda chat: [e.get("text") for e in (chat.get("entries") if isinstance(chat, dict) else None) or ()
+                          if isinstance(e, dict) and e.get("from") == "me"]
+    for r in t["account_state"]:
+        b = r["body"] if isinstance(r["body"], dict) else {}
+        out.setdefault(r["account_id"], []).extend([b.get("info")] + typed(b.get("main_chat")) + typed(b.get("info_chat")))
+    for r in t["listing_state"]:
+        b = r["body"] if isinstance(r["body"], dict) else {}
+        out.setdefault(r["account_id"], []).extend([b.get("draft"), b.get("about_me"), b.get("about_me_hidden")]
+                                                    + typed(b.get("chat")))
+    sides = {r["intro_id"]: (r["a_account"], r["b_account"]) for r in t["intros"]}
+    for r in t["messages"]:
+        for account in sides.get(r["intro_id"], ()):
+            if account is not None and isinstance(r["body"], dict):
+                out.setdefault(account, []).append(r["body"].get("text"))
+    return out
+
+
+def _kept_hidden_problems(t, board_shown: set) -> list:
+    """A37: no hidden text of a kept listing (any version the store keeps: a value, or an open detail's name or steps)
+    in a kept row not about its own account, unless every account the row is about hides or shows it too, someone shows
+    it (on the kept board or the board as it is), or every word of it is a word of that account's own (A26's rule,
+    read from the store's own rows)."""
+    hidden_by, shown, mine = {}, set(board_shown), {}
+    for _, account, _, body in _k_puts(t):
+        for fd in body["listing"].get("fields") or ():
+            said = _k_said(fd)
+            mine.setdefault(account, set()).update(said)
+            if isinstance(fd, dict) and fd.get("visibility") == HIDDEN:
+                for s in said:
+                    if _letters(s):
+                        hidden_by.setdefault(s, set()).add(account)
+            elif isinstance(fd, dict) and fd.get("visibility") == SHOWN:
+                shown |= {canonical(s) for s in said}
+    if not hidden_by:
+        return []
+    find_hidden, own_words, words_of, out = _finder(hidden_by), _k_own_words(t), {}, []
+
+    def words(account):
+        if account not in words_of:
+            own = set(mine.get(account, ())) | {s for s in _strings(own_words.get(account) or ()) if isinstance(s, str)}
+            words_of[account] = ({canonical(s) for s in own}, {w for s in own for w in _TOKENS.findall(canonical(s))})
+        return words_of[account]
+    for label, owners, body in _k_rows(t):
+        text = "\n".join(_received_leaves(body))
+        for h in find_hidden(text):
+            if hidden_by[h] <= owners:
+                continue  # theirs
+            c = canonical(h)
+            if c in shown or any(c in words(a)[0] or set(_TOKENS.findall(c)) <= words(a)[1] for a in owners):
+                continue
+            out.append(f"{label}: holds a hidden detail of another account")
+    return out
+
+
+def _kept_secret_problems(t) -> list:
+    """A37: how an account signs in is in no kept row (a sign-in key, a Google id or a password hash anywhere; a sign-in
+    address only in that account's own rows)."""
+    out = []
+    for label, owners, body in _k_rows(t):
+        blob = json.dumps(body, ensure_ascii=False).casefold()
+        for account, cols in t["secrets"].items():
+            for col, v in cols.items():
+                if not (isinstance(v, str) and len(v) >= 6) or (col == "login_email" and account in owners):
+                    continue
+                if v.casefold() in blob:
+                    out.append(f"{label}: carries how an account signs in")
+                    break
+    return out
+
+
+def _k_read_at(t) -> dict:
+    """This file's own copy of what restoring the kept board needs of each listing's history: {listing id: the board
+    changes a kept introduction (its board change, its close match passing, the board it was made from and first sent
+    at, its close match's passing and each yes) or a kept question (the board it went out at and was made from, for its
+    own listing and each it was made from) is read at}."""
+    out = {}
+
+    def add(lids, *changes):
+        for lid in lids:
+            if isinstance(lid, str):
+                out.setdefault(lid, set()).update(c for c in changes if type(c) is int)
+    for r in t["intros"]:
+        body = r["body"] if isinstance(r["body"], dict) else {}
+        record = body.get("warden") if isinstance(body.get("warden"), dict) else None
+        if record is None:
+            continue
+        made = body.get("made") if isinstance(body.get("made"), dict) else {}
+        yes_at = body.get("yes_at") if isinstance(body.get("yes_at"), dict) else {}
+        add((record.get("person_a"), record.get("person_b")), record.get("board_change"), record.get("passed_on"),
+            made.get("made_at"), made.get("sent"), body.get("close_passed"), *yes_at.values())
+    for r in t["listing_state"]:
+        items = r["body"].get("followups_out") if isinstance(r["body"], dict) else None
+        for item in items if isinstance(items, list) else ():
+            sent = item.get("out") if isinstance(item, dict) else None
+            made = item.get("made") if isinstance(item, dict) else None
+            if isinstance(sent, dict) and isinstance(made, dict):
+                lids = [sent.get("person_id")] + (made["listings"] if isinstance(made.get("listings"), list) else [])
+                add(lids, sent.get("board_change"), made.get("made_at"))
+    return out
+
+
+def _kept_board_problems(t) -> list:
+    """A37: the kept board holds no more than restoring it needs (this file's own copy of the rule): of each listing,
+    only its latest version (while it is live, held on its person's phone or read at) and the version live at each
+    board change something kept is read at; a deleted listing's withdrawal only while a version of it is kept; and no
+    account's facts from before its first kept version. Any other version, hidden details and all, is a finding."""
+    read_at, held = _k_read_at(t), {r["listing_id"] for r in t["listing_state"]}
+    puts, withdrawn = {}, {}
+    for r in t["board_events"]:
+        if r.get("kind") == "put":
+            puts.setdefault(r["subject"], []).append(r["change"])
+        elif r.get("kind") == "withdraw":
+            withdrawn[r["subject"]] = r["change"]
+    allowed, out = set(), []
+    for lid, changes in puts.items():
+        changes = sorted(changes)
+        reads = read_at.get(lid, set())
+        if lid not in withdrawn or lid in held or reads:
+            allowed.add(changes[-1])
+        for c in reads:
+            live = [p for p in changes if p <= c]
+            if live:
+                allowed.add(live[-1])
+    first = {}
+    for r in sorted(t["board_events"], key=lambda r: r["change"]):
+        if r.get("kind") == "put" and r["change"] in allowed:
+            first.setdefault(r["account_id"], r["change"])
+    for r in t["board_events"]:
+        if r.get("kind") == "put" and r["change"] not in allowed:
+            out.append(f"board change {r['change']}: a version of listing {r['subject']} kept that restoring the board "
+                       "doesn't need")
+        elif r.get("kind") == "withdraw" and not any(p in allowed for p in puts.get(r["subject"], ())):
+            out.append(f"board change {r['change']}: a deleted listing's withdrawal kept with nothing of it")
+        elif r.get("kind") == "person" and (r["account_id"] not in first or r["change"] < first[r["account_id"]]):
+            out.append(f"board change {r['change']}: an account's facts kept from before its first kept listing")
+    return out
+
+
+def _kept_receipt_problems(t, receipts) -> list:
+    """A38: the whole kept receipt log verifies from the start, with this file's own hashing (A6's): each receipt
+    exactly its shape, its seq its place in the log, and its hash linking to the one before, from the genesis hash; and
+    every receipt this process made that the log holds is exactly the one it holds (no receipt anyone holds is missing
+    from the log, nor given its number twice)."""
+    out, prev = [], "0" * 64
+    rows = sorted(t["receipts"], key=lambda r: r["seq"] if type(r.get("seq")) is int else -1)
+    kept = {}
+    for n, r in enumerate(rows):
+        if not (type(r.get("seq")) is int and r["seq"] == n and r.get("result") in ("pass", "fail")
+                and _HEX64.fullmatch(str(r.get("commitment"))) and _HEX64.fullmatch(str(r.get("hash")))):
+            out.append(f"the kept receipt log is out of shape or out of order at receipt {n}")
+            break
+        expected = hashlib.sha256(f"{prev}|{r['seq']}|{r['check_name']}|{r['result']}|{r['timestamp']}|"
+                                  f"{r['commitment']}".encode()).hexdigest()
+        if r["hash"] != expected:
+            out.append(f"the kept receipt log is broken at receipt {n}")
+            break
+        prev = r["hash"]
+        kept[n] = {"seq": r["seq"], "check": r["check_name"], "result": r["result"], "timestamp": r["timestamp"],
+                   "commitment": r["commitment"], "hash": r["hash"]}
+    for r in receipts or ():
+        if isinstance(r, dict) and r.get("seq") in kept and kept[r["seq"]] != r:
+            out.append(f"receipt {r['seq']} isn't the one the kept log holds")
+    return out
+
+
+def kept_state_problems(board, introductions: list, kept: dict, k_view_problems) -> list:
+    """A36, A37 and A38 over a session of real accounts that keeps its state (kept: {"db", "lock", "key": the account
+    key, "restored": the ids of the introductions issued again at its start, "at_start": kept_intros_at_start's read
+    then, "receipts": every receipt this process made}): [(audit, detail)]."""
+    out = [("A36", p) for p in _restored_intro_problems(
+        {l.person_id: l for l in board.listings(include_withdrawn=True)}, introductions, kept, k_view_problems)]
+    db, lock = kept.get("db"), kept.get("lock")
+    t = _k_tables(db, lock) if db is not None else None
+    if t is None:
+        return out
+    board_shown = {canonical(s) for v in board.history() for f in v.fields if f.visibility == SHOWN for s in _said(f)}
+    for problems in (_kept_shape_problems(t), _kept_orphan_problems(t), _kept_owner_problems(t, kept.get("key")),
+                     _kept_message_problems(t), _kept_hidden_problems(t, board_shown), _kept_secret_problems(t),
+                     _kept_board_problems(t)):
+        out += [("A37", p) for p in problems]
+    out += [("A38", p) for p in _kept_receipt_problems(t, kept.get("receipts"))]
     return out

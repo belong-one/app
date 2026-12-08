@@ -13,7 +13,7 @@ import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
-from belong import accounts, probe, server, usernames
+from belong import accounts, leaks, probe, server, usernames
 from belong.accounts import AccountStore, StoreError
 from belong.demo import DemoSession
 from belong.demo import Chat, _Slot
@@ -1203,6 +1203,116 @@ class KeptMatches(Restarts):
         again = self.session()  # put right: it starts, with the match
         self.assertIn(iid, again.intros)
         again.store.close()
+
+
+class KeptAudit(Restarts):
+    """The audit of what a session of real accounts keeps (leaks A36 to A38, TRUST.md #174): clean on what the session
+    writes and restores, and finding each thing planted in the database or the session's record of it. It borrows
+    KeptMatches' world, not its tests."""
+
+    session, restart = KeptMatches.session, KeptMatches.restart
+    account_with_listing, matched = KeptMatches.account_with_listing, KeptMatches.matched
+
+    def kept_findings(self, s) -> list:
+        with s.lock:
+            return [f["detail"] for f in s._leak_report()["findings"] if f["audit"] in ("A36", "A37", "A38")]
+
+    def plain_account(self, s, name="Bea"):
+        """An account with a listing that hides nothing: (slot, account, listing)."""
+        with s.lock:
+            s.plan_numbers["pow_bits"] = 8
+            slot = probe._real_account(s, name)
+            aid = s.account_of[slot]
+            s.store.new_session(aid, s._real_now())
+            lid = probe._real_listing(s, slot, name, "a kite flying partner")
+            s.persist_accounts()
+        return slot, aid, lid
+
+    def test_its_copies_of_the_kept_shapes_are_what_the_session_writes(self):
+        s = self.session()
+        slot, aid, lid = self.account_with_listing(s)
+        with s.lock:
+            st = s.slots[slot]
+            self.assertEqual(set(s._slot_plain(st)), leaks._K_ACCOUNT)
+            self.assertEqual(set(s._listing_plain(st.listings[0])), leaks._K_LISTING_STATE)
+            self.assertEqual(leaks._k_board_id(self.key, aid), s.board_person_id(aid))
+            self.assertEqual(leaks._K_INTRO_RECORD, Warden._INTRO_KEPT)
+        s.store.close()
+
+    def test_a_restored_match_is_read_against_what_the_store_held_and_the_board(self):
+        s = self.session()
+        a, aid, la, b, bid, lb, iid = self.matched(s)
+        again = self.restart(s)
+        with again.lock:
+            report = again._leak_report()
+            self.assertTrue(report["ok"], report["findings"])
+            self.assertEqual(report["checked"]["restored_introductions"], 1)
+            kept = again._kept_intros_at_start[iid]["warden"]
+            kept["one_way_to"] = la  # the session's record of the start no longer what was issued again
+        self.assertTrue(any("not the listings, close match or badges" in f for f in self.kept_findings(again)))
+        with again.lock:
+            del again._kept_intros_at_start[iid]  # issued again, but not one the store held
+        self.assertTrue(any("not one the store held" in f for f in self.kept_findings(again)))
+        again.store.close()
+
+    def test_a_hidden_detail_in_another_accounts_kept_row_is_found(self):
+        s = self.session()
+        self.account_with_listing(s)  # hides "Quillmoor Ltd"
+        b, bid, lb = self.plain_account(s)
+        self.assertEqual(self.kept_findings(s), [])
+        with s.lock:
+            body = json.loads(s.store._db.execute("SELECT body FROM listing_state WHERE listing_id=?", (lb,))
+                              .fetchone()[0])
+            body["held_questions"] = [["more", "Quillmoor Ltd", 1]]
+            s.store._db.execute("UPDATE listing_state SET body=? WHERE listing_id=?", (json.dumps(body), lb))
+        self.assertTrue(any("hidden detail of another account" in f for f in self.kept_findings(s)))
+        with s.lock:  # nor in the session's own counters, which are nobody's
+            s.store._db.execute("UPDATE listing_state SET body=(SELECT body FROM listing_state WHERE listing_id=?) "
+                                "WHERE listing_id=?", (lb, lb))
+            s.store._db.execute("INSERT OR REPLACE INTO session_state(name, body) VALUES ('changes', ?)",
+                                (json.dumps("Quillmoor Ltd"),))
+        self.assertTrue(any("the session's 'changes'" in f for f in self.kept_findings(s)))
+        s.store.close()
+
+    def test_a_version_restoring_the_board_doesnt_need_is_found(self):
+        s = self.session()
+        slot, aid, lid = self.account_with_listing(s)
+        self.assertEqual(self.kept_findings(s), [])
+        with s.lock:
+            db = s.store._db
+            change, account, body = db.execute("SELECT change, account_id, body FROM board_events WHERE kind='put' "
+                                               "ORDER BY change DESC").fetchone()
+            top = db.execute("SELECT MAX(change) FROM board_events").fetchone()[0]
+            db.execute("INSERT INTO board_events(change, kind, account_id, subject, body) VALUES (?, 'put', ?, ?, ?)",
+                       (top + 1, account, lid, body))  # the version before it now one nothing is read at
+        self.assertTrue(any(f"board change {change}: a version of listing" in f for f in self.kept_findings(s)))
+        s.store.close()
+
+    def test_a_sign_in_secret_in_a_kept_row_is_found(self):
+        s = self.session()
+        slot, aid, lid = self.account_with_listing(s)
+        b, bid, lb = self.plain_account(s)
+        with s.lock:
+            db = s.store._db
+            db.execute("UPDATE accounts SET password_hash='scrypt$planted$0123456789' WHERE id=?", (aid,))
+        self.assertEqual(self.kept_findings(s), [])  # a hash in its own column is no finding
+        with s.lock:
+            body = json.loads(db.execute("SELECT body FROM account_state WHERE account_id=?", (bid,)).fetchone()[0])
+            body["info"] = [{"key": "note", "values": [{"value": "scrypt$planted$0123456789", "visibility": "shown"}]}]
+            db.execute("UPDATE account_state SET body=? WHERE account_id=?", (json.dumps(body), bid))
+        self.assertTrue(any("carries how an account signs in" in f for f in self.kept_findings(s)))
+        s.store.close()
+
+    def test_a_receipt_this_process_holds_that_the_kept_log_doesnt_is_found(self):
+        s = self.session()
+        self.account_with_listing(s)
+        with s.lock:
+            tables = leaks._k_tables(s.store._db, s.store._lock)
+            mine = [r.to_dict() for r in s.warden.receipts]
+            self.assertEqual(leaks._kept_receipt_problems(tables, mine), [])
+            forked = [dict(mine[-1], check="something_else")]  # the same number, another receipt
+            self.assertTrue(leaks._kept_receipt_problems(tables, forked))
+        s.store.close()
 
 
 class WardenRestore(unittest.TestCase):

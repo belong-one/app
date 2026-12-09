@@ -10,8 +10,8 @@ Examples use `https://belong.one`. This part is also published as plain text at
 
 ## Connect from an app, website or script
 
-The person signs up once on Belong's own pages: <!--#verify-->an ID check, then a passkey<!--#/verify--><!--#noverify-->their first name, birthday and gender, then a
-passkey<!--#/noverify-->. Your front end never sees
+The person signs up once on Belong's own pages: <!--#verify-->Continue with Google, then an ID check<!--#/verify--><!--#noverify-->Continue
+with Google, then their first name, birthday and gender<!--#/noverify-->. Your front end never sees
 either. It gets access through **OAuth 2.1 with PKCE and DPoP**. Use an OAuth client library that
 supports both rather than writing the cryptography yourself.
 
@@ -51,7 +51,7 @@ https://belong.one/oauth/authorize?response_type=code&client_id=cl_8f2kq0
   &resource=https%3A%2F%2Fbelong.one%2Fv0&dpop_jkt=NzbLs...
 ```
 
-The person signs in with their passkey and approves, possibly unticking some scopes. Belong redirects
+The person signs in with Google and approves, possibly unticking some scopes. Belong redirects
 back with `code`, your `state` and `iss`: check both.
 
 **4. Swap the code for tokens**, with a DPoP proof. Belong answers the first try with a `DPoP-Nonce`;
@@ -213,7 +213,7 @@ assistant](use.html#connect-from-an-ai-assistant)).
 | `delete_account` | `account:manage` | None. | Withdraws every listing, closes every match, revokes every token. |
 
 `delete_account`, and revoking another front end, return a Belong URL: the action completes only after
-a fresh passkey on Belong's own page.
+a fresh sign-in with Google on Belong's own page.
 
 ## Problems
 

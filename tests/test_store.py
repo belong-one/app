@@ -70,17 +70,15 @@ class Store(unittest.TestCase):
         self.assertIsNone(server.APP.store, "importing the server opens no database")
 
     def test_the_account_key_check_covers_the_sign_in_hashes(self):
-        """A store whose only keyed data is sign-in data (a password, a sign-in address, a Google id: all keyed
-        with the account key) refuses another key, so the wrong key never replaces the check."""
+        """A store whose only keyed data is sign-in data (a sign-in address, a Google id: both keyed with the account
+        key) refuses another key, so the wrong key never replaces the check."""
         key = secrets.token_bytes(32)
-        for column, value in (("password", "scrypt$x"), ("login", "aa" * 32), ("google", "bb" * 32)):
+        for column, value in (("login", "aa" * 32), ("google", "bb" * 32)):
             store = AccountStore(":memory:")
             self.addCleanup(store.close)
             self.assertTrue(store.check_key(key))
             aid = store.create({**FACTS, "door": "proof_of_work", "door_key": None}, NOW)
-            if column == "password":
-                store.set_password(aid, value, NOW)
-            elif column == "login":
+            if column == "login":
                 store.set_login(aid, "odile@example.com", value)
             else:
                 store.set_google(aid, value)
@@ -161,15 +159,13 @@ class Store(unittest.TestCase):
         self.assertEqual(self.store.end_all(aid), 2)
         self.assertTrue(all(self.store.session(t, NOW, 30, 180)[0] is None for t in tokens))
 
-    def test_delete_cascades_sessions_and_passkeys(self):
+    def test_delete_cascades_sessions(self):
         aid = self.store.create(FACTS, NOW)
         token = self.store.new_session(aid, NOW)
-        self.store.add_passkey(aid, "cred1", b"\x04" * 65, 2, -7, 0, "Laptop", NOW)
         self.assertTrue(self.store.delete(aid))
         self.assertIsNone(self.store.get(aid))
         self.assertIsNone(self.store.session(token, NOW, 30, 180)[0])
-        self.assertIsNone(self.store.passkey("cred1"))
-        for table in ("accounts", "sessions", "passkeys"):
+        for table in ("accounts", "sessions"):
             self.assertEqual(self.store._db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0], 0)
 
     def test_save_never_recreates_a_deleted_row(self):
@@ -184,12 +180,18 @@ class Store(unittest.TestCase):
         signed = self.store.create({**FACTS, "door_key": "cd" * 32}, NOW)
         self.store.new_session(signed, NOW)
         mailed = self.store.create({**FACTS, "door_key": "ef" * 32, "channel_address": "o@example.com"}, NOW)
-        keyed = self.store.create({**FACTS, "door_key": "01" * 32}, NOW)
-        self.store.add_passkey(keyed, "cred", b"k", 1, -8, 0, "Phone", NOW)
+        googled = self.store.create({**FACTS, "door_key": "01" * 32}, NOW)
+        self.store.set_google(googled, "ab" * 32)
+        # From before signing in became Google only: a password hash (written straight in) is no way back in.
+        old = self.store.create({**FACTS, "door_key": "02" * 32}, NOW)
+        self.store._write("UPDATE accounts SET password_hash='scrypt$15$8$1$s$h', password_on=? WHERE id=?",
+                          (NOW[:10], old))
         # an address kept from the message channel's days signs nobody in, so it is no way back in
-        self.assertEqual(sorted(self.store.purge(NOW, 30, 180)), sorted([lone, mailed]))
-        self.store.delete(mailed)
-        self.store.delete(lone)  # the caller deletes them (DemoSession.purge_accounts)
+        self.assertEqual(sorted(self.store.purge(NOW, 30, 180)), sorted([lone, mailed, old]))
+        self.assertFalse(self.store.reachable(old, NOW, 30, 180))
+        self.assertTrue(self.store.reachable(googled, NOW, 30, 180))
+        for gone in (mailed, lone, old):
+            self.store.delete(gone)  # the caller deletes them (DemoSession.purge_accounts)
         self.assertEqual(sorted(self.store.purge("2027-02-01T00:00:00Z", 30, 180)), [signed])  # its session ran out
 
     def test_held_keys_refused_in_the_same_words(self):
@@ -211,7 +213,7 @@ class Store(unittest.TestCase):
             self.assertNotIn(secret, text)
 
     def test_no_ip_or_user_agent_column(self):
-        columns = {r[1].lower() for t in ("accounts", "sessions", "passkeys", "meta")
+        columns = {r[1].lower() for t in ("accounts", "sessions", "meta")
                    for r in self.store._db.execute(f"PRAGMA table_info({t})")}
         for banned in ("ip", "address", "user_agent", "agent", "aaguid", "attestation", "device", "number", "phone"):
             self.assertFalse(any(banned == c or c.startswith(banned + "_") for c in columns), banned)

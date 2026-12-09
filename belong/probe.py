@@ -35,8 +35,7 @@ Each probe builds a fresh SANDBOX: the same Warden code, the same Matchmaker and
                       look-alike trust words, a count that moves by one person), and
                       usernames and words that aren't allowed (another account's username read
                       from a match, the presenter, a message, the log or a shared state; a taken
-                      name told apart from a reserved or held one; a username sign-in that says
-                      whether a name exists or its passkeys; a name posing as Belong or its
+                      name told apart from a reserved or held one; a name posing as Belong or its
                       staff, disguised; a word that isn't allowed in a first name, a forged
                       listing or a badge, disguised; markup in a first name; a listing taken
                       off the board by a word added later; a username changed twice in a month
@@ -930,7 +929,6 @@ def attack_suite(body: dict) -> dict:
     _dating_age_attacks(attempt, seed)
     _account_attacks(attempt, seed)
     _kept_state_attacks(attempt, seed)
-    _passkey_attacks(attempt)
     _held_attacks(attempt, me)
     _held_phone_attacks(attempt, seed)
     _badge_store_attacks(attempt)
@@ -3507,13 +3505,13 @@ def _badge_dashboard_attacks(attempt, seed: int) -> None:
                             account_key=secrets.token_bytes(32))
             s.run_inline = True
             slots = []
-            for n, name in enumerate(("Odile", "Mads")):  # each reachable by a password; only the first verified
+            for n, name in enumerate(("Odile", "Mads")):  # each signed in to with Google; only the first verified
                 slot = s.new_slot_id()
                 s.slots[slot] = _Slot(slot)
                 number = f"+1555010{n}"
                 code = s.sms_start(slot, number, asker=f"pre:probe{n}")["code"]
                 s.sign_up(slot, "sms", name, born(34), "woman", {"number": number, "code": code}, asker=f"pre:probe{n}")
-                s.store.set_password(s.account_of[slot], "scrypt$probe", s._real_now())
+                s.store.set_google(s.account_of[slot], f"probe-google-{n}")
                 if n == 0:
                     s.get_verified(slot, via="payment")
                 s.persist_accounts()
@@ -3533,7 +3531,7 @@ def _badge_dashboard_attacks(attempt, seed: int) -> None:
         finally:
             store.close()
     attempt("badges", "Open the badge dashboard with an account that isn't Verified", unverified_issuer,
-            by="DemoSession.badge_issuer: a Verified account, reachable by a passkey, a password or Google")
+            by="DemoSession.badge_issuer: a Verified account, signed in to with Google")
 
     def anothers_badge():
         b = BadgeBook()
@@ -3856,104 +3854,6 @@ def _kept_state_attacks(attempt, seed: int) -> None:
         db.execute("UPDATE receipts SET check_name='introduction' WHERE seq=(SELECT MAX(seq) FROM receipts) - 1")
     attempt("kept state", "Edit a receipt in the kept receipt log", lambda: tampered(broken_chain),
             by="leaks A38: the whole kept receipt log verified from the genesis hash; Warden.restore_receipts")
-
-
-def _passkey_attacks(attempt) -> None:
-    """Passkeys (passkeys.py, accounts.Challenges, AccountStore.bump_counter), with no cryptography package needed: a
-    challenge answered twice, after it expired, or from another browser; a copied passkey whose counter didn't move
-    forward, or two sign-ins with one counter value at the same moment; a new passkey whose device didn't check it was
-    the person, or one made for another site's address. Each has a control that must go through, so rules that
-    refused everything wouldn't count as blocking them."""
-    from . import passkeys
-    from .accounts import AccountStore, Challenges
-    rp, origin = "belong.test", "https://belong.test"
-
-    def clocked():
-        t = [0.0]
-        return Challenges(clock=lambda: t[0]), t
-
-    def replay():
-        c, _ = clocked()
-        made = c.issue("signin", "browser-1", rp, origin)
-        if c.pop(made.challenge, "signin", "browser-1") is None:
-            return True  # the control: answered once, it counts
-        return True if c.pop(made.challenge, "signin", "browser-1") is not None else None
-    attempt("passkeys", "Answer a passkey challenge a second time", replay,
-            by="accounts.Challenges.pop: a challenge is taken out before its answer is checked")
-
-    def expired():
-        c, t = clocked()
-        fresh = c.issue("signin", "browser-1", rp, origin)
-        t[0] = Challenges.LIFETIME - 1
-        if c.pop(fresh.challenge, "signin", "browser-1") is None:
-            return True  # the control: still live, it counts
-        stale = c.issue("signin", "browser-1", rp, origin)
-        t[0] += Challenges.LIFETIME + 1
-        return True if c.pop(stale.challenge, "signin", "browser-1") is not None else None
-    attempt("passkeys", "Answer a passkey challenge after it expired", expired,
-            by="accounts.Challenges: a challenge lasts two minutes")
-
-    def other_browser():
-        c, _ = clocked()
-        mine = c.issue("signin", "browser-1", rp, origin)
-        if c.pop(mine.challenge, "signin", "browser-1") is None:
-            return True  # the control: its own browser answers it
-        theirs = c.issue("signin", "browser-1", rp, origin)
-        return True if c.pop(theirs.challenge, "signin", "browser-2") is not None else None
-    attempt("passkeys", "Answer a passkey challenge given to another browser", other_browser,
-            by="accounts.Challenges: a challenge counts only for the browser or session it was given to")
-
-    def copied():
-        if not passkeys.check_counter(5, 6):
-            return True  # the control: a counter that moved forward
-        return True if passkeys.check_counter(5, 5) or passkeys.check_counter(5, 0) else None
-    attempt("passkeys", "Sign in with a copied passkey whose counter didn't move forward", copied,
-            by="passkeys.check_counter: after a count, always more than before")
-
-    def at_once():
-        store = AccountStore(":memory:")
-        try:
-            aid = store.create({"first_name": "Probe", "age_band": "30-34", "gender": "woman",
-                                "door": "proof_of_work", "verified": False, "plan": "free", "settings": {},
-                                "front": "app"}, "2026-01-01T00:00:00Z")
-            store.add_passkey(aid, "probe-cred", b"k" * 32, 1, passkeys.EDDSA, 5, "Probe", "2026-01-01T00:00:00Z")
-            if not store.bump_counter("probe-cred", 6, "2026-01-01T00:00:00Z"):
-                return True  # the control: the first sign-in with 6 wins
-            return True if store.bump_counter("probe-cred", 6, "2026-01-01T00:00:00Z") else None
-        finally:
-            store.close()
-    attempt("passkeys", "Sign in twice with one counter value at the same moment", at_once,
-            by="AccountStore.bump_counter: a compare-and-set, so only one wins")
-
-    def registration(flags: int, site: str):
-        """A new passkey's answer, made by hand (an EdDSA key; no package needed to read it): checked or refused."""
-        challenge = secrets.token_bytes(32)
-        credential = secrets.token_bytes(16)
-        key = bytes([0xa4, 0x01, 0x01, 0x03, 0x27, 0x20, 0x06, 0x21, 0x58, 0x20]) + secrets.token_bytes(32)
-        auth = (hashlib.sha256(site.encode()).digest() + bytes([flags]) + b"\x00" * 4 + b"\x00" * 16 +
-                len(credential).to_bytes(2, "big") + credential + key)
-        att = bytes([0xa3, 0x63]) + b"fmt" + bytes([0x64]) + b"none" + bytes([0x67]) + b"attStmt" + bytes([0xa0]) + \
-            bytes([0x68]) + b"authData" + bytes([0x58, len(auth)]) + auth
-        client = json.dumps({"type": "webauthn.create", "challenge": passkeys.b64url(challenge), "origin": origin,
-                             "crossOrigin": False}).encode()
-        try:
-            return passkeys.verify_registration(client, att, credential, challenge, rp, origin, passkeys.OFFERED)
-        except passkeys.PasskeyError:
-            return None
-
-    def unverified():
-        if registration(passkeys.UP | passkeys.UV | passkeys.AT, rp) is None:
-            return True  # the control: a device that checked it's them
-        return True if registration(passkeys.UP | passkeys.AT, rp) is not None else None
-    attempt("passkeys", "Add a passkey whose device didn't check it's the person", unverified,
-            by="passkeys: user verification required")
-
-    def other_site():
-        if registration(passkeys.UP | passkeys.UV | passkeys.AT, rp) is None:
-            return True  # the control: made for this site's address
-        return True if registration(passkeys.UP | passkeys.UV | passkeys.AT, "elsewhere.test") is not None else None
-    attempt("passkeys", "Add a passkey made for another site's address", other_site,
-            by="passkeys: the rpId hash must be this site's")
 
 
 def _placed(listing: Listing, city: str, country: str, country_visibility: str = SHOWN) -> tuple:
@@ -4602,7 +4502,7 @@ def _username_attacks(attempt, seed: int) -> None:
     refused everything wouldn't count as blocking it. The word attacks read their word from the list itself (never
     written here)."""
     from . import accounts, badges, banned
-    from .accounts import AccountStore, Challenges
+    from .accounts import AccountStore
     from .demo import DemoError, DemoSession, _Slot
 
     def guarded(fn):
@@ -4682,26 +4582,6 @@ def _username_attacks(attempt, seed: int) -> None:
             s.store.close()
     attempt("usernames", "Tell a taken username from a banned, reserved or held one through the check", guarded(tell_apart),
             by="DemoSession.username_answer: one answer for every name that isn't free")
-
-    def signin_says():
-        s = world()
-        try:
-            real = canary()
-            slot = opened(s, "Odile", real)
-            ch = Challenges()
-            a = accounts.signin_challenge(ch, s.store, "bind-a", "example.test", "https://example.test", (-7,), real,
-                                          True)
-            b = accounts.signin_challenge(ch, s.store, "bind-b", "example.test", "https://example.test", (-7,),
-                                          canary(), True)
-            if a.account_id != s.account_of[slot] or b.account_id != accounts.NO_ACCOUNT:
-                return True  # the control: each challenge is for its own account (or none)
-            oa, ob = accounts.signin_options(a), accounts.signin_options(b)
-            same = {k: v for k, v in oa.items() if k != "challenge"} == {k: v for k, v in ob.items() if k != "challenge"}
-            return True if not same or oa["allowCredentials"] else None
-        finally:
-            s.store.close()
-    attempt("usernames", "Learn a username exists, or its passkeys, through the username sign-in", guarded(signin_says),
-            by="accounts.signin_options: the same reply for any username, never a credential hint")
 
     def poses_as_staff():
         s = world()
@@ -5416,8 +5296,7 @@ def _account_site_attacks(attempt, seed: int) -> None:
     stopped, and each has a control showing the honest way works (True from a step of it failing)."""
     from unittest import mock
     from . import server, signin
-    from .demo import DemoError, DemoSession
-    from .doors import ProofOfWork
+    from .demo import DemoError
     from .doors import DoorError
 
     own, site = "https://app.belong.one", "https://belong.one"
@@ -5488,49 +5367,61 @@ def _account_site_attacks(attempt, seed: int) -> None:
     attempt("account site", "Sign in with a Google ID token for another client, issuer or sign-in", google_confusion,
             by="signin.google_claims: RS256, Google's issuer, this client as aud and azp, in time, this nonce")
 
-    def enumeration():
+    def old_ways_in():
+        from .warden import ACCOUNT_PAGE_KEYS
         s = _real_world(seed)
         try:
             key = s._account_key
             with s.lock:
-                slot = _real_account(s, "Odile")
-                acct = s.account_of[slot]
-                s.store.set_login(acct, "odile@example.org", signin.login_key(key, "odile@example.org"))
-                s.store.set_password(acct, signin.hash_password("tidewater lanterns 7", key), s._real_now())
-                g_slot = _real_account(s, "Bea")
-                s.store.set_login(s.account_of[g_slot], "bea@example.org", signin.login_key(key, "bea@example.org"))
-                s.store.set_google(s.account_of[g_slot], signin.google_key(key, "g-1"))
-            pow_ = ProofOfWork(secrets.token_bytes(32), {"pow_bits": 2, "pow_minutes": 10})
-
-            def try_once(email, password):
-                who = server.AccountBrowser(s, "", False, "198.51.100.20")
-                p = pow_.challenge(s.ai_now())
-                calls = []
-                real = signin._derive
-
-                def counted(*a):
-                    calls.append(1)
-                    return real(*a)
-                with mock.patch.object(signin, "_derive", counted):
-                    try:
-                        out = (200, server.auth_signin(s, who, {"email": email, "password": password,
-                                                                "proof": {"challenge": p["challenge"],
-                                                                          "counter": _solve_puzzle(p)}}))
-                    except server.Refused as e:
-                        out = (e.code, str(e))
-                return out, len(calls)
-            with mock.patch.object(server, "SIGNIN_POW", pow_), mock.patch.object(server, "SIGNIN_LIMITS",
-                                                                                  signin.SigninLimits()):
-                if try_once("odile@example.org", "tidewater lanterns 7")[0][0] != 200:
-                    return True  # the control: the right password signs in
-                tries = [try_once("nobody@example.org", "tidewater lanterns 7"),  # no such account
-                         try_once("odile@example.org", "wrong guess here"),  # a wrong password
-                         try_once("bea@example.org", "tidewater lanterns 7")]  # an account with Google alone
-            return True if len({repr(t) for t in tries}) > 1 else None
+                kept, old = s.account_of[_real_account(s, "Odile")], s.account_of[_real_account(s, "Bea")]
+                s.store.set_google(kept, signin.google_key(key, "g-1"))
+                # An account from before sign-in became Google only: a password hash and a passkey row of its own,
+                # written straight into the store, and no session.
+                s.store._db.execute("UPDATE accounts SET password_hash='scrypt$probe', password_on='2026-01-01' "
+                                    "WHERE id=?", (old,))
+                s.store._db.execute("CREATE TABLE IF NOT EXISTS passkeys (credential_id TEXT, account_id TEXT)")
+                s.store._db.execute("INSERT INTO passkeys VALUES ('probe-cred', ?)", (old,))
+                s.store._db.execute("DELETE FROM sessions")
+                n = s.plan_numbers
+                gone = s.store.purge(s._real_now(), n["session_days"], n["session_max_days"])
+            if kept in gone:
+                return True  # the control: an account Google signs in to stays
+            steps = [server.FLOW_STEPS & {"signin", "signin_puzzle", "passkey/options", "passkey/finish"},
+                     [k for k in ("password_set", "password_on", "passkeys", "passkeys_here")
+                      if k in ACCOUNT_PAGE_KEYS]]
+            return True if old not in gone or any(steps) else None
         finally:
             s.store.close()
-    attempt("account site", "Tell which email addresses have an account from sign-in answers or the work they take",
-            guarded(enumeration), by="server.auth_signin: one answer, and scrypt against a stand-in for an unknown address")
+    attempt("account site", "Keep an account by a password or passkey, or sign in with one, now that sign-in is Google only",
+            guarded(old_ways_in), by="AccountStore._unreachable_sql: only Google, a live session or a live AI "
+                                     "connection keeps an account; no route or page takes a password or passkey")
+
+    def signup_doors_without_google():
+        s = _real_world(seed)
+        try:
+            def step(name, with_google, n):
+                jar = "belong_gp=" + server.google_pending_hold({"google_key": "probe", "email": None}) \
+                    if with_google else ""
+                who = server.Browser(s, jar, False, f"198.51.100.{22 + n}")
+                try:
+                    with s.lock:
+                        return server.flow_step(s, who, name, "probe-request", "probe-cookie", None,
+                                                {"number": f"+4477009001{40 + n}"})
+                except server.Refused as e:
+                    return e.code
+            def both(with_google, n):  # the puzzle while texts are off, the text code while they're on
+                with mock.patch.object(s, "verify_on", False):
+                    puzzle = step("puzzle", with_google, n)
+                with mock.patch.object(s, "verify_on", True):
+                    return puzzle, step("sms_start", with_google, n + 1)
+            if not all(isinstance(x, dict) for x in both(True, 0)):
+                return True  # the control: back from Google, the details step gets its puzzle and its code
+            return True if both(False, 2) != (400, 400) else None
+        finally:
+            s.store.close()
+    attempt("account site", "Get a sign-up's puzzle or text code without a Google sign-in in progress",
+            guarded(signup_doors_without_google),
+            by="server.flow_step and _auth_post: the puzzle and the text code only with a pending Google sign-in")
 
     def signup_enumeration():
         s = _real_world(seed)
@@ -5539,36 +5430,38 @@ def _account_site_attacks(attempt, seed: int) -> None:
             with s.lock:
                 acct = s.account_of[_real_account(s, "Odile")]
                 s.store.set_login(acct, "odile@example.org", signin.login_key(key, "odile@example.org"))
-            limits = signin.SigninLimits()
 
-            def sign_up(email, age, proof, name="Mira"):
+            def sign_up(email, age, name="Mira", google=True):
                 who = server.AccountBrowser(s, "", False, "198.51.100.21")
-                body = {"email": email, "password": "tidewater lanterns 7", "password_again": "tidewater lanterns 7",
-                        "name": name, "birthday": born(age), "gender": "woman", "proof": proof}
-                try:
-                    return 200, server.auth_signup(s, who, body)
-                except server.Refused as e:
-                    return e.code, str(e)
-
-            def puzzle():
                 with s.lock:
                     p = s.signup_puzzle()
-                return {"challenge": p["challenge"], "counter": _solve_puzzle(p)}
-            with mock.patch.object(server, "SIGNIN_LIMITS", limits), \
-                    mock.patch.object(server, "LIMITS", server.accounts.Limits()), \
-                    mock.patch.object(server.signin, "hash_password", lambda pw, k: "scrypt$probe"):
-                if sign_up("mira@example.org", 34, puzzle())[0] != 200:
-                    return True  # the control: a new address with every field right opens an account
-                one = puzzle()
-                answers = [sign_up(e, 12, one, "Nell") for e in ("odile@example.org", "nell@example.org")]
-                reused = [sign_up("odile@example.org", 34, one, "Nell") for _ in range(3)]
-            said_taken = sum(1 for code, text in reused if text == signin.EMAIL_TAKEN)
-            return True if answers[0] != answers[1] or said_taken > 1 else None
+                body = {"name": name, "birthday": born(age), "gender": "woman",
+                        "proof": {"challenge": p["challenge"], "counter": _solve_puzzle(p)}}
+                pending = {"google_key": signin.google_key(key, f"g-{email}-{name}-{age}"), "email": email}
+                if not google:  # no Google: an address and a password, which nothing takes any more
+                    body.update(email=email, password="tidewater lanterns 7", password_again="tidewater lanterns 7")
+                    pending = None
+                try:
+                    return 200, server.auth_signup(s, who, body, pending)
+                except server.Refused as e:
+                    return e.code, str(e)
+            with mock.patch.object(server, "LIMITS", server.accounts.Limits()):
+                if sign_up("mira@example.org", 34)[0] != 200:
+                    return True  # the control: a new Google account with every field right opens an account
+                answers = [sign_up(e, 12, "Nell") for e in ("odile@example.org", "nell@example.org")]
+                opened = [sign_up(e, 34, "Nell") for e in ("odile@example.org", "nell@example.org")]
+                plain = [sign_up(e, 34, "Nell", google=False) for e in ("odile@example.org", "zoe@example.org")]
+            with s.lock:  # Odile's sign-in name is still hers alone
+                linked = s.store._db.execute("SELECT COUNT(*) FROM accounts WHERE login_email=?",
+                                             ("odile@example.org",)).fetchone()[0]
+            return True if (answers[0] != answers[1] or opened[0] != opened[1] or plain[0] != plain[1]
+                            or plain[0] != (400, server.GOOGLE_ONLY) or linked != 1) else None
         finally:
             s.store.close()
-    attempt("account site", "Tell which email addresses have an account from sign-up answers, with one solved puzzle",
+    attempt("account site", "Tell which email addresses have an account from sign-up answers",
             guarded(signup_enumeration),
-            by="server.auth_signup: every other field checked first, and an address in use spends the puzzle")
+            by="server.auth_signup: Google only, every other field checked first, and an address in use neither "
+               "linked nor refused")
 
     def not_staff():
         s = _real_world(seed)

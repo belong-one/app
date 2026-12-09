@@ -13,15 +13,16 @@ import threading
 import unittest
 from http.server import ThreadingHTTPServer
 from unittest import mock
+from urllib.parse import parse_qs, urlsplit
 
 from belong import accounts, doors, leaks, server, signin
 from belong.accounts import AccountStore
 from belong.demo import DemoSession
+from tests.oauth_helpers import FakeGoogle
 from tests.test_signin import Browser
 from tests.helpers import born
 
 SITE = "http://localhost:8100"
-PASSWORD = "harbour lights 42"
 
 
 def solve(p: dict) -> dict:
@@ -32,18 +33,21 @@ def solve(p: dict) -> dict:
 
 
 class Site(unittest.TestCase):
-    """A server whose account site runs on a fresh session of real accounts (text messages off)."""
+    """A server whose account site runs on a fresh session of real accounts (text messages off), with a stand-in for
+    Google (self.google: the only way a new account opens)."""
 
     def setUp(self):
+        self.google = FakeGoogle()
+        self._subs = 0
+        self.subs = {}  # the Google account (sub) each test address signed up with
         self.store = AccountStore(":memory:")
         self.app = DemoSession(seed=7, people=0, real=True, verify=False, store=self.store,
                                account_key=secrets.token_bytes(32))
         self.app.run_inline = True
         self.app.plan_numbers["pow_bits"] = 8
         self.patches = [mock.patch.object(server, "APP", self.app),
-                        mock.patch.object(server, "SIGNIN_POW", doors.ProofOfWork(secrets.token_bytes(32),
-                                                                                  {"pow_bits": 4, "pow_minutes": 10})),
-                        mock.patch.object(server, "SIGNIN_LIMITS", signin.SigninLimits()),
+                        mock.patch.object(server, "SIGNIN_LIMITS", self._limits()),
+                        mock.patch.object(server, "GOOGLE", self.google.client()),
                         mock.patch.object(server, "LIMITS", accounts.Limits()),
                         mock.patch.dict(os.environ, {"BELONG_HOSTS": "",
                                                      "BELONG_BEHIND_PROXY": "", "BELONG_HOSTED": "", "BELONG_REQUIRE_PASSWORD": "",
@@ -53,6 +57,14 @@ class Site(unittest.TestCase):
         self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), server._Handler)
         threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
         self.port = self.httpd.server_address[1]
+
+    @staticmethod
+    def _limits():
+        """The Google sign-in limit, raised: every test signs up and in through Google from 127.0.0.1, many a
+        minute."""
+        limits = signin.SigninLimits()
+        limits.GOOGLE_PER_MINUTE = 10 ** 6
+        return limits
 
     def tearDown(self):
         self.httpd.shutdown()
@@ -71,18 +83,43 @@ class Site(unittest.TestCase):
         b.jar = dict(jar or {})
         return b
 
-    def sign_up(self, b=None, email="ada@example.org", name="Ada", username=None, password=PASSWORD):
+    def through_google(self, b, email="ada@example.org", sub=None):
+        """This browser through (the stand-in for) Google: start, then back with the code. A new Google account each
+        time unless sub is given; email None, an address Google hasn't verified. Where the callback sent it."""
+        if sub is None:
+            self._subs += 1
+            sub = f"10987654{self._subs:03d}"
+        self.google.sub, self.google.email = sub, email
+        status, _ = b.get("/auth/google/start?to=dashboard")
+        self.assertEqual(status, 302)
+        q = {k: v[0] for k, v in parse_qs(urlsplit(b.last_headers["Location"]).query).items()}
+        self.google.nonce = q["nonce"]
+        b.get(f"/auth/google/callback?code=abc&state={q['state']}")
+        return b.last_headers.get("Location")
+
+    def sign_up(self, b=None, email="ada@example.org", name="Ada", username=None):
+        """A new account the only way there is: through Google (a new Google account, remembered for this address so
+        sign_in can come back with it), then the details step (its puzzle solved)."""
         b = b or self.site()
+        self._subs += 1
+        sub = f"20987654{self._subs:03d}"
+        self.through_google(b, email, sub=sub)
         status, out = b.post("/auth/puzzle", {"for": "signup"})
         self.assertEqual(status, 200, out)
-        body = {"email": email, "password": password, "password_again": password, "name": name, "birthday": born(31),
-                "gender": "woman", "username": username, "proof": solve(out["puzzle"])}
-        return b, *b.post("/auth/signup", body)
+        body = {"via": "google", "name": name, "birthday": born(31), "gender": "woman", "username": username,
+                "proof": solve(out["puzzle"])}
+        status, out = b.post("/auth/signup", body)
+        if status == 200:
+            self.subs[email] = sub
+        return b, status, out
 
-    def sign_in(self, b=None, email="ada@example.org", password=PASSWORD):
+    def sign_in(self, b=None, email="ada@example.org"):
+        """Signing back in, the only way there is: through Google again, with the Google account this address signed
+        up with. (b, 200, where Google's return sent it) once this browser is signed in, else (b, 401, ...)."""
         b = b or self.site()
-        status, out = b.post("/auth/puzzle", {})
-        return b, *b.post("/auth/signin", {"email": email, "password": password, "proof": solve(out["puzzle"])})
+        where = self.through_google(b, email, sub=self.subs.get(email, "unknown-sub"))
+        signed = b.get("/auth/whoami")[1]["signed_in"]
+        return b, 200 if signed else 401, {"next": where}
 
 
 class SigningUpAndIn(Site):
@@ -115,101 +152,106 @@ class SigningUpAndIn(Site):
             self.assertIn(flag, cookie)
         self.assertNotIn("Domain=", cookie)
         self.assertTrue(b.get("/auth/whoami")[1]["signed_in"])
-        _, status, out = self.sign_in()
-        self.assertEqual((status, out), (200, {"next": "/"}))
-        _, status, out = self.sign_in(email="ADA@Example.org ")  # case and spaces don't matter
-        self.assertEqual(status, 200)
-        row = self.store._db.execute("SELECT password_hash, login_email, login_key FROM accounts").fetchone()
-        self.assertTrue(row[0].startswith("scrypt$15$8$1$"))
+        other, status, out = self.sign_in()  # another browser, back through Google
+        self.assertEqual((status, out), (200, {"next": SITE + "/"}))
+        self.assertTrue(other.get("/auth/whoami")[1]["signed_in"])
+        row = self.store._db.execute("SELECT password_hash, login_email, login_key, google_key FROM accounts").fetchone()
+        self.assertIsNone(row[0])  # no password, ever
         self.assertEqual(row[1], "ada@example.org")
-        self.assertNotIn(PASSWORD, "\n".join(self.store._db.iterdump()))
+        self.assertIsNotNone(row[3])
+        self.assertNotIn(self.subs["ada@example.org"], "\n".join(self.store._db.iterdump()))
 
-    def test_the_same_answer_for_any_email(self):
+    def test_no_password_or_passkey_signs_anyone_in(self):
+        """TRUST #124: signing in is Google only. The routes that took an email and password, the sign-in puzzle or a
+        passkey answer a plain "not found", even for an account that still holds a password hash from before, and
+        sign nobody in."""
         self.sign_up()
-        with self.store._lock:
-            google_only = self.store.create({"first_name": "Bea", "age_band": "30-34", "gender": "woman",
-                                             "door": "proof_of_work", "verified": False, "plan": "free",
-                                             "settings": {}, "front": "app"}, self.app._real_now())
-        self.store.set_login(google_only, "bea@example.org", signin.login_key(self.app._account_key, "bea@example.org"))
-        self.store.set_google(google_only, "g" * 64)
-        answers = [self.sign_in(email=e, password=p)[1:] for e, p in
-                   (("nobody@example.org", PASSWORD), ("ada@example.org", "wrong guess here"),
-                    ("bea@example.org", PASSWORD))]
-        self.assertEqual(answers, [(401, {"error": signin.MISMATCH})] * 3)
+        b0 = self.site()
+        acct = self.store._db.execute("SELECT id FROM accounts").fetchone()[0]
+        self.store._db.execute("UPDATE accounts SET password_hash='scrypt$15$8$1$old$old' WHERE id=?", (acct,))
+        b = self.site()
+        for path, body in (("/auth/signin", {"email": "ada@example.org", "password": "harbour lights 42"}),
+                           ("/auth/puzzle", {}), ("/auth/passkey/options", {}),
+                           ("/auth/passkey/finish", {"rawId": "AAAA", "response": {}})):
+            status, out = b.post(path, body)
+            self.assertEqual((status, out), (404, {"error": server.NOT_HERE}), path)
+        self.assertFalse(b.get("/auth/whoami")[1]["signed_in"])
+        self.assertEqual(b0.post("/auth/signin", {})[0], 404)
 
-    def test_the_puzzle_comes_first_and_tries_are_capped(self):
+    def test_sign_in_replaces_the_browsers_old_session(self):
+        """TRUST #78: signing in with Google in a browser already signed in to another account ends that session, so
+        the browser acts for one account only, the one Google signed in to."""
         self.sign_up()
-        b = self.site()
-        status, out = b.post("/auth/signin", {"email": "ada@example.org", "password": PASSWORD})
-        self.assertEqual((status, out["error"]), (400, "Confirm you're a person first."))
-        status, out = b.post("/auth/signup", {"email": "ada@example.org", "password": PASSWORD,
-                                              "password_again": PASSWORD, "name": "X", "birthday": born(30), "gender": "man"})
-        self.assertEqual(status, 400)  # nothing about the address is said without a solved puzzle
-        self.assertNotEqual(out["error"], signin.EMAIL_TAKEN)
-        for _ in range(signin.SigninLimits.PER_PAIR):
-            self.sign_in(b, password="wrong guess here")
-        self.assertEqual(self.sign_in(b)[1:], (429, {"error": signin.PAUSED}))  # even the right one, from here
-        self.assertEqual(self.sign_in(self.site())[1], 429)  # the same connection (127.0.0.1) for every browser here
-        _, status, out = self.sign_up(email="ada@example.org", name="Eve")
-        self.assertEqual((status, out["error"]), (400, signin.EMAIL_TAKEN))
+        b, *_ = self.sign_up(email="bea@example.org", name="Bea")
+        old = b.jar["belong_id"]
+        _, status, _ = self.sign_in(b)
+        self.assertEqual(status, 200)
+        self.assertEqual(self.page(b.jar).get("/me/state")[1]["account"]["first_name"], "Ada")
+        self.assertIsNone(self.store.session(old, self.app._real_now(), 30, 180)[0])
 
-    def test_the_rules_for_a_new_account(self):
-        _, status, out = self.sign_up(password="password123")
-        self.assertEqual((status, out["error"]), (400, signin.COMMON))
-        _, status, out = self.sign_up(email="not an address")
-        self.assertEqual((status, out["error"]), (400, signin.NOT_EMAIL))
+    def test_a_sign_ups_puzzle_needs_a_google_sign_in_first(self):
+        """The sign-up's compute puzzle is handed out only for a Google sign-up's details step: without one it is
+        refused, so nothing opens a door Google doesn't."""
         b = self.site()
-        status, p = b.post("/auth/puzzle", {"for": "signup"})
-        status, out = b.post("/auth/signup", {"email": "ada@example.org", "password": PASSWORD,
-                                              "password_again": PASSWORD + "x", "name": "Ada", "birthday": born(31),
-                                              "gender": "woman", "proof": solve(p["puzzle"])})
-        self.assertEqual((status, out["error"]), (400, signin.TWICE))
-        status, p = b.post("/auth/puzzle", {"for": "signup"})
-        status, out = b.post("/auth/signup", {"email": "kid@example.org", "password": PASSWORD,
-                                              "password_again": PASSWORD, "name": "Kid", "birthday": born(16),
-                                              "gender": "woman", "proof": solve(p["puzzle"])})
-        self.assertEqual(status, 400)  # 18 and over
+        self.assertEqual(b.post("/auth/puzzle", {"for": "signup"}), (400, {"error": server.GOOGLE_FIRST}))
+        self.through_google(b, "ada@example.org")
+        status, out = b.post("/auth/puzzle", {"for": "signup"})
+        self.assertEqual(status, 200, out)
+        self.assertIn("challenge", out["puzzle"])
+
+    def test_a_sign_ups_text_code_needs_a_google_sign_in_first(self):
+        """TRUST #124: with texts on, the sign-up's text code goes only to a browser back from Google: without one it
+        is refused and no code is made."""
+        with mock.patch.object(self.app, "verify_on", True):
+            b = self.site()
+            self.assertEqual(b.post("/auth/sms_start", {"number": "+447700900123"}),
+                             (400, {"error": server.GOOGLE_FIRST}))
+            self.through_google(b, "ada@example.org")
+            status, out = b.post("/auth/sms_start", {"number": "+447700900123"})
+            self.assertEqual(status, 200, out)
+            self.assertIn("code", out)
+
+    def test_a_new_account_opens_only_through_google(self):
+        """TRUST #124: an email address and a password open no account, nor a puzzle alone, whatever else is right;
+        the details step back from Google keeps its own rules (18 and over)."""
+        b = self.site()
+        for body in ({"email": "ada@example.org", "password": "harbour lights 42",
+                      "password_again": "harbour lights 42", "name": "Ada", "birthday": born(31), "gender": "woman"},
+                     {"name": "Ada", "birthday": born(31), "gender": "woman"},
+                     {"via": "google", "name": "Ada", "birthday": born(31), "gender": "woman"}):  # no Google behind it
+            with self.app.lock:
+                p = self.app.signup_puzzle()  # a solved puzzle, as if one had been handed out
+            got = b.post("/auth/signup", {**body, "proof": solve(p)})
+            self.assertEqual(got[0], 400, got)
+            self.assertIn(got[1]["error"], (server.GOOGLE_ONLY, "That Google sign-in ran out. Start again."))
         self.assertEqual(self.store.count(), 0)
+        self.through_google(b, "kid@example.org")
+        status, p = b.post("/auth/puzzle", {"for": "signup"})
+        status, out = b.post("/auth/signup", {"via": "google", "name": "Kid", "birthday": born(16), "gender": "woman",
+                                              "proof": solve(p["puzzle"])})
+        self.assertEqual((status, out["error"]), (400, "You must be 18 or older."))
+        self.assertEqual(self.store.count(), 0)
+        self.assertEqual(self.sign_up()[1], 200)
+        row = self.store._db.execute("SELECT password_hash, google_key FROM accounts").fetchone()
+        self.assertIsNone(row[0])
+        self.assertIsNotNone(row[1])
 
-
-    def test_one_puzzle_runs_scrypt_once_even_for_signups_at_the_same_time(self):
-        """A sign-up spends its puzzle before the hash: a second sign-up with the same solved puzzle, sent while the
-        first is hashing, is refused before it hashes."""
-        b = self.site()
+    def test_one_solved_puzzle_opens_one_account(self):
+        b, other = self.site(), self.site()
+        self.through_google(b, "ada@example.org")
+        self.through_google(other, "bea@example.org")
         status, p = b.post("/auth/puzzle", {"for": "signup"})
         proof = solve(p["puzzle"])
-        real, hashed, second = signin.hash_password, [], []
-
-        def body(email):
-            return {"email": email, "password": PASSWORD, "password_again": PASSWORD, "name": "Ada",
-                    "birthday": born(31), "gender": "woman", "proof": proof}
-
-        def hash_and_race(password, key):
-            hashed.append(1)
-            if len(hashed) == 1:  # the same puzzle again, from another browser, while this one hashes
-                second.append(self.site().post("/auth/signup", body("bea@example.org")))
-            return real(password, key)
-        with mock.patch.object(signin, "hash_password", hash_and_race):
-            first = b.post("/auth/signup", body("ada@example.org"))
-        self.assertEqual(second, [(400, {"error": "That compute puzzle was already used."})])
-        self.assertEqual(len(hashed), 1)
-        self.assertEqual(first, (200, {"next": "/"}))
+        body = {"via": "google", "name": "Ada", "birthday": born(31), "gender": "woman", "proof": proof}
+        self.assertEqual(b.post("/auth/signup", body), (200, {"next": "/"}))
+        self.assertEqual(other.post("/auth/signup", {**body, "name": "Bea"}),
+                         (400, {"error": "That compute puzzle was already used."}))
         self.assertEqual(self.store.count(), 1)
 
-    def test_the_caps_on_new_accounts_are_checked_where_the_account_is_recorded(self):
-        """The caps are read before the hash and recorded after it: an account opened meanwhile counts."""
+    def test_the_caps_on_new_accounts(self):
         self.app.plan_numbers["accounts_per_hour"] = 1
-        real, raced = signin.hash_password, []
-
-        def hash_and_race(password, key):
-            out = real(password, key)
-            if not raced:
-                raced.append(1)
-                raced.append(self.sign_up(email="bea@example.org", name="Bea")[1])  # another account, meanwhile
-            return out
-        with mock.patch.object(signin, "hash_password", hash_and_race):
-            _, status, out = self.sign_up()
-        self.assertEqual(raced[1], 200)
+        self.assertEqual(self.sign_up()[1], 200)
+        _, status, out = self.sign_up(email="bea@example.org", name="Bea")
         self.assertEqual((status, out), (400, {"error": accounts.Limits.REFUSED}))
         self.assertEqual(self.store.count(), 1)
 
@@ -217,12 +259,13 @@ class SigningUpAndIn(Site):
         """A sign-up refused on another field still tells a taken username from a free one: each counts."""
         from belong import usernames
         b = self.site()
+        self.through_google(b, "ada@example.org")
         status, p = b.post("/auth/puzzle", {"for": "signup"})
-        body = {"email": "ada@example.org", "password": PASSWORD, "password_again": PASSWORD + "x", "name": "Ada",
-                "birthday": born(31), "gender": "woman", "username": "free_name_7", "proof": solve(p["puzzle"])}
+        body = {"via": "google", "name": "Ada", "birthday": born(16), "gender": "woman", "username": "free_name_7",
+                "proof": solve(p["puzzle"])}
         with mock.patch.object(server, "CHECKS", usernames.Checks()):
             for _ in range(usernames.Checks.PER_BROWSER):
-                self.assertEqual(b.post("/auth/signup", body), (400, {"error": signin.TWICE}))
+                self.assertEqual(b.post("/auth/signup", body), (400, {"error": "You must be 18 or older."}))
             self.assertEqual(b.post("/auth/signup", body), (429, {"error": usernames.Checks.REFUSED}))
 
 
@@ -258,17 +301,17 @@ class SigningUpAndIn(Site):
 class Origins(Site):
     def test_cors_only_for_the_website_and_on_refusals_too(self):
         b = self.site()
-        status, out = b.post("/auth/signin", {})
-        self.assertEqual(status, 400)
+        status, out = b.post("/auth/signup", {})
+        self.assertEqual((status, out), (400, {"error": server.GOOGLE_ONLY}))
         self.assertEqual(b.last_headers.get("Access-Control-Allow-Origin"), SITE)
         self.assertEqual(b.last_headers.get("Access-Control-Allow-Credentials"), "true")
         evil = Browser(self.port, host=f"localhost:{self.port}",
                        headers={"Origin": "https://evil.example", "Sec-Fetch-Site": "cross-site"})
-        self.assertEqual(evil.post("/auth/signin", {})[0], 403)
+        self.assertEqual(evil.post("/auth/signup", {})[0], 403)
         self.assertNotIn("Access-Control-Allow-Origin", evil.last_headers)
         bare = Browser(self.port, host=f"localhost:{self.port}")
         bare.headers = {"Sec-Fetch-Site": "same-site"}  # no Origin at all: refused
-        self.assertEqual(bare.request("POST", "/auth/signin", {}, headers={"Sec-Fetch-Site": "same-site"})[0], 403)
+        self.assertEqual(bare.request("POST", "/auth/signup", {}, headers={"Sec-Fetch-Site": "same-site"})[0], 403)
         import http.client
         c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)
         c.request("OPTIONS", "/auth/signup", headers={"Host": f"localhost:{self.port}", "Origin": SITE,
@@ -313,7 +356,7 @@ class Routes(Site):
     def test_every_path_has_its_kind(self):
         for path in server.PRODUCT_FILES:
             self.assertIn(server.route_kind(path), ("product", "static"), path)
-        for path in ("/", "/pay/return", "/auth/signin", "/me/state", "/staff", "/staff/api/people/search", "/mcp",
+        for path in ("/", "/pay/return", "/auth/signup", "/me/state", "/staff", "/staff/api/people/search", "/mcp",
                      "/oauth/authorize", "/oauth/flow/start", "/.well-known/oauth-authorization-server",
                      server.STRIPE_WEBHOOK, "/puzzle", "/puzzle/solve", "/badges", "/me/badges"):
             self.assertEqual(server.route_kind(path), "product", path)
@@ -373,7 +416,8 @@ class ThePage(Site):
         page = out["account"]
         from belong.warden import ACCOUNT_PAGE_KEYS
         self.assertEqual(set(page), set(ACCOUNT_PAGE_KEYS))
-        self.assertEqual((page["login_email"], page["first_name"], page["password_set"]), ("ada@example.org", "Ada", True))
+        self.assertEqual((page["login_email"], page["first_name"], page["google"]), ("ada@example.org", "Ada", True))
+        self.assertFalse({"password_set", "password_on", "passkeys", "passkeys_here"} & set(page))
         blob = json.dumps(out)
         self.assertNotRegex(blob, BEA)
         self.assertNotRegex(blob, r"[0-9a-f]{32}|scrypt\$")
@@ -389,62 +433,6 @@ class ThePage(Site):
         problems = leaks._signin_secret_problems({"db": self.store._db, "lock": self.store._lock},
                                                  {"presenter line": [{"text": "signed in as ada@example.org"}]})
         self.assertEqual(len(problems), 1)
-
-    def test_password_change_ends_other_sessions_and_needs_the_current_one(self):
-        b, *_ = self.sign_up()
-        other, *_ = self.sign_in()
-        me = self.page(b.jar)
-        status, out = me.post("/me/password", {"current": "wrong guess here", "new": "new harbour 77", "again": "new harbour 77"})
-        self.assertEqual(status, 401)
-        old = me.jar["belong_id"]
-        status, out = me.post("/me/password", {"current": PASSWORD, "new": "new harbour 77", "again": "new harbour 77"})
-        self.assertEqual(status, 200, out)
-        self.assertNotEqual(me.jar["belong_id"], old)  # this browser gets a new session token too
-        self.assertEqual(self.page(other.jar).get("/me/state")[0], 401)
-        self.assertEqual(self.sign_in(password="new harbour 77")[1], 200)
-
-    def test_a_password_change_meanwhile_stops_a_sign_in_with_the_old_one(self):
-        """The hash is read under the lock and checked off it: a change that lands in between wins."""
-        self.sign_up()
-        account = self.store._db.execute("SELECT id FROM accounts").fetchone()[0]
-        real = signin.check_password
-        changed = signin.hash_password("new harbour 77", self.app._account_key)
-
-        def check_then_changed(password, stored, key):
-            ok = real(password, stored, key)
-            self.store.set_password(account, changed, self.app._real_now())  # the owner's change, meanwhile
-            return ok
-        sessions = self.store._db.execute("SELECT COUNT(*) FROM sessions").fetchone()[0]
-        with mock.patch.object(signin, "check_password", check_then_changed):
-            self.assertEqual(self.sign_in()[1:], (401, {"error": signin.MISMATCH}))
-        self.assertEqual(self.store._db.execute("SELECT COUNT(*) FROM sessions").fetchone()[0], sessions)
-
-    def test_a_password_change_in_flight_loses_to_a_log_out_everywhere_or_another_change(self):
-        """The new hash is made off the lock: a log out everywhere, or another change, meanwhile wins."""
-        b, *_ = self.sign_up()
-        account = self.store._db.execute("SELECT id FROM accounts").fetchone()[0]
-        real = signin.hash_password
-        for meanwhile, status in ((lambda: self.store.end_all(account), 401),
-                                  (lambda: self.store.set_password(account, real("other harbour 88", self.app._account_key),
-                                                                   self.app._real_now()), 409)):
-            b, *_ = self.sign_in()
-            me = self.page(b.jar)
-            before = self.store.password_hash_of(account)
-
-            def hash_then(password, key, meanwhile=meanwhile):
-                out = real(password, key)
-                meanwhile()
-                return out
-            with mock.patch.object(signin, "hash_password", hash_then):
-                got, out = me.post("/me/password", {"current": PASSWORD, "new": "new harbour 77",
-                                                    "again": "new harbour 77"})
-            self.assertEqual(got, status, out)
-            self.assertFalse(signin.check_password("new harbour 77", self.store.password_hash_of(account),
-                                                   self.app._account_key))
-            if status == 401:
-                self.assertEqual(self.store._db.execute("SELECT COUNT(*) FROM sessions").fetchone()[0], 0)
-                self.assertEqual(self.store.password_hash_of(account), before)
-            self.store.set_password(account, real(PASSWORD, self.app._account_key), self.app._real_now())
 
     def test_logging_out_never_deletes_and_deleting_needs_a_fresh_sign_in(self):
         b, *_ = self.sign_up()
@@ -464,19 +452,30 @@ class ThePage(Site):
         self.assertEqual((status, out.get("deleted")), (200, True))
         self.assertEqual(self.store.count(), 0)
 
-    def test_an_account_with_no_way_in_adds_a_password(self):
+    def test_the_account_page_offers_no_password_or_passkey(self):
+        """TRUST #130: the page has no Password row, no Add a password and no Passkeys part, and their routes answer
+        a plain "not found": nothing to add, change or remove, for any account (an account Google doesn't sign in to
+        too: it keeps only its live sessions, #75)."""
         b, *_ = self.sign_up()
         account = self.store._db.execute("SELECT id FROM accounts").fetchone()[0]
-        self.store._write("UPDATE accounts SET password_hash=NULL, login_email=NULL, login_key=NULL WHERE id=?",
-                          (account,))
         me = self.page(b.jar)
-        page = me.get("/me/state")[1]["account"]
-        self.assertEqual((page["password_set"], page["google"], page["login_email"]), (False, False, None))
-        status, out = me.post("/me/password", {"email": "ada.new@example.org", "new": "new harbour 77",
-                                               "again": "new harbour 77"})
-        self.assertEqual(status, 200, out)
-        self.assertEqual(out["account"]["login_email"], "ada.new@example.org")
-        self.assertEqual(self.sign_in(email="ada.new@example.org", password="new harbour 77")[1], 200)
+        for google in (True, False):
+            if not google:
+                self.store._write("UPDATE accounts SET google_key=NULL WHERE id=?", (account,))
+            page = me.get("/me/state")[1]["account"]
+            self.assertEqual(page["google"], google)
+            for path, body in (("/me/password", {"email": "ada.new@example.org", "new": "new harbour 77",
+                                                 "again": "new harbour 77"}),
+                               ("/me/passkey/register/options", {}), ("/me/passkey/register/finish", {}),
+                               ("/me/passkey/confirm/options", {}), ("/me/passkey/confirm/finish", {}),
+                               ("/me/passkey/remove", {"id": "x"}), ("/me/passkey/rename", {"id": "x"})):
+                self.assertEqual(me.post(path, body), (404, {"error": server.NOT_HERE}), path)
+        row = self.store._db.execute("SELECT password_hash, login_email FROM accounts").fetchone()
+        self.assertEqual(tuple(row), (None, "ada@example.org"))
+        html = (server.WEB.parent.parent / "site" / "account.html").read_text()
+        script = (server.WEB.parent.parent / "site" / "_account-script.html").read_text()
+        for gone in ("password", "passkey", "Passkey", "Password"):
+            self.assertNotIn(gone, html + script, gone)
 
     def test_the_old_phone_session_comes_over_once(self):
         _, *_ = self.sign_up()
@@ -498,45 +497,38 @@ class ThePage(Site):
 class Abuse(Site):
     """Ways to use the account site's routes against people who aren't asking (TRUST.md #125)."""
 
-    def test_signing_up_says_nothing_about_an_address_while_another_field_is_wrong(self):
+    def test_signing_up_says_nothing_about_an_address(self):
+        """Back from Google with an address another account signs in with: the same answers as with a free address,
+        a wrong field or all right, and the address stays the other account's alone."""
         self.sign_up(email="ada@example.org", username="ada_one")
-        b = self.site()
-        hashed = []
-        real_hash = signin.hash_password
-        with mock.patch.object(signin, "hash_password", lambda *a: hashed.append(1) or real_hash(*a)):
-            answers = []
-            for email in ("ada@example.org", "free@example.org"):
+        answers = {}
+        for email in ("ada@example.org", "free@example.org"):
+            b = self.site()
+            self.through_google(b, email)
+            got = []
+            for age in (12, 31):
                 status, out = b.post("/auth/puzzle", {"for": "signup"})
-                answers.append(b.post("/auth/signup", {"email": email, "password": PASSWORD, "password_again": PASSWORD,
-                                                       "name": "Bo", "birthday": born(12), "gender": "man", "username": "bo_q7",
-                                                       "proof": solve(out["puzzle"])}))
-        self.assertEqual(answers[0], answers[1])  # the same answer for an address in use and a free one
-        self.assertEqual(answers[0][1]["error"], "You must be 18 or older.")
-        self.assertEqual(hashed, [])  # and no password hashed for a sign-up that can't open
-        self.assertEqual(self.store.count(), 1)
+                got.append(b.post("/auth/signup", {"via": "google", "name": "Bo", "birthday": born(age),
+                                                   "gender": "man", "proof": solve(out["puzzle"])}))
+            answers[email] = got
+        self.assertEqual(answers["ada@example.org"], answers["free@example.org"])
+        self.assertEqual(answers["free@example.org"][0][1]["error"], "You must be 18 or older.")
+        self.assertEqual(answers["free@example.org"][1], (200, {"next": "/"}))
+        self.assertEqual(self.store._db.execute("SELECT COUNT(*) FROM accounts WHERE login_email=?",
+                                                ("ada@example.org",)).fetchone()[0], 1)
 
-    def test_an_address_in_use_spends_the_puzzle(self):
+    def test_without_google_every_address_gets_the_same_refusal(self):
         self.sign_up(email="ada@example.org", username="ada_one")
         b = self.site()
-        status, out = b.post("/auth/puzzle", {"for": "signup"})
-        proof = solve(out["puzzle"])
-        body = {"email": "ada@example.org", "password": PASSWORD, "password_again": PASSWORD, "name": "Bo",
-                "birthday": born(31), "gender": "man", "username": "bo_q7", "proof": proof}
-        self.assertEqual(b.post("/auth/signup", body), (400, {"error": signin.EMAIL_TAKEN}))
-        status, out = b.post("/auth/signup", {**body, "email": "other@example.org"})
-        self.assertEqual((status, out["error"]), (400, "That compute puzzle was already used."))
-        status, out = b.post("/auth/signup", body)
-        self.assertEqual((status, out["error"]), (400, "That compute puzzle was already used."))
-
-    def test_guesses_at_the_current_password_are_limited(self):
-        b, *_ = self.sign_up()
-        me = self.page(b.jar)
-        wrong = {"current": "wrong guess here", "new": "new harbour 77", "again": "new harbour 77"}
-        for _ in range(signin.SigninLimits.PER_PAIR):
-            self.assertEqual(me.post("/me/password", wrong)[0], 401)
-        status, out = me.post("/me/password", {**wrong, "current": PASSWORD})
-        self.assertEqual((status, out["error"]), (429, signin.PAUSED))  # even the right one, from here
-        self.assertEqual(self.sign_in(password=PASSWORD)[1], 429)
+        answers = []
+        for email in ("ada@example.org", "other@example.org"):
+            with self.app.lock:
+                p = self.app.signup_puzzle()  # a solved puzzle, as if one had been handed out
+            answers.append(b.post("/auth/signup", {"email": email, "password": "harbour lights 42",
+                                                   "password_again": "harbour lights 42", "name": "Bo",
+                                                   "birthday": born(31), "gender": "man", "proof": solve(p)}))
+        self.assertEqual(answers, [(400, {"error": server.GOOGLE_ONLY})] * 2)
+        self.assertEqual(self.store.count(), 1)
 
     def test_a_full_table_of_google_sign_ins_drops_its_oldest(self):
         with mock.patch.object(server, "GOOGLE", object()), mock.patch.object(server, "_google_flows", {}), \

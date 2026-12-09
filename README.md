@@ -64,7 +64,7 @@ their region, and plain Python.
   origin; never set it on the VM), then `npx @modelcontextprotocol/inspector`, Streamable HTTP,
   `http://localhost:8000/mcp`, its OAuth flow, and a made-up number like +44 7700 900123 (the code shows on
   screen). A non-loopback address over plain http offers no sign-in: it needs https (Caddy). Moving to another
-  name (sslip.io to belong.one) keeps accounts, but passkeys and connected AIs must be added again there.
+  name (sslip.io to belong.one) keeps accounts, but connected AIs must be added again there.
   Listings, matches and messages stay across a restart. Steps for Claude, ChatGPT and the move to belong.one: "Use Belong
   from your own AI" under "Run it online". TRUST.md #107 to #119.
 - **Connector (demo of the real flow).** Off for now: it played an AI connecting through Belong's OAuth, which now
@@ -87,11 +87,11 @@ their region, and plain Python.
   person's own receipts and chat say what staff did. TRUST.md #103 to #106.
 - **Usernames.** Every kept account has a username (letters, digits and _, 3 to 20, unique ignoring case), chosen at
   sign-up with a live "Available" / "Not available" check, shown only on the person's own phone (Settings and the top
-  menu), changeable once every 30 days, and usable to pick the account when signing in with a passkey. Accounts made
+  menu), changeable once every 30 days; it never signs anyone in (signing in is Google only). Accounts made
   before usernames are asked for one when the app opens. `belong/usernames.py`; words that aren't allowed in
   usernames, first names and badges: `belong/banned.py`. TRUST.md #98 to #102.
-- **Badges.** `/badges` is the badge dashboard: a Verified account (signed in, with a
-  passkey, a password or Google) creates private badges and makes invite links and codes for them (single
+- **Badges.** `/badges` is the badge dashboard: a Verified account (signed in with Google)
+  creates private badges and makes invite links and codes for them (single
   use, a use limit or an expiry day; switch off, replace, remove whoever holds it through one). It shows each badge's
   holder count floored, once a day, never who. An invite's code is opened and accepted through the account site's
   `/me/badge/preview` and `/me/badge/accept` (the web app doesn't show private badges yet); a listing can then ask for that badge ("Holders only"), and a match through it
@@ -288,7 +288,7 @@ default, so a deploy never turns them on by accident: nothing asks for a phone n
 for an identity document (a public badge's proof may still be a photo of one), no text message code is made or sent, Stripe is never asked for an ID check (Monthly still goes through Stripe), and Get
 verified, its fee, the Verified and Not verified marks, verified people only and staff verification are left out of
 every page, message, AI tool and the admin panel; their routes answer 404, as unknown routes do. New accounts open
-with a compute puzzle each page solves (difficulty: the admin panel's `pow_bits`), under the same caps on new
+(after Continue with Google) with a compute puzzle each page solves (difficulty: the admin panel's `pow_bits`), under the same caps on new
 accounts, and badges are issued from accounts on Monthly. Stored verification is kept as it is, ready for when the
 switch is turned on. `tools/build_site.py` reads the same variable for the public website (marked parts:
 `<!--#verify-->`, `<!--#noverify-->`, `belong/switches.py`). The tests and `python3 -m belong run` exercise text
@@ -374,11 +374,9 @@ with an automatic certificate, and [systemd](deploy/belong.service) keeps it run
 
 `sudo journalctl -u belong` shows the server's own output (startup and errors, never requests).
 
-**Passkeys** check their signatures with one package, installed once on the VM:
-`sudo apt install python3-cryptography` (setup.sh installs it too). Without it the server still runs and says passkeys
-aren't available. Passkeys only work over https at the site's own name (or at `http://localhost:8000` on your own
-computer), never at an IP address, and a passkey made at one address can't sign in at another: changing the site's
-address loses every passkey.
+**Signing in is Google only** (TRUST.md #79, #123 to #125): there are no passwords and no passkeys, so nothing beyond
+the standard library is needed for it. A database from before has its passkeys table dropped and its password hashes
+emptied when the server opens it.
 
 **Accounts.** The online server is the only real account system. Accounts, with their listings, chats, Your info,
 matches and messages, live in `/var/lib/belong/belong.db`, a folder only the service's user can open, outside anything a
@@ -396,14 +394,13 @@ out with `sudo sed -i '/^BELONG_PASSWORD=/d;/^BELONG_DEMO_HOSTS=/d' /opt/belong/
 ignores them now). Until the service is changed, the old `BELONG_REQUIRE_PASSWORD=1` still makes it the hosted server.
 
 **Before merging the change that brings accounts**, on the VM (an update alone doesn't install the service file or
-the folders): upload the new code and run `sudo sh deploy/setup.sh ADDRESS` again (step 3). It installs
-`python3-cryptography`, makes `/var/lib/belong` and `/etc/belong/env`, and installs the new service file. If the merge
+the folders): upload the new code and run `sudo sh deploy/setup.sh ADDRESS` again (step 3). It makes
+`/var/lib/belong` and `/etc/belong/env`, and installs the new service file. If the merge
 goes first, the server refuses to start rather than lose anything.
 
 A local server (`python3 -m belong serve`) keeps its own throwaway database, `out/belong.db` with its key in
-`out/account.key`: test accounts only, never shared with the online server (no database credentials on a laptop, and
-a localhost passkey can't sign in online anyway). Delete both files to start fresh. Each browser signs in on its own, or on another device with a
-passkey.
+`out/account.key`: test accounts only, never shared with the online server (no database credentials on a laptop). Delete both files
+to start fresh. Each browser signs in on its own, with Google.
 **Updates deploy themselves.** Once set up, every merge to `main` is sent to the VM by GitHub
 ([ci.yml](.github/workflows/ci.yml)) straight away, and the server restarts (accounts, listings, matches and messages stay). Its tests ran on the pull request:
 the quick set (every test but those marked `full_only` in `tests/helpers.py`, in six shares side by side,
@@ -445,9 +442,9 @@ The web app opens on one chat with the person's agent, full screen; the menu's D
    points at the VM), then `sudo systemctl reload caddy`.
 3. `/etc/belong/env` (root only): `BELONG_HOSTS=app.belong.one,34-66-86-34.sslip.io` (the first name is the one the
    account page shows for adding Belong to an AI), and for Continue with Google
-   `GOOGLE_CLIENT_ID=...` and `GOOGLE_CLIENT_SECRET=...`. `BELONG_SITE_ORIGIN` defaults to `https://belong.one` and
-   `BELONG_RP_ID` (passkeys) to `belong.one`. Then `sudo systemctl restart belong`; it prints whether Google is on and how
-   many accounts have no password and no Google (a count only).
+   `GOOGLE_CLIENT_ID=...` and `GOOGLE_CLIENT_SECRET=...`. `BELONG_SITE_ORIGIN` defaults to `https://belong.one`.
+   Then `sudo systemctl restart belong`; it prints whether Google is on and how many accounts Google doesn't sign in to
+   (a count only).
 4. Belong staff: `sudo sh -c 'set -a; . /etc/belong/env; cd /opt/belong && exec runuser -u belong -- python3 -m belong
    staff add USERNAME'` (as the database's own user, never root; `list` and `remove` the same way). That is the only way
    anyone becomes staff; `BELONG_ADMIN_PASSWORD` is ignored.
@@ -456,18 +453,18 @@ The web app opens on one chat with the person's agent, full screen; the menu's D
 Credentials, Create credentials, OAuth client ID, Web application, with the authorized redirect URIs
 `https://app.belong.one/auth/google/callback` and `http://localhost:8000/auth/google/callback`. Copy the client ID and
 secret into `/etc/belong/env` (and `.env` locally). While the consent screen is in Testing, only the test users listed
-there can sign in.
+there can sign in. Google is the only way to sign up and to sign in (TRUST.md #124): without these two settings nobody can make a new
+account or sign in, and the sign-in pages say so.
 
-**What moving costs existing trial accounts:** passkeys made at the sslip.io name don't work at app.belong.one (they
-now belong to belong.one); an old phone session on the sslip.io name comes over to the account site once if that name
-stays a product name (as above); accounts with no password are asked to add one on the account page. Connected AIs
-must be added again at `https://app.belong.one/mcp`. There is no password reset by email.
+**What moving costs existing trial accounts:** an old phone session on the sslip.io name comes over to the account
+site once if that name stays a product name (as above). Connected AIs must be added again at
+`https://app.belong.one/mcp`.
 
 ### Use Belong from your own AI
 
 Belong's MCP server runs on the account site at `https://NAME/mcp` (NAME is the first name in `BELONG_HOSTS`:
-`app.belong.one`), open to anyone: `/mcp`, the discovery documents (`/.well-known/...`), `/oauth/*` and `/puzzle`. Every person signs in on Belong's own page, the same ways as on the website (email and
-password, Continue with Google, a passkey, or this browser's session), or makes a new account there. An account, its listings, matches and messages and its connected AIs stay
+`app.belong.one`), open to anyone: `/mcp`, the discovery documents (`/.well-known/...`), `/oauth/*` and `/puzzle`. Every person signs in on Belong's own page, the same way as on the website (Continue
+with Google, or this browser's session), or makes a new account there with Google. An account, its listings, matches and messages and its connected AIs stay
 when the server restarts.
 
 - **On this computer.** `python3 -m belong serve`, then `python3 tools/mcp_try.py`: it registers, opens Belong's page
@@ -513,8 +510,7 @@ time to time.
    the first name is the one Settings shows for adding Belong to an AI, and each listed name answers as its own
    issuer. Then `sudo systemctl restart belong`. Later, drop the old name from both files.
 
-What a move costs: accounts stay (they are on the VM, not tied to a name). A passkey made at one name never works at
-another, so people add a new one after signing in another way. Connected AIs must be added again at the new address:
+What a move costs: accounts stay (they are on the VM, not tied to a name). Connected AIs must be added again at the new address:
 the OAuth issuer and the token audience are the name, so tokens from the old one don't work at the new one (a
 connection made at the old name keeps working there while it is listed).
 
@@ -547,8 +543,8 @@ gcloud run deploy belong --source . --region us-central1 --allow-unauthenticated
 when idle, at the cost of one instance kept warm. To take it down:
 `gcloud run services delete belong --region us-central1`.
 
-Cloud Run isn't a setup for accounts: an instance has no disk of its own, so accounts go with it, and the image has
-no `cryptography`, so there are no passkeys (TRUST.md §5, limit 35). The server still needs `BELONG_ACCOUNT_KEY`
+Cloud Run isn't a setup for accounts: an instance has no disk of its own, so accounts go with it
+(TRUST.md §5, limit 35). The server still needs `BELONG_ACCOUNT_KEY`
 and `BELONG_HOSTS` (both in the commands above): without the key it stops at start (exit 78), and without the host
 every page answers 421.
 
@@ -636,9 +632,7 @@ belong/                                    [open] = published as open source
                           actions, replies from the phone's own view
   connector_demo.py  /connector's played AI: a message as one tool call    §6.4
   accounts.py      [open] kept accounts (SQLite), signed-in browsers,     §2
-                          passkey challenges, which phone a browser holds
-  passkeys.py      [open] passkeys checked strictly (WebAuthn: CBOR,      §2
-                          keys, signatures through cryptography)
+                          which phone a browser holds
   plans.py         the numbers behind plans and doors, their ranges and fixed words  §2
   usage.py         counting the tokens a person's agents use, for their plan   §2
   server.py        web server (loopback only unless hosted)

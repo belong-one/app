@@ -50,7 +50,7 @@ Both people must say yes before they are introduced.
 ### Accounts and doors (`belong/doors.py`, `belong/clients.py`)
 
 Nobody needs an ID check to use Belong, dating included. Every new account is opened through one **door**
-(`schema.SIGN_UP_DOORS`), whichever app or AI the person comes from, on Belong's own pages: a weak gate whose key
+(`schema.SIGN_UP_DOORS`), whichever app or AI the person comes from, on Belong's own pages after **Continue with Google**: a weak gate whose key
 bounds how many accounts one actor can make. The door is kept on the account (`Person.door`, on the account's record,
 which the board keeps with each listing and the Warden's entry check reads), and never shown to anyone, never on a
 listing, never in an output or a request to the Matchmaker AI. The Matchmaker can read it on the board, as it can every
@@ -80,9 +80,10 @@ A person can add Belong to their own AI as a connector (MCP, `https://NAME/mcp`)
 authorization server, one issuer per name the server answers to (`BELONG_HOSTS`; plain http only on this computer):
 protected resource and authorization server metadata, client metadata documents (fetched under `cimd.py`'s rules: https,
 a public address, no redirects, 8 KB, 2 seconds) or stateless dynamic registrations, PKCE with S256 only, exact sign-in
-addresses, `iss` on every return. The AI sends the person to Belong's page (`/oauth/authorize`): they sign in with a
-passkey or this browser's session, or sign up (first name, birthday, gender, username, and a compute puzzle solved in the
-browser, or with `BELONG_VERIFY=on` a phone number confirmed once by a code instead; accounts opened there have caps of their own, `ai_accounts_per_hour`, `ai_accounts_max`), see what the AI may
+addresses, `iss` on every return. The AI sends the person to Belong's page (`/oauth/authorize`): they sign in with
+Google or this browser's session, or sign up with
+**Continue with Google**, then first name, birthday, gender, username, and a compute puzzle solved in the
+browser (or with `BELONG_VERIFY=on` a phone number confirmed once by a code instead; accounts opened there have caps of their own, `ai_accounts_per_hour`, `ai_accounts_max`), see what the AI may
 do, and press Connect. Codes last 60 seconds, once; access tokens 15 minutes, never stored, checked against the
 connection and address on every call; renewal tokens kept only as hashes, rotated on every use, any reuse disconnects;
 a connection ends after 90 days unused or a year. A connection is **known** (`clients.KNOWN_AIS`, from each company's
@@ -182,16 +183,21 @@ model calls cost money. Free's allowance keeps everyday use free.
 synthetic people, matched by the Matchmaker AI through the same Warden checks as the demo (each person's own agent is OpenAI's model when the server has
 `OPENAI_API_KEY`, else the rules: TRUST.md #132); simulation runs and tests keep theirs in memory (the two-phone demo is retired).
 People sign up on the website's Sign in page (belong.one/signin.html, which calls the account site's `/auth/...`
-routes from its exact origin) or on the sign-in page their own AI opens: an **email address and a password** (typed
-twice; the address is the account's sign-in name, never confirmed, shown only on its own account page), first name,
-username, birthday (18+) and gender, and a compute puzzle solved in the browser (with `BELONG_VERIFY=on`, a phone number
-confirmed once by a code instead), or **Continue with Google** (OpenID Connect with PKCE, state and nonce; only a keyed
-hash of Google's id is kept). They sign in later with their email and password (after a small puzzle: "Confirm you're a
-person"), Google or a passkey (relying party belong.one, so the website and the app share it). A password is kept only
-as scrypt over HMAC-SHA256 with the account key; wrong tries are capped per address and connection, and every wrong
-answer reads the same. There is no reset or confirmation by email. The account page (`/` on the account site) shows the
-account's name, username, sign-in email, password, passkeys, connected AIs, plan and badges, and changes them; logging
-out never deletes an account. Belong staff are accounts marked on the server alone (`python3 -m belong staff`). The
+routes from its exact origin) or on the sign-in page their own AI opens, with **Continue with Google** alone (OpenID
+Connect with PKCE, state and nonce; only a keyed hash of Google's id is kept, and Google's verified address becomes the
+sign-in name unless another account has it), then first name, username, birthday (18+) and gender, and a compute
+puzzle solved in the browser (with `BELONG_VERIFY=on`, a phone number confirmed once by a code instead). An email
+address and a password open no account (`server.auth_signup` refuses anything without a pending Google sign-in), and
+without Google configured the pages say signing in isn't available. They sign in later with **Continue with Google**
+alone: Belong takes and keeps no password and no passkey, the old email-and-password and passkey routes answer a plain
+"not found", and the sign-up's puzzle and text code are handed out only to a browser back from Google with its sign-up
+pending (`server.GOOGLE_FIRST`). Google sign-ins started are capped per connection (`signin.SigninLimits`). A database
+from before has its passkeys table dropped (`accounts.RETIRED_TABLES`) and its password hashes emptied when the store
+opens; the columns stay, empty and unread. There is no reset or confirmation by email. The account page (`/` on the
+account site) shows the account's name, username, sign-in email, whether Google signs it in, connected AIs, plan and
+badges, and changes them; logging
+out never deletes an account Google signs in to (one from before that Google doesn't sign in to goes once its last
+session ends, and its own session may delete it without signing in again). Belong staff are accounts marked on the server alone (`python3 -m belong staff`). The
 phone-label sessions below are the demo's.
 
 `python3 -m belong serve` keeps **accounts** between restarts in one SQLite database (`BELONG_DB`, else
@@ -212,7 +218,7 @@ A sign-up signs that **browser** in: a random token in an HttpOnly, SameSite=Str
 and c1, c2, ... for accounts opened on an AI's sign-in page; `__Host-` and Secure over https), of which only the SHA-256 is kept, for
 30 days from the last visit and at most 180 days (admin numbers `session_days`, `session_max_days`). Log out ends that
 session, "Log out of every device" all of them (and disconnects the account's AIs), and an account nobody can sign back
-into (no session, passkey, password, Google or live connection of an AI; an address kept from the retired message channel is none) is deleted. Delete account removes the account, its sessions and passkeys, and withdraws every
+into (no session, Google or live connection of an AI; an address kept from the retired message channel is none, nor a password or passkey from before) is deleted. Delete account removes the account, its sessions and anything left from before, and withdraws every
 listing through the Warden. A phone link is never a key: the web app acts only on the signed-in account's own slot, no server reply carries a
 presenter's view (the session's own `DemoSession.presenter_view` filters one browser's view, for tests and the probe).
 Only Belong's own
@@ -220,28 +226,15 @@ pages may act (host allowlist `BELONG_HOSTS`, Sec-Fetch-Site or Origin checked),
 in all (`accounts_per_hour`, `accounts_max`) and per connection. Without a store (tests) the
 demo keeps phones A and B in memory as before. TRUST.md #75 to #83.
 
-### Passkeys (`belong/passkeys.py`)
+### Signing in is Google only
 
-A signed-in account adds **passkeys** (WebAuthn) in Settings, and any browser signs in to it with one on phone A or B
-(`/api/passkey/...`: `register`, `signin` and `confirm`, each `options` then `finish`, plus `rename` and `remove`).
-Belong asks for no attestation and keeps only the credential id, the public key (normalized), its key type and
-algorithm (ES256, RS256, EdDSA), the counter, the days it was added and last used, and the person's own name for it;
-the passkey's user name is "Belong account". User verification is required. The site's address (rpId) is the allowed
-name the request came to, never an IP address, over https or at localhost. Challenges (`accounts.Challenges`) are in
-memory, one-time, two minutes, bound to the browser (before sign-in) or the session, at most 1,000 at once. A sign-in
-uses the stored algorithm, needs the user handle, and its counter must move forward (a compare-and-set in the store).
-Once an account has a passkey, adding another, removing one or deleting the account needs a fresh confirmation with
-one (five minutes, that session only), and each change is written in the main chat. Answers are read by a strict CBOR
-decoder in plain Python; signatures are verified with the `cryptography` package, imported only when needed, and
-without it the passkey endpoints answer 503. TRUST.md #79.
+There are no passkeys and no passwords: signing in is Continue with Google (TRUST.md #79, #123 to #125). Every
+`/auth/passkey/`, `/me/passkey/`, `/auth/signin` and `/me/password` route answers a plain 404, signed in or not.
 
-**On the phone** (the web app, `belong/web/app.js`, and the website's account page). With kept accounts a phone's state carries `signin` (whether passkeys work
-on this server and address, and on an account's phone its own passkeys and whether it just confirmed). A browser that
-signed up stays signed in after a reload or a restart. The sign-in screen offers "Sign in with a passkey" above
-"Create your account"; Settings lists the account's passkeys (name, added, last used; rename, remove, add), "Log out
-of every device" and Delete account, each with its consequences said first, and where passkeys can't work it says why
-(no `cryptography` package, or not https or localhost). Steps that need the passkey again start with a confirmation.
-Log out says first when it would delete the account (no passkey, no password or Google). Without kept accounts (tests)
+**On the phone** (the web app, `belong/web/app.js`, and the website's account page). With kept accounts a phone's state carries `signin` (only whether the
+numbers it takes are made up). A browser that signed up stays signed in after a reload or a restart. The sign-in
+screen offers Continue with Google; Settings offers "Log out of every device" and Delete account, each with its
+consequences said first. Without kept accounts (tests)
 none of this shows and Log out only leaves the phone. On the VM the database is
 `/var/lib/belong/belong.db` and its key is in the root-only `/etc/belong/env`, made once by `deploy/setup.sh`; a local
 server keeps its own throwaway `out/belong.db`.
@@ -262,9 +255,7 @@ a listing, the board, a receipt, the presenter's log or anything sent to an agen
 Settings shows it with "Change": at most one change every 30 days (the first pick isn't one); the old name is held
 back 30 days for that account alone to take back (a take-back isn't a change), and a deleted account's for nobody, as
 keyed hashes (`username_holds`). A change is written in the main chat. A kept account made before usernames opens on
-"Choose your username" each time until it saves one. Signing in can name the username ("Use your username"): the
-passkey options are the same as without it (no credential hint), and only a passkey of that account signs in; never a
-password. Store-less sessions (tests) check a username and keep none. Simulated people have
+"Choose your username" each time until it saves one. A username never signs anyone in: signing in is Google only. Store-less sessions (tests) check a username and keep none. Simulated people have
 none. TRUST.md #98, #99, #101, #102.
 
 ### Words that aren't allowed (`belong/banned.py`)
@@ -304,9 +295,8 @@ by the Warden in its batches (`Warden.held_changed`, one `held_changed` receipt 
 
 **The badge dashboard** (`/badges` on the account site with `GET`/`POST /me/badges`; `belong/web/badges.html` and `badges.js`; `DemoSession.badge_dashboard`, `badge_issue`;
 the account page's "Issue badges" opens it): for one of the browser's own signed-in accounts, which must be Verified
-(on Monthly while the ID check is off) and reachable by a passkey, a password, Google or an address confirmed while the message channel ran
-(`badge_issuer`; else it says what to do first), and which can't take off its last one while it issues a live badge
-(`badges_keep_reach`). Create badges (name, issuer name, description,
+(on Monthly while the ID check is off) and signs in with Google
+(`badge_issuer`, `ISSUER_REACH`; else it says what to do first). Create badges (name, issuer name, description,
 an optional end day), edit their wording (pausing every holding until its holder keeps it, at most 3 edits a month), end
 one, and per badge make invites (a label of the issuer's own, single use or a use limit or neither, an optional expiry
 day), switch them off and on, replace their code, and remove whoever holds the badge through one. A new code is in the
@@ -337,7 +327,7 @@ unchanged; `sim.run` seeds the same). Its one invite gets a new code each time a
 ### The web app (app.belong.one; `belong/web/app.html`, `server.py`'s `/me/phone` and `/me/do`)
 
 Signed in, app.belong.one/ is the web app; the account page is the website's (belong.one/account.html, the menus' Account item), its data from the app. Sign-in
-(belong.one/signin.html, Google, a passkey) lands on `/`. It runs on the real accounts' session only (real time:
+(belong.one/signin.html, Continue with Google) lands on `/`. It runs on the real accounts' session only (real time:
 TRUST.md #131) and does exactly what a person's own phone can, for their own account (TRUST.md #134):
 
 - **Reads** `GET /me/phone[?light=1]`: the account's own `phone_state`, without `holder`, through
@@ -1387,7 +1377,7 @@ name, kinds and a fixed severity; an answers request kept is always a finding; `
   action (`server.ACTIONS`, slot from the token) or one of the few methods only an AI needs (`ai_save_listing`,
   `ai_request_shown`). `tools/list` lists only what the connection's scopes allow; another tool answers `403`
   `insufficient_scope`. Not offered: Your info, the main agent, suggestions and opportunities, badges, username, sign-in email,
-  passkeys, log out, delete, Connected AIs, plans and the ID check: no tool reaches payments.py or Stripe, so paying
+  log out, delete, Connected AIs, plans and the ID check: no tool reaches payments.py or Stripe, so paying
   and getting verified stay on the person's own phone (TRUST.md #108, #120). `start_matching` follows the phone's button
   (`agent.ready`, defined by `agent.still_needs`): a draft that isn't ready is refused naming what it still needs
   (`schema.START_NEEDS`'s fixed phrases, `schema.NEED_ANSWERS` while the AI's own save still has questions in

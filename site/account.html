@@ -17,7 +17,7 @@
      account's real data from the app (APP's GET /me/state and POST /me/..., this site's exact origin only). A list of its parts on the left (a row of links across the top on phones) and each part as a card:
      the account itself, the AIs connected to it, the plan and issuing badges. Each row is a label, what
      it holds and one quiet action; a change opens in place. Removing, disconnecting, leaving, logging out everywhere and
-     deleting ask first. The one coral button is the plan's (or, for an account with no password yet, Add a password).
+     deleting ask first. The one coral button is the plan's.
      Its script is _account-script.html, inline. The website can't send a no-framing header, so the page shows nothing and does nothing
      inside a frame: it stays hidden until its script has seen it is the top window (.account.ready). */
   body { display: flex; flex-direction: column; min-height: 100svh; }
@@ -73,12 +73,6 @@
   .use .top span { color: var(--text-secondary); }
   .meter { height: 8px; border-radius: var(--radius-pill); background: var(--surface-sunken); overflow: hidden; }
   .meter i { display: block; height: 100%; width: 0; background: var(--accent-ai); border-radius: inherit; }
-  .addpw-inline { padding: var(--space-3) 0 var(--space-4); border-bottom: 1px solid var(--border-subtle); }
-  .addpw-inline form { display: grid; gap: var(--space-3); max-width: 420px; }
-  .addpw-actions { display: flex; gap: var(--space-2); }
-  .text-link { all: unset; cursor: pointer; font: var(--text-label); font-weight: 600; color: var(--text-accent); justify-self: end; }
-  .text-link:hover { text-decoration: underline; }
-  .text-link:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
   .err { font: var(--text-body-s); color: var(--text-error); margin: var(--space-3) 0 0; }
   dialog { border: 1px solid var(--border-default); border-radius: var(--radius-md); padding: var(--space-6);
     max-width: min(420px, calc(100vw - 2 * var(--page-margin))); box-shadow: var(--shadow-lg); color: var(--text-primary);
@@ -134,29 +128,8 @@
           <div class="row" data-edit="name"><span class="k">Name</span><span class="v" id="v-name"></span><button type="button" class="icon" aria-label="Change name"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4z"/><path d="M13.5 6.5l4 4"/></svg></button></div>
           <div class="row" data-edit="username"><span class="k">Username</span><span class="v" id="v-username"></span><button type="button" class="icon" aria-label="Change username"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4z"/><path d="M13.5 6.5l4 4"/></svg></button></div>
           <div class="row"><span class="k">Email address</span><span class="v" id="v-email"></span><span></span></div>
-          <div class="row" data-edit="password" id="pw-row"><span class="k">Password</span><span class="v" id="v-password"></span><button type="button" class="icon" id="pw-change" aria-label="Change password"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4z"/><path d="M13.5 6.5l4 4"/></svg></button><button type="button" class="text-link" id="addpw-open" hidden>Add</button></div>
-          <div class="addpw-inline" id="addpw" hidden>
-            <form id="addpw-form" novalidate>
-              <div id="addpw-email-row"><label class="field-label" for="addpw-email">Email address</label>
-                <input class="input" id="addpw-email" type="email" autocomplete="username"></div>
-              <div><label class="field-label" for="addpw-new">Password</label>
-                <input class="input" id="addpw-new" type="password" autocomplete="new-password"></div>
-              <div><label class="field-label" for="addpw-again">Confirm password</label>
-                <input class="input" id="addpw-again" type="password" autocomplete="new-password"></div>
-              <div class="addpw-actions"><button class="btn secondary sm" type="submit" id="addpw-save">Add password</button>
-                <button class="btn ghost sm" type="button" id="addpw-cancel">Cancel</button></div>
-              <p class="err" id="addpw-err" role="alert" hidden></p>
-            </form>
-          </div>
           <div class="row" id="google-row" hidden><span class="k">Google</span><span class="v">Signs you in</span><span></span></div>
           <p class="err" id="details-err" role="alert" hidden></p>
-
-          <div id="passkeys-part" hidden>
-            <h3>Passkeys</h3>
-            <div id="passkeys"></div>
-            <p class="empty" id="passkeys-empty" hidden>No passkeys.</p>
-            <button type="button" class="btn secondary sm more" id="passkey-add">Add a passkey</button>
-          </div>
 
           <div class="out">
             <div class="row"><span class="k">Log out</span><button type="button" class="btn secondary sm" id="logout">Log out</button></div>

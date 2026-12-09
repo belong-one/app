@@ -20,15 +20,13 @@ the files 0600):
              Its username (usernames.py) as typed, and its case fold as the unique key; read only for the account's own
              phone. How it was verified (the ID check, or by Belong staff) and Belong staff's own daily allowance for
              it, if any, are columns of their own that a save from a phone never writes. So are how it signs in
-             (signin.py): its password only as a keyed scrypt hash and the day it was set, its sign-in email address
-             as typed (shown only on its own account page) and as a keyed hash to look it up by, the Google account
-             that signs it in only as a keyed hash of Google's id, and whether it is Belong staff (set only on the
-             server, by python3 -m belong staff).
+             (signin.py): the Google account that signs it in only as a keyed hash of Google's id, Google's verified
+             email address as given (shown only on its own account page) and as a keyed hash to look it up by, and
+             whether it is Belong staff (set only on the server, by python3 -m belong staff). No password and no
+             passkey: signing in is Google only (the old password columns are kept empty, the passkeys table dropped).
   username_holds
              names held back after a change or a deleted account, only as keyed hashes (never the name in clear), and
              who may take each back (a keyed hash of the account), until a day.
-  passkeys   only what checking a passkey needs: its id, public key, algorithm, counter, dates, and the person's own
-             name for it. Never anything about the device.
   badges, badge_invites, badge_holdings, badge_notices
              private badges (badges.py, which manages them): issuers, invite codes and holders only as keyed hashes.
   public_badges, public_badge_asks
@@ -100,15 +98,13 @@ messages and chat links with it), overwritten on disk like the rest.
 
 Deleted rows are overwritten on disk (secure_delete) and the write-ahead log is emptied after every delete. A save
 only ever updates a row that is there, so a late save can't bring a deleted account back. An account nobody can sign
-back into (no password, no Google, no live session, no passkey, no live connection of an AI; an address confirmed
-while the message channel ran is no way in now)
+back into (no Google, no live session, no live connection of an AI; a password or passkey from before signing in
+became Google only, and an address confirmed while the message channel ran, are no way in now)
 is deleted (orphans); one
 left so by a token event (a connection revoked, reused or run out) only after GRACE_DAYS, never at once, so nobody
 holding an old token can delete an account.
 
-Also here, as plain functions over plain data: the strict cookie reader, the cookie names, the one-time passkey
-challenges and fresh passkey confirmations (Challenges: in memory only, never on disk; passkeys.py checks the answers),
-the in-memory caps on new accounts (Limits: the connection's address only in memory, for an hour, never stored), and resolve_phone, which decides
+Also here, as plain functions over plain data: the strict cookie reader, the cookie names, the in-memory caps on new accounts (Limits: the connection's address only in memory, for an hour, never stored), and resolve_phone, which decides
 from a browser's cookies alone which phone a label is: an account's (its session cookie), the title screen, a
 simulated person this browser took over, or none at all. A phone link alone is never a key.
 
@@ -154,7 +150,7 @@ FRONTS = ("app", "channel", "ai")  # where an account was opened: the app, the m
 # A connection of an AI (oauth_grants) stops after this many days without use, and this many after it was made.
 GRANT_IDLE_DAYS = 90
 GRANT_MAX_DAYS = 365
-# An account a token event left with no way back in (no session, passkey, password, Google or live connection) is deleted
+# An account a token event left with no way back in (no session, Google or live connection) is deleted
 # this many days later if it is still so.
 GRACE_DAYS = 30
 
@@ -208,18 +204,6 @@ CREATE TABLE IF NOT EXISTS sessions (
   last_seen_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS sessions_account ON sessions(account_id);
-CREATE TABLE IF NOT EXISTS passkeys (
-  credential_id TEXT PRIMARY KEY,
-  account_id    TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
-  public_key    BLOB NOT NULL,
-  kty           INTEGER NOT NULL,
-  alg           INTEGER NOT NULL,
-  sign_count    INTEGER NOT NULL,
-  label         TEXT NOT NULL,
-  created_on    TEXT NOT NULL,
-  last_used_on  TEXT
-);
-CREATE INDEX IF NOT EXISTS passkeys_account ON passkeys(account_id);
 CREATE TABLE IF NOT EXISTS badges (
   number       INTEGER PRIMARY KEY,
   issuer_key   TEXT,
@@ -607,7 +591,8 @@ PUBLIC_STEPS = (("public_badges", (("setup", "TEXT"), ("setup_tries", "INTEGER N
                                        ("proven_together", "INTEGER NOT NULL DEFAULT 0"), ("code_salt", "TEXT"),
                                        ("place_country", "TEXT"), ("place_region", "TEXT"), ("place_at", "TEXT"),
                                        ("place_moves", "TEXT"), ("again_part", "TEXT"), ("active", "INTEGER"))))
-RETIRED_TABLES = ("public_badge_quota",)
+# Tables nothing reads any more, dropped: passkeys since signing in became Google only (TRUST.md #79).
+RETIRED_TABLES = ("public_badge_quota", "passkeys")
 # Version 8: the country of the identity document that verified an account (id_country), an ISO 3166-1 alpha-2 code and
 # nothing else, kept only while the account is verified by the ID check, and on a payments row only while its other
 # derived facts are (payments.document_country). Never one of FACTS and never in what get() returns: read only through
@@ -616,7 +601,8 @@ COUNTRY = re.compile(r"[A-Z]{2}")
 # Version 6 gave the message channel's columns (the channel is retired; what they hold is kept) and its way in their own names, keeping what they hold:
 # old name -> new name, and the front of an account opened through it -> "channel".
 RENAMED = (("email", "channel_address"), ("email_on", "channel_on"), ("email_updates", "channel_updates"))
-# The sign-in columns (version 5; signin.py has the rules): never in FACTS, so a save from a phone or the account page
+# The sign-in columns (version 5; signin.py has the rules; password_hash and password_on are left empty since signing in
+# became Google only): never in FACTS, so a save from a phone or the account page
 # never writes them, and never in what get() returns. Only the methods under "signing in" read or write them.
 SIGNIN_COLUMNS = ("password_hash", "password_on", "login_email", "login_key", "google_key", "staff")
 # Columns get() never returns: the sign-in columns, the identity document's country (read only through id_country) and
@@ -771,6 +757,10 @@ class AccountStore:
                              "place_moves=NULL WHERE state NOT IN ('proof', 'checking')")
             for table in RETIRED_TABLES:  # tables nothing reads any more: dropped (secure_delete overwrites them)
                 self._db.execute(f"DROP TABLE IF EXISTS {table}")
+            # Signing in is Google only: a password hash from before is never read again, so none is kept (the columns
+            # stay, empty, so the schema's numbering is unchanged).
+            self._db.execute("UPDATE accounts SET password_hash=NULL, password_on=NULL WHERE password_hash IS NOT NULL "
+                             "OR password_on IS NOT NULL")
             self._db.execute("UPDATE accounts SET verified_by='id_check' WHERE verified=1 AND verified_by IS NULL")
             self._db.execute("CREATE UNIQUE INDEX IF NOT EXISTS accounts_username ON accounts(username_key) "
                              "WHERE username_key IS NOT NULL")
@@ -832,7 +822,7 @@ class AccountStore:
                 return True
             keyed = self._db.execute(
                 "SELECT 1 FROM accounts WHERE door_key IS NOT NULL OR id_key IS NOT NULL OR login_key IS NOT NULL "
-                "OR google_key IS NOT NULL OR password_hash IS NOT NULL UNION ALL "
+                "OR google_key IS NOT NULL UNION ALL "
                 "SELECT 1 FROM badges WHERE issuer_key IS NOT NULL UNION ALL SELECT 1 FROM badge_invites UNION ALL "
                 "SELECT 1 FROM badge_holdings UNION ALL SELECT 1 FROM badge_notices UNION ALL "
                 "SELECT 1 FROM public_badge_asks UNION ALL "
@@ -1098,7 +1088,7 @@ class AccountStore:
                 (*args, _day(now), int(by_id_check), int(by_id_check), account_id))
 
     def delete(self, account_id: str, now=None, hold_days: int = 30) -> bool:
-        """The account, its sessions, passkeys and payment rows, gone (overwritten on disk), and the write-ahead log
+        """The account, its sessions and payment rows, gone (overwritten on disk), and the write-ahead log
         emptied. In the same transaction: its username held back for hold_days, for nobody (only as a keyed hash); the
         identity document that verified it held for hold_days too (id_holds: its keyed hash and a day), so it can't
         verify a new account straight away; and what Stripe is still owed for it queued in stripe_due (only a Stripe
@@ -1865,22 +1855,21 @@ class AccountStore:
                                     (account_id, *self._grant_cutoffs(now), *args)).fetchone()[0]
 
     def reachable(self, account_id: str, now, days: int, max_days: int, hosts=None) -> bool:
-        """Can anyone ever sign back in to this account: a password, Google, a live session, a passkey, or a live
-        connection of an AI (with hosts: made at an address this server still answers to)? An address confirmed while
-        the message channel ran is kept but signs nobody in, so it never counts."""
+        """Can anyone ever sign back in to this account: Google, a live session, or a live connection of an AI (with
+        hosts: made at an address this server still answers to)? A password or a passkey from before sign-in became
+        Google only, and an address confirmed while the message channel ran, sign nobody in, so they never count."""
         row = self.get(account_id)
         if row is None:
             return False
-        return self._signs_in(account_id) or bool(self.passkeys_of(account_id)) or \
+        return self.signs_in(account_id) or \
             self.live_sessions(account_id, now, days, max_days) > 0 or self.live_grants(account_id, now, hosts) > 0
 
     def _unreachable_sql(self, now, days: int, max_days: int, hosts) -> tuple:
         seen_after, made_after = self._cutoffs(now, days, max_days)
         sql, args = self._grant_live_sql(hosts)
-        return ("password_hash IS NULL AND google_key IS NULL "
+        return ("google_key IS NULL "
                 "AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.account_id=a.id AND s.last_seen_at>? AND "
                 "s.created_at>?) "
-                "AND NOT EXISTS (SELECT 1 FROM passkeys p WHERE p.account_id=a.id) "
                 f"AND NOT EXISTS (SELECT 1 FROM oauth_grants g WHERE g.account_id=a.id AND {sql})",
                 (seen_after, made_after, *self._grant_cutoffs(now), *args))
 
@@ -1896,7 +1885,7 @@ class AccountStore:
 
     def purge(self, now, days: int, max_days: int, hosts=None) -> list:
         """Expired sessions and connections deleted; returns the accounts nobody can ever sign back into (no live
-        session, no passkey, no password or Google, no live connection of an AI), for the caller to delete through the
+        session, no Google, no live connection of an AI), for the caller to delete through the
         same path as Delete account. An account whose last connection just ran out starts the GRACE_DAYS clock rather
         than going at once; one on the clock goes once it has run, or comes off it if it became reachable again. The
         clause on live connections is in this SQL itself, so nothing here can delete an account one still holds."""
@@ -1922,12 +1911,13 @@ class AccountStore:
             self._checkpoint()
         return [r["id"] for r in rows]
 
-    # -- signing in with a password or Google (signin.py has the rules; version 5's columns) --------------------------
+    # -- signing in with Google (signin.py has the rules; version 5's columns) ------------------------------------
 
-    def _signs_in(self, account_id: str) -> bool:
+    def signs_in(self, account_id: str) -> bool:
+        """Does Google sign anyone in to this account (the one way back in besides a live session or connection)?"""
         with self._lock:
-            row = self._db.execute("SELECT password_hash, google_key FROM accounts WHERE id=?", (account_id,)).fetchone()
-        return row is not None and (row["password_hash"] is not None or row["google_key"] is not None)
+            row = self._db.execute("SELECT google_key FROM accounts WHERE id=?", (account_id,)).fetchone()
+        return row is not None and row["google_key"] is not None
 
     def find_by_login_key(self, key_hash) -> str | None:
         """The account that signs in with the address this keyed hash is of (signin.login_key), or None."""
@@ -1954,18 +1944,6 @@ class AccountStore:
             raise StoreError("That email can't be used for a new account.")
         return cur.rowcount == 1
 
-    def set_password(self, account_id: str, stored: str, now) -> bool:
-        """The account's password hash (signin.hash_password) and the day it was set."""
-        return self._write("UPDATE accounts SET password_hash=?, password_on=? WHERE id=?",
-                           (stored, _day(now), account_id)).rowcount == 1
-
-    def password_hash_of(self, account_id) -> str | None:
-        if not isinstance(account_id, str):
-            return None
-        with self._lock:
-            row = self._db.execute("SELECT password_hash FROM accounts WHERE id=?", (account_id,)).fetchone()
-        return row["password_hash"] if row else None
-
     def set_google(self, account_id: str, key_hash) -> bool:
         """The keyed hash of the Google account that signs in to this account (None: none). StoreError if another
         account has it."""
@@ -1976,24 +1954,21 @@ class AccountStore:
         return cur.rowcount == 1
 
     def login_facts(self, account_id) -> dict | None:
-        """What the account's own page shows of how it signs in: its sign-in address, whether it has a password (and
-        the day it was set) and whether Google signs it in. Never the hashes."""
+        """What the account's own page shows of how it signs in: its sign-in address (Google's, as Google gave it) and
+        whether Google signs it in. Never the hashes."""
         if not isinstance(account_id, str):
             return None
         with self._lock:
-            row = self._db.execute("SELECT login_email, password_hash, password_on, google_key FROM accounts WHERE id=?",
-                                   (account_id,)).fetchone()
+            row = self._db.execute("SELECT login_email, google_key FROM accounts WHERE id=?", (account_id,)).fetchone()
         if row is None:
             return None
-        return {"login_email": row["login_email"], "password_set": row["password_hash"] is not None,
-                "password_on": row["password_on"], "google": row["google_key"] is not None}
+        return {"login_email": row["login_email"], "google": row["google_key"] is not None}
 
     def no_way_in(self) -> int:
-        """How many accounts have no password and no Google (count only): they come back through an old session, a
-        passkey or an AI's connection, and are then asked to add a password."""
+        """How many accounts Google doesn't sign in to (count only): they come back only through a session still live
+        (or an AI's connection), and are deleted once nothing is left (purge)."""
         with self._lock:
-            return self._db.execute("SELECT COUNT(*) FROM accounts WHERE password_hash IS NULL AND google_key IS NULL"
-                                    ).fetchone()[0]
+            return self._db.execute("SELECT COUNT(*) FROM accounts WHERE google_key IS NULL").fetchone()[0]
 
     # -- Belong staff: set only on the server (python3 -m belong staff), read on every staff request ---------------
 
@@ -2022,59 +1997,6 @@ class AccountStore:
         with self._lock:
             row = self._db.execute("SELECT created_at FROM sessions WHERE token_hash=?", (token_hash(token),)).fetchone()
         return row["created_at"] if row else None
-
-    def end_others(self, account_id: str, keep_token) -> int:
-        """Every session of the account but this one ended (a password change)."""
-        return self._write("DELETE FROM sessions WHERE account_id=? AND token_hash<>?",
-                           (account_id, token_hash(keep_token or ""))).rowcount
-
-    # -- passkeys (checked by passkeys.py; kept here) -------------------------------------------------------------
-
-    def add_passkey(self, account_id: str, credential_id: str, public_key: bytes, kty: int, alg: int, sign_count: int,
-                    label: str, now) -> None:
-        try:
-            self._write("INSERT INTO passkeys(credential_id, account_id, public_key, kty, alg, sign_count, label, "
-                        "created_on) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                        (credential_id, account_id, public_key, int(kty), int(alg), int(sign_count),
-                         str(label)[:40] or "Passkey", _day(now)))
-        except sqlite3.IntegrityError:
-            raise StoreError("That passkey can't be added.")
-        self._write("UPDATE accounts SET unreachable_since=NULL WHERE id=?", (account_id,))
-
-    def passkey(self, credential_id) -> dict | None:
-        if not isinstance(credential_id, str):
-            return None
-        with self._lock:
-            row = self._db.execute("SELECT * FROM passkeys WHERE credential_id=?", (credential_id,)).fetchone()
-        return dict(row) if row else None
-
-    def passkeys_of(self, account_id: str) -> list:
-        with self._lock:
-            return [dict(r) for r in self._db.execute(
-                "SELECT credential_id, label, alg, created_on, last_used_on FROM passkeys WHERE account_id=? "
-                "ORDER BY created_on, credential_id", (account_id,))]
-
-    def remove_passkey(self, account_id: str, credential_id: str) -> bool:
-        with self._lock:
-            cur = self._write("DELETE FROM passkeys WHERE account_id=? AND credential_id=?", (account_id, credential_id))
-            self._checkpoint()
-        return cur.rowcount == 1
-
-    def rename_passkey(self, account_id: str, credential_id: str, label: str) -> bool:
-        """The person's own name for one of their passkeys (only theirs: the account is part of the match)."""
-        cur = self._write("UPDATE passkeys SET label=? WHERE account_id=? AND credential_id=?",
-                          (str(label)[:40] or "Passkey", account_id, credential_id))
-        return cur.rowcount == 1
-
-    def bump_counter(self, credential_id: str, new: int, now) -> bool:
-        """A sign-in's counter, written only if it still moves forward from what is stored (or stays 0 for a passkey
-        that never counts): a compare-and-set, so of two sign-ins with the same counter (a copied passkey, used at the
-        same moment) only one wins. Whether this one did."""
-        if not isinstance(new, int) or isinstance(new, bool) or not 0 <= new < 2 ** 32:
-            return False
-        cur = self._write("UPDATE passkeys SET sign_count=?, last_used_on=? WHERE credential_id=? AND "
-                          "(sign_count < ? OR (sign_count = 0 AND ? = 0))", (new, _day(now), credential_id, new, new))
-        return cur.rowcount == 1
 
     # -- the person's own AIs (oauth.py checks every request; kept here) ---------------------------------------------
 
@@ -2183,153 +2105,6 @@ class AccountStore:
                                     (account_id,)).fetchall()
         return [self._grant_row(r) for r in rows]
 
-
-
-# -- passkey challenges and confirmations (in memory, never on disk) -------------------------------------------------
-
-@dataclass(frozen=True)
-class Challenge:
-    """One outstanding passkey challenge: what it is for (kind: register, signin or confirm), who it is bound to (a
-    hash of the browser's cookie before sign-in, or of the session's token), the site's address and origin it was
-    given for, the algorithms offered, and the account (for register and confirm)."""
-    challenge: bytes
-    kind: str
-    binding: str
-    rp_id: str
-    origin: str
-    offered: tuple
-    account_id: str | None
-    expires: float
-
-
-class Challenges:
-    """One-time passkey challenges, in memory only: 32 random bytes each, for LIFETIME seconds, bound to one browser or
-    session and one kind, at most one outstanding per binding and kind (a new one replaces it). At CAP outstanding,
-    new ones are refused, never old ones dropped. An answer names its challenge (in its client data); the challenge is
-    looked up by a hash of its bytes, taken out before anything else is checked, pass or fail, so it can be answered
-    once at most, and counts only if it is still live and was given to this binding for this kind. Also the sessions
-    that just confirmed it's them with a passkey, for CONFIRMED_FOR seconds (adding a second passkey, removing one,
-    deleting the account)."""
-
-    LIFETIME = 120
-    CAP = 1000
-    CONFIRMED_FOR = 300
-    KINDS = ("register", "signin", "confirm")
-
-    def __init__(self, clock=time.monotonic):
-        self._clock = clock
-        self._lock = threading.Lock()
-        self._open: dict = {}  # sha256(challenge) -> Challenge
-        self._latest: dict = {}  # (kind, binding) -> sha256(challenge): one outstanding each
-        self._confirmed: dict = {}  # session token hash -> (account id, until)
-
-    @staticmethod
-    def _key(challenge: bytes) -> bytes:
-        return hashlib.sha256(challenge).digest()
-
-    def _drop(self, key) -> None:
-        c = self._open.pop(key, None)
-        if c is not None and self._latest.get((c.kind, c.binding)) == key:
-            del self._latest[(c.kind, c.binding)]
-
-    def _trim(self, now: float) -> None:
-        for key in [k for k, c in self._open.items() if not self._live(c, now)]:
-            self._drop(key)
-        for key in [k for k, (_, until) in self._confirmed.items() if until <= now]:
-            del self._confirmed[key]
-
-    @staticmethod
-    def _live(c: Challenge, now: float) -> bool:
-        return now < c.expires
-
-    @staticmethod
-    def _bound(c: Challenge, kind: str, binding: str) -> bool:
-        return c.kind == kind and hmac.compare_digest(c.binding, binding)
-
-    def _take(self, key):
-        c = self._open.get(key)
-        self._drop(key)
-        return c
-
-    def issue(self, kind: str, binding: str, rp_id: str, origin: str, offered=(), account_id=None):
-        """A new challenge (the Challenge) or None at the cap."""
-        if kind not in self.KINDS or not isinstance(binding, str) or not binding:
-            return None
-        with self._lock:
-            now = self._clock()
-            self._trim(now)
-            old = self._latest.get((kind, binding))
-            if old is not None:
-                self._drop(old)
-            if len(self._open) >= self.CAP:
-                return None
-            c = Challenge(secrets.token_bytes(32), kind, binding, rp_id, origin, tuple(offered), account_id,
-                          now + self.LIFETIME)
-            key = self._key(c.challenge)
-            self._open[key] = c
-            self._latest[(kind, binding)] = key
-            return c
-
-    def pop(self, challenge, kind: str, binding: str):
-        """The challenge an answer names (its raw bytes), taken out whatever happens next; returned only if it is still
-        live and was given to this binding for this kind, else None."""
-        if not isinstance(challenge, (bytes, bytearray)) or len(challenge) != 32 or not isinstance(binding, str):
-            return None
-        with self._lock:
-            c = self._take(self._key(bytes(challenge)))
-            if c is None or not self._live(c, self._clock()) or not self._bound(c, kind, binding):
-                return None
-            return c
-
-    def outstanding(self) -> int:
-        with self._lock:
-            self._trim(self._clock())
-            return len(self._open)
-
-    def confirm(self, token_hash: str, account_id: str) -> None:
-        with self._lock:
-            self._confirmed[token_hash] = (account_id, self._clock() + self.CONFIRMED_FOR)
-
-    def confirmed(self, token_hash: str, account_id: str) -> bool:
-        """Did this session confirm it's them with a passkey of this account in the last CONFIRMED_FOR seconds?"""
-        with self._lock:
-            held = self._confirmed.get(token_hash)
-            return held is not None and held[0] == account_id and self._clock() < held[1]
-
-    def forget(self, account_id: str = None, binding: str = None) -> None:
-        """Every challenge and confirmation of this account (deleted), or bound to this session or browser (ended)."""
-        with self._lock:
-            for key in [k for k, c in self._open.items()
-                        if (account_id is not None and c.account_id == account_id) or
-                        (binding is not None and c.binding == binding)]:
-                self._drop(key)
-            for key in [k for k, (a, _) in self._confirmed.items()
-                        if (account_id is not None and a == account_id) or (binding is not None and k == binding)]:
-                del self._confirmed[key]
-
-
-NO_ACCOUNT = "no-account"  # a username sign-in's challenge for a name no account has: no passkey's account is this
-
-
-def signin_challenge(challenges: Challenges, store, binding: str, rp_id: str, origin: str, offered,
-                     username=None, with_username: bool = False):
-    """A passkey sign-in's challenge (or None at the cap). With a username (with_username): the challenge remembers
-    which account it is for, or NO_ACCOUNT for a name no account has (the lookup runs whatever the name), so only a
-    passkey of that account can answer it. The options sent are the same either way (signin_options)."""
-    account = None
-    if with_username:
-        shaped = isinstance(username, str) and re.fullmatch(r"[A-Za-z0-9_]{3,20}", username) is not None
-        found = store.find_by_username(username.casefold() if shaped else "-")
-        account = found if found is not None else NO_ACCOUNT
-    return challenges.issue("signin", binding, rp_id, origin, offered, account)
-
-
-def signin_options(c: Challenge) -> dict:
-    """What a sign-in sends the browser: the challenge, the site and how long, and never a credential hint, so the
-    reply is the same for any username (or none) and says nothing about an account or its passkeys."""
-    import base64
-    return {"challenge": base64.urlsafe_b64encode(c.challenge).rstrip(b"=").decode(), "rpId": c.rp_id,
-            "userVerification": "required", "allowCredentials": [], "timeout": Challenges.LIFETIME * 1000}
 
 
 # -- caps on new accounts --------------------------------------------------------------------------------------------

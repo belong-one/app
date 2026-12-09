@@ -31,9 +31,6 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.11"  # the VM's (Debian 12); the nightly run adds 3.13
-      - name: The package passkeys use (Debian 12's version, the VM's)
-        # tests/test_passkeys.py asserts it is importable when CI is set, so the passkey tests never skip here.
-        run: python3 -m pip install "cryptography==38.0.4"
       - name: The quick set, share ${{ matrix.share }} of 6 (they fail on any leak)
         env:
           BELONG_QUICK: "1"
@@ -87,8 +84,6 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: ${{ matrix.python }}
-      - name: The package passkeys use (Debian 12's version on 3.11, the VM's)
-        run: python3 -m pip install "${{ matrix.python == '3.11' && 'cryptography==38.0.4' || 'cryptography' }}"
       - name: All tests (they fail on any leak)
         run: python3 -m unittest -v
       - name: 300-person simulation and leak audit with a stand-in Matchmaker AI (no network)

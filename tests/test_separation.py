@@ -133,7 +133,7 @@ class RealSession(unittest.TestCase):
         account = store.create({"first_name": "Ines", "age_band": "30-34", "gender": "woman", "door": "sms",
                                 "verified": False, "plan": "free", "settings": {}, "front": "app",
                                 "channel_address": "ines@example.org"}, "2026-11-01T00:00:00Z")
-        store.set_password(account, "scrypt$x", "2026-11-01T00:00:00Z")  # a way in: the old address alone isn't one now
+        store.set_google(account, "ab" * 32)  # a way in: the old address alone isn't one now
         s = DemoSession(people=0, real=True, verify=False, store=store, account_key=key)
         with s.lock:
             slot = s.seat(account)

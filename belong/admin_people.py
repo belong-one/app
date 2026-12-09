@@ -1,7 +1,7 @@
 """Belong staff's person tools (SPEC §2, "Plans and the admin panel"; TRUST.md #103 to #105 and #126).
 
 Belong staff are accounts marked as staff on the server alone (accounts.AccountStore.set_staff, only through
-python3 -m belong staff), signed in like any account (a password, Google or a passkey). Nobody marks themselves: no web
+python3 -m belong staff), signed in like any account (with Google). Nobody marks themselves: no web
 route, no setting and no field of any request writes the mark, and it is never shown to anyone. The staff page and its
 routes (server.py, /staff) answer only a live session of a staff account, read from the store on every request, made at
 most SESSION_MAX ago and, once it has used the tools, within SESSION_IDLE of its last use; anyone else gets exactly the

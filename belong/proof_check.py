@@ -107,8 +107,8 @@ says only whether a photo and text were sent and whether search was on, never wh
 a key of the session's own) of the proof and the research sent, so the audit can tell that only the applicant's own
 proof and that badge's own notes went into each check.
 
-The checker is opt-in: only with BELONG_PROOF_CHECK=ai and OPENAI_API_KEY set (checker_from_env). Otherwise (and in every
-test) there is no checker: nothing is granted, and the person's card says in fixed words that checking needs Belong's AI.
+The checker is on by default wherever OPENAI_API_KEY is set, unless BELONG_PROOF_CHECK=rules (or off) turns it off
+(checker_from_env). Without a key, turned off, and in every test (tests/__init__ forces the rules) there is no checker: nothing is granted, and the person's card says in fixed words that checking needs Belong's AI.
 Turned on, the proof a person sends (a photo of a document included, and for a code on a public profile its link and
 that page's text) goes to OpenAI for this check.
 
@@ -1137,10 +1137,9 @@ class OpenAIProofChecker:
 
 
 def checker_from_env():
-    """The proof checker the server runs, opt-in: OpenAI's model with web search only when BELONG_PROOF_CHECK=ai and
-    OPENAI_API_KEY is set (a key alone never turns it on, as the proof sent is a real person's); else None (nothing is
-    granted)."""
-    if os.environ.get("BELONG_PROOF_CHECK", "").strip().lower() != "ai":
+    """The proof checker the server runs, on by default: OpenAI's model with web search whenever OPENAI_API_KEY is set,
+    unless BELONG_PROOF_CHECK=rules (or off) turns it off; else None (nothing is granted, and no proof goes anywhere)."""
+    if os.environ.get("BELONG_PROOF_CHECK", "").strip().lower() in ("rules", "off"):
         return None
     try:
         return OpenAIProofChecker()

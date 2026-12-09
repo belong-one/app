@@ -265,6 +265,35 @@ class Sessions(Site):
         self.assertEqual(self.page(elsewhere.jar).get("/me/state")[0], 401)
         self.assertIsNotNone(self.store.get(aid))  # Google signs it in: a way back in, so it stays
 
+    def test_logging_out_of_an_account_google_doesnt_sign_in_to_deletes_it(self):
+        """An account from before sign-in became Google only has no way back in once its last session ends, so the web
+        app's and the account page's Log out and Log out everywhere delete it then, listing and all, as the website's
+        Log out does (#75, #76)."""
+        for route in ("/me/logout", "/me/logout_all"):
+            with self.subTest(route=route):
+                b, *_ = self.sign_up(email=f"{route[4:]}@example.org")
+                me = self.page(b.jar)
+                lid = listing(me, "Ada", "a kite repairer", "a kite owner")
+                aid = self.store.session(b.jar["belong_id"], self.app._real_now(), 30, 180)[0]
+                self.store._db.execute("UPDATE accounts SET google_key=NULL WHERE id=?", (aid,))
+                self.store._db.commit()
+                self.assertIn(lid, self.app.board)
+                self.assertEqual(me.post(route, {})[0], 200)
+                self.assertIsNone(self.store.get(aid))
+                self.assertNotIn(lid, self.app.board)
+
+    def test_logging_out_of_one_of_two_sessions_keeps_it(self):
+        """Another live session is still a way back in: ending one keeps the account (#75)."""
+        b, *_ = self.sign_up()
+        one, two = self.page(b.jar), self.page(b.jar)
+        aid = self.store.session(b.jar["belong_id"], self.app._real_now(), 30, 180)[0]
+        status, out = self.sign_in()[1:]
+        self.assertEqual(status, 200, out)
+        self.store._db.execute("UPDATE accounts SET google_key=NULL WHERE id=?", (aid,))
+        self.store._db.commit()
+        self.assertEqual(one.post("/me/logout", {})[0], 200)
+        self.assertIsNotNone(self.store.get(aid))
+
     def test_delete_account_over_http(self):
         b, *_ = self.sign_up()
         me = self.page(b.jar)

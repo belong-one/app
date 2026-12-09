@@ -1942,16 +1942,19 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._json(401, {"error": "Sign in first.", "signin": site_origin() + "/signin.html"})
         try:
             with session.lock:
-                if name == "logout":
-                    session.store.end_session(phone.token)
-                    STAFF.forget(accounts.token_hash(phone.token))
+                if name in ("logout", "logout_all"):
+                    if name == "logout":
+                        session.store.end_session(phone.token)
+                        STAFF.forget(accounts.token_hash(phone.token))
+                    else:
+                        session.store.end_all(phone.account)
                     who.sign_out()
+                    # An account nobody can sign back into now (no Google, no live session, no live AI connection) is
+                    # deleted at once, as the website's Log out does (#75, #76).
+                    if session.release(phone.account):
+                        sweep_soon(session)
                     session.changes += 1
-                    return self._json(200, {"account": None, "next": site_origin() + "/signin.html"})
-                if name == "logout_all":
-                    session.store.end_all(phone.account)
-                    who.sign_out()
-                    session.changes += 1
+                    session.persist_accounts()
                     return self._json(200, {"account": None, "next": site_origin() + "/signin.html"})
                 if name == "delete":
                     if body.get("confirm") is not True:

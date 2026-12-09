@@ -1460,6 +1460,10 @@ class OpenAIChecker(unittest.TestCase):
             self.assertIsNone(proof_check.checker_from_env())
         with mock.patch.dict(os.environ, {"BELONG_PROOF_CHECK": "off", "OPENAI_API_KEY": "sk-test"}):
             self.assertIsNone(proof_check.checker_from_env())
+        # Fails closed: any setting it doesn't know turns it off, never on.
+        for odd in ("0", "false", "no", "none", "disabled", " Rules ", "OFF", "of"):
+            with mock.patch.dict(os.environ, {"BELONG_PROOF_CHECK": odd, "OPENAI_API_KEY": "sk-test"}):
+                self.assertIsNone(proof_check.checker_from_env(), odd)
             self.assertIsNone(DemoSession(seed=1, agent=None, people=0, real=True, proof_checker="auto").proof_checker)
         # On by default: a key with no setting turns it on, on the real-accounts session or the demo's.
         with mock.patch.dict(os.environ, {"BELONG_PROOF_CHECK": "", "OPENAI_API_KEY": "sk-test"}):
@@ -1469,8 +1473,9 @@ class OpenAIChecker(unittest.TestCase):
         with mock.patch.dict(os.environ, {"OPENAI_API_KEY": "sk-test"}):
             os.environ.pop("BELONG_PROOF_CHECK", None)
             self.assertIsInstance(proof_check.checker_from_env(), proof_check.OpenAIProofChecker)
-        with mock.patch.dict(os.environ, {"BELONG_PROOF_CHECK": "ai", "OPENAI_API_KEY": "sk-test"}):
-            self.assertIsInstance(proof_check.checker_from_env(), proof_check.OpenAIProofChecker)
+        for on in ("ai", " AI ", "on"):
+            with mock.patch.dict(os.environ, {"BELONG_PROOF_CHECK": on, "OPENAI_API_KEY": "sk-test"}):
+                self.assertIsInstance(proof_check.checker_from_env(), proof_check.OpenAIProofChecker)
         with mock.patch.dict(os.environ, {"BELONG_PROOF_CHECK": "ai", "OPENAI_API_KEY": ""}):
             self.assertIsNone(proof_check.checker_from_env())
         with mock.patch.dict(os.environ, {"BELONG_PROOF_CHECK": "", "OPENAI_API_KEY": ""}):

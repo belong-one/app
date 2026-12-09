@@ -33,14 +33,15 @@ SHAPE = "A username is 3 to 20 letters, digits or _."
 TAKEN_JUST_NOW = "That username was just taken. Choose another."
 
 # Shapes of Belong's own ids (beside the patterns their own modules use; tests/test_usernames.py checks each module's
-# generator against these): a kept listing id, a badge token, a seat's slot, a person id, a synthetic person, an
-# introduction, an account id or keyed-hash prefix (hex). And a run of 7 or more digits anywhere, which reads as a
-# phone or badge number.
+# generator against these): a kept listing id, a badge token, a seat's slot, a person id, a kept account's board id, a
+# synthetic person, an introduction, an account id or keyed-hash prefix (hex). And a run of 7 or more digits anywhere,
+# which reads as a phone or badge number.
 INTERNAL_ID_SHAPES = (
     re.compile(r"L[0-9a-f]{16}"),
     re.compile(r"b[0-9a-f]{16}"),
     re.compile(r"s[0-9a-f]{14}"),
     re.compile(r"demo(?:[AB]|E[0-9]+|s[0-9a-f]{14})"),
+    re.compile(r"P[0-9a-f]{16}"),
     re.compile(r"p[0-9]{3,}"),
     re.compile(r"i[0-9]{4,}"),
     re.compile(r"[0-9a-f]{16,20}"),

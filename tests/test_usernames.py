@@ -62,7 +62,8 @@ class Rules(unittest.TestCase):
                 self.assertEqual(usernames.problems(bad), [usernames.SHAPE])
 
     def test_internal_id_shapes_and_long_digit_runs(self):
-        for name in ("L0123456789abcdef", "b0123456789abcdef", "s0123456789abcd", "demoA", "p001", "i0001",
+        for name in ("L0123456789abcdef", "b0123456789abcdef", "s0123456789abcd", "demoA", "P0123456789abcdef", "p001",
+                     "i0001",
                      "0123456789abcdef", "deadbeefdeadbeef12", "robin_5551234", "1234567"):
             self.assertEqual(usernames.problems(name), [usernames.NOT_AVAILABLE], name)
         for name in ("robin_555", "demolition", "p00l_fan", "i_0001x"):
@@ -72,7 +73,7 @@ class Rules(unittest.TestCase):
         s = kept_session()
         try:
             ids = [s.new_listing_id(), s.new_slot_id(), badges.token(b"k" * 32, 1234567), "demoA", "p001", "i0001",
-                   secrets.token_hex(16)[:20]]
+                   secrets.token_hex(16)[:20], s.board_person_id(secrets.token_hex(16))]
         finally:
             s.store.close()
         for i in ids:

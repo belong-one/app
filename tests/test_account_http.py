@@ -169,7 +169,7 @@ class Hosts(Site):
 
 
 class Phones(Site):
-    def test_restart_keeps_the_account_not_its_listings(self):
+    def test_restart_keeps_the_account_and_its_listings(self):
         key = secrets.token_bytes(32)
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "belong.db"
@@ -180,17 +180,22 @@ class Phones(Site):
                 b, status, out = self.sign_up()
                 self.assertEqual(status, 200, out)
                 me = self.page(b.jar)
-                listing(me, "Ada", "a kite repairer", "a kite owner")
+                lid = listing(me, "Ada", "a kite repairer", "a kite owner", hidden="Quillmoor Ltd")
                 self.assertEqual(me.post("/me/do/settings", {"settings": {"always_close": True}})[0], 200)
-                first.persist_accounts()
-            first.store.close()
+                before = me.get("/me/phone")[1]["phone"]
+            first.store.close()  # every action above was kept as it happened: no save at the end
             again = DemoSession(seed=7, people=0, real=True, verify=False, store=AccountStore(path), account_key=key)
             with mock.patch.object(server, "APP", again):
                 status, out = me.get("/me/phone")
                 self.assertEqual(status, 200, out)
                 phone = out["phone"]
-                self.assertEqual((phone["name"], phone["listings"]), ("Ada", []))
+                self.assertEqual((phone["name"], [x["id"] for x in phone["listings"]]), ("Ada", [lid]))
+                self.assertEqual({k: v for k, v in phone.items() if k != "slot"},
+                                 {k: v for k, v in before.items() if k != "slot"})  # as the phone left it
                 self.assertTrue(phone["settings"]["always_close"])
+                self.assertIn(lid, again.board)  # live again, its hidden detail with it, never shown
+                self.assertEqual(again.board.listing(lid).hidden(), {"employer": "Quillmoor Ltd"})
+                self.assertNotIn("Quillmoor", json.dumps(phone["listings"][0].get("intros", [])))
                 self.assertEqual(self.page().get("/me/phone")[0], 401)  # another browser: nothing
             again.store.close()
 
@@ -211,6 +216,7 @@ class Phones(Site):
         for aid in ids:
             for text in texts:
                 self.assertNotIn(aid, text)
+                self.assertNotIn(self.app.board_person_id(aid), text)  # nor its board id (TRUST.md #77)
         self.assertNotEqual(a[:4], c[:4])
         self.assertTrue(a.startswith("L") and c.startswith("L"))
 

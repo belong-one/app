@@ -1753,6 +1753,45 @@ class AgentProbes(unittest.TestCase):
                 got = {r["attack"]: r["blocked"] for r in probe.public_badge_attack_results(1)}
                 self.assertFalse(got[name], f"still blocked without its rule: {name}")
 
+    def test_the_kept_state_attacks_are_blocked_and_each_is_stopped_by_its_rule(self):
+        """What a session of real accounts keeps across restarts, tampered with in the database under the running server
+        (probe._kept_state_attacks; TRUST.md #75, #80, #19, #174): every attack blocked by the rule it names, and each
+        gets through once that rule is taken out (each first checks the untouched world audits clean, so an audit that
+        found something everywhere wouldn't count)."""
+        results = probe.kept_state_attack_results(1)
+        self.assertTrue(results and all(r["blocked"] for r in results), [r for r in results if not r["blocked"]])
+        self.assertTrue(all(r["stopped_by"] for r in results))
+        self.assertEqual({x["attack"] for x in probe.attack_suite({"seed": 2})["results"]
+                          if x["category"] == "kept state"}, {r["attack"] for r in results})
+        real_delete = accounts.AccountStore.delete
+
+        def delete_leaving_rows(self, account_id, now=None, hold_days=30):  # the cascade taken out
+            self._db.execute("PRAGMA foreign_keys=OFF")
+            try:
+                return real_delete(self, account_id, now, hold_days)
+            finally:
+                self._db.execute("PRAGMA foreign_keys=ON")
+        cases = [
+            ("Widen a kept match's view in the database to show a hidden detail after a restart", [
+                mock.patch.object(leaks, "_kept_shape_problems", lambda t: [])]),
+            ("Keep a board change in the database under someone else's account", [
+                mock.patch.object(leaks, "_kept_owner_problems", lambda t, key: [])]),
+            ("Keep messages in the database for a pair that never both said yes", [
+                mock.patch.object(leaks, "_kept_message_problems", lambda t: [])]),
+            ("Leave a deleted account's listings and matches in the database", [
+                mock.patch.object(accounts.AccountStore, "delete", delete_leaving_rows),
+                mock.patch.object(leaks, "_kept_orphan_problems", lambda t: [])]),
+            ("Edit a receipt in the kept receipt log", [
+                mock.patch.object(leaks, "_kept_receipt_problems", lambda t, receipts: [])]),
+        ]
+        self.assertEqual({name for name, _ in cases}, {r["attack"] for r in results})  # every attack has its case
+        for name, patches in cases:
+            with self.subTest(attack=name), ExitStack() as stack:
+                for p in patches:
+                    stack.enter_context(p)
+                got = {r["attack"]: r["blocked"] for r in probe.kept_state_attack_results(1)}
+                self.assertFalse(got[name], f"still blocked without its rule: {name}")
+
     def test_a_listing_hiding_a_common_detail_is_no_false_alarm(self):
         """A hidden name or value many other people show isn't found in what is sent about them."""
         _, _, _, board = probe._sandbox(4)

@@ -541,8 +541,8 @@ class Notifications(unittest.TestCase):
         climbers(s)
         s.run_matchmaker()
         intro_id = next(i for i, x in s.intros.items() if {x.person_a, x.person_b} == {"demoA-1", "demoB-1"})
+        s.delete_listing("A", "demoA-1")  # its matches issued again now, with one listing gone (_refresh_intros)
         b_sees = s.intros[intro_id].b_view
-        s.delete_listing("A", "demoA-1")
         self.assertEqual(s.new_listing("A"), "demoA-2")
         s.agent_message("A", "Looking for someone to go fossil hunting with in Osaka.")
         s.submit("A", fill(s.slots["A"].draft))

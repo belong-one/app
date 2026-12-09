@@ -59,7 +59,8 @@ class LegacyEra(unittest.TestCase):
             self.assertEqual((status, reply["result"]["protocolVersion"]), (200, got))
             self.assertNotIn("Mcp-Session-Id", extra)
             self.assertEqual(reply["result"]["serverInfo"]["name"], "belong")
-            self.assertIn("reset whenever Belong's server restarts", reply["result"]["instructions"])
+            self.assertIn("Accounts, listings, matches and messages stay when Belong's server restarts.",
+                          reply["result"]["instructions"])
 
     def test_notifications_get_202_and_ping_an_empty_result(self):
         status, _, reply, _ = post({"jsonrpc": "2.0", "method": "notifications/initialized"})

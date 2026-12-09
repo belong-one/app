@@ -48,6 +48,11 @@ class Marketboard:
         # snapshot and its board at one change as the one board they are (a snapshot never changes: read-only).
         self.origin = object()
         self.read_only = False
+        # Every change in order, as (change, kind, id, what): ("put", listing id, (person, listing)), ("person", person
+        # id, person) or ("withdraw", listing id, None). Plain references to what the board already holds, so a session
+        # that keeps its board across restarts (demo.py) can write out each change once (changes_since); never read by
+        # matching.
+        self._log: list = []
 
     def snapshot(self) -> "Marketboard":
         """A read-only copy of the board as it is now, for reading while the board itself goes on changing (a Matchmaker
@@ -62,6 +67,7 @@ class Marketboard:
         snap._of_owner = {k: dict(v) for k, v in self._of_owner.items()}
         snap._events = {k: list(v) for k, v in self._events.items()}
         snap.changes, snap._counts, snap.origin, snap.read_only = self.changes, self._counts, self.origin, True
+        snap._log = list(self._log)
         return snap
 
     def _writable(self) -> None:
@@ -104,6 +110,7 @@ class Marketboard:
         self._listings[listing.person_id] = listing
         self._versions.setdefault(listing.person_id, []).append(listing)
         self._events.setdefault(listing.person_id, []).append((self.changes, listing))
+        self._log.append((self.changes, "put", listing.person_id, (person, listing)))
 
     def set_person(self, person: Person) -> bool:
         """A person's account facts changed with no listing of theirs changing (only the Warden calls this, in its fixed
@@ -117,6 +124,7 @@ class Marketboard:
         if self._persons[person.id] != person:
             self._persons[person.id] = person
             self._person_events.setdefault(person.id, []).append((self.changes, person))
+        self._log.append((self.changes, "person", person.id, person))
         return True
 
     def has_person(self, person_id: str) -> bool:
@@ -151,6 +159,11 @@ class Marketboard:
         """Was a listing ever accepted under this id (live now or withdrawn)?"""
         return listing_id in self._events
 
+    def first_change(self, listing_id: str):
+        """The change a listing under this id was first put on the board at, or None if it never was."""
+        happened = self._events.get(listing_id)
+        return happened[0][0] if happened else None
+
     def withdrawn(self, listing_id: str) -> bool:
         """Was the listing under this id ever withdrawn?"""
         return listing_id in self._withdrawn
@@ -162,6 +175,57 @@ class Marketboard:
         self._withdrawn[listing_id] = self._listings.pop(listing_id)
         self._of_owner.get(self._withdrawn[listing_id].owner, {}).pop(listing_id, None)
         self._events.setdefault(listing_id, []).append((self.changes, None))
+        self._log.append((self.changes, "withdraw", listing_id, None))
+
+    def changes_since(self, change: int) -> list:
+        """Every change after change number `change`, in order, as the board logged it (see _log)."""
+        lo, hi = 0, len(self._log)
+        while lo < hi:  # the log is in change order: the first entry after `change`
+            mid = (lo + hi) // 2
+            if self._log[mid][0] <= change:
+                lo = mid + 1
+            else:
+                hi = mid
+        return self._log[lo:]
+
+    def load_events(self, rows, changes=None) -> None:
+        """A board kept across a restart, put back exactly as it was: each row (change, kind, id, what) as changes_since
+        gave it, applied with its own change number, so every version, event and change number is what it was (the
+        audit reads outputs against them). Change numbers must go up (gaps allowed: changes of people the session
+        doesn't keep), and only onto an empty board. changes: the last change number the board had given (None: the
+        last row's), so a change number is never given twice, whoever's change it was. Only the Warden calls this
+        (Warden.restore_board, which checks every record first); raises ValueError, and the board must then be thrown
+        away, on anything out of place."""
+        self._writable()
+        if self.changes or self._events or self._persons:
+            raise ValueError("a kept board goes back only onto an empty one")
+        for change, kind, subject, what in rows:
+            if type(change) is not int or change <= self.changes:
+                raise ValueError("a kept board's changes must go up")
+            self.changes = change - 1
+            if kind == "put":
+                person, listing = what
+                if not (isinstance(person, Person) and isinstance(listing, Listing) and listing.person_id == subject
+                        and listing.owner == person.id):
+                    raise ValueError("a kept listing out of place")
+                if subject in self._withdrawn or (subject in self._owners and self._owners[subject] != person.id):
+                    raise ValueError("a kept listing under someone else's id, or one deleted")
+                self.put(person, listing)
+            elif kind == "person":
+                if not (isinstance(what, Person) and what.id == subject and self.set_person(what)):
+                    raise ValueError("a kept person out of place")
+            elif kind == "withdraw":
+                if subject not in self._listings or what is not None:
+                    raise ValueError("a kept withdrawal of no live listing")
+                self.withdraw(subject)
+            else:
+                raise ValueError("not a kind of change")
+            if self.changes != change:
+                raise ValueError("a kept change out of place")
+        if changes is not None:
+            if type(changes) is not int or changes < self.changes:
+                raise ValueError("a kept board's last change before its changes")
+            self.changes = changes
 
     def person(self, listing_id: str) -> Person:
         """The person who owns the listing, with their account facts as they are now (the same for every listing of

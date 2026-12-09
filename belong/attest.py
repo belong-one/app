@@ -150,7 +150,7 @@ POLICY = {
                  "(exit_ai_error), every message checked for the person's own hidden values word for word "
                  "(exit_ai_text); a sensitive detail shown only by the person's own tap; a new listing from an AI "
                  "that isn't known needs a compute puzzle (exit_ai_puzzle); rate limits per account, listing and "
-                 "connection, never plans' allowances; listings reset when the server restarts",
+                 "connection, never plans' allowances; listings, matches and messages stay when the server restarts",
     },
     # The account site (server.py's product routes, signin.py, google_signin.py; TRUST.md #123 to #130).
     "account_site": {

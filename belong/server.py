@@ -80,6 +80,7 @@ import json
 import os
 import re
 import secrets
+import signal
 import socket
 import sys
 import threading
@@ -94,6 +95,7 @@ from .accounts import AccountStore, KeyMismatch, Limits, StoreError, cookie_name
 from .agent_openai import OpenAIAgent
 from .demo import DemoError, DemoSession, _Slot
 from .doors import DoorError
+from .warden import KeptStateBroken, ReceiptLogBroken
 
 ROOT = Path(__file__).resolve().parent.parent
 WEB = ROOT / "belong" / "web"
@@ -304,6 +306,7 @@ class Browser:
             return {**self.session.blank_phone(phone.label), "signin": signin}
         out = {**self.session.phone_state(phone.slot), "slot": phone.label}
         self.session.shown_on_screen(phone.slot)
+        self.session.keep_receipts_now()  # a receipt this read made is kept before the reply carries it
         if phone.kind == "account":
             # The account's username, for its own phone alone (never in phone_state, which other replies carry): and
             # whether it still needs one, and the first day it may change again.
@@ -1881,6 +1884,8 @@ class _Handler(BaseHTTPRequestHandler):
         if path == "/talk/open":
             with APP.lock:
                 opened = APP.chat_link_open(body.get("link") if isinstance(body.get("link"), str) else "")
+                if opened is not None:
+                    APP.persist_accounts()  # the link spent, kept so (a restart keeps its window, never reopens it)
             if opened is None:
                 return self._json(410, {"error": "This chat link has ended."})
             wid, window = opened
@@ -1896,6 +1901,7 @@ class _Handler(BaseHTTPRequestHandler):
                 APP.talk_send(wid, window, body.get("text") if isinstance(body.get("text"), str) else "")
             except DemoError as e:
                 return self._json(410 if "ended" in str(e) else 400, {"error": str(e)})
+            APP.persist_accounts()  # the message kept as it is sent, like a phone's
             out = APP.talk_state(wid, window)
         return self._json(200, out) if out is not None else self._json(410, {"error": "This chat link has ended."})
 
@@ -1980,6 +1986,7 @@ class _Handler(BaseHTTPRequestHandler):
         raw = session.phone_state(phone.slot, effects=not light)
         if not light:
             session.shown_on_screen(phone.slot)
+            session.keep_receipts_now()  # a receipt this read made is kept before the reply carries it
         view = {k: v for k, v in raw.items() if k not in ("holder", "taken_over")}
         out = session.warden.exit_app_view(view, phone.slot, phone.account, session.account_of.get)
         if out is None:
@@ -2926,6 +2933,7 @@ def _beat(session: DemoSession) -> None:
         _timers(session)
         now = time.monotonic()
         if not _due(session, now):
+            _keep_timers(session)
             return
         if session.matching_busy():
             return  # a run is going already (never two at once)
@@ -2961,6 +2969,20 @@ def _beat(session: DemoSession) -> None:
             inputs = _audit_begin(session, now) if session.real else None
     if inputs is not None:
         _audit_finish(session, inputs)  # the session's lock released
+
+
+_kept_mark: dict = {}  # id(session) -> (board change, receipts in the log) when a beat last kept what the timers did
+
+
+def _keep_timers(session: DemoSession) -> None:
+    """Lock held, on a beat with no run due: what the timers changed (a badge batch on the board, a receipt) kept now,
+    as after a run (_housekeeping). Only when the board or the receipt log moved, so a quiet beat writes nothing."""
+    if not session.keeps_session:
+        return
+    mark = (session.board.changes, session.warden.receipts_in_log)
+    if _kept_mark.get(id(session)) != mark:
+        session.persist_accounts()
+        _kept_mark[id(session)] = mark
 
 
 def _nudge(session: DemoSession = None) -> None:
@@ -3127,6 +3149,16 @@ def open_accounts(session: DemoSession, environ=None, out: Path = None) -> Accou
         print("The account key doesn't match this database: restore the key, or delete the database to start fresh.",
               file=sys.stderr, flush=True)
         raise SystemExit(78)
+    except ReceiptLogBroken as e:  # never a new log over a broken one (Warden.restore_receipts)
+        store.close()
+        print(f"{e} Belong doesn't start on a broken receipt log: restore the database from a backup.",
+              file=sys.stderr, flush=True)
+        raise SystemExit(78)
+    except KeptStateBroken as e:  # never started again without what was kept, nor with it unchecked
+        store.close()
+        print(f"{e} Belong doesn't start on what it can't put back as it was: restore the database from a backup.",
+              file=sys.stderr, flush=True)
+        raise SystemExit(78)
     # The person's own AIs: their client documents fetched under cimd.py's rules (the server's one outbound fetch), and
     # connections made at a name this server no longer answers to stop counting.
     session.oauth.fetch = cimd.Fetcher()
@@ -3170,6 +3202,7 @@ def load_test_people(app: DemoSession, host: str, environ=os.environ) -> int:
     people = data.get("people") if isinstance(data, dict) else None
     with app.lock:
         added, refused = app.add_test_people(people if isinstance(people, list) else [])
+    app.resume_persona_turns()  # a simulated reply a stop cut off, started again now their matches are back
     for name, why in refused:
         print(f"Test person {name} skipped: {why}", flush=True)
     print(f"Test people: {added} simulated people added from {Path(path).name}", flush=True)
@@ -3224,7 +3257,27 @@ def serve(port: int = 8000, host: str = "127.0.0.1") -> None:
         print("BELONG_ADMIN_PASSWORD is ignored: Belong staff are accounts marked with python3 -m belong staff.",
               flush=True)
     print(f"Accounts with no password and no Google: {APP.store.no_way_in()}", flush=True)
+    stopping = threading.Event()
+
+    def on_term(signum, frame):  # systemd's stop (every deploy): stop serving, then keep everything and close
+        if not stopping.is_set():
+            stopping.set()
+            threading.Thread(target=httpd.shutdown, daemon=True).start()
+    signal.signal(signal.SIGTERM, on_term)
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:
         pass
+    finally:
+        stop_cleanly(APP)
+
+
+def stop_cleanly(session: DemoSession) -> None:
+    """The server stopping (SIGTERM or Ctrl+C): everything its session keeps is kept one last time, under its lock
+    (persist_accounts: the accounts' facts and what keeps_session keeps, in one transaction), and the database closed. A turn
+    still running on a thread of its own is lost; what was said before it is kept."""
+    if session.store is None:
+        return
+    with session.lock:
+        session.persist_accounts()
+        session.store.close()

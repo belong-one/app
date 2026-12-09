@@ -65,7 +65,7 @@ their region, and plain Python.
   `http://localhost:8000/mcp`, its OAuth flow, and a made-up number like +44 7700 900123 (the code shows on
   screen). A non-loopback address over plain http offers no sign-in: it needs https (Caddy). Moving to another
   name (sslip.io to belong.one) keeps accounts, but passkeys and connected AIs must be added again there.
-  Listings still reset when the server restarts. Steps for Claude, ChatGPT and the move to belong.one: "Use Belong
+  Listings, matches and messages stay across a restart. Steps for Claude, ChatGPT and the move to belong.one: "Use Belong
   from your own AI" under "Run it online". TRUST.md #107 to #119.
 - **Connector (demo of the real flow).** Off for now: it played an AI connecting through Belong's OAuth, which now
   opens real accounts on the account site, so it is never pointed there (TRUST.md #127). Its page stays in the repository.
@@ -344,9 +344,10 @@ everything below stays simulated.
 month: nothing is charged). Always: text messages (no message is sent: the phone shows the code, labeled "Demo only:
 no text message is sent"). Connecting your own AI is real OAuth (below). The compute puzzle, the one-account-per-number and
 per-document rules, the daily allowances and every limit are real code, kept in memory, so a restart
-forgets them, except what the accounts' database holds (one account per number and document). The server keeps
-the admin panel's numbers (`out/admin.json`) and the accounts ("Run it online", Accounts); listings, matches and
-messages start again on a restart.
+forgets them, except what the accounts' database holds (one account per number and document, and each account's use
+today and the Warden's daily limits on it). The server keeps
+the admin panel's numbers (`out/admin.json`) and the accounts ("Run it online", Accounts) with their listings, chats
+and Your info, matches and messages (saved as each change happens).
 
 ## Run it online
 
@@ -379,8 +380,8 @@ aren't available. Passkeys only work over https at the site's own name (or at `h
 computer), never at an IP address, and a passkey made at one address can't sign in at another: changing the site's
 address loses every passkey.
 
-**Accounts.** The online server is the only real account system. Accounts (not listings, which still start again on
-every restart) live in `/var/lib/belong/belong.db`, a folder only the service's user can open, outside anything a
+**Accounts.** The online server is the only real account system. Accounts, with their listings, chats, Your info,
+matches and messages, live in `/var/lib/belong/belong.db`, a folder only the service's user can open, outside anything a
 deploy replaces. Their key, where the database is and the site's name are in `/etc/belong/env` (root only:
 `BELONG_ACCOUNT_KEY`, `BELONG_DB`, `BELONG_HOSTS`), which setup.sh makes once and never overwrites. The server says at
 start which database it opened (`sudo journalctl -u belong`). If it stops with exit code 78, the key is missing or
@@ -404,7 +405,7 @@ A local server (`python3 -m belong serve`) keeps its own throwaway database, `ou
 a localhost passkey can't sign in online anyway). Delete both files to start fresh. Each browser signs in on its own, or on another device with a
 passkey.
 **Updates deploy themselves.** Once set up, every merge to `main` is sent to the VM by GitHub
-([ci.yml](.github/workflows/ci.yml)) straight away, and the server restarts (accounts stay; listings start again). Its tests ran on the pull request:
+([ci.yml](.github/workflows/ci.yml)) straight away, and the server restarts (accounts, listings, matches and messages stay). Its tests ran on the pull request:
 the quick set (every test but those marked `full_only` in `tests/helpers.py`, in six shares side by side,
 `tools/test_shard.py`) and the leak runs; the full suite runs on demand (Actions > Tests and deploy > Run workflow), always
 before a public launch, and nightly when `main` has changed since the last nightly run. One-time setup:
@@ -466,8 +467,8 @@ must be added again at `https://app.belong.one/mcp`. There is no password reset 
 
 Belong's MCP server runs on the account site at `https://NAME/mcp` (NAME is the first name in `BELONG_HOSTS`:
 `app.belong.one`), open to anyone: `/mcp`, the discovery documents (`/.well-known/...`), `/oauth/*` and `/puzzle`. Every person signs in on Belong's own page, the same ways as on the website (email and
-password, Continue with Google, a passkey, or this browser's session), or makes a new account there. Listings still reset when the server restarts; an
-account and its connected AIs stay.
+password, Continue with Google, a passkey, or this browser's session), or makes a new account there. An account, its listings, matches and messages and its connected AIs stay
+when the server restarts.
 
 - **On this computer.** `python3 -m belong serve`, then `python3 tools/mcp_try.py`: it registers, opens Belong's page
   in your browser, catches the code on 127.0.0.1, swaps it for tokens, lists the tools, reads your account and starts a

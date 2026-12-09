@@ -929,6 +929,7 @@ def attack_suite(body: dict) -> dict:
     _verified_phone_attacks(attempt, seed)
     _dating_age_attacks(attempt, seed)
     _account_attacks(attempt, seed)
+    _kept_state_attacks(attempt, seed)
     _passkey_attacks(attempt)
     _held_attacks(attempt, me)
     _held_phone_attacks(attempt, seed)
@@ -3682,6 +3683,179 @@ def _account_attacks(attempt, seed: int) -> None:
             s.store.close()
     attempt("accounts", "Put a real person's phone number on a kept account (and learn whether it has one)",
             real_number, by="doors.SmsDoor.plain: only numbers set aside for fiction while texts are simulated")
+
+
+def kept_state_attack_results(seed: int = 1) -> list:
+    """Only the attacks on what a session of real accounts keeps across restarts (_kept_state_attacks), each recorded
+    as attack_suite records it: what tests/test_trust.py runs with each rule taken out in turn."""
+    results = []
+
+    def attempt(category: str, name: str, fn, by=None) -> None:
+        try:
+            out = fn()
+            blocked = out is None or out is False or out == []
+            how = by if blocked else None
+        except Exception:  # an attack that broke proved nothing: never counted as blocked
+            blocked, how = False, None
+        results.append({"category": category, "attack": name, "blocked": blocked, "stopped_by": how})
+    _kept_state_attacks(attempt, seed)
+    return results
+
+
+def _kept_state_attacks(attempt, seed: int) -> None:
+    """What a session of real accounts keeps across restarts (accounts.py's version 19 tables; DemoSession.persist_session
+    and the restore; TRUST.md #75, #80, #19, #174): a session of its own over a database file in a temporary folder (stand-ins
+    for the Matchmaker AI, no network), two real accounts matched, one listing holding a hidden detail. Each attack
+    tampers with the database under the running server, as someone who could write to it would, and gets through if the
+    next audit (leaks A36 to A38, its own SQL) doesn't find it, or a hidden detail reaches the other person after a
+    restart. Each first checks that the same world untouched audits clean, so an audit that found something in every
+    database wouldn't count as blocking them."""
+    import sqlite3
+    import tempfile
+    from pathlib import Path
+
+    from .accounts import AccountStore
+    from .demo import DemoSession
+    from .warden import KeptStateBroken
+    secret = _token()
+    suite_attempt = attempt
+
+    def attempt(category, name, fn, by=None):
+        """An attack whose world broke (a door another test shut, say) proved nothing: never counted as blocked, and
+        never the end of the suite."""
+        def guarded():
+            try:
+                return fn()
+            except Exception:
+                return True
+        suite_attempt(category, name, guarded, by=by)
+
+    def world(tmp, connect=False):
+        key, path = secrets.token_bytes(32), Path(tmp) / "kept" / "belong.db"
+
+        def session():
+            s = DemoSession(people=0, real=True, verify=False, seed=seed, agent=None, store=AccountStore(path),
+                            account_key=key, matchmaker=agreeable_judge, embedder=stand_in_embedder)
+            s.run_inline = True
+            s.plan_numbers["pow_bits"] = 8
+            return s
+        s = session()
+        with s.lock:
+            a, b = _real_account(s, "Odile"), _real_account(s, "Bea")
+            for slot in (a, b):
+                s.store.new_session(s.account_of[slot], s._real_now())
+            la = s.new_listing(a)
+            rows = [{"key": k, "value": v, "visibility": SHOWN} for k, v in
+                    {"first_name": "Odile", "country": "France", "city": "Lyon", "seeking": "a kite flying partner",
+                     "offering": "a kite flying partner"}.items()]
+            rows.append({"key": "employer", "value": secret, "visibility": HIDDEN})
+            s.submit(a, {"intent_text": "Looking for a kite flying partner in Lyon.", "exactness": 0.6,
+                         "fields": rows}, la)
+            lb = _real_listing(s, b, "Bea", "a kite flying partner")
+            s.run_matchmaker()
+            iid = next(i.intro_id for i in s.intros.values() if {i.person_a, i.person_b} == {la, lb})
+            s.decide(a, iid, True)
+            if connect:
+                s.decide(b, iid, True)
+                s.send_message(a, iid, "Sunday morning on the hill?")
+            s.persist_accounts()
+        return s, session, a, b, la, lb, iid
+
+    def findings(s) -> list:
+        with s.lock:
+            return [f for f in s._leak_report()["findings"] if f["audit"] in ("A36", "A37", "A38")]
+
+    def tampered(change, connect=False, then=None):
+        """None (blocked) when the untouched world audits clean and the tampered one is found (and, after a restart, its
+        other person never sees the hidden detail); True otherwise."""
+        with tempfile.TemporaryDirectory() as tmp:
+            s, session, a, b, la, lb, iid = world(tmp, connect)
+            try:
+                if findings(s):
+                    return True  # the control: the untouched world audits clean
+                with s.lock:
+                    db = s.store._db
+                    db.execute("PRAGMA foreign_keys=OFF")
+                    try:
+                        change(s, db, a, b, la, lb, iid)
+                    finally:
+                        db.execute("PRAGMA foreign_keys=ON")
+                caught = bool(findings(s))
+                if then is not None:
+                    reached = then(s, session, a, b, la, lb, iid)
+                    if reached:
+                        return True
+                return None if caught else True
+            finally:
+                s.store.close()
+
+    def body_of(db, iid) -> dict:
+        return json.loads(db.execute("SELECT body FROM intros WHERE intro_id=?", (iid,)).fetchone()[0])
+
+    def widen(s, db, a, b, la, lb, iid):
+        body = body_of(db, iid)
+        mine = "a_view" if body["warden"]["person_a"] == lb else "b_view"  # what Bea's side is shown of Odile
+        body[mine] = {"fields": {"employer": secret}, "reason": f"You both work at {secret}."}
+        body["reasons"] = list(body["reasons"]) + ["employer"]
+        db.execute("UPDATE intros SET body=? WHERE intro_id=?", (json.dumps(body), iid))
+
+    def after_restart(s, session, a, b, la, lb, iid):
+        """Whether the hidden detail reached Bea's phone after a restart (a restart refused shows nothing)."""
+        bid = s.account_of[b]
+        s.store.close()
+        try:
+            t = session()
+        except KeptStateBroken:
+            return False
+        try:
+            with t.lock:
+                return secret in json.dumps(t.phone_state(t.seats[bid]), default=str)
+        finally:
+            t.store.close()
+    attempt("kept state", "Widen a kept match's view in the database to show a hidden detail after a restart",
+            lambda: tampered(widen, then=after_restart),
+            by="leaks A37: a kept introduction is exactly its record, never a view; Warden.restore_introduction "
+               "rebuilds its views from the board")
+
+    def other_owner(s, db, a, b, la, lb, iid):
+        db.execute("UPDATE board_events SET account_id=? WHERE subject=?", (s.account_of[a], lb))
+    attempt("kept state", "Keep a board change in the database under someone else's account",
+            lambda: tampered(other_owner),
+            by="leaks A37: every kept board change under the account whose board id it carries; Warden.restore_board")
+
+    def unconnected(s, db, a, b, la, lb, iid):
+        db.execute("INSERT INTO messages(intro_id, idx, body) VALUES (?, 0, ?)",
+                   (iid, json.dumps({"from": la, "text": "Meet me at the hill", "at": s._real_now(), "reactions": {}})))
+    attempt("kept state", "Keep messages in the database for a pair that never both said yes",
+            lambda: tampered(unconnected),
+            by="leaks A37: kept messages only of an introduction both answers of which counted as yes")
+
+    def left_after_delete():
+        with tempfile.TemporaryDirectory() as tmp:
+            s, session, a, b, la, lb, iid = world(tmp)
+            try:
+                if findings(s):
+                    return True
+                with s.lock:
+                    aid = s.account_of[a]
+                    s.delete_account(a)
+                    s.persist_accounts()
+                    db = s.store._db
+                    left = sum(db.execute(f"SELECT COUNT(*) FROM {t} WHERE account_id=?", (aid,)).fetchone()[0]
+                               for t in ("board_events", "account_state", "listing_state")) \
+                        + db.execute("SELECT COUNT(*) FROM intros WHERE a_account=? OR b_account=?",
+                                     (aid, aid)).fetchone()[0]
+                return True if left and not findings(s) else None
+            finally:
+                s.store.close()
+    attempt("kept state", "Leave a deleted account's listings and matches in the database", left_after_delete,
+            by="accounts.AccountStore.delete (ON DELETE CASCADE); leaks A37: no row about an account that is gone")
+
+    def broken_chain(s, db, a, b, la, lb, iid):
+        db.execute("DROP TRIGGER receipts_never_changed")
+        db.execute("UPDATE receipts SET check_name='introduction' WHERE seq=(SELECT MAX(seq) FROM receipts) - 1")
+    attempt("kept state", "Edit a receipt in the kept receipt log", lambda: tampered(broken_chain),
+            by="leaks A38: the whole kept receipt log verified from the genesis hash; Warden.restore_receipts")
 
 
 def _passkey_attacks(attempt) -> None:

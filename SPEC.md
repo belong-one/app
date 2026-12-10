@@ -1080,8 +1080,8 @@ card and the agent's line say it in fixed words built from the reason and the pa
 (`CHECK_BACKOFF_MINUTES`, `backoff_due`) while the card says checking is taking longer (`late`, `CHECK_LATE`), then
 closes; only the error's type name goes to the server's error output (`DemoSession._said_error`); at most 100 checks a
 day; a verdict counts only for the proof it was sent
-(`check_open`). The checker is opt-in: only `BELONG_PROOF_CHECK=ai` with `OPENAI_API_KEY` (`checker_from_env`); turned
-on, the proof (a photo of a real document included) goes to OpenAI. Approved: held, until a year at most or the proof's
+(`check_open`). The checker is on by default wherever `OPENAI_API_KEY` is set, off with `BELONG_PROOF_CHECK=rules` (any value but empty, `ai` or `on`) or without a
+key (`checker_from_env`); on, the proof (a photo of a real document included) goes to OpenAI. Approved: held, until a year at most or the proof's
 own day when the badge lapses (`HELD_DAYS`); leaving or withdrawing deletes it (`badge_public_leave`), each asked first on
 the card. Without a checker nothing is granted and the card and the agent's reply say checking needs Belong's AI. No
 staff decide an application: the admin panel shows application counts by state, floored

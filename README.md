@@ -103,8 +103,8 @@ their region, and plain Python.
   Public badges card) approves it, choosing case by case the proof that fits that badge and whether its kinds go
   together; then everyone who asked has an application. Every public badge is verified: answers to questions are never
   proof, and a badge nothing Belong can verify shows is refused. Send your proof (a photo, two photos together, a register number,
-  or the link to your public profile with your one-time code on it) on the application's card in the web app; Belong's proof-check AI (OpenAI with web search, opt-in: `BELONG_PROOF_CHECK=ai`
-  with `OPENAI_API_KEY`; off, nothing is granted) decides, and you hold the badge until you leave it. Belong refuses a badge for anything against the law almost
+  or the link to your public profile with your one-time code on it) on the application's card in the web app; Belong's proof-check AI (OpenAI with web search, on whenever `OPENAI_API_KEY`
+  is set; `BELONG_PROOF_CHECK=rules`, or any value but `ai` or `on`, turns it off; off, nothing is granted) decides, and you hold the badge until you leave it. Belong refuses a badge for anything against the law almost
   everywhere or wrong by common sense, and, when the ID check gave your document's country, checks your application
   against it too, which can only refuse more. TRUST.md #141 to #147, #157, #158.
 - **Batch run.** `python3 -m belong run` simulates 300 synthetic people for a week and writes `out/run.json` (CI's leak

@@ -130,8 +130,8 @@ MAX_BODY = 64 * 1024
 # synthetic people, only seated accounts' listings on its board, matched by the Matchmaker AI through the same Warden
 # checks (nothing is matched without it), and OpenAI's model as each person's own agent when
 # OPENAI_API_KEY is set (DemoSession(real=True); TRUST.md #127, #128, #132). Belong's proof check of
-# badge applications is opt-in here as everywhere (BELONG_PROOF_CHECK=ai with OPENAI_API_KEY; TRUST.md #145): a key alone
-# never sends a real person's proof anywhere. It shares no store, key, board, Matchmaker or sign-in state with the demo.
+# badge applications is on here as everywhere whenever OPENAI_API_KEY is set (BELONG_PROOF_CHECK=rules turns it off;
+# TRUST.md #145): a real person's proof goes to OpenAI for the check and is dropped at the decision. It shares no store, key, board, Matchmaker or sign-in state with the demo.
 APP = DemoSession(people=0, agent="auto", real=True, badge_reviewer="auto", proof_checker="auto")
 
 # The actions a person's own phone can call (belong/actions.py): the web app's /me/do/<action> (APP_PHONE_ACTIONS), the

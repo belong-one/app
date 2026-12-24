@@ -1285,6 +1285,20 @@ class KeptAudit(Restarts):
             self.assertEqual(leaks._K_INTRO_RECORD, Warden._INTRO_KEPT)
         s.store.close()
 
+    def test_a_listing_kept_by_an_older_version_is_kept_again_in_this_ones_shape(self):
+        s = self.session()
+        slot, aid, lid = self.account_with_listing(s)
+        s.store.close()
+        with sqlite3.connect(self.path) as db:
+            body = json.loads(db.execute("SELECT body FROM listing_state WHERE listing_id = ?", (lid,)).fetchone()[0])
+            del body["about_me_under"]  # a name this version added
+            db.execute("UPDATE listing_state SET body = ? WHERE listing_id = ?", (json.dumps(body), lid))
+        db.close()
+        again = self.session()
+        self.assertEqual(self.kept_findings(again), [])
+        self.assertEqual(again.slots[again.seats[aid]].listing(lid).about_me_under, {})
+        again.store.close()
+
     def test_a_restored_match_is_read_against_what_the_store_held_and_the_board(self):
         s = self.session()
         a, aid, la, b, bid, lb, iid = self.matched(s)

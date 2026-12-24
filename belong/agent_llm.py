@@ -143,6 +143,20 @@ DETAIL_SCHEMA = {
     "additionalProperties": False,
 }
 
+# One thing the person said about themselves, and where on this listing the agent saved it: which detail holds it is the
+# agent's judgment (its name and value seldom read as the person's words do), checked by agent.on_listing.
+_ABOUT_ME_ITEM = {
+    "type": "object",
+    "properties": {
+        "text": {"type": "string", "description": "What they said about themselves, one fact, in a few words."},
+        "detail": {"type": ["string", "null"],
+                   "description": "The name of the detail in details (or the key of the field in fields) that holds "
+                                  "this same fact in this save, exactly as you wrote that name. null when none does."},
+    },
+    "required": ["text", "detail"],
+    "additionalProperties": False,
+}
+
 UPDATE_LISTING_TOOL = {
     "name": "update_listing",
     "description": (
@@ -237,7 +251,7 @@ UPDATE_LISTING_TOOL = {
             },
             "about_me": {
                 "type": "array",
-                "items": {"type": "string"},
+                "items": _ABOUT_ME_ITEM,
                 "description": "What the person says about themselves beyond this listing, each a few words: a "
                                "hobby, a skill, a language, what they do ('birdwatching', 'speaks Tagalog', 'repairs "
                                "clocks'), and what their request itself shows they do, only where it names it (someone "
@@ -254,7 +268,7 @@ UPDATE_LISTING_TOOL = {
             },
             "about_me_hidden": {
                 "type": "array",
-                "items": {"type": "string"},
+                "items": _ABOUT_ME_ITEM,
                 "description": "The same as about_me, for what they said about themselves and asked to keep hidden: "
                                "suggested for their private profile as hidden, never shown to anyone. [] if none.",
             },
@@ -1136,8 +1150,21 @@ def _about_me(raw) -> list:
     """What the agent says the person told it about themselves (about_me): short plain items the schema's rules for a
     detail about them pass (your_info.item_problems: no contact details, nothing sensitive), every one given."""
     from .your_info import ABOUT_ME, item_problems
-    items = [x.strip() for x in raw if isinstance(x, str) and x.strip()] if isinstance(raw, list) else []
+    items = [x.get("text") if isinstance(x, dict) else x for x in raw] if isinstance(raw, list) else []
+    items = [x.strip() for x in items if isinstance(x, str) and x.strip()]
     return [x for x in items if not item_problems(ABOUT_ME, [x])]
+
+
+def _about_me_under(raw, kept) -> dict:
+    """{what they said about themselves: the detail its agent says holds it on this listing}, for each one kept. Only
+    the agent's word for it: agent.on_listing checks it against the profile as it is."""
+    out = {}
+    for x in raw if isinstance(raw, list) else []:
+        if isinstance(x, dict) and isinstance(x.get("text"), str) and isinstance(x.get("detail"), str):
+            text, detail = x["text"].strip(), x["detail"].strip()
+            if text in kept and detail:
+                out[text] = detail
+    return out
 
 
 def _value_of(draft, key):
@@ -1757,6 +1784,9 @@ def build_draft(args: dict, first_name: str, age_band: str, current=None, in_use
     about_hidden = _about_me(args.get("about_me_hidden"))
     if about_hidden:
         draft["about_me_hidden"] = about_hidden  # the same, suggested as hidden
+    under = {**_about_me_under(args.get("about_me"), about), **_about_me_under(args.get("about_me_hidden"), about_hidden)}
+    if under:
+        draft["about_me_under"] = under  # which detail holds each one (agent.on_listing checks it)
     if ideally:
         draft[KEPT_IDEALLY] = ideally
     return draft, [], notes
@@ -2225,7 +2255,8 @@ def _summary(draft: dict) -> str:
             f"to other people, including matches. If their listing is already live, the change goes live once they "
             f"tap 'Save changes'.")
     out += _wishes_line(draft)
-    out += about_me_line(off_listing([*draft.get("about_me", []), *draft.get("about_me_hidden", [])], draft["fields"]))
+    out += about_me_line(off_listing([*draft.get("about_me", []), *draft.get("about_me_hidden", [])], draft["fields"],
+                                     draft.get("about_me_under")))
     out += (" Everything else they said is only in the description, which nobody else ever sees: say only what this "
             "save did, and never that something is on their profile or was added to it unless it is among the details "
             "above.")

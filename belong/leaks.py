@@ -5892,7 +5892,7 @@ _K_ACCOUNT = {"last_n", "current", "receipts", "usage_day", "used", "noticed", "
               "main_chat", "info_chat", "badge_place_wish", "listing_order", "warden"}
 _K_LISTING_STATE = {"n", "agent_conversation", "draft", "has_profile", "origin", "entry", "followups", "intro_ids",
                     "prefs", "badge", "own_prefs", "asked", "pending_kind", "said_before", "ideally_since", "about_me",
-                    "about_me_hidden", "provisional", "choices", "offers", "from_opportunity", "show_requests",
+                    "about_me_hidden", "about_me_under", "provisional", "choices", "offers", "from_opportunity", "show_requests",
                     "save_after", "test_about", "chat", "asks_seen", "declined", "followups_out", "held_back",
                     "held_questions", "at_limit", "more_asked"}
 _K_INTRO = {"warden", "reasons", "fit", "made", "said", "yes_at", "close_passed", "close_passed_after",
@@ -6174,7 +6174,8 @@ def _k_own_words(t) -> dict:
         out.setdefault(r["account_id"], []).extend([b.get("info")] + typed(b.get("main_chat")) + typed(b.get("info_chat")))
     for r in t["listing_state"]:
         b = r["body"] if isinstance(r["body"], dict) else {}
-        out.setdefault(r["account_id"], []).extend([b.get("draft"), b.get("about_me"), b.get("about_me_hidden")]
+        out.setdefault(r["account_id"], []).extend([b.get("draft"), b.get("about_me"), b.get("about_me_hidden"),
+                                                     b.get("about_me_under")]
                                                     + typed(b.get("chat")))
     sides = {r["intro_id"]: (r["a_account"], r["b_account"]) for r in t["intros"]}
     for r in t["messages"]:

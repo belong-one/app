@@ -885,6 +885,30 @@ class TheChat(_Page, unittest.TestCase):
   out.row = !!env.el("{opener}");""", view, width=width)
                 self.assertTrue(out["row"])
 
+    def test_a_begun_draft_is_on_a_phones_listings_after_a_refresh(self):
+        # Opened again with a draft under way (no profile yet): the phone's dashboard lists it, and it opens its chat.
+        view, lid = self.begun_draft(["Which days suit you?"])
+        view["listings"], view["current"] = [l for l in view["listings"] if l["id"] == lid], lid
+        steps = f"""env.click("menu-btn"); await env.advance(10); env.click("mi-dashboard"); await env.advance(10);
+  out.empty = env.app().includes("No listings"); out.row = !!env.el("lc-{lid}");
+  if (out.row) {{ env.click("lc-{lid}"); await env.advance(10); out.chat = !!env.el("comp-main"); }}"""
+        out = self.run_page(steps, view, width=375)
+        self.assertEqual(out, {"empty": False, "row": True, "chat": True})
+        # Remove the rule (a draft under way left off the phone's list, and still under way there) and it is gone.
+        app = (WEB / "app.js").read_text(encoding="utf-8")
+        for new, old in (('listings().filter(onList).sort((a, b) => b.n - a.n)',
+                          'listings().filter(l => onList(l) && !(ui.drafting && ui.drafting.lid === l.id))'),
+                         ('if (ui.mode === "chat" || !isDesk()) park();', 'if (ui.mode === "chat") park();')):
+            self.assertEqual(app.count(new), 1)
+            app = app.replace(new, old)
+        self.assertEqual(self.run_page(steps, view, width=375, app_js=app), {"empty": True, "row": False})
+        # On a computer its chat is open beside the column, which never says there are no listings.
+        out = self.run_page("""env.click("menu-btn"); await env.advance(10); env.click("mi-dashboard"); await env.advance(10);
+  out.empty = env.app().includes("No listings"); out.chat = !!env.el("comp-main");
+  out.row = !!env.el("row-%s"); env.click("c-min"); await env.advance(10);
+  out.closed = !env.el("comp-main"); out.listed = !!env.el("row-%s");""" % (lid, lid), view, width=1100)
+        self.assertEqual(out, {"empty": False, "chat": True, "row": False, "closed": True, "listed": True})
+
     def test_question_cards_post_answer_in_the_wardens_words(self):
         view = json.loads(json.dumps(self.ada))
         l = view["listings"][0]

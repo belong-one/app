@@ -713,6 +713,9 @@ class _Listing:
         # asked to keep hidden), kept here as it was saved: never on the listing, and a later save of the draft can't drop
         # it. It is only suggested for their own info (DemoSession._info_pending), and goes when this listing goes.
         self.about_me, self.about_me_hidden = [], []
+        # Which detail of the listing its agent said holds each of those (agent_llm: about_me's "detail"), so nothing
+        # says one isn't on the profile when it is there in other words (agent.on_listing checks it there).
+        self.about_me_under = {}
         # Where they are, as the instant first draft guessed it from keywords, until an agent decides. Places
         # are the guesses that can say something about someone (an origin or a family's country), so a model
         # agent isn't handed them: it reads their words itself, and they're dropped unless its draft has them.
@@ -885,7 +888,7 @@ _SLOT_KEPT = ("last_n", "current", "receipts", "usage_day", "used", "noticed", "
               "dismissed_suggestions", "dismissed_opportunities", "badge_said", "ai_shown")
 _LISTING_KEPT = ("n", "agent_conversation", "draft", "has_profile", "origin", "entry", "followups", "intro_ids", "prefs",
                  "badge", "own_prefs", "asked", "pending_kind", "said_before", "ideally_since", "about_me",
-                 "about_me_hidden", "provisional", "choices", "offers", "from_opportunity", "show_requests",
+                 "about_me_hidden", "about_me_under", "provisional", "choices", "offers", "from_opportunity", "show_requests",
                  "save_after")
 
 
@@ -2805,6 +2808,7 @@ class DemoSession:
         again.agent_conversation = list(conversation[:cut])
         again.said_before, again.ideally_since = list(mine.said_before), dict(mine.ideally_since)
         again.about_me, again.about_me_hidden = list(mine.about_me), list(mine.about_me_hidden)
+        again.about_me_under = dict(mine.about_me_under)
         again.asked = set(mine.asked)
         again.origin, again.from_opportunity = mine.origin, mine.from_opportunity
         again.entry = None
@@ -3252,6 +3256,8 @@ class DemoSession:
                 self.warden.withdraw(self.board.person(listing.person_id), listing.person_id, self.board)
         self.details_in_use()  # today's shared list and Demand, now the board is only seated accounts' again
         self.warden.demand(self.board)
+        if any(not set(_LISTING_KEPT) <= set(body) for bodies in listings.values() for body in bodies.values()):
+            self.persist_accounts()  # rows an older version wrote, kept again in the shape this one keeps and audits
 
     def _restore_slot(self, st: _Slot, account_body, listing_bodies: dict) -> None:
         """One account's phone as it was (seat, after a restart): its own state and every listing of its, read back
@@ -7037,8 +7043,32 @@ class DemoSession:
         mine.about_me = [x for x in mine.about_me if x not in mine.about_me_hidden]
         mine.about_me += [x for x in (draft or {}).get("about_me", []) if isinstance(x, str) and x not in mine.about_me
                           and x not in mine.about_me_hidden]
+        under = (draft or {}).get("about_me_under")
+        under = {**mine.about_me_under, **(under if isinstance(under, dict) else {})}
+        fields = (mine.draft or {}).get("fields")
+        # Only while the detail it names is there: a name of nothing says nothing.
+        mine.about_me_under = {v: d for v, d in under.items() if agent.saved_under(v, fields, d) is not None}
         if isinstance(mine.draft, dict):
-            mine.draft.pop("about_me_hidden", None)  # kept here only, never on the listing's draft
+            for key in ("about_me_hidden", "about_me_under"):
+                mine.draft.pop(key, None)  # kept here only, never on the listing's draft
+
+    @staticmethod
+    def _off_listing(mine: _Listing) -> list:
+        """What the person told this listing's agent about themselves that isn't on its profile (agent.off_listing)."""
+        return agent.off_listing([*mine.about_me, *mine.about_me_hidden], (mine.draft or {}).get("fields"),
+                                 mine.about_me_under)
+
+    @staticmethod
+    def _unproven(mine: _Listing) -> list:
+        """What the person told this listing's agent about themselves that no reply may claim is on its profile: all of
+        it that isn't there word for word, one saved in other words included (agent.saved_under may hold only part)."""
+        return agent.off_listing([*mine.about_me, *mine.about_me_hidden], (mine.draft or {}).get("fields"))
+
+    @staticmethod
+    def _on_line(mine: _Listing, named: list) -> str:
+        """For what a reply named of those, saved in other words: what its details say (agent.on_profile_line)."""
+        fields = (mine.draft or {}).get("fields")
+        return agent.on_profile_line([agent.saved_under(v, fields, mine.about_me_under.get(v)) for v in named])
 
     def _info_pending(self, st: _Slot) -> list:
         """Their main profile (their info) is what they set on it or tell their main agent or its chat about themselves:
@@ -7091,8 +7121,9 @@ class DemoSession:
         caller says them). A value this turn newly suggested that isn't on the listing's profile is said to be off it
         too, whether the reply named it or not: a claim that names nothing ("added that") is still followed by what
         really happened."""
-        off = agent.off_listing([*mine.about_me, *mine.about_me_hidden], (mine.draft or {}).get("fields"))
-        reply, named = agent.without_claims(reply, off)
+        off = self._off_listing(mine)
+        reply, claimed = agent.without_claims(reply, self._unproven(mine))
+        named, held = [v for v in claimed if v in off], self._on_line(mine, claimed)
         said = ""
         if made is not None:
             new = {canonical(x["value"]) for x in made}
@@ -7101,7 +7132,7 @@ class DemoSession:
             made = list(made) + [x for x in self._info_pending(st) if canonical(x["value"]) in wanted and x not in made]
             said = self._suggested_line(made)
         named = [v for v in named if v not in agent.said_off(reply, named)]
-        return " ".join(w for w in (reply, agent.off_profile_line(named), said) if w)
+        return " ".join(w for w in (reply, held, agent.off_profile_line(named), said) if w)
 
     @staticmethod
     def _suggested_line(made: list) -> str:
@@ -7257,7 +7288,8 @@ class DemoSession:
         context: what the person has open in the web app (the Concierge, SPEC §2): "me" (their main profile), "new" (a
         new listing they are describing), one of their own listing ids, or None (nothing open). Anything else is
         refused. The model is told it (main_agent.context); the rule-based agent routes by it: their profile to Your
-        info's rules, a listing to that listing's own agent, a new listing or nothing to a new listing from the message.
+        info's rules, a listing to that listing's own agent, a new listing to a new listing from the message, and
+        nothing to the draft its last reply was about when the message adds to it (_answers_draft), else to a new one.
         A plain yes or no answers the suggestion it asked about (suggest_ask), only in the turn right after it asked:
         any turn lets the question go. Otherwise, with no model, a plain yes or no answers its question about
         opportunities while that is waiting (_opportunity_ask).
@@ -7443,13 +7475,15 @@ class DemoSession:
                 # about them goes to Your info, by its own rules (your_info.items_from_rules), and it says what it
                 # added in fixed words.
                 reply = self._main_greeted_rules(slot, generation, text)
-            elif context not in (None, "new"):
-                # The rule-based agent with one of their listings open: the message goes to that listing's own agent.
+            elif context not in (None, "new") or self._answers_draft(slot, generation, subject, text):
+                # The rule-based agent with one of their listings open, or with nothing open and a draft the chat is
+                # about that this message adds to (_answers_draft): the message goes to that listing's own agent.
+                lid = subject if context is None else context
                 try:
-                    self.agent_message(slot, text, context, typed=text, generation=generation)
-                    self._mark_via_main(slot, generation, context)
-                    opened.append(context)
-                    title, said = self._main_said(slot, generation, context)
+                    self.agent_message(slot, text, lid, typed=text, generation=generation)
+                    self._mark_via_main(slot, generation, lid)
+                    opened.append(lid)
+                    title, said = self._main_said(slot, generation, lid)
                     reply = main_agent.listing_reply(title, said)
                 except DemoError as e:
                     reply = main_agent.listing_reply(None, None, str(e))
@@ -8816,14 +8850,18 @@ class DemoSession:
         what is still suggested for Your info). So a relay can't turn a suggestion into an add. What the listing's own
         reply this turn said was off its profile is said here too, whether the relay named it or not (a relay that
         says "added that" without naming it is still followed by what happened), never twice."""
-        named = []
+        named, held = [], []
         for mine in (m for m in st.listings if m.id in set(listed)):
-            off = agent.off_listing([*mine.about_me, *mine.about_me_hidden], (mine.draft or {}).get("fields"))
-            reply, more = agent.without_claims(reply, off)
+            off = self._off_listing(mine)
+            reply, claimed = agent.without_claims(reply, self._unproven(mine))
+            line = self._on_line(mine, claimed)
+            held += [line] if line and line not in reply and line not in held else []
+            more = [v for v in claimed if v in off]
             start = max((n for n, m in enumerate(mine.chat) if m.get("from") == "main"), default=-1) + 1
             more += agent.said_off("\n".join(str(m.get("text") or "") for m in mine.chat[start:]
                                              if m.get("from") == "agent"), off)
             named += [v for n, v in enumerate(more) if v not in named and v not in more[:n]]
+        reply = " ".join(w for w in (reply, *held) if w)
         if not named:
             return reply
         wanted = {canonical(v) for v in named}
@@ -8838,7 +8876,7 @@ class DemoSession:
             st = self._main_check(slot, generation)
             mine = self._main_listing(st, listing_id)
             live = "live" if mine.id in self.board else "a draft, not live yet (it goes live when they start matching)"
-            off = agent.off_listing([*mine.about_me, *mine.about_me_hidden], (mine.draft or {}).get("fields"))
+            off = self._off_listing(mine)
         # What they told its agent about themselves and isn't on its profile, said plainly (agent_llm.about_me_line).
         return f"It is {live}.{about_me_line(off)} Say next, as your own words: {said}"
 
@@ -8853,6 +8891,23 @@ class DemoSession:
         self._mark_via_main(slot, generation, lid)
         title, said = self._main_said(slot, generation, lid)
         return lid, title, said
+
+    def _answers_draft(self, slot: str, generation: int, listing_id, text: str) -> bool:
+        """Whether a message typed with nothing open adds to the draft the chat is about (listing_id: main_message's
+        subject), for the rule-based agent: one not live yet, and not a message that asks for something itself
+        (agent.asks_for_something), which starts its own listing, unless that draft holds only a word or two that
+        ask for nothing yet ("Hi"): then this is its request."""
+        if listing_id is None:
+            return False
+        with self.lock:
+            st = self._main_check(slot, generation)
+            mine = next((l for l in st.listings if l.id == listing_id), None)
+            if mine is None or mine.id in self.board:
+                return False
+            words = agent.words_in_use(self.details_in_use())
+            # (more than two words say what a draft is for even where they ask for nothing: "a partner for chess")
+            asked = any(agent.asks_for_something(said, words) or len(said.split()) > 2 for said in self._said(mine))
+            return not asked or not agent.asks_for_something(text, words)
 
     def _main_bare(self, slot: str):
         """What this turn's own typed message only asks to be made, saying nothing of what for (main_agent.bare_turn,
@@ -9980,6 +10035,7 @@ class DemoSession:
             words += typed(st.main_chat) + typed(st.info_chat)
             for mine in st.listings:
                 words += typed(mine.chat) + list(mine.about_me) + list(mine.about_me_hidden)
+                words += list(mine.about_me_under.values())
                 words.append(copy.deepcopy(mine.draft))
                 for intro_id in mine.intro_ids:
                     words += [m.get("text") for m in self.threads.get(intro_id, [])]

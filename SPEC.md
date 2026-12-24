@@ -385,7 +385,8 @@ TRUST.md #131) and does exactly what a person's own phone can, for their own acc
   `agent_llm.quiet_reply`'s `SAVED_ASKS`). It empties the list once the person answered, or said it doesn't matter,
   anyone or anything is fine, or to start anyway. The phone shows the questions (app.js `askFirstHtml`, in the chat
   too while there is no profile yet) with "Finish later", which keeps the draft as it is and takes the person back to
-  their listings, where a begun draft with no profile yet is listed like any other and opens its chat again (app.js
+  their listings, where a begun draft with no profile yet is listed like any other (on a phone, after a refresh too;
+  on a computer, except while its chat is open beside the list) and opens its chat again (app.js
   `begunDraft`, `finishLater`, `continueDraft`), and "Cancel listing", which deletes it (`DemoSession.delete_listing`);
   going on without answering is said to their agent in the chat, or to the main agent: telling it to go ahead
   or start, when the questions are all a draft still needs, makes its `start_matching` call `DemoSession.skip_questions`
@@ -906,7 +907,10 @@ and places also drop every accent (`schema.plain_place`). Values are stored as w
   that names such a value (not on that listing's profile, shown or hidden) and isn't a question or the app's own fixed
   words is taken out (cut only at real sentence ends), with fixed words saying it isn't on this listing's profile and
   what is suggested for Your info; a value newly suggested that turn is said to be off the profile even when the reply
-  names nothing, and a value counts as on the profile only when a field that can describe the person holds all of it
+  names nothing, and a value counts as on the profile only when a field that can describe the person holds all of it.
+  One its agent saved in other words (each about_me item names its `detail`, kept with the listing as `about_me_under`)
+  is never called off the profile while that detail is there, about them, with a value their words say in full
+  (`agent.saved_under`): a sentence claiming the whole of it still goes, and the fixed words say what the detail holds
   (`agent.without_claims`, `DemoSession._held_to_save`, `_main_held`). On the listing itself (the owner's decision, 2026-12-06), a model
   agent is told (an instruction, `agent_llm.SYSTEM_PROMPT` and `about_me`'s description, shared by the OpenAI agent)
   that what the person says about themselves goes on that listing, on every kind including dating, as an open detail
@@ -1324,7 +1328,9 @@ name, kinds and a fixed severity; an answers request kept is always a finding; `
   info). When more than one listing could be meant, the agent asks which. Each `update_info` value is kept or named as
   not kept with the limit that left it out (`your_info.items_from_model`, `save_result`); new values merge into an item.
 - **Without a model agent** (at the start of the turn) it starts a new listing from the message and says so, except
-  that a plain yes or no answers the question it is waiting on: the suggestion it asked about (that turn only), or its
+  that a message asking for nothing itself (`agent.asks_for_something`) right after a reply about one draft of theirs
+  not live yet goes to that draft's own agent, as an answer to it (any message does while that draft holds
+  only a word or two that ask for nothing: `DemoSession._answers_draft`), and that a plain yes or no answers the question it is waiting on: the suggestion it asked about (that turn only), or its
   question about opportunities (that turn only, with no listing open, and only a message that is the answer and
   nothing else: "Please find me ..." or "No, I want ..." starts its listing as usual). A model
   that can't be reached part-way starts nothing, and the listing agents stay as they are.

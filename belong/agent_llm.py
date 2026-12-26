@@ -2244,6 +2244,36 @@ def about_me_line(off: list) -> str:
             f"{', '.join(off)}. Never say these were added, or are on the listing or its profile.")
 
 
+_TELLING = re.compile(r"\w*\d\w*|\w{4,}")  # the words of a message that can tell something: a number, or four letters or more
+
+
+def left_out(message, draft: dict) -> bool:
+    """Does a save hold nothing of the message it answers: not one of its telling words is in the draft's description,
+    or in a detail's value (its name says only what it measures)? It only reads words, so a message kept in other words can count as left out: what
+    it leads to (LEFT_OUT) leaves the judgment to the agent."""
+    telling = set(_TELLING.findall(str(message or "").lower()))
+    held = " ".join([str(draft.get("intent_text") or ""), *(
+        str(f["value"]) for f in draft["fields"] if f["value"] and f["enabled"])]).lower()
+    return bool(telling) and not telling & set(_TELLING.findall(held))
+
+
+LEFT_OUT = ("NOT FINISHED: the message you are answering is nowhere on this listing, neither in a detail nor in the "
+            "description. Call update_listing again now, before you reply, with everything this save had plus what "
+            "that message told you: a fact about them as a detail about \"me\" (named for what it measures), a wish as "
+            "a detail about \"them\" or \"both\". It counts even if it seems unimportant for this request, and a "
+            "listing can hold a detail of any name. Only if the message told you nothing of the kind (a question to "
+            "you, a greeting, how you should write something, that they have no preference), they asked you to leave it off this listing, or it is sensitive and you are asking them about it, reply without saving, and never "
+            "say you noted, added or kept it. What this save did: ")
+
+
+def saved_result(draft: dict, message="", edit=None, only=True) -> str:
+    """What a save answers the agent with: what it did (_summary), after LEFT_OUT when it holds nothing of the message
+    it answers (left_out), so the agent reads that before it writes its reply. `only`: this is the turn's one
+    save so far, so it is told once, and never while another listing saved with it may hold the message. Never on a
+    turn about the person's own change on their profile (edit): that message is the app's."""
+    return (LEFT_OUT if only and not edit and left_out(message, draft) else "") + _summary(draft)
+
+
 def _summary(draft: dict) -> str:
     said = lambda f: ", ".join(f["value"]) if is_detail_key(f["key"]) else f["value"]
     shown = [f"{_named(f['key'])}={said(f)}{_strength(f)}" for f in draft["fields"]
@@ -2322,13 +2352,13 @@ class ClaudeAgent:
         start = len(conversation)
         conversation.append({"role": "user", "content": user_text})
         try:
-            return self._run(conversation, first_name, age_band, current, in_use, edit, said, gender)
+            return self._run(conversation, first_name, age_band, current, in_use, edit, said, gender, user_text)
         except AgentUnavailable:
             del conversation[start:]  # drop the unfinished turn so a later retry starts clean
             raise
 
     def _run(self, conversation: list, first_name: str, age_band: str, current=None, in_use=None, edit=None,
-             said=None, gender="") -> tuple:
+             said=None, gender="", user_text="") -> tuple:
         system = SYSTEM_PROMPT + who_line(first_name, age_band, gender) + profile_so_far(current)
         replies, draft, attempted, saved, checked, singled, refused = [], None, False, [], None, False, set()
         rounds, fresh, errored, last_refused = 0, 0, False, False
@@ -2371,7 +2401,8 @@ class ClaudeAgent:
                                     "content": not_saved(problems)})
                 else:
                     saved.append(new_draft)
-                    results.append({"type": "tool_result", "tool_use_id": block.id, "content": _summary(new_draft)})
+                    results.append({"type": "tool_result", "tool_use_id": block.id, "content": saved_result(new_draft, user_text, edit,
+                                                            len(saved) == len(tool_uses) == 1)})
             conversation.append({"role": "user", "content": results})
             fresh, errored = fresh_from(outcomes, errored, fresh, replies, bool(saved))
             last_refused = not outcomes[-1] if outcomes else last_refused

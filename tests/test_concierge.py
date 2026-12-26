@@ -158,6 +158,11 @@ class RulesAgentRoutes(unittest.TestCase):
         s.main_message("B", "I live in Tallinn, Estonia.")
         self.assertEqual(s.slots["B"].listings, [])
         self.assertIn("Tallinn", repr(s.phone_state("B")["info"]))
+        # A request answers the greeting too: it starts their listing, never a line about them in their info.
+        s = people()
+        s.slots["A"].greeted = True
+        s.main_message("A", "Looking for someone to practise fencing with in Tallinn")
+        self.assertEqual((len(s.slots["A"].listings), s.phone_state("A")["info"]), (1, []))
         # The web app's first question on an empty account is what they're looking for: their answer starts a listing.
         s = people()
         s.slots["A"].greeted = True

@@ -7,6 +7,7 @@ starting it and a no letting it go. Stub agents only: no network."""
 from __future__ import annotations
 
 import unittest
+from unittest import mock
 
 from belong import main_agent
 from belong.demo import DemoError, DemoSession
@@ -111,6 +112,39 @@ class RulesAgentRoutes(unittest.TestCase):
                 s.main_message("A", "Looking for someone to practise fencing with in Tallinn", context)
                 self.assertEqual(len(s.slots["A"].listings), 1)
                 self.assertIn("I've started a draft listing", s.phone_state("A")["main_chat"][-1]["text"])
+
+    def test_an_answer_goes_to_the_draft_the_chat_is_about_and_a_new_request_starts_its_own(self):
+        s = people()
+        s.main_message("A", "Looking for someone to practise fencing with")
+        first = s.slots["A"].listings[0].id
+        for answer in ("Tallinn, Estonia", "weekday evenings"):
+            s.main_message("A", answer)
+            self.assertEqual([l.id for l in s.slots["A"].listings], [first])
+            self.assertEqual(s.phone_state("A")["main_chat"][-1]["listings"], [first])
+        for n, request in enumerate(("I'm also looking for someone to teach me piano", "I need a flatmate",
+                                      "Find me a plumber", "Can you find a dog walker?"), 2):
+            s.main_message("A", request)
+            self.assertEqual(len(s.slots["A"].listings), n)
+
+    def test_a_request_after_a_draft_that_asks_for_nothing_yet_is_that_drafts(self):
+        s = people()
+        for text in ("Hello there", "Looking for someone to practise fencing with", "Tallinn, Estonia"):
+            s.main_message("A", text)
+            self.assertEqual(len(s.slots["A"].listings), 1)
+
+    def test_remove_the_rule_and_an_answer_starts_a_second_draft(self):
+        with mock.patch.object(DemoSession, "_answers_draft", lambda *a: False):
+            s = people()
+            s.main_message("A", "Looking for someone to practise fencing with")
+            s.main_message("A", "Tallinn, Estonia")
+        self.assertEqual(len(s.slots["A"].listings), 2)
+
+    def test_with_nothing_the_chat_is_about_a_message_still_starts_a_listing(self):
+        s = people()
+        s.main_message("A", "Looking for someone to practise fencing with")
+        s.main_message("A", "show my listings")  # the chat moved on to something else
+        s.main_message("A", "Tallinn, Estonia")
+        self.assertEqual(len(s.slots["A"].listings), 2)
 
     def test_what_is_open_wins_over_the_greeting(self):
         """Right after the first sign-in's greeting (which asks about them), a message with a new listing or one of their

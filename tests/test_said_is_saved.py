@@ -168,6 +168,61 @@ class TheReplySaysOnlyWhatHappened(unittest.TestCase):
                          ["fencing"])
         self.assertTrue(agent.on_listing("fencing", fields))  # what they offer does describe them
 
+    def test_a_fact_split_between_a_details_name_and_value_is_found_under_it(self):
+        # The agent says which detail holds it; the code checks that the detail is there, about them, and says so.
+        fields = [{"key": "me:beekeeping experience", "value": ["9 years"], "enabled": True},
+                  {"key": "me:languages", "value": ["Estonian"], "enabled": True},
+                  {"key": "them:tools", "value": ["loom"], "enabled": True},
+                  {"key": "seeking", "value": ["a loom"], "enabled": True},
+                  {"key": "me:gear", "value": ["kayak"], "enabled": False}]
+        told = "has kept bees for 9 years"
+        self.assertEqual(agent.off_listing([told], fields), [told])  # not there word for word
+        self.assertEqual(agent.off_listing([told], fields, {told: "beekeeping experience"}), [])
+        row = ("Beekeeping experience", ("9 years",))
+        self.assertEqual(agent.saved_under(told, fields, "beekeeping experience"), row)
+        self.assertEqual(agent.saved_under(told, fields, "me:beekeeping experience"), row)
+        self.assertEqual(agent.on_profile_line([row, None, row]),
+                         "On this listing's profile: Beekeeping experience (9 years).")
+        for value, under in ((told, "experience"), (told, None),  # no such detail
+                             ("has kept bees for 19 years", "beekeeping experience"),  # another number
+                             ("folds origami", "languages"),  # a detail that says something else
+                             ("owns a loom", "tools"), ("owns a loom", "seeking"),  # not about them
+                             ("owns a kayak", "gear")):  # taken off the profile
+            with self.subTest(value=value, under=under):
+                self.assertIsNone(agent.saved_under(value, fields, under))
+
+    def test_a_fact_saved_in_other_words_is_never_called_off_the_profile_until_its_detail_goes(self):
+        told = {"text": "has kept bees for 9 years", "detail": "beekeeping experience"}
+        row = {**interests_detail(["9 years"]), "name": "beekeeping experience"}
+        for hidden in (False, True):
+            with self.subTest(hidden=hidden):
+                about = {"about_me": [] if hidden else [told], "about_me_hidden": [told] if hidden else []}
+                s = session(reply(tool(telescope(details=[row], **about), "t1")),
+                            reply(text("I've added your nine years with bees.")),
+                            reply(tool(telescope(), "t2")),
+                            reply(text("Has kept bees for 9 years is on it.")))
+                s.agent_message("A", "I want a used telescope in Ghent. I've kept bees for 9 years.")
+                self.assertNotIn("isn't on this listing's profile", last_said(s))
+                self.assertIn("I've added your nine years with bees.", last_said(s))
+                mine = s.slots["A"].listings[0]
+                self.assertNotIn("about_me_under", mine.draft)  # kept with the listing, never on its draft
+                self.assertEqual(mine.about_me_under, {told["text"]: told["detail"]})
+                s.agent_message("A", "Take that off.")  # the detail is gone: a claim it is there is held again
+                self.assertIn("isn't on this listing's profile", last_said(s))
+                self.assertEqual(mine.about_me_under, {})  # and its name is kept no longer
+
+    def test_a_detail_that_holds_part_of_a_fact_never_carries_a_claim_of_all_of_it(self):
+        told = {"text": "folds paper and keeps bees", "detail": "pastimes"}
+        row = {**interests_detail(["keeps bees"]), "name": "pastimes"}
+        s = session(reply(tool(telescope(details=[row], about_me=[told]), "t1")),
+                    reply(text("It now says you folds paper and keeps bees. Anything else?")))
+        s.agent_message("A", "I want a used telescope in Ghent. I fold paper and keep bees.")
+        said = last_said(s)
+        self.assertNotIn("It now says", said)
+        self.assertIn("Anything else?", said)
+        self.assertIn("On this listing's profile: Pastimes (keeps bees).", said)  # what it really holds
+        self.assertNotIn("isn't on this listing's profile", said)
+
     def test_remove_the_rule_and_what_they_seek_counts_as_about_them(self):
         fields = [{"key": "seeking", "value": ["a fencing coach"], "enabled": True}]
         with mock.patch.object(agent, "_ABOUT_THE_REQUEST", ()):

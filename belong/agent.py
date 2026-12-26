@@ -962,6 +962,24 @@ def starts_another_request(message: str, earlier, words=None) -> bool:
     return other_request(_as_draft(kind, activity, taught), earlier)
 
 
+# A message told to the agent to do: a verb first, with "me" or "us" right after it ("find me a ...", "teach me ..."),
+# or a question whether it can ("can you ..."), after a polite word at most. The first word is read by its place, never
+# from a list of verbs; what else can stand before "me" is a preposition.
+_TOLD_TO = _re.compile(r"^(?:(?:please|also|and|now|then|hey|hi|hello)\W+)*(?:(?:can|could|would|will)\s+you\b|"
+                       r"(?!(?:with|for|to|near|by|around|like|from|of|about|on|in|and|or|not|it's|just)\b)\w+\s+(?:me|us)\b)")
+
+
+def asks_for_something(message: str, words=None) -> bool:
+    """Does this message ask for something itself, in the person's own name (own_requests): a verb that asks or a kind of
+    match (_asks), something they give or teach (_REQUEST), or something told to the agent to do (_TOLD_TO)? With
+    nothing open in the main chat, one that does is a request to start a listing from; one that doesn't is an answer or
+    an addition."""
+    words = _words(words)
+    own = own_requests(" ".join(str(message or "").split())[:500], words)
+    low = own.strip().lower()
+    return _asks(own, words) or bool(_REQUEST.search(low) or _TOLD_TO.search(low))
+
+
 # The last word of a text when a full stop after it doesn't end a sentence, as the Warden's full-name rule reads one
 # (warden.full_name_pairs): an initial or a short capitalized word without vowels, a title ("J", "Dr", "St").
 _NO_STOP = _re.compile(r"(?<![\w'’])(?:[A-Z]|[A-Z][b-df-hj-np-tv-xz]{1,2})\.?$")
@@ -2612,26 +2630,46 @@ SKIPPED_LINE = "You skipped your agent's questions."
 _ABOUT_THE_REQUEST = ("seeking", "headline", "topics", "kind", "format", "pay", *DATING_ONLY)
 
 
-def on_listing(value: str, fields) -> bool:
-    """Whether a value the person told about themselves is on the listing's profile: the whole of it is among the
-    values of an enabled field (shown or hidden) that can say something about them, compared as the schema compares
-    text, as a whole value or as words within one. A field about the request or about the person they look for (a
-    built-in in _ABOUT_THE_REQUEST, or a detail about "them") says nothing about them, and a field value that covers
-    only part of what they told doesn't hold all of it."""
-    want = canonical(value)
-    if not want:
-        return False
+def _about_them(fields) -> list:
+    """The fields of a profile that can say something about the person: each with its values as texts, enabled, never one
+    about the request or about whom they look for (a built-in in _ABOUT_THE_REQUEST, or a detail about "them")."""
+    out = []
     for f in fields or []:
         if not isinstance(f, dict) or not f.get("value") or f.get("enabled") is False:
             continue
         if f.get("key") in _ABOUT_THE_REQUEST or split_key(f.get("key"))[0] == "them":
             continue
         values = f["value"] if isinstance(f["value"], list) else [f["value"]]
-        for v in values:
-            have = canonical(v) if isinstance(v, str) else ""
-            if have and (have == want or _names(have, want)):
-                return True
-    return False
+        out.append((f, [v for v in values if isinstance(v, str) and canonical(v)]))
+    return out
+
+
+def on_listing(value: str, fields) -> bool:
+    """Whether a value the person told about themselves is on the listing's profile: the whole of it is among the
+    values of an enabled field (shown or hidden) that can say something about them (_about_them), compared as the
+    schema compares text, as a whole value or as words within one. A field value that covers only part of what they
+    told doesn't hold all of it."""
+    want = canonical(value)
+    return bool(want) and any(canonical(v) == want or _names(canonical(v), want)
+                              for _, values in _about_them(fields) for v in values)
+
+
+def saved_under(value: str, fields, under) -> tuple:
+    """The detail their agent says it saved something under (under: its name or key), as (its label, its values), when
+    it is on the profile now, about them, and what they told says one of its values in full (_in_words); else None. A
+    detail splits a fact between its name and its value, so the same fact seldom reads the same in both; which detail
+    holds it is the agent's judgment, and this checks only that the detail is there. It may hold only part of what they
+    told, so it never proves the whole of it is on the profile (on_listing does): what may be said is what it holds
+    (on_profile_line)."""
+    named = canonical(under) if isinstance(under, str) else ""
+    if not named or not isinstance(value, str):
+        return None
+    said = said_words([value])
+    for f, values in _about_them(fields):
+        if named in (canonical(f["key"]), canonical(split_key(f["key"])[1])) and any(
+                _in_words(v, said, True) for v in values):
+            return label_for(f["key"]), tuple(values)
+    return None
 
 
 def _names(text: str, value: str) -> bool:
@@ -2639,14 +2677,26 @@ def _names(text: str, value: str) -> bool:
     return bool(value) and _re.search(r"(?<!\w)" + _re.escape(value) + r"(?!\w)", text) is not None
 
 
-def off_listing(told, fields) -> list:
+def off_listing(told, fields, under=None) -> list:
     """What the person told a listing's agent about themselves (told) that isn't on that listing's profile, in order,
-    each once."""
+    each once. With under ({what they told: the detail their agent says it saved it under}), one whose detail is there
+    (saved_under) isn't called off it; without, everything not on it word for word, which no reply may claim."""
+    under = under or {}
     out = []
     for v in told or []:
-        if isinstance(v, str) and v.strip() and not on_listing(v, fields) and v not in out:
+        if isinstance(v, str) and v.strip() and not on_listing(v, fields) and v not in out \
+                and saved_under(v, fields, under.get(v)) is None:
             out.append(v)
     return out
+
+
+def on_profile_line(saved: list) -> str:
+    """The fixed words for a fact saved in other words than the person's: what the details that hold it say, as they
+    are on the profile (saved: saved_under's answers), never the fact itself, which may say more than they do."""
+    rows = list(dict.fromkeys(x for x in saved if x is not None))
+    if not rows:
+        return ""
+    return "On this listing's profile: " + "; ".join(f"{label} ({', '.join(values)})" for label, values in rows) + "."
 
 
 def off_profile_line(values: list) -> str:

@@ -340,8 +340,8 @@ function lastAt(l) {
 }
 function visibleListings() {
   // A listing being drafted in the Concierge is in its chat, not the column, until its profile has been put together
-  // (revealDraft) or they leave its chat (onList).
-  let ls = listings().filter(l => onList(l) && !(ui.drafting && ui.drafting.lid === l.id));
+  // (revealDraft) or they leave its chat (onList) or close it.
+  let ls = listings().filter(l => onList(l) && !(ui.drafting && ui.drafting.lid === l.id && conciergeVisible()));
   if (ui.filter !== "all") ls = ls.filter(l => statusOf(l) === ui.filter);
   const by = {
     needs: (a, b) => (pendingOf(b) + questionsOf(b).length) - (pendingOf(a) + questionsOf(a).length) || b.n - a.n,
@@ -1405,6 +1405,7 @@ function paneListings() {
     <div class="pane-body" data-scroll="listings-body">${ls.length ? `<ul class="rows" data-list aria-label="Your listings">${ls.map(l => `<li><button class="lrow${statusOf(l) === "paused" ? " paused" : ""}" data-item id="row-${esc(l.id)}" aria-current="${ui.selected === l.id && !ui.page && !ui.drafting}" data-act="select" data-id="${esc(l.id)}">
         <span class="lrow-top"><span class="lrow-title">${esc(titleOf(l))}</span>${needsYou(l) ? '<span class="unread-dot" aria-label="needs you"></span>' : ""}</span>
         <span class="lrow-meta"><span class="status-text">${statusText(l)}</span> · ${esc(summary(l))}</span></button></li>`).join("")}</ul>`
+      : ui.filter === "all" && listings().some(onList) ? ""  // only the draft in the chat beside it
       : `<p class="empty-line">${listings().some(onList) ? "No listings here" : "No listings yet"}</p>`}
       ${suggestionLine("suggest-line")}</div>
     ${userChip()}</section>`;
@@ -1857,7 +1858,8 @@ function phoneHtml() {
     <span style="position: relative"><button class="menu-btn" id="menu-btn" aria-expanded="${ui.menu}" aria-haspopup="menu" aria-label="Menu" data-act="menu-toggle"><span></span><span></span><span></span></button>${menuHtml(false)}</span></div>`;
   let body = "";
   if (scr === "belong") {
-    const ls = listings().filter(l => onList(l) && !(ui.drafting && ui.drafting.lid === l.id)).sort((a, b) => b.n - a.n);
+    // Every begun draft too: this screen and its chat are never up together, so none is ever only in a closed chat.
+    const ls = listings().filter(onList).sort((a, b) => b.n - a.n);
     body = `<div class="list-head"><h2 class="heading-m grow" id="h-phone" tabindex="-1">Your listings</h2><button class="btn secondary sm" data-primary id="p-new" data-act="new-listing">New listing</button></div>
       <div class="stack">${ls.map(phoneCard).join("") || `<p class="empty-line">No listings yet</p>`}</div>${suggestionLine("")}`;
   } else if (scr === "found") {
@@ -2358,7 +2360,9 @@ function openPage(p) {
 function goMode(m, lid) {
   closeAll(); ui.editing = null; ui.page = null;
   ui.mode = m === "chat" ? "chat" : "dashboard";
-  if (ui.mode === "chat") { park(); ui.focusNext = "comp-main"; }
+  // (a phone's dashboard opens on their listings: a draft being described waits there, and in the Concierge)
+  if (ui.mode === "chat" || !isDesk()) park();
+  if (ui.mode === "chat") ui.focusNext = "comp-main";
   else if (lid && L(lid)) { ui.nav = "belong"; ui.selected = lid; if (!isDesk()) ui.phone = { screen: "listing", lid }; }
   else if (!isDesk()) ui.phone = { screen: "belong" };
   render();

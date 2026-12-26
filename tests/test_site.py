@@ -130,6 +130,17 @@ class TheBuiltSite(unittest.TestCase):
         for path in pages() + texts():
             self.assertNotIn("github", path.read_text(encoding="utf-8").lower(), path.name)
 
+    def test_the_store_buttons_stay_hidden_while_they_lead_to_no_app_of_ours(self):
+        # Each points at a store's front page until Belong's own is there: nobody is sent to one that isn't Belong's.
+        seen = 0
+        for page in sorted(OUT.rglob("*.html")):
+            text = page.read_text(encoding="utf-8")
+            for block in re.findall(r'<div class="stores[^>]*>.*?</div>', text, re.S):
+                seen += 1
+                if re.search(r'href="https://(?:apps\.apple\.com/|play\.google\.com/store/apps)"', block):
+                    self.assertRegex(block.split(">")[0], r"\bhidden\b", page.name)
+        self.assertGreater(seen, 1)
+
     def test_no_link_to_the_internal_demo(self):
         """The demo and its pages (/demo, /trust, /connector, /inspector, its host) are internal."""
         for page in pages():

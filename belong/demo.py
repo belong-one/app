@@ -7469,8 +7469,9 @@ class DemoSession:
                 # only): a public badge's name and proof are its agent's choice, so it asks for nothing and says so in
                 # fixed words, never a name made up from their words, and never a new listing.
                 reply = main_agent.BADGE_NO_AGENT
-            elif context == "me" or (greeted and context is None):
-                # The rule-based agent, answering its greeting (with nothing open in the web app: a new listing or a
+            elif context == "me" or (greeted and context is None and not agent.asks_for_something(
+                    text, agent.words_in_use(self.details_in_use()))):
+                # The rule-based agent, answering its greeting with anything but a request (with nothing open in the web app: a new listing or a
                 # listing they have open says what the message is about) or with their profile open: what it can read
                 # about them goes to Your info, by its own rules (your_info.items_from_rules), and it says what it
                 # added in fixed words.

@@ -806,7 +806,9 @@ def context(phone: dict, open_now=None, made=None, kinds=None, subject=None) -> 
                      "start_suggestion; if no, just say all right.")
     if phone.get("greeted"):
         lines.append("You have just greeted them and asked about themselves (where they live, what they do, hobbies, "
-                     "skills, languages): save what they tell you about themselves with update_info (general true).")
+                     "skills, languages): save what they tell you about themselves with update_info (general true). They may "
+                     "answer with what they're looking for instead, in few words, naming who or what they want: that is "
+                     "a request, so call create_listing.")
     intros = _intros(phone)
     lines.append("Matches:" if intros else "Matches: none yet.")
     for l, i in intros:

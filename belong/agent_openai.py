@@ -38,7 +38,8 @@ import urllib.request
 
 from . import models, usage
 
-from .agent_llm import (INFO_ROUNDS, MAX_TOOL_ROUNDS, SAVE_CHECK, SYSTEM_PROMPT, UPDATE_LISTING_TOOL, AgentUnavailable, _summary,
+from .agent_llm import (INFO_ROUNDS, MAX_TOOL_ROUNDS, SAVE_CHECK, SYSTEM_PROMPT, UPDATE_LISTING_TOOL, AgentUnavailable,
+                        saved_result,
                         build_draft, builds_on, honest, not_saved, profile_so_far, quiet_reply, refused_reply,
                         fresh_from, request_key, said_once, singles_out, turn_drafts, turn_start, who_line, with_list)
 # A change the person made on their profile themselves reaches this agent as the same turn (agent_llm.EDIT_TURN,
@@ -133,13 +134,14 @@ class OpenAIAgent:
         if use == "listing" and len(user_text or "") > models.LONG_TURN_CHARS:
             model = self._step_up(use, model, "a long message")
         try:
-            return self._run(conversation, first_name, age_band, current, in_use, edit, said, gender, use, model)
+            return self._run(conversation, first_name, age_band, current, in_use, edit, said, gender, use, model,
+                             user_text)
         except AgentUnavailable:
             del conversation[start:]
             raise
 
     def _run(self, conversation: list, first_name: str, age_band: str, current=None, in_use=None, edit=None,
-             said=None, gender="", use="listing", model=None) -> tuple:
+             said=None, gender="", use="listing", model=None, user_text="") -> tuple:
         system = SYSTEM_PROMPT + who_line(first_name, age_band, gender) + profile_so_far(current)
         replies, draft, attempted, saved, checked, singled, refused = [], None, False, [], None, False, set()
         rounds, refused_rounds, model = 0, 0, model or self._start(use)
@@ -194,7 +196,8 @@ class OpenAIAgent:
                             result = "ERROR: " + not_saved(problems)
                         else:
                             saved.append(new_draft)
-                            result = _summary(new_draft)
+                            result = saved_result(new_draft, user_text, edit,
+                                                  len(saved) == len(tool_calls) == 1)
                 conversation.append({"role": "tool", "tool_call_id": call.get("id"), "content": result})
             # Every call of this round refused (unreadable arguments, or the draft's fixed checks said no): a step up
             # after TOOL_ERRORS_TO_ESCALATE such rounds in a row (models.py).

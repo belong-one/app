@@ -8,7 +8,8 @@ import unittest
 from types import SimpleNamespace as NS
 
 from belong import agent
-from belong.agent_llm import AgentUnavailable, ClaudeAgent, build_draft, details_in_use_message
+from belong.agent_llm import (LEFT_OUT, AgentUnavailable, ClaudeAgent, build_draft, details_in_use_message, left_out,
+                              saved_result)
 from belong.demo import DemoSession
 from belong.schema import HIDDEN, LIST_PREFIX, SHOWN
 from tests.helpers import born
@@ -960,6 +961,61 @@ class SaveCheck(unittest.TestCase):
         conv = []
         message, draft = OpenAIAgent(api_key="test", post=post).respond(conv, "hello", "Yuki", "25-29")
         self.assertEqual((draft, message, len(conv)), (None, "Hello! What are you after?", 2))
+
+
+class LeftOut(unittest.TestCase):
+    """A save that holds nothing of the message it answers is said so in its own result (LEFT_OUT), once a turn and
+    before the reply is written, so an answer the person gave isn't acknowledged and lost."""
+
+    KEPT = {**CLIMBER, "intent_text": "Looking for a climbing partner in Osaka. I keep my Thursdays free."}
+
+    @staticmethod
+    def oa_calls(*saves):
+        answer = oa_tool(saves[0])
+        answer["choices"][0]["message"]["tool_calls"] = [
+            call for i, a in enumerate(saves) for call in oa_tool(a, f"c{i}")["choices"][0]["message"]["tool_calls"]]
+        return answer
+
+    def results(self, message, *saves):
+        out = []
+        for claude in (True, False):
+            if claude:
+                client = ScriptedClient(*(reply(*(tool(a, f"t{i}{j}") for j, a in enumerate(s))) for i, s in enumerate(saves)),
+                                        reply(text("Right.")))
+                ClaudeAgent(client=client).respond([], message, "Yuki", "25-29")
+                out.append([r["content"] for q in client.requests[-1]["messages"] if isinstance(q["content"], list)
+                            for r in q["content"] if isinstance(r, dict) and r.get("type") == "tool_result"])
+            else:
+                post = ScriptedPost(*(self.oa_calls(*s) for s in saves), oa_text("Right."))
+                conv = []
+                OpenAIAgent(api_key="test", post=post).respond(conv, message, "Yuki", "25-29")
+                out.append([m["content"] for m in conv if m["role"] == "tool"])
+        self.assertEqual(*out)  # both providers are told the same
+        return [r.startswith(LEFT_OUT) for r in out[0]]
+
+    def test_a_save_without_the_answer_says_so_once(self):
+        self.assertEqual(self.results("I keep my Thursdays free", [CLIMBER], [self.KEPT]), [True, False])
+        self.assertEqual(self.results("I keep my Thursdays free", [CLIMBER], [CLIMBER]), [True, False])
+
+    def test_a_save_with_the_answer_or_a_message_that_tells_nothing_says_nothing(self):
+        self.assertEqual(self.results("I keep my Thursdays free", [self.KEPT]), [False])
+        self.assertEqual(self.results("Yes", [CLIMBER]), [False])
+
+    def test_not_while_another_listing_saved_with_it_may_hold_the_answer(self):
+        other = {**self.KEPT, "separate_listing": True, "new_listing": 1}
+        self.assertEqual(self.results("I keep my Thursdays free", [CLIMBER, other]), [False, False])
+
+    def test_never_about_their_own_change_on_the_profile(self):
+        draft = build_draft(CLIMBER, "Yuki", "25-29")[0]
+        self.assertTrue(saved_result(draft, "I keep my Thursdays free").startswith(LEFT_OUT))
+        self.assertFalse(saved_result(draft, "I keep my Thursdays free", edit=[{"key": "city"}]).startswith(LEFT_OUT))
+
+    def test_only_a_detail_that_is_on_holds_it_and_only_by_its_value(self):
+        field = {"key": "me:free days", "value": ["thursdays"], "enabled": True, "visibility": "shown"}
+        draft = {"intent_text": "A climbing partner in Osaka", "fields": [field]}
+        self.assertFalse(left_out("Thursdays!", draft))
+        self.assertTrue(left_out("Thursdays!", {**draft, "fields": [{**field, "enabled": False}]}))
+        self.assertTrue(left_out("I'm free on Mondays", draft))  # "free" is only the detail's name
 
 
 class NeverOneParticularPerson(unittest.TestCase):

@@ -918,7 +918,10 @@ and places also drop every accent (`schema.plain_place`). Values are stored as w
   as its about_me value, so a match sees it and the off-profile words above fire only for a value truly off it; only
   what they said for that listing (after a separate listing starts, what they said for the other one only when it
   bears on this one or they ask). It is told never to put a sensitive one there, only in its hidden built-in detail,
-  shown only on the person's own confirm; the fixed rule (`schema.detail_problems`) backs that only for words on the
+  shown only on the person's own confirm. A save that holds none of the words of the message it answers, in the
+  description or in the value of a detail that is on (`agent_llm.left_out`), says so first in its result, once a turn
+  (`agent_llm.LEFT_OUT`), so the agent saves what the message told it before it replies; whether it told anything is
+  the agent's judgment. The fixed rule (`schema.detail_problems`) backs that only for words on the
   published sensitive list, and the person sees and can hide every detail before matching starts. The rules
   agent reads self-facts only in the shared list's words (`agent.listed_details`) and already puts them on the listing
   as shown details about them on every kind; it suggests nothing for Your info. Carry-over to a new listing, suggestions and opportunities read only Your info, never a pending suggestion; nothing
@@ -1337,7 +1340,8 @@ name, kinds and a fixed severity; an answers request kept is always a finding; `
 - **A single-phone page** gets only its own phone's state, from its GET and from every POST (`?phone=`).
 - **The first sign-in** opens the main agent on a fixed greeting (`main_agent.greeting`) that asks where they live,
   what they do, hobbies, skills and languages, as much or as little as they want; what they answer goes to Your info by
-  its own rules (`update_info`, or `your_info.items_from_rules` without a model). Its icon shows the phone's red dot
+  its own rules (`update_info`, or `your_info.items_from_rules` without a model), and a request starts a listing instead
+  (the agent's judgment; without a model, `agent.asks_for_something`). Its icon shows the phone's red dot
   while it has a message they haven't seen.
 - **Opportunities hidden until asked.** Opportunities aren't shown anywhere (the Belong tab, the web app's chat) until
   the person says yes.
